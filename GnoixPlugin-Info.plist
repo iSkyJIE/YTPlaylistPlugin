@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh-Hans</string>
+	<key>CFBundleDisplayName</key>
+	<string>YouTube 歌单</string>
+	<key>CFBundleExecutable</key>
+	<string>YTPlaylistPlugin</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.gnoix.plugin.ytplaylist</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>YTPlaylistPlugin</string>
+	<key>CFBundlePackageType</key>
+	<string>FMWK</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>MinimumOSVersion</key>
+	<string>16.0</string>
+	<!-- Gnoix host contract (read by ModulePluginLoader.readEmbeddedManifest):
+	     an embedded framework is recognised by these GnoixPlugin* keys. -->
+	<key>GnoixPluginID</key>
+	<string>ytplaylist</string>
+	<key>GnoixPluginEntryClass</key>
+	<string>YTPlaylistPluginEntry</string>
+	<key>GnoixPluginName</key>
+	<string>YouTube 歌单</string>
+	<key>GnoixPluginAPIVersion</key>
+	<integer>1</integer>
+	<key>GnoixPluginAuthor</key>
+	<string>iSkyJIE</string>
+	<key>GnoixPluginDescription</key>
+	<string>YouTube 歌单：粘贴任意公开 YouTube 播放列表链接，直接读列表、直接播 YouTube 音频，不匹配其他音源。Paste any public YouTube playlist link to read it and play its YouTube audio directly — no matching to other music sources.</string>
+</dict>
+</plist>

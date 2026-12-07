@@ -1,0 +1,163 @@
+# YouTube 歌单 — Gnoix 插件
+
+> 粘贴**任意**公开 YouTube 播放列表链接，直接读列表、直接播 YouTube 音频。**不匹配其他音源**：没有网易云/酷我/QQ 查找，没有歌名搜索，歌单里的视频就是播放的曲目。
+
+> Paste **any** public YouTube playlist link to read it and play its YouTube audio directly. **No matching to other music sources**: no NetEase / Kuwo / QQ lookup, no title search — the videos in the list are the tracks.
+
+**状态 / Status：1.0.0，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.0 当作已验证可用的发布。
+
+---
+
+## 它是什么 / What it is
+
+- **加歌单**：粘贴链接 → 插件用 InnerTube `/browse` 直接读公开歌单（100 首一页，自动翻页），存进“我的歌单”。支持 `youtube.com` / `music.youtube.com` 的 playlist 链接、带 `list=` 的 watch 链接、或直接粘贴歌单 ID。
+- **播放**：点一首就播，播完自动下一首（顺序/随机/循环，进度条可拖）。音频在播放时现取：InnerTube `/player`（VISIONOS 客户端 + visitorData）拿 itag 140（m4a AAC，AVPlayer 可播）的直链，交给 AVPlayer。直链约 6 小时过期且绑定 IP，所以**从不存进歌单**，每次播放都现取。
+- **只存元数据**：歌单文件里只有 videoId、标题、频道、时长、封面，没有音频链接，没有账号，没有登录。
+
+## 诚实说明 / Honest limits
+
+- **只能读公开歌单**。私密/未列出/已删除的歌单会明确报错，本插件不登录 YouTube，不绕过登录。
+- **歌单里已死的视频播不了**：比如原列表标 1,051 首，实际能读到的只有 955 首——剩下的是已删除/私密/地区受限的视频，YouTube 的列表接口本身就不返回它们。播到这类视频会自动跳过（连续 3 首失败后停下并提示）。
+- **YouTube 内部接口**：用的是 YouTube 自己的 InnerTube 接口（和 YouTube.js / yt-dlp 用的同一套），不是官方 Data API。YouTube 改结构时可能失效；`docs/INNERTUBE-MAPPING.md` 列了需要跟随上游更新的常量，CI 每次构建都会跑一次真网检查，结构变了会直接报错而不是静默发坏包。
+- **音质固定**：只取 itag 140（约 130 kbps AAC）。YouTube 没有无损音频；Opus（itag 251）码率更高但 AVPlayer 播不了，所以不选。
+- **不支持**：登录/收藏同步、歌词、下载、后台播放以外的系统集成（锁屏/耳机线控走 AVPlayer 默认行为）。
+
+## 安装 / Install
+
+1. 用下面的构建步骤产出 `YTPlaylistPlugin-1.0.0.gnoixplugin.zip`，解压得到 `YTPlaylistPlugin.gnoixplugin` 目录。
+2. 把该目录放进 Gnoix 的插件目录：**文件 App → Gnoix → Plugins**（或用宿主的插件导入功能导入 zip）。
+3. **重启 Gnoix**。宿主启动时扫描 `Documents/Plugins`，用宿主证书递归重签后 `dlopen` 加载；入口类注册成功后模块出现在 Tab 栏。
+4. 插件管理页可单独启用 / 禁用本插件（改动需重启生效）。
+
+插件清单 `manifest.json`：id `ytplaylist`，apiVersion `1`，入口类 `YTPlaylistPluginEntry`，版本 `1.0.0`。
+
+> 注意：1.0.0 的 manifest 里**没有 `updateURL`**（也没有对应的 Info.plist 键）。原因是这个插件还没有发布仓库，没有可指向的 Release。发布时再补上指向 Releases 的地址，宿主的 `PluginUpdateService` 才会检查更新。不要填一个不存在的地址。
+
+## 测试方法 / How to test (proves it is generic)
+
+关键点：**不要只测一个单子**。下面两个单子风格、主人完全不同，都直接粘贴链接添加，都应该能读、能播：
+
+**单子 A（第一个测试用例，用户原来的单子）**
+
+https://youtube.com/playlist?list=PLBDG_SqWeA_ukMhs6frqIh-yXMdhlVC3h
+
+- 标题“音乐”，公开。列表标 1,051 首，实际能读到 **955 首**（10 页），第一首是《不能成情人》粤语女声翻唱。
+- 测：粘贴 → 显示 955 首 → 点第一首，出声；点“全部播放”，连续播几首不断。
+
+**单子 B（第二个单子，证明不是只认一个单子）**
+
+https://www.youtube.com/playlist?list=PL6NdkXsPL07KN01gH2vucrHCEyyNmVEx4
+
+- Lofi Girl 的“Compilations & Mixes”，公开，78 集，第一首是 christmas lofi（8 小时）。
+- 测：粘贴 → 显示 78 首（1 页）→ 点第一首，出声。能读、能播，就说明插件是通用的：任何公开列表都能收。
+
+**再随手测第三个**：任意一个你自己的公开歌单，粘贴就能收——这才是这个插件要的样子。
+
+如果某个单子加不进来：先确认它在浏览器无痕模式下能打开（公开的就能打开）；私密/未列出的打不开，插件也会报“读不了”，这是设计如此，不是 bug。
+
+## 构建 / Build
+
+### 只验证核心（Linux / macOS，无需 Xcode）
+
+纯 Swift 核心 `YTPlaylistCore` 不依赖宿主、不依赖 SwiftUI，可直接跑测试：
+
+```bash
+bash scripts/build-core-linux.sh   # swift build + swift test (21 个单元测试 + 1 个真网检查，默认跳过）
+python3 scripts/check-project.py   # 工程一致性检查（pbxproj、文案 key、清单、禁入内容、单模块规则）
+```
+
+真网检查（需要两个公开歌单 ID，默认跳过；ID 从环境变量来，不写进代码）：
+
+```bash
+YTPLAYLIST_LIVE_ID_1=<第一个公开歌单 ID> YTPLAYLIST_LIVE_ID_2=<第二个公开歌单 ID> swift test --filter LiveVerificationTests
+```
+
+### 完整插件（需要 macOS + Xcode + Gnoix 仓库）
+
+插件目标链接宿主提供的 `GnoixPluginKit`，**不自带宿主代码**：
+
+```bash
+# 1. 检出宿主，编译出 GnoixPluginKit.framework（宿主工程里是 target，没有独立 scheme）
+git clone https://github.com/iSkyJIE/Gnoix ~/workspace/Gnoix
+xcodebuild -project ~/workspace/Gnoix/Gnoix.xcodeproj -target GnoixPluginKit \
+  -configuration Release -destination "generic/platform=iOS" \
+  CODE_SIGNING_ALLOWED=NO build
+
+# 2. 把 GNOIX_PATH 指向包含 GnoixPluginKit.framework 的目录，打包插件
+GNOIX_PATH=<含 GnoixPluginKit.framework 的目录> bash scripts/package-plugin.sh
+# 产物：build/YTPlaylistPlugin.gnoixplugin/ 与 build/YTPlaylistPlugin-1.0.0.gnoixplugin.zip
+```
+
+构建产物**不签名**（`CODE_SIGNING_ALLOWED=NO`）；宿主加载外部插件时会用宿主证书重签，这是宿主 `ModulePluginLoader` 的既有行为。
+
+也可以用 GitHub Actions：`.github/workflows/build.yml` 在 macOS runner 上检出 Gnoix、编译 PluginKit、打包插件并上传 artifact（保留 14 天）；Linux job 跑 `YTPlaylistCore` 测试 + 真网检查。
+
+> 注意：插件须与宿主用相同或兼容的 Swift 工具链编译（Swift 无稳定 ABI）。若宿主升级 Xcode / Swift 版本后加载失败，先用同版本工具链重新打包。
+
+## 语言跟随系统 / Language follows system
+
+界面语言默认**跟随系统 / 宿主设置**，不写死中文：宿主 `LanguageManager` 是语言的唯一来源；文案在插件 framework 自带的 `Resources/zh-Hans.lproj/Localizable.strings` 与 `Resources/en.lproj/Localizable.strings`；所有界面字符串都走 `L.string(_:)`。实现见 `Sources/YTPlaylistPlugin/Localization.swift`。
+
+## 宿主契约 / Host contract
+
+按 Gnoix 宿主源码核实过的 YT-DLP 模板契约（2026-12-03）：
+
+| 契约项 | 本插件 |
+|---|---|
+| 契约版本 `ModulePluginLoader.apiVersion` | `1`（manifest `apiVersion: 1`，Info.plist `GnoixPluginAPIVersion: 1`） |
+| 插件形态 | 目录 `.gnoixplugin`：`manifest.json` + `YTPlaylistPlugin.framework/YTPlaylistPlugin` |
+| 入口 | `@objc(YTPlaylistPluginEntry)`，实现 `GnoixPluginEntryPoint`，`register()` 调 `ModuleRegistry.shared.register(...)` |
+| 模块 id | `ytplaylist`（须与 manifest id 一致，加载器按此校验） |
+| 模块协议 | `GnoixModule`：descriptor（order 10，图标 `music.note.list`）、无大缓存能力 |
+| 服务来源 | 只用注入的 `GnoixModuleContext`（preferences / theme / storage / network / logger），不用宿主单例，不 import 其他模块 |
+| 播放 | 自带 SwiftUI 播放界面 + `AVPlayer`（音频直播，无需宿主播放器） |
+| iOS 要求 | iOS 16+ |
+
+播放界面由模块自己托管是契约允许的：模块的 root view 就是一个 SwiftUI view（YT-DLP 模板的解析/下载界面也是这么托管的），`AVPlayer` 是普通 iOS 框架，不需要宿主播放器。
+
+## 仓库结构 / Layout
+
+```
+YTPlaylist/
+├── manifest.json                  # 插件清单（id / apiVersion / entryClass）
+├── GnoixPlugin-Info.plist       # framework 内嵌清单模板（GnoixPlugin* 键）
+├── Package.swift                  # 仅 YTPlaylistCore + 测试（Linux/macOS 可跑）
+├── YTPlaylistPlugin.xcodeproj/    # 完整插件 framework 工程（需 Xcode + GnoixPluginKit）
+├── Sources/
+│   ├── YTPlaylistCore/            # 纯 Swift 核心，零宿主依赖
+│   │   ├── Models.swift           # PlaylistTrack / SavedPlaylist / PlaylistError
+│   │   ├── PlaylistURLParser.swift# 任意歌单链接/ID -> playlistId
+│   │   ├── InnerTubeClient.swift  # /browse 读列表 + /player 取音频（VISIONOS + visitorData）
+│   │   ├── PlaylistStore.swift    # 歌单存盘（只存元数据，绝不存音频链接）
+│   │   ├── PlaybackQueue.swift    # 顺序/随机/循环队列逻辑
+│   │   └── URLSession+Compat.swift# Linux 兼容的 URLSession 异步封装
+│   └── YTPlaylistPlugin/          # 宿主插件层（import GnoixPluginKit）
+│       ├── YTPlaylistPluginEntry.swift # @objc 入口类
+│       ├── YTPlaylistModule.swift      # GnoixModule 实现
+│       ├── YTPlaylistHomeView.swift    # 粘贴/我的歌单/曲目列表/播放条
+│       ├── PlayerViewModel.swift       # AVPlayer 接线、自动下一首、失败跳过
+│       └── Localization.swift          # 跟随系统语言
+├── Resources/
+│   ├── zh-Hans.lproj/Localizable.strings
+│   └── en.lproj/Localizable.strings
+├── Tests/
+│   └── YTPlaylistCoreTests/       # XCTest + Fixtures/（已脱敏的真实 browse 响应片段）
+├── scripts/
+│   ├── build-core-linux.sh        # swift build + swift test
+│   ├── package-plugin.sh          # xcodebuild 打包 .gnoixplugin
+│   ├── gen-xcodeproj.py           # 生成 project.pbxproj（改文件列表后重跑）
+│   └── check-project.py           # 工程一致性检查（无 Xcode 可跑）
+├── .github/workflows/build.yml    # macOS 打包 + Linux 核心测试 + 真网检查
+├── docs/
+│   └── INNERTUBE-MAPPING.md       # InnerTube 概念映射表（已实现 / 未实现）
+├── BUILD_LOG.md                   # 构建记录
+└── VERIFICATION.md                # 验证记录（已验证什么、还没验证什么）
+```
+
+## 验证状态 / Verification status
+
+见 [VERIFICATION.md](VERIFICATION.md)：21 个单元测试全过；真网检查（Swift 代码实测两个真实公开歌单）通过；iOS framework 编译与真机测试待做。
+
+## 许可 / License
+
+本仓库原创 Swift 代码为 **MIT**（见 [LICENSE](LICENSE)）。YouTube.js（MIT）与 yt-dlp（Unlicense）是参考实现：本插件不包含它们的源码，只是按同一套 InnerTube 接口重新实现；概念映射见 [docs/INNERTUBE-MAPPING.md](docs/INNERTUBE-MAPPING.md)。
