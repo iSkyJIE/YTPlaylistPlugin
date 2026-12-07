@@ -129,15 +129,22 @@ Aloha Music（Gnoix 插件，AGPL-3.0）
   （`favorites.json`，与 `PlaylistStore` 同模式）；搜索页加专辑/歌单、艺人、
   Apple Music 元数据三区；Apple Music 只做元数据（公开 iTunes Search API，无
   MusicKit、无映匣 Worker）。
-- 本轮**没做**的仍在后面：`MusicMatching` 全量（合并/排名/directHit）、跨平台补位
-  （Companion 查找）、探头（Range 读头 sniff）、解析器并行波次、预取下一首、
-  健康全量 + 持久化、搜索过滤器、历史/续播点。实施记录见 §8、BUILD_LOG.md 1.0.7 节、
-  VERIFICATION.md §15。
+- 本轮没做的 `MusicMatching` 全量、跨平台补位、探头、解析器并行波次、预取、
+  健康全量 + 持久化、搜索过滤器、历史/续播点，已由 Phase 4（1.0.8，§9）做完。
+  实施记录见 §8、BUILD_LOG.md 1.0.7 节、VERIFICATION.md §15。
 
-### Phase 4 — 1.0.8（可选，视 Jack 决定）：歌词 + 扩展 + 皮肤
+### Phase 4 — 1.0.8：歌词 + 扩展 + 皮肤 + 源健康 + 剩余收尾（已实施，本地，未推送）
 
-- 在线歌词（TTML）+ 逐词显示 + 歌词选择器/镜像编辑器 + Now Playing 歌词面板；
-  音乐扩展（.ext）；录音室/黑胶皮肤；音频电平可视化；音源曲目 MV 查找。
+- 在线歌词（QQ/网易/酷我 LRC，逐行滚动 + 词级高亮 + 点行 seek）+ 歌词镜像编辑器
+  （本地保存，镜像优先）+ Now Playing 歌词面板；音乐扩展（.ext 导入/开关/删除/
+  置顶/更新 + 示例扩展）；录音室/黑胶皮肤；音源曲目 MV 查找（搜 MV 播 HLS 主清单）；
+  源健康探测 + 持久化 + 设置页状态行；搜索过滤器（平台/版本/音质）；`MusicMatching`
+  全量（合并/排名/directHit）、跨平台补位、解析器并行波次（前 4 路并行、首个成功即
+  返回）、预取下一首、历史/续播点。
+- 明确没做的：拼音（需拼音表）、TTML（无端点回 TTML）、咪咕歌词（端点需 App 签名）、
+  下载、macOS/tvOS、Siri、AppleMusicCatalog Worker 后端（§3 硬性规则）、音频电平
+  可视化、唱臂（转盘已画，唱臂纯装饰未画）。实施记录见 §9、BUILD_LOG.md 1.0.8 节、
+  VERIFICATION.md §16。
 
 ---
 
@@ -329,4 +336,55 @@ xinghai(kuwo)→nianxin(netease)→hyw(qq)→xinghai(netease)；`primaries` 4
 - 插件目标编译（Linux 无 Xcode/SwiftUI/MediaPlayer/UIKit/GnoixPluginKit）；新视图（发现/集合/艺人/喜欢/Apple 专辑）只在 iOS 工具链下解析。
 - 发现/集合/艺人/喜欢页的布局与六形态、长按菜单、“查看专辑/艺人”导航（目的地挂在根列表上，从已推页面触发的跳转）、Now Playing 喜欢按钮与首页列表的同步、收藏持久化跨 Gnoix 重启。
 - QQ 搜索在真机 residential IP 上是否正常（本机仍 2001；QQ 集合搜索却能通，两者行为不一致，以真机为准）；酷我/咪咕搜索在真机上；Apple 元数据店面回退（TW → US）在真机上。
-- 本轮没做的仍在后面：`MusicMatching` 全量（合并/排名/directHit）、跨平台补位、探头、解析器并行波次、预取、健康持久化、搜索过滤器、历史/续播点。
+- 本轮没做的 `MusicMatching` 全量、跨平台补位、探头、解析器并行波次、预取、健康持久化、搜索过滤器、历史/续播点，已由 Phase 4（1.0.8，§9）做完。
+
+## 9. 1.0.8 实施记录（Phase 4：歌词 + 扩展 + 多皮肤 + 源健康 + 剩余收尾）
+
+实施完成（2026-12-07，本地，未推送）。版本 1.0.8：歌词、音乐扩展（.ext）、studio/turntable 皮肤、源健康/探头、搜索过滤器，以及 §2/§8 的 Phase 3 剩余项收尾（MusicMatching 全量、跨平台补位、解析器并行波次、预取、历史/续播点）。全量移植至此全部阶段完成。YouTube 歌单、Spotify 匹配、六通道、QQ/网易/酷我/咪咕搜索、LX 引擎、发现/收藏/喜好、Apple 元数据原样保留。
+
+### 许可证与复用
+- 本插件 AGPL-3.0，映匣 GPL-3.0：复用按“能抄就抄、改着用”，来源注明（VERIFICATION.md §16 与相关代码注释）。本轮改写复用：映匣 `MusicLyricsChoice` / `MusicNowPlayingPanels`（歌词面板 + 镜像编辑器）、映匣扩展机制（.ext 导入/管理 + `ext` prelude）、映匣 `MusicNowPlaying` 的 studio / turntable 皮肤、映匣 `MusicSourceHealth`（探头 + 冷却 + 持久化）、映匣 `MusicMatching`（normalize/版本标签/sameRecording/合并/排名/directHit）、映匣 `MusicVideoViews` 的“播放 MV”。逐段按本插件的协议与模型改写，不是整段粘贴——映匣代码绑着自己的 App 壳与导航。
+
+### 新增文件（核心，Sources/YTPlaylistCore/）
+- `MusicMatching.swift` — normalize（全角转半角、去版本标签/括号、只留字母数字）、版本标签提取（Live/Remix/伴奏/原唱/翻唱/DJ/Instrumental/Acoustic/Cover/完整版/高清/无损/KTV/女声版/男声版等；强标签集 `MusicVersionTag.strong`：强标签即使对方无标签也否决同录音，弱标签 原唱/完整版/高清/无损 只做描述）、`sameRecording`（核心标题 + 归一化艺人 + 强标签一致 + 时长差 ≤3 秒）、`rank`（directHit 优先，再标签一致性，再平台顺序 QQ→网易→咪咕→酷我→ext→Spotify→YouTube）、`merge`（同录音合并、catalogIDs 并集）、`union`。拼音未实现（需拼音表；CJK 按字符匹配已够用）。
+- `MusicLyrics.swift` — `LyricLine`/`LyricWord`/`Lyrics`（`lineIndex(at:)`）、LRC 解析（含 `[offset:]`、多时间标签、增强 LRC 词级时间）、在线歌词源（QQ、网易、酷我）、`LyricsLoader`（镜像优先，再按平台顺序试各 ID）、`LyricsMirrorStore`（`lyrics-mirror.json`）。咪咕歌词未实现（端点需 App 签名）；TTML 未实现（无端点回 TTML）。
+- `MusicProber.swift` — Range 读头 sniff（MP3 ID3/帧同步、FLAC `fLaC`、MP4 `ftyp`、Ogg `OggS`、WAV RIFF/WAVE），只在正证据是垃圾时否决（4xx/5xx 或 200/206 且字节足够但非音频容器），网络失败/超时/字节不足一律放行；`.m3u8` 跳过。
+- `MusicSourceHealth.swift` — `SourceHealthRecord`（冷却 60 秒起翻倍、上限 30 分钟）、`SourceHealthStore` actor（`source-health.json` 持久化，损坏读空）、`SourceHealthProbe`（探头查询“周杰伦”；`probeCatalog` 搜到即 ok；`probeChannel` 用直播搜索拿到的真实歌曲 ID 解析，绝不用写死 ID）。
+- `MusicExtensions.swift` — `MusicExtension` 模型、`ExtHeader` 解析（`// @name/@version/@description/@author`，200 字符上限）、`ExtLibrary` actor（`extensions.json` + `Extensions/<id>.ext`，9MB 上限，与 LXSourceLibrary 同模式）。
+- `PlaybackHistory.swift` — `PlaybackHistoryStore` actor（`playback-history.json`，上限 50 条、最新在前），`resumePosition(for:)`（>10 秒且距结尾 >10 秒才可续播）。
+
+### 新增文件（插件，Sources/YTPlaylistPlugin/）
+- `ExtHostAPI.swift` — `ext` prelude（`ext.register` / `ext.http.get/post` 经 `__hostHttpSync` / `_platforms` / `_search` / `_getUrl`，console 静默；同步契约——扩展的 search/getUrl 必须直接返回值，不能返回 Promise）。
+- `ExtRuntime.swift` — 每扩展一个 JSContext + 串行队列 + `__hostHttpSync` 桥（URLSession 同步等 10 秒，WeakSessionBox 包 weak 引用——#72 教训：@Sendable 闭包不许直接捕获非 Sendable 的 session/class）、3 会话 LRU、load 10 秒 / 调用 7.5 秒超时、`search`/`getUrl`（答案 ≤2048 字符且须是可用 URL）、`parsePlatforms`、`track(from:)`。
+- `ExtProvider.swift` — `ExtCatalog`（平台 `.ext`）、`ExtStreamProvider`（id `ext:<id>`，上游标签 `ext:<名>`）、`ExtExample.itunesPreview`（内嵌示例扩展：公开 iTunes Search API 搜歌 + 30 秒预览 URL，可一键导入）。
+- `ExtLibraryStore.swift` — ObservableObject（URL/粘贴/文件/示例导入、开关/置顶/删除/从 origin 更新、导入先加载验证失败回滚、`providersAndRoutes()` 与 `catalogs()`，未加载的扩展跳过）。
+- `ExtSourcesView.swift` — 设置页扩展区（列表 + URL 添加 + 粘贴 sheet + 文件导入 + 一键示例 + 长按菜单）。
+- `LyricsView.swift` — `LyricsStore`（按曲目加载、镜像优先、`lineIndex(at:)`、编辑器文本、`saveMirror`/`removeMirror`）、`LyricsPanelView`（滚动行、当前行高亮、词级高亮、点行 seek、自动滚动、来源脚注、编辑入口）、`LyricsEditorView`（TextEditor + 保存 + 恢复在线歌词）。
+- `SourceHealthView.swift` — 设置页健康区（每平台/通道/扩展状态行 + 全部检测；编排 catalog 探头 + 通道探头；HYW 无密钥时跳过并标“需密钥”）。
+
+### 改动文件
+- `SourceResolver.swift` — 并行首波（前 4 路并行、首个成功即返回并取消其余，之后串行；全败时按序最后一条路由的错误返回——确定性尾错误）、探头校验（`verifier` 闭包，默认不启用时由调用方传 `MusicProber.verify`）、跨平台补位（全败后按 catalog 搜“标题 艺人”、`sameRecording` 匹配后试其 ID；取消立即抛 `.cancelled` 不落入串行波）、健康记录（只记算数的失败；探头否决记 `.invalidResponse`）。
+- `MusicCatalogs.swift` — `SourcedSearch.merge` 改走 `MusicMatching.merge`（保留 `normalize` 供旧调用方）。
+- `MusicPlatform.swift` — `PlayerStyle` 加 `.studio`、`.turntable`；`PluginSettings.swift` 加 `lyricsEnabled`（默认 true）、`resumePlayback`（默认 true），宽容解码已补；`Models.swift` 的 `PlaylistSource` 加 `.ext`。
+- `CloudMusicSubscription.swift` — `makeResolver` 加 `catalogs` 与 `verifier` 参数（传四平台 catalog + `MusicProber.verify`）与 `health` 参数，供补位与探头用。
+- `PlayerViewModel.swift` — 下一首预取（解析下一首并缓存，队列变化时失效）、历史记录（开始播记、切歌/暂停/停止时存位置；`resumePlayback` 开时从保存位置续播）、扩展 provider 进 resolver（指纹含 ext id/路由）、健康记录（解析器内记，见上）、音源曲目 MV（Now Playing 菜单“播放 MV”：InnerTube 搜“标题 艺人 MV”后用现有 `openVideoPlayer` 流程播 HLS 主清单，关闭换回原音频项）。
+- `NowPlayingView.swift` — studio 皮肤（控制台布局：大封面 + 传输 + 可点队列）、turntable 皮肤（黑胶转盘随播放旋转 + 唱臂未画）、歌词面板切换（封面/歌词）、MV 菜单项；`playerStyleLabel` 与 `sourceCredit` 等 switch 覆盖新 case（`.ext`、`.studio`、`.turntable`）。
+- `MusicSearchView.swift` — 搜索过滤器（平台多选 chips + 版本过滤 + 播放音质段选，绑 settings 音质；搜索只查选中平台；合并调用 `SourcedSearch.merge(..., query:)` 做 directHit 排名；扩展 catalog 搜进同一列表；失败目录记入健康）。
+- `SettingsView.swift` — 歌词区（`lyricsEnabled` 开关）、断点续播开关、扩展区（`ExtSourcesSection`）、健康区（`SourceHealthSection`）、播放器样式 picker 现 4 项。
+- `YTPlaylistHomeView.swift` — 首页“最近播放”区（`PlaybackHistoryStore` + `@Published recentHistory`，点播走临时歌单）、view model 与 root view 的接线（ext store、health store、history store、lyrics store 传进 player 与设置页）。
+- `YTPlaylistModule.swift` — 版本 1.0.8、共享 ext/health/history/lyrics stores（`sharedStores` 元组扩展，`moduleWillUnload` 清空）。
+- `Localization.swift` — `L.platformName(.ext)` 改走 `music.platform.ext` 键。
+- `Resources/zh-Hans.lproj/Localizable.strings`、`Resources/en.lproj/Localizable.strings` — 各加 `lyrics.*`、`ext.*`、`health.*`、`history.*`、`search.filter.*`、`settings.playerStyle.studio`、`settings.playerStyle.turntable`、`music.platform.ext`（中英双语，60 键）。
+- `scripts/gen-xcodeproj.py` — CORE_FILES 加 6 个、PLUGIN_FILES 加 7 个，重生成 `project.pbxproj`（60 个文件；生成器已是主代理修好的 0x60 号段版：core 后加文件号段从 0x30 改成 0x60 起，plugin 保持 0x40 起，全部 id 唯一性断言与 24 位长度断言）。
+- `manifest.json`、`GnoixPlugin-Info.plist`、`YTPlaylistModule.swift` — 版本 1.0.8 三处同步；manifest 详情加 Phase 4 说明。
+
+### 测试（Tests/YTPlaylistCoreTests/）
+- 新增 6 文件：`MusicMatchingTests`（normalize/版本标签/sameRecording/合并并集/排名/directHit）、`LyricsParsingTests`（LRC 解析：基础/offset/多标签/增强词级/空行；镜像存储往返）、`ExtLibraryTests`（头部解析/导入/开关/删除/损坏元数据）、`HealthTests`（冷却数学/成功失败记录/持久化往返/探头 sniff 纯函数）、`HistoryTests`（记录/续播/排序/上限）、`ProberTests`（sniff 各容器 + HTML/JSON 否决）；`SourceResolverTests` 追加 4 测（并行首波用假 provider 加延迟、补位用假 catalog、verifier 否决用 stub 闭包、verifier 放行）。
+- 结果：**255 测 0 失败，10 个 live 跳过**（无环境变量）。`swift build` 干净；`python3 scripts/check-project.py` 347 PASS 0 FAIL；`swiftc -parse` 16 个新增/改动插件文件无语法错。
+- 旧测试 5 处按新语义更新（见 VERIFICATION.md §16c）：合并去重改时长感知、探头 due 只看冷却、排名标签一致性、宽容解码未知值、并行波先到先赢。
+
+### 未验证项（需 CI xcodebuild + Jack 真机）
+- 插件目标编译（Linux 无 Xcode/SwiftUI/MediaPlayer/UIKit/GnoixPluginKit）；新视图（皮肤/歌词面板/扩展区/健康区/搜索过滤器/最近播放）只在 iOS 工具链下解析。
+- 扩展真跑（JS 契约同步 search/getUrl、答案 ≤2048 字符）、示例扩展（iTunes 预览）真点、歌词真显（逐行滚动/词级高亮/点行 seek/自动滚动）、MV 真播与关回原音频项、健康探测真网、预取与断点续播、六形态布局。
+- 酷我歌词未在真机验证（本机回 301，失败即跳过是设计）；QQ 搜索在真机 residential IP 上是否正常（本机歌曲搜索仍 2001，集合搜索却能通，以真机为准）。
+- 明确未做的项：拼音、TTML、咪咕歌词、下载、macOS/tvOS、Siri、AppleMusicCatalog Worker 后端、音频电平可视化、唱臂。
