@@ -24,6 +24,13 @@ jobs:
       # only — the plugin itself accepts any playlist id from user
       # input; see VERIFICATION.md). Runs on every build so a YouTube
       # response-shape change fails loudly instead of shipping broken.
+      # Bot-check note (CI run 47773729733): GitHub runner IPs are
+      # datacenter IPs and YouTube sometimes answers them with
+      # "Sign in to confirm you're not a bot". The test itself retries
+      # once with fresh visitorData and, if the bot-check persists,
+      # fails with an explicit BOT_CHECK message — that is a
+      # YouTube-side IP challenge, not a code failure. Re-run the job
+      # later; do not "fix" it by deleting this check.
       - name: Live InnerTube check
         env:
           YTPLAYLIST_LIVE_ID_1: PLBDG_SqWeA_ukMhs6frqIh-yXMdhlVC3h
