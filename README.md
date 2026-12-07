@@ -1,10 +1,10 @@
-# 阿罗哈音乐 — Gnoix 插件
+# Aloha — Gnoix 插件
 
 > 粘贴**任意**公开 YouTube 播放列表链接，直接读列表、直接播 YouTube 音频；也可以直接搜 QQ 音乐、网易云音乐、酷我与咪咕，搜索结果通过音源通道播放。YouTube 歌单功能保留：**不匹配其他音源**——YouTube 歌单里的视频就是播放的曲目，Spotify 曲目通过 YouTube 匹配播放。
 
 > Paste **any** public YouTube playlist link to read it and play its YouTube audio directly — or search QQ Music, NetEase Cloud Music, Kuwo and Migu and play results through the source channels. The YouTube playlist feature stays: **no matching to other music sources** for YouTube lists — the videos in the list are the tracks, Spotify tracks play by matching to YouTube.
 
-**状态 / Status：1.0.8，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.8 当作已验证可用的发布。全量移植全部阶段已完成（Phase 1–4，见 [docs/YINGXIA-FULL-PORT-PLAN.md](docs/YINGXIA-FULL-PORT-PLAN.md) §9）。
+**状态 / Status：1.0.9，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.9 当作已验证可用的发布。全量移植全部阶段已完成（Phase 1–4，见 [docs/YINGXIA-FULL-PORT-PLAN.md](docs/YINGXIA-FULL-PORT-PLAN.md) §9），1.0.9 按映匣界面原样重做（见 §10）。
 
 ---
 
@@ -14,11 +14,12 @@
 - **播放**：点一首就播，播完自动下一首（顺序/随机/循环，进度条可拖）。音频在播放时现取：InnerTube `/player`（VISIONOS 客户端 + visitorData）拿 itag 140（m4a AAC，AVPlayer 可播）的直链，交给 AVPlayer。直链约 6 小时过期且绑定 IP，所以**从不存进歌单**，每次播放都现取。1.0.1 起，播放时锁屏 / 控制中心 / 灵动岛显示当前曲目（标题、频道、歌单、进度），并支持锁屏和耳机线控的播放/暂停/上下首/快进。
 - **搜索（1.0.5，1.0.7 扩到四平台）**：首页搜 QQ 音乐、网易云音乐、酷我与咪咕，点结果通过音源通道播放（vkeys / GD Studio / 念心 / 星海 / HYW / 咪咕，按 Yingxia 公开订阅的顺序解析），可保存为来源歌单进收藏歌单。来源歌单永不同步——没有上游列表可重取。搜索页还给专辑/歌单、艺人、Apple Music 元数据（仅显示曲目信息，不能播放）各一区。
 - **发现与收藏（1.0.7）**：发现页（排行榜、推荐歌单、新专辑，QQ + 网易）；专辑页与艺人页（点专辑/艺人行或曲目长按菜单进）；喜欢页（收藏的歌曲与专辑/歌单，存在 `favorites.json`，与歌单文件同目录）。
-- **设置（1.0.5，1.0.8 扩展）**：音质（自动/高/标准）、播放器样式（标准/玻璃/录音室/黑胶唱机）、自动同步间隔、逐通道开关、HYW 密钥、歌词开关、断点续播开关、音乐扩展管理、源健康探测。设置页在宿主的插件设置里。
+- **设置（1.0.5，1.0.9 按映匣重做）**：音质四档（无损优先/仅无损/高 320/标准 128）、播放器样式（标准/玻璃/录音室/黑胶唱机，玻璃与录音室各 3 次免费试用，用完回落标准）、自动同步间隔、逐通道开关、HYW 密钥、在线 TTML 歌词（AMLL 官方服务或自定义镜像）、洛雪音乐自定义源、音乐扩展管理。设置页在宿主的插件设置里（插件向宿主注册入口），首页工具栏滑块按钮也可打开。
 - **LX 源（1.0.6）**：设置页可导入 LX Music 格式的 `.js` 源脚本（URL / 粘贴 / 文件），源列表支持开关、置顶、更新、删除；导入的源作为解析链的后备（六通道先问，LX 后问），搜索结果打不开时自动兜底。仓库不内置任何第三方源脚本，只跑用户明确导入的源。
-- **歌词（1.0.8）**：Now Playing 可切歌词面板（QQ/网易/酷我在线歌词，逐行滚动、当前行与词级高亮、点行跳转），也可粘贴/修正歌词存本地镜像（镜像优先于在线歌词）。
+- **歌词（1.0.8，1.0.9 加 TTML）**：Now Playing 可切歌词面板（QQ/网易/酷我在线歌词，逐行滚动、当前行与词级高亮、点行跳转），也可粘贴/修正歌词存本地镜像（镜像优先于在线歌词）。在线 TTML 歌词走 AMLL TTML DB（官方服务或自定义镜像），逐字歌词，未找到时回落 LRC。
+- **下载（1.0.9 基础版）**：曲目行菜单或专辑页可下载直链音频到插件数据目录 Downloads，下载页列出、可删除、可导出、点按播放本地文件；只有 HLS 流的曲目暂不支持下载。
 - **音乐扩展（1.0.8）**：设置页可导入 `.ext` 扩展脚本（URL / 粘贴 / 文件），支持开关、置顶、更新、删除，附一个 iTunes 预览示例扩展；扩展是解析链的最后后备（六通道 → LX → 扩展），也可参与搜索。
-- **搜索过滤（1.0.8）**：搜索页按平台多选、按版本（现场/混音/伴奏/翻唱）与按音质过滤；合并结果按 directHit 排名；下一首预取、播放历史与断点续播、首页“最近播放”横架；音源曲目可在 Now Playing 菜单里“播放 MV”。
+- **搜索过滤（1.0.8，1.0.9 改）**：搜索页按平台多选、按版本（现场/混音/伴奏/翻唱）过滤；合并结果按 directHit 排名；下一首预取、播放历史与断点续播、首页“最近播放”；音源曲目可在 Now Playing 菜单里“播放 MV”。1.0.9 搜索页改按映匣：种类 chips（歌曲/歌手/专辑/歌单）+ 年代/流派/语言筛选菜单 + 提交时强匹配直接播放 + 最近搜索。
 - **只存元数据**：歌单文件里只有 videoId、标题、频道、时长、封面，没有音频链接，没有账号，没有登录。
 
 ## 诚实说明 / Honest limits
@@ -28,11 +29,11 @@
 - **YouTube 内部接口**：用的是 YouTube 自己的 InnerTube 接口（和 YouTube.js / yt-dlp 用的同一套），不是官方 Data API。YouTube 改结构时可能失效；`docs/INNERTUBE-MAPPING.md` 列了需要跟随上游更新的常量，CI 每次构建都会跑一次真网检查，结构变了会直接报错而不是静默发坏包。
 - **音质固定**：只取 itag 140（约 130 kbps AAC）。YouTube 没有无损音频；Opus（itag 251）码率更高但 AVPlayer 播不了，所以不选。
 - **音源通道是第三方服务**：搜索结果的音频来自 vkeys / GD Studio / 念心 / 星海 / HYW / 咪咕等公开服务，按 Yingxia 公开订阅的顺序解析。它们可能改接口、限流、下线；订阅文件长期不可达时只剩内置快照。QQ 搜索从数据中心 IP 匿名调用会回 code 2001（手机 residential IP 可用）；HYW 需用户在设置里输入密钥才启用。LX 源是第三方社区脚本，质量参差，仓库不内置任何源脚本，只跑用户明确导入的源。
-- **不支持**：登录/收藏同步、下载。歌词已支持（1.0.8，见上）；拼音查询、TTML、咪咕歌词未做。
+- **不支持**：登录/收藏同步。拼音查询、咪咕歌词未做。
 
 ## 安装 / Install
 
-1. 用下面的构建步骤产出 `YTPlaylistPlugin-1.0.8.gnoixplugin.zip`，解压得到 `YTPlaylistPlugin.gnoixplugin` 目录。
+1. 用下面的构建步骤产出 `YTPlaylistPlugin-1.0.9.gnoixplugin.zip`，解压得到 `YTPlaylistPlugin.gnoixplugin` 目录。
 2. 把该目录放进 Gnoix 的插件目录：**文件 App → Gnoix → Plugins**（或用宿主的插件导入功能导入 zip）。
 3. **重启 Gnoix**。宿主启动时扫描 `Documents/Plugins`，用宿主证书递归重签后 `dlopen` 加载；入口类注册成功后模块出现在 Tab 栏。
 4. 插件管理页可单独启用 / 禁用本插件（改动需重启生效）。

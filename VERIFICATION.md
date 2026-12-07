@@ -799,3 +799,50 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - 音频电平可视化：路线图 Phase 4 原文有，简报没点名要，本轮没做。
 - 唱臂：turntable 皮肤只画了转盘与封面标签，未画唱臂（映匣有唱臂意象；转盘旋转已实现，唱臂是纯装饰，未画不影响播放）。
 - 扩展的搜索结果目前不进专辑/歌单/艺人区（只进歌曲列表）；扩展目录的失败行在搜索页只显示一个 `.ext` 行（多个扩展失败不分别显示）。
+
+## 17. 1.0.9 — 映匣界面重做 + TTML + 下载（2026-12-07，本地未推送）
+
+### 17a. 许可证与来源
+
+- 映匣 `jo32/tvbox-silicon`（GPL-3.0）：界面结构、文案、尺寸、皮肤机制、TTML 模板与校验规则、Pro 试用计数。规格见 `docs/YINGXIA-UI-SPEC.md`（截图为准、源码为证）。
+- Gnoix（AGPL-3.0）：宿主设置入口机制（`ModuleSettingsRegistry`，插件自行注册；`makeSettingsView` 宿主不调用）。
+- AMLL TTML DB（`amll-dev/amll-ttml-db`）：在线 TTML 歌词来源，官方服务 `https://api.amll.dev/v1/lyrics`。
+
+### 17b. 做了什么
+
+- 首页/迷你条/正在播放（标准 + 玻璃/录音室/黑胶三皮肤）/设置页/搜索页/专辑/歌单/艺人页/喜欢页全部按 `docs/YINGXIA-UI-SPEC.md` 重做（内容见 BUILD_LOG.md 1.0.9 节）。
+- 设置页入口：`registerSettingsEntry()` 向宿主注册表登记（`makeSettingsView` 是死代码，宿主不调）。
+- 音质四档 + 仅无损接线、TTML（官方 + 镜像 + 接受门 + LRC 回落）、下载基础版（直链）、Pro 试用本地计数、睡眠定时、队列插入（下一首播放/添加到待播清单）。
+- 命名：全用 Aloha，中文也不用阿罗哈。字符串中英各 330 键。
+
+### 17c. 怎么验的（Linux 本机）
+
+- `swift build` 干净；`swift test` **304 测 0 失败，10 个 live 跳过**（新增 SkinTrial/TTMLParsing/DownloadsStore/HomeSections 4 文件 38 测；QualityMapping/Settings 按四档语义更新）。
+- `python3 scripts/check-project.py` 全过（65 个文件在 pbxproj 中；全部新 `L.string` 键中英双语齐全；版本三处一致 1.0.9；无 googlevideo URL、无 `AIzaSy`、无真实列表 ID）。
+- `swiftc -parse` 17 个插件文件无语法错（Linux 上无 SwiftUI/UIKit/GnoixPluginKit 是意料内的，只做语法解析）。
+- TTML 解析/模板/信封/搜索匹配纯函数全测；`enabled:false` 不触网已测；TTML 拉取无 live 测试（无 URLProtocol 桩基建）。
+
+### 17d. Honest limits（只能 CI / 真机验）
+
+- 插件目标编译：SwiftUI/MediaPlayer/UIKit/GnoixPluginKit 只在 iOS 工具链下解析，Linux 编不了——靠 CI `plugin-ios`。
+- 界面还原度：首页/迷你条/正在播放四皮肤/设置页与映匣截图的逐像素对照只在真机能验；六形态布局同理。
+- TTML 真网（官方服务 + 镜像）、下载真下（直链成功、HLS 拒绝）、Pro 试用真计数（重启不丢）、仅无损真生效（有损渠道跳过）、设置入口真出现（打开一次 Aloha Tab 后进宿主设置页）。
+- QQ 搜索 residential IP、酷我歌词 301（失败即跳过是设计）。
+
+### 17e. 与映匣的已知差距（有意简化，如实列出）
+
+- 玻璃皮肤：涟漪做不了 Metal 版，简化为面板轻点弹簧缩放动画；无墨水取样定文字颜色。
+- 黑胶皮肤：2D 近似（转盘 + 唱片套架子 + 玻璃面板三态），不是映匣的 SceneKit + `turntable.glb` 3D 唱机；无唱臂。
+- 录音室皮肤：波形是按播放进度着色的简化波形条，不是真频谱；转盘拖动快进已实现。
+- 正在播放：无翻译行（`LyricLine` 无翻译字段）；“选择歌词…”接的是镜像编辑器，不是多候选歌词选择器；跳过片头片尾/播放速度未做（仅有声书，插件无此类型）。
+- 下载：基础版，只下直链；只有 HLS 流的曲目不下载；不下整包、不做断点续传。
+- TTML：标题搜索不强制专辑匹配（本插件曲目常无专辑；有专辑时才校验）；未复现内存缓存与 QQ MID→数字 ID 解析。
+- iOS 16 降级：`.searchable` 无 Liquid Glass 胶囊外观；迷你条用 `safeAreaInset` 而不用 iOS 26 的 `tabViewBottomAccessory`；正在播放用 `fullScreenCover` 而不用 zoom 转场。
+- Pro 试用是本地计数，无服务器、无会员体系；不要把它当成映匣的 Pro 会员。
+- 搜索筛选（年代/流派/语言）只在本地对已有结果过滤，不为筛选新发平台请求；年代菜单只在专辑/歌单种类出现（`PlaylistTrack` 无年份字段），流派只在专辑种类出现。
+
+### 17f. 未做完的项（按简报如实列出，不硬凑）
+
+- 拼音、咪咕歌词、macOS/tvOS、Siri、AppleMusicCatalog Worker 后端、音频电平可视化、唱臂。
+- 扩展的搜索结果目前不进专辑/歌单/艺人区（只进歌曲列表）；扩展目录的失败行在搜索页只显示一个 `.ext` 行。
+- `playNext` 在随机播放开时插到 canonical 列表当前位置之后，洗牌顺序下只是“靠近前面”，不是严格下一首。
