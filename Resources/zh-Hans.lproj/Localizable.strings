@@ -1,0 +1,29 @@
+/* YouTube 歌单 — 简体中文 */
+"plugin.title" = "YouTube 歌单";
+
+"home.addSection" = "添加歌单";
+"home.urlPlaceholder" = "粘贴 YouTube 播放列表链接";
+"home.paste" = "粘贴";
+"home.add" = "添加到我的歌单";
+"home.adding" = "正在读取歌单…";
+"home.hint" = "支持任意公开播放列表：youtube.com / music.youtube.com 的 playlist 链接、带 list 参数的 watch 链接，或直接粘贴歌单 ID。只读公开列表，直接播 YouTube 音频，不匹配其他音源。";
+"home.myPlaylists" = "我的歌单";
+"home.emptyPlaylists" = "还没有歌单，上面粘贴一个公开播放列表链接试试。";
+"home.tracksCount" = "%d 首";
+"home.declaredTotal" = "共 %d 首";
+"home.incomplete" = "未读完";
+"home.refresh" = "刷新";
+
+"tracklist.header" = "%d 首";
+"tracklist.playAll" = "全部播放";
+"tracklist.incompleteNote" = "这个歌单没有读完（页数上限或某页读取失败），显示的是已读到的部分。";
+
+"player.unknownArtist" = "未知频道";
+"player.resolving" = "正在取音频…";
+
+"playlist.error.invalidInput" = "链接不对：请粘贴 YouTube 播放列表链接，或直接粘贴歌单 ID。";
+"playlist.error.network" = "网络出错，请检查网络后重试。";
+"playlist.error.parseFailed" = "歌单解析失败，YouTube 可能改了页面结构。";
+"playlist.error.notAccessible" = "这个歌单读不了：可能是私密、未列出或已删除。本插件不登录 YouTube，只能读公开歌单。";
+"playlist.error.noTracks" = "这个歌单里没有可播的视频。";
+"playlist.error.unplayable" = "这首歌现在播不了，已自动跳到下一首。";
