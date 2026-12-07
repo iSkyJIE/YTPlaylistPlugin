@@ -32,7 +32,7 @@ public final class YTPlaylistModule: GnoixModule {
         title: "阿罗哈音乐",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.7"
+        version: "1.0.8"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -48,35 +48,54 @@ public final class YTPlaylistModule: GnoixModule {
     private var sharedSettingsStore: PluginSettingsStore?
     private var sharedSubscription: CloudMusicSubscription?
     private var sharedLXSources: LXSourceLibraryStore?
+    /// Phase 4 stores: imported extensions, source health,
+    /// playback history, and the lyrics mirror. Created once from
+    /// the first context like the others, and cleared on unload.
+    private var sharedExtSources: ExtLibraryStore?
+    private var sharedHealthStore: SourceHealthStore?
+    private var sharedHistoryStore: PlaybackHistoryStore?
+    private var sharedLyricsStore: LyricsStore?
 
     public init() {}
 
-    private func sharedStores(context: GnoixModuleContext) -> (PluginSettingsStore, CloudMusicSubscription, LXSourceLibraryStore) {
+    private func sharedStores(context: GnoixModuleContext) -> (PluginSettingsStore, CloudMusicSubscription, LXSourceLibraryStore, ExtLibraryStore, SourceHealthStore, PlaybackHistoryStore, LyricsStore) {
         if let settingsStore = sharedSettingsStore, let subscription = sharedSubscription,
-           let lxSources = sharedLXSources {
-            return (settingsStore, subscription, lxSources)
+           let lxSources = sharedLXSources, let extSources = sharedExtSources,
+           let healthStore = sharedHealthStore, let historyStore = sharedHistoryStore,
+           let lyricsStore = sharedLyricsStore {
+            return (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore)
         }
         let settingsStore = PluginSettingsStore(preferences: context.preferences)
         let subscription = CloudMusicSubscription(context: context)
         let lxSources = LXSourceLibraryStore(dataDirectory: context.storage.dataDirectory)
+        let extSources = ExtLibraryStore(dataDirectory: context.storage.dataDirectory)
+        let healthStore = SourceHealthStore(directory: context.storage.dataDirectory)
+        let historyStore = PlaybackHistoryStore(directory: context.storage.dataDirectory)
+        let lyricsStore = LyricsStore(mirror: LyricsMirrorStore(directory: context.storage.dataDirectory))
         sharedSettingsStore = settingsStore
         sharedSubscription = subscription
         sharedLXSources = lxSources
-        return (settingsStore, subscription, lxSources)
+        sharedExtSources = extSources
+        sharedHealthStore = healthStore
+        sharedHistoryStore = historyStore
+        sharedLyricsStore = lyricsStore
+        return (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore)
     }
 
     public func makeRootView(context: GnoixModuleContext) -> AnyView {
         lastContext = context
-        let (settingsStore, subscription, lxSources) = sharedStores(context: context)
-        return AnyView(YTPlaylistRootView(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources))
+        let (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore) = sharedStores(context: context)
+        return AnyView(YTPlaylistRootView(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, historyStore: historyStore, lyricsStore: lyricsStore))
     }
 
     /// Settings page: audio quality, player style, auto-sync
     /// interval, per-channel toggles, HYW key, subscription
-    /// refresh, the LX source library (1.0.6), and the Kuwo/Migu catalogs, collections/browse/favorites and Apple Music metadata (1.0.7).
+    /// refresh, the LX source library (1.0.6), the Kuwo/Migu catalogs, collections/browse/favorites and Apple Music metadata (1.0.7),
+    /// and lyrics, extensions, source health and the studio /
+    /// turntable skins (1.0.8).
     public func makeSettingsView(context: GnoixModuleContext) -> AnyView? {
-        let (settingsStore, subscription, lxSources) = sharedStores(context: context)
-        return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources))
+        let (settingsStore, subscription, lxSources, extSources, healthStore, _, _) = sharedStores(context: context)
+        return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore))
     }
 
     public func moduleDidActivate() {
@@ -93,5 +112,9 @@ public final class YTPlaylistModule: GnoixModule {
         sharedSettingsStore = nil
         sharedSubscription = nil
         sharedLXSources = nil
+        sharedExtSources = nil
+        sharedHealthStore = nil
+        sharedHistoryStore = nil
+        sharedLyricsStore = nil
     }
 }

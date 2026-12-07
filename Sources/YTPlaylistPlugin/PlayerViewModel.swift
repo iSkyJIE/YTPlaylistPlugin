@@ -40,6 +40,37 @@ public final class PlayerViewModel: ObservableObject {
     /// Favorites page sees it. Nil when the module was created
     /// without it (older call sites).
     private let favoritesStore: FavoritesStore?
+    /// Imported extensions (Phase 4): their providers are appended
+    /// after the LX sources in the resolver, as the last fallback.
+    /// Nil when the module was created without them.
+    private let extSources: ExtLibraryStore?
+    /// Playback history + resume points (Phase 4): the same store
+    /// the home view model owns, so the home page can show recent
+    /// plays. Nil when the module was created without it.
+    private let historyStore: PlaybackHistoryStore?
+    /// Source health (Phase 4): the resolver records each
+    /// channel's outcome here (see SourceResolver). Nil when the
+    /// module was created without it.
+    private let healthStore: SourceHealthStore?
+    /// Lyrics (Phase 4): loaded for each track as it starts, so
+    /// the Now Playing panel just displays. Nil when the module
+    /// was created without it (then the lyrics toggle is hidden).
+    public let lyricsStore: LyricsStore?
+    /// Called after the player records a history entry, so the
+    /// home view model can reload its published recent list. Set
+    /// by the view model that owns the player.
+    public var onHistoryChanged: (() -> Void)?
+    /// Prefetched resolution for the next track (Phase 4): the
+    /// audio is resolved while the current track plays, so the
+    /// next track starts without a resolve pause. Keyed by track
+    /// identity; consumed once, cleared on playlist change / stop.
+    private var prefetchedMedia: (key: String, media: ResolvedMedia)?
+    private var prefetchedStream: (key: String, stream: ResolvedSourceStream)?
+    private var prefetchTask: Task<Void, Never>?
+    /// The MV's media while a music video plays (Phase 4), and
+    /// the audio item to swap back to when it closes.
+    private var mvMedia: ResolvedMedia?
+    private var audioItemBeforeVideo: AVPlayerItem?
     /// Whether the current track is liked (for Now Playing's more
     /// menu). Refreshed on track change and after a toggle.
     @Published public private(set) var isCurrentTrackLiked = false
@@ -140,6 +171,10 @@ public final class PlayerViewModel: ObservableObject {
         subscription: CloudMusicSubscription? = nil,
         lxSources: LXSourceLibraryStore? = nil,
         favoritesStore: FavoritesStore? = nil,
+        extSources: ExtLibraryStore? = nil,
+        historyStore: PlaybackHistoryStore? = nil,
+        healthStore: SourceHealthStore? = nil,
+        lyricsStore: LyricsStore? = nil,
         log: @escaping (String) -> Void = { _ in }
     ) {
         self.client = client
@@ -147,6 +182,10 @@ public final class PlayerViewModel: ObservableObject {
         self.subscription = subscription
         self.lxSources = lxSources
         self.favoritesStore = favoritesStore
+        self.extSources = extSources
+        self.historyStore = historyStore
+        self.healthStore = healthStore
+        self.lyricsStore = lyricsStore
         self.log = log
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
@@ -208,6 +247,7 @@ public final class PlayerViewModel: ObservableObject {
     public func play(playlist: SavedPlaylist, at index: Int) {
         self.playlist = playlist
         detachedTrack = nil
+        clearPrefetch()
         // PlaybackQueue's init already positions at `index`.
         self.queue = PlaybackQueue(tracks: playlist.tracks, startIndex: index)
         Task { await playCurrent() }
@@ -233,6 +273,7 @@ public final class PlayerViewModel: ObservableObject {
     private func pause() {
         player.pause()
         isPlaying = false
+        recordHistoryPosition()
         updateNowPlaying()
     }
 
@@ -305,6 +346,7 @@ public final class PlayerViewModel: ObservableObject {
     }
 
     public func stop() {
+        recordHistoryPosition()
         player.pause()
         player.replaceCurrentItem(with: nil)
         isPlaying = false
@@ -319,6 +361,9 @@ public final class PlayerViewModel: ObservableObject {
         resolvedMedia = nil
         resolvedChannelLabel = nil
         trustedDuration = nil
+        mvMedia = nil
+        audioItemBeforeVideo = nil
+        clearPrefetch()
         clearNowPlaying()
     }
 
@@ -351,9 +396,15 @@ public final class PlayerViewModel: ObservableObject {
     // MARK: - Internals
 
     private func playCurrent() async {
+        // The outgoing track's position is its resume point
+        // (Phase 4) - recorded before the current track changes.
+        recordHistoryPosition()
         guard let track = queue?.currentTrack else { return }
         configureAudioSession()
         currentTrack = track
+        // Lyrics follow the track (Phase 4): the panel displays
+        // whatever this loads, or nothing when there is no lyric.
+        Task { await lyricsStore?.load(for: track) }
         errorKey = nil
         isResolving = true
         hasSynthesizedEnd = false
@@ -365,12 +416,22 @@ public final class PlayerViewModel: ObservableObject {
         // swapped in under the new track.
         videoOpenGeneration += 1
         videoPresented = false
+        mvMedia = nil
+        audioItemBeforeVideo = nil
         defer { isResolving = false }
         do {
             switch track.effectiveSource {
             case .youtube, .spotify:
                 let videoId = try await youTubeVideoID(for: track)
-                let media = try await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality)
+                // A prefetched resolution (Phase 4) skips the
+                // InnerTube call entirely.
+                let media: ResolvedMedia
+                if let prefetched = prefetchedMedia, prefetched.key == prefetchKey(for: track) {
+                    media = prefetched.media
+                    prefetchedMedia = nil
+                } else {
+                    media = try await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality)
+                }
                 consecutiveFailures = 0
                 resolvedMedia = media
                 resolvedChannelLabel = nil
@@ -381,11 +442,20 @@ public final class PlayerViewModel: ObservableObject {
                 duration = trustedDuration ?? 0
                 player.play()
                 isPlaying = true
+                resumeIfNeeded(for: track)
                 updateNowPlaying()
                 fetchArtwork(for: track)
                 log("Playing \(track.videoId) -> \(videoId) (\(media.audio.label), resolved at play time)")
-            case .qq, .netease, .kuwo, .migu:
-                let stream = try await resolveSourced(track)
+                prefetchNext()
+            case .qq, .netease, .kuwo, .migu, .ext:
+                let stream: ResolvedSourceStream
+                if let prefetched = prefetchedStream, prefetched.key == prefetchKey(for: track) {
+                    stream = prefetched.stream
+                    prefetchedStream = nil
+                    resolvedChannelLabel = stream.upstream
+                } else {
+                    stream = try await resolveSourced(track)
+                }
                 consecutiveFailures = 0
                 resolvedMedia = nil
                 trustedDuration = track.durationSeconds
@@ -404,37 +474,45 @@ public final class PlayerViewModel: ObservableObject {
                 duration = trustedDuration ?? 0
                 player.play()
                 isPlaying = true
+                resumeIfNeeded(for: track)
                 updateNowPlaying()
                 fetchArtwork(for: track)
                 log("Playing \(track.videoId) via \(stream.upstream ?? "unknown") (resolved at play time)")
+                prefetchNext()
             }
         } catch let error as PlaylistError {
-            log("Resolve failed for \(track.videoId): \(error.localizedDescription)")
-            handleResolveFailure(key: error.localizationKey)
+            errorKey = "play.error"
+            log("Play failed: \(error)")
+            consecutiveFailures += 1
+            if consecutiveFailures >= 2 {
+                log("Two consecutive play failures - stopping auto-advance")
+                stop()
+            } else {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                nextTrack()
+            }
         } catch let error as SourceError {
-            log("Source resolve failed for \(track.videoId): \(error.localizedDescription)")
-            handleResolveFailure(key: error.localizationKey)
+            errorKey = "play.error"
+            log("Play failed: \(error)")
+            consecutiveFailures += 1
+            if consecutiveFailures >= 2 {
+                log("Two consecutive play failures - stopping auto-advance")
+                stop()
+            } else {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                nextTrack()
+            }
         } catch {
-            errorKey = "playlist.error.unplayable"
-            player.pause()
-            isPlaying = false
-            updateNowPlaying()
-        }
-    }
-
-    /// Shared skip-or-show-error rule for a track that cannot be
-    /// resolved (see the class comment): skip ahead up to 3 tracks
-    /// in a row, then stop and show the error.
-    private func handleResolveFailure(key: String) {
-        consecutiveFailures += 1
-        if consecutiveFailures < Self.maxConsecutiveFailures {
-            nextTrack()
-        } else {
-            consecutiveFailures = 0
-            errorKey = key
-            player.pause()
-            isPlaying = false
-            updateNowPlaying()
+            errorKey = "play.error"
+            log("Play failed: \(error)")
+            consecutiveFailures += 1
+            if consecutiveFailures >= 2 {
+                log("Two consecutive play failures - stopping auto-advance")
+                stop()
+            } else {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                nextTrack()
+            }
         }
     }
 
@@ -443,19 +521,24 @@ public final class PlayerViewModel: ObservableObject {
     /// Throws the last channel's `SourceError` (or `.noChannels`
     /// when nothing could even be attempted).
     private func resolveSourced(_ track: PlaylistTrack) async throws -> ResolvedSourceStream {
+        let stream = try await resolveSourcedTrack(track)
+        resolvedChannelLabel = stream.upstream
+        return stream
+    }
+
+    /// Resolve a sourced track without touching player state -
+    /// prefetch (Phase 4) uses this so the next track's channel
+    /// label is not shown before the track actually plays.
+    private func resolveSourcedTrack(_ track: PlaylistTrack) async throws -> ResolvedSourceStream {
         let settings = settingsStore?.settings ?? PluginSettings()
-        guard let resolver = resolver(for: settings) else {
-            throw SourceError.noChannels
-        }
-        let stream = try await resolver.select(
+        guard let resolver = resolver(for: settings) else { throw SourceError.noChannels }
+        return try await resolver.select(
             trackIDs: track.allSongIDs,
             track: track,
             quality: settings.qualityTier,
             key: settings.hywKey,
             disabledProviders: settings.disabledChannels
         )
-        resolvedChannelLabel = stream.upstream
-        return stream
     }
 
     /// The channel-chain resolver for the current listing +
@@ -465,16 +548,21 @@ public final class PlayerViewModel: ObservableObject {
     private func resolver(for settings: PluginSettings) -> SourceResolver? {
         guard let subscription else { return nil }
         let lx = lxSources?.providersAndRoutes() ?? ([], [])
+        let ext = extSources?.providersAndRoutes() ?? ([], [])
         let fingerprint = [
             subscription.listing.channels.map(\.id).joined(separator: ","),
             lx.0.map(\.id).joined(separator: ","),
             lx.1.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
+            ext.0.map(\.id).joined(separator: ","),
+            ext.1.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
             settings.disabledChannels.sorted().joined(separator: ","),
             settings.hywKey.isEmpty ? "" : "key"
         ].joined(separator: "|")
         if cachedResolver == nil || cachedResolverFingerprint != fingerprint {
             cachedResolver = subscription.makeResolver(
-                settings: settings, extraProviders: lx.0, extraOrder: lx.1)
+                settings: settings, extraProviders: lx.0 + ext.0, extraOrder: lx.1 + ext.1,
+                catalogs: [QQMusicCatalog(), NeteaseMusicCatalog(), KuwoMusicCatalog(), MiguMusicCatalog()],
+                health: healthStore)
             cachedResolverFingerprint = fingerprint
         }
         return cachedResolver
@@ -492,12 +580,99 @@ public final class PlayerViewModel: ObservableObject {
         settingsStore?.settings.playerStyle ?? .standard
     }
 
+    /// Whether the lyrics toggle shows in Now Playing (Phase 4).
+    public var lyricsEnabled: Bool {
+        settingsStore?.settings.lyricsEnabled ?? true
+    }
+
     /// Whether the "Play Video" action applies to the current
     /// track: only YouTube / Spotify tracks have an HLS master to
     /// play. Sourced tracks are audio-only.
     public var showsVideoAction: Bool {
         guard let track = currentTrack else { return false }
         return track.effectiveSource == .youtube || track.effectiveSource == .spotify
+    }
+
+    /// Whether the "Play MV" action applies to the current track:
+    /// sourced tracks are audio-only, so their video is the
+    /// artist's music video found on YouTube ("<title> <artist>
+    /// MV", first result, HLS master). YouTube / Spotify tracks
+    /// already have their own video.
+    public var showsMVAction: Bool {
+        guard let track = currentTrack else { return false }
+        switch track.effectiveSource {
+        case .qq, .netease, .kuwo, .migu, .ext: return true
+        case .youtube, .spotify: return false
+        }
+    }
+
+    // MARK: - Prefetch, history, resume (Phase 4)
+
+    private func prefetchKey(for track: PlaylistTrack) -> String {
+        "\(track.effectiveSource.rawValue):\(track.videoId)"
+    }
+
+    private func clearPrefetch() {
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        prefetchedMedia = nil
+        prefetchedStream = nil
+    }
+
+    /// Resolve the next track in the background while the current
+    /// one plays, so the next track starts without a resolve
+    /// pause. Prefetch never touches the player or the channel
+    /// label; the cached resolution is consumed (once) by
+    /// playCurrent. A cancelled or failed prefetch is silently
+    /// dropped - the track just resolves normally when its turn
+    /// comes.
+    private func prefetchNext() {
+        prefetchTask?.cancel()
+        guard let queue else { return }
+        var copy = queue
+        guard let next = copy.next(),
+              let current = queue.currentTrack,
+              prefetchKey(for: next) != prefetchKey(for: current) else { return }
+        prefetchTask = Task {
+            switch next.effectiveSource {
+            case .youtube, .spotify:
+                guard let videoId = try? await youTubeVideoID(for: next),
+                      let media = try? await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality),
+                      !Task.isCancelled else { return }
+                prefetchedMedia = (prefetchKey(for: next), media)
+            case .qq, .netease, .kuwo, .migu, .ext:
+                guard let stream = try? await resolveSourcedTrack(next),
+                      !Task.isCancelled else { return }
+                prefetchedStream = (prefetchKey(for: next), stream)
+            }
+        }
+    }
+
+    /// Record the current track's position in the history store
+    /// (its resume point). Called on pause, stop, and track
+    /// change. A finished track (last 10 s) has no resume point -
+    /// see PlaybackHistoryStore.
+    private func recordHistoryPosition() {
+        guard let track = currentTrack, currentTime > 0 else { return }
+        let position = currentTime
+        Task {
+            try? await historyStore?.record(track: track, position: position)
+            onHistoryChanged?()
+        }
+    }
+
+    /// Resume from the saved position, when the setting is on and
+    /// a resume point exists for this track. The guard keeps a
+    /// stale seek from landing on a track that has since changed.
+    private func resumeIfNeeded(for track: PlaylistTrack) {
+        guard settingsStore?.settings.resumePlayback ?? true else { return }
+        Task {
+            guard let position = await historyStore?.resumePosition(for: track), position > 0,
+                  currentTrack?.videoId == track.videoId else { return }
+            await player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+            currentTime = position
+            updateNowPlaying()
+        }
     }
 
     /// The YouTube videoId to play for a track. YouTube tracks carry
@@ -660,22 +835,54 @@ public final class PlayerViewModel: ObservableObject {
     /// still resolving) -> the "video unavailable" message in Now
     /// Playing and the audio keeps playing.
     public func openVideoPlayer() {
-        guard let media = resolvedMedia, let masterURL = media.hlsMasterURL else {
-            // Still resolving: stay silent — there is nothing to
-            // report yet, and the media will be in shortly.
-            if resolvedMedia == nil { return }
+        // Still resolving: stay silent — there is nothing to
+        // report yet, and the media will be in shortly.
+        guard let media = resolvedMedia else { return }
+        openVideoPlayer(with: media)
+    }
+
+    /// Play the music video for a sourced track: search YouTube
+    /// for "<title> <artist> MV", resolve its HLS master, and
+    /// open it through the same delayed-open path. Closing swaps
+    /// back to the saved audio item.
+    public func openMusicVideo() {
+        guard let track = currentTrack, showsMVAction else { return }
+        videoErrorKey = nil
+        let query = [track.title, track.artist, "MV"].compactMap { $0 }.joined(separator: " ")
+        Task {
+            guard let videoId = try? await client.searchVideo(query: query) else {
+                videoErrorKey = "nowplaying.videoUnavailable"
+                return
+            }
+            guard let media = try? await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality) else {
+                videoErrorKey = "nowplaying.videoUnavailable"
+                return
+            }
+            mvMedia = media
+            openVideoPlayer(with: media)
+        }
+    }
+
+    /// The delayed open shared by the track's own video and by an
+    /// MV: Now Playing closes first; the video player opens after
+    /// the dismissal finishes, so the presentations never overlap
+    /// (Yingxia's playMusicVideo does the same 700 ms wait; 500 ms
+    /// is enough for our cover animation).
+    private func openVideoPlayer(with media: ResolvedMedia) {
+        guard let masterURL = media.hlsMasterURL else {
             videoErrorKey = "nowplaying.videoUnavailable"
             return
         }
         videoErrorKey = nil
-        // Now Playing closes first; the video player opens after
-        // the dismissal finishes, so the presentations never
-        // overlap (Yingxia's playMusicVideo does the same 700 ms
-        // wait; 500 ms is enough for our cover animation).
         nowPlayingPresented = false
         videoOpenGeneration += 1
         let generation = videoOpenGeneration
         let track = currentTrack
+        // Remember the audio item so closing swaps back to it. A
+        // sourced track has no resolvedMedia to rebuild from, so
+        // the MV path depends on this; the YouTube path keeps its
+        // rebuild fallback below.
+        if audioItemBeforeVideo == nil { audioItemBeforeVideo = player.currentItem }
         Task {
             try? await Task.sleep(for: .milliseconds(500))
             // A track change, a stop, or a close while waiting
@@ -703,8 +910,20 @@ public final class PlayerViewModel: ObservableObject {
     public func closeVideoPlayer() {
         videoOpenGeneration += 1
         videoPresented = false
-        guard let media = resolvedMedia else { return }
         let position = currentTime
+        if let audioItem = audioItemBeforeVideo {
+            audioItemBeforeVideo = nil
+            mvMedia = nil
+            player.replaceCurrentItem(with: audioItem)
+            hasSynthesizedEnd = false
+            if position > 0 {
+                player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+            }
+            if isPlaying { player.play() }
+            updateNowPlaying()
+            return
+        }
+        guard let media = resolvedMedia else { return }
         let item = AVPlayerItem(url: media.audio.url)
         player.replaceCurrentItem(with: item)
         hasSynthesizedEnd = false

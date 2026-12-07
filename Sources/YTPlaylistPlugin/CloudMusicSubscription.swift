@@ -92,12 +92,17 @@ final class CloudMusicSubscription: ObservableObject {
     /// reset the budget counters).
     ///
     /// `extraProviders` / `extraOrder` append fallback routes
-    /// after the subscription order — LX sources (Phase 2) are
-    /// asked only when the channels fail.
+    /// after the subscription order — LX sources (Phase 2) and
+    /// extensions (Phase 4) are asked only when the channels fail.
+    /// `catalogs` feeds the resolver's cross-platform companion
+    /// lookup; `verifyStreams` turns on the Range prober (Phase 4).
     func makeResolver(
         settings: PluginSettings,
         extraProviders: [any MusicStreamProvider] = [],
-        extraOrder: [MusicRoutes.Route] = []
+        extraOrder: [MusicRoutes.Route] = [],
+        catalogs: [any MusicCatalogSource] = [],
+        verifyStreams: Bool = true,
+        health: SourceHealthStore? = nil
     ) -> SourceResolver {
         let providers = ChannelProviders.build(listing: listing, session: session) + extraProviders
         var budgets: [String: Int] = [:]
@@ -107,7 +112,10 @@ final class CloudMusicSubscription: ObservableObject {
         return SourceResolver(
             providers: providers,
             order: listing.routes.order + extraOrder,
-            budgets: budgets
+            budgets: budgets,
+            catalogs: catalogs,
+            verifier: verifyStreams ? { url, headers in await MusicProber.verify(url, headers: headers) } : nil,
+            health: health
         )
     }
 }

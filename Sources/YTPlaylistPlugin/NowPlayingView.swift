@@ -36,6 +36,14 @@ import AVFoundation
 struct NowPlayingView: View {
     @ObservedObject var player: PlayerViewModel
 
+    /// Whether the artwork area shows the lyrics panel instead
+    /// (Phase 4). Per-view state: closing Now Playing resets it.
+    @State private var showingLyrics = false
+    /// Turntable rotation in degrees (Phase 4): advanced by a
+    /// timer while playing, so the disc spins at a steady rate
+    /// and stops where it is on pause.
+    @State private var discAngle = 0.0
+
     /// The glass style (settings): a heavier Liquid Glass
     /// treatment of the same layout — a material layer over the
     /// blurred cover, a lighter darkening gradient, and a glass
@@ -71,10 +79,29 @@ struct NowPlayingView: View {
             bottom: insets.bottom + 12,
             trailing: insets.trailing + 20
         )
-        if geo.size.width > geo.size.height {
-            landscapeContent(geo: geo, pad: pad)
+        switch player.playerStyle {
+        case .studio:
+            studioContent(geo: geo, pad: pad)
+        case .turntable:
+            turntableContent(geo: geo, pad: pad)
+        case .standard, .glass:
+            if geo.size.width > geo.size.height {
+                landscapeContent(geo: geo, pad: pad)
+            } else {
+                portraitContent(geo: geo, pad: pad)
+            }
+        }
+    }
+
+    /// The lyrics panel in place of the artwork, when the lyrics
+    /// toggle is on and a track is playing. Nil otherwise.
+    @ViewBuilder
+    private func lyricsOrArtwork(geo: GeometryProxy, pad: EdgeInsets, maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
+        if showingLyrics, let lyricsStore = player.lyricsStore, player.currentTrack != nil {
+            LyricsPanelView(store: lyricsStore, player: player)
+                .frame(maxWidth: maxWidth, maxHeight: maxHeight)
         } else {
-            portraitContent(geo: geo, pad: pad)
+            artwork(maxWidth: maxWidth, maxHeight: maxHeight)
         }
     }
 
@@ -82,7 +109,8 @@ struct NowPlayingView: View {
         VStack(spacing: 0) {
             topBar
             Spacer(minLength: 8)
-            artwork(
+            lyricsOrArtwork(
+                geo: geo, pad: pad,
                 maxWidth: geo.size.width - pad.leading - pad.trailing,
                 maxHeight: geo.size.height * 0.45
             )
@@ -110,7 +138,8 @@ struct NowPlayingView: View {
             topBar
             HStack(alignment: .center, spacing: 24) {
                 VStack(spacing: 0) {
-                    artwork(
+                    lyricsOrArtwork(
+                        geo: geo, pad: pad,
                         maxWidth: (geo.size.width - pad.leading - pad.trailing) * 0.44,
                         maxHeight: (geo.size.height - pad.top - pad.bottom) * 0.82
                     )
@@ -134,6 +163,163 @@ struct NowPlayingView: View {
             .padding(.top, 12)
         }
         .padding(pad)
+    }
+
+    // MARK: - Studio skin (Phase 4)
+
+    /// Yingxia's studio skin: a console layout — big artwork,
+    /// transport, then the queue as a tappable list, so the next
+    /// tracks are visible without leaving Now Playing. Portrait
+    /// only; the Duo's inner landscape still gets the studio
+    /// column (the queue scrolls), which fits because nothing
+    /// here sizes from a fixed width.
+    private func studioContent(geo: GeometryProxy, pad: EdgeInsets) -> some View {
+        VStack(spacing: 0) {
+            topBar
+            lyricsOrArtwork(
+                geo: geo, pad: pad,
+                maxWidth: geo.size.width - pad.leading - pad.trailing,
+                maxHeight: geo.size.height * 0.3
+            )
+            videoErrorText
+            titleBlock(alignment: .center)
+                .padding(.top, 12)
+            SeekBar(player: player)
+                .padding(.top, 14)
+            controls(showVideoButton: false)
+                .padding(.top, 14)
+            statusSourceRow
+                .padding(.top, 12)
+            queueList
+                .padding(.top, 12)
+            stopButton
+                .padding(.top, 12)
+            Spacer(minLength: 8)
+        }
+        .padding(pad)
+    }
+
+    /// The queue in play order (shuffled order when shuffling),
+    /// with the current track highlighted. Tapping a row jumps
+    /// to it. Hidden for a one-track queue.
+    private var queueList: some View {
+        Group {
+            if let queue = player.queue, queue.tracks.count > 1 {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(queue.order.enumerated()), id: \.offset) { position, trackIndex in
+                            let track = queue.tracks[trackIndex]
+                            Button {
+                                player.playTrack(at: trackIndex)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Text("\(position + 1)")
+                                        .font(.caption)
+                                        .foregroundStyle(.white.opacity(0.5))
+                                        .frame(width: 24, alignment: .trailing)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(track.title)
+                                            .font(.subheadline)
+                                            .foregroundStyle(trackIndex == queue.currentIndex ? .white : .white.opacity(0.8))
+                                            .lineLimit(1)
+                                        if let artist = track.artist {
+                                            Text(artist)
+                                                .font(.caption)
+                                                .foregroundStyle(.white.opacity(0.5))
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer()
+                                    if trackIndex == queue.currentIndex {
+                                        Image(systemName: player.isPlaying ? "waveform" : "pause")
+                                            .foregroundStyle(.white.opacity(0.8))
+                                    }
+                                }
+                                .padding(.vertical, 6)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Turntable skin (Phase 4)
+
+    /// Yingxia's turntable skin: the cover on a spinning vinyl
+    /// disc with a label and spindle hole, transport below. The
+    /// disc angle advances on a timer while playing and holds on
+    /// pause — a real record does not spin back to zero.
+    private func turntableContent(geo: GeometryProxy, pad: EdgeInsets) -> some View {
+        VStack(spacing: 0) {
+            topBar
+            if showingLyrics, let lyricsStore = player.lyricsStore, player.currentTrack != nil {
+                LyricsPanelView(store: lyricsStore, player: player)
+                    .frame(
+                        maxWidth: geo.size.width - pad.leading - pad.trailing,
+                        maxHeight: geo.size.height * 0.42
+                    )
+            } else {
+                turntableDisc(maxSize: min(
+                    geo.size.width - pad.leading - pad.trailing,
+                    geo.size.height * 0.42
+                ))
+            }
+            videoErrorText
+            titleBlock(alignment: .center)
+                .padding(.top, 16)
+            SeekBar(player: player)
+                .padding(.top, 18)
+            controls(showVideoButton: false)
+                .padding(.top, 18)
+            statusSourceRow
+                .padding(.top, 16)
+            stopButton
+                .padding(.top, 18)
+            Spacer(minLength: 8)
+        }
+        .padding(pad)
+        .onReceive(Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()) { _ in
+            if player.isPlaying { discAngle += 1.5 }
+        }
+    }
+
+    /// A vinyl disc: black with groove rings, the cover as the
+    /// label, a spindle hole in the middle. Rotates with the
+    /// timer-driven angle.
+    private func turntableDisc(maxSize: CGFloat) -> some View {
+        ZStack {
+            Circle()
+                .fill(Color.black)
+                .overlay {
+                    ZStack {
+                        ForEach([0.62, 0.72, 0.82, 0.92], id: \.self) { fraction in
+                            Circle()
+                                .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                                .scaleEffect(fraction)
+                        }
+                    }
+                }
+            if let cover = player.currentTrack?.coverURL {
+                AsyncImage(url: cover) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.2)
+                }
+                .clipShape(Circle())
+                .frame(width: maxSize * 0.36, height: maxSize * 0.36)
+            } else {
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: maxSize * 0.36, height: maxSize * 0.36)
+            }
+            Circle()
+                .fill(Color.white)
+                .frame(width: 8, height: 8)
+        }
+        .frame(width: maxSize, height: maxSize)
+        .rotationEffect(.degrees(discAngle))
+        .shadow(radius: 16)
     }
 
     @ViewBuilder
@@ -195,6 +381,16 @@ struct NowPlayingView: View {
                     .foregroundStyle(.white)
             }
             Spacer()
+            if player.lyricsEnabled {
+                Button {
+                    showingLyrics.toggle()
+                } label: {
+                    Image(systemName: showingLyrics ? "text.quote" : "quote.bubble")
+                        .font(.title3)
+                        .foregroundStyle(.white)
+                }
+                .accessibilityLabel(L.string("lyrics.title"))
+            }
             Menu {
                 if player.currentTrack != nil {
                     Button {
@@ -210,6 +406,14 @@ struct NowPlayingView: View {
                         player.openVideoPlayer()
                     } label: {
                         Label(L.string("nowplaying.playVideo"), systemImage: "music.note.tv")
+                    }
+                    .disabled(player.isResolving || player.currentTrack == nil)
+                }
+                if player.showsMVAction {
+                    Button {
+                        player.openMusicVideo()
+                    } label: {
+                        Label(L.string("nowplaying.playMV"), systemImage: "music.note.tv")
                     }
                     .disabled(player.isResolving || player.currentTrack == nil)
                 }
@@ -355,6 +559,7 @@ struct NowPlayingView: View {
         case .netease: return L.platformName(.netease)
         case .kuwo: return L.platformName(.kuwo)
         case .migu: return L.platformName(.migu)
+        case .ext: return L.platformName(.ext)
         }
     }
 

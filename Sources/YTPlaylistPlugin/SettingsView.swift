@@ -7,9 +7,9 @@ import GnoixPluginKit
 // Player Style, Sources (channels), Online Lyrics, LX Sources,
 // Extensions — but only with settings that work in this plugin:
 // quality, style, auto-sync interval, per-channel toggles, the
-// HYW key field, the two subscription notes, and (1.0.6) the LX
-// source library. Lyrics and extensions are Phase 4 (see the
-// roadmap doc); they are not shown as dead switches.
+// HYW key field, the two subscription notes, (1.0.6) the LX
+// source library, and (1.0.8) lyrics, extensions, source health,
+// and the studio / turntable skins.
 //
 // Changes apply immediately (the store persists on every change
 // and the player reads the live settings); no restart is needed.
@@ -20,13 +20,20 @@ struct SettingsView: View {
     /// Imported LX sources (Phase 2). Nil when the module was
     /// created without them — the section is then hidden.
     let lxSources: LXSourceLibraryStore?
+    /// Imported music extensions (Phase 4) and source health.
+    /// Nil when the module was created without them — the
+    /// sections are then hidden.
+    let extSources: ExtLibraryStore?
+    let healthStore: SourceHealthStore?
     @State private var isRefreshingSubscription = false
     @State private var subscriptionRefreshed: Date?
 
-    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil) {
+    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil) {
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
+        self.extSources = extSources
+        self.healthStore = healthStore
     }
 
     private var languageCode: String {
@@ -46,6 +53,8 @@ struct SettingsView: View {
                         Text(playerStyleLabel(style)).tag(style)
                     }
                 }
+                Toggle(L.string("settings.lyricsEnabled"), isOn: $settingsStore.settings.lyricsEnabled)
+                Toggle(L.string("settings.resumePlayback"), isOn: $settingsStore.settings.resumePlayback)
             } header: {
                 Text(L.string("settings.playback"))
             } footer: {
@@ -85,6 +94,23 @@ struct SettingsView: View {
             // cannot be resolved.
             if let lxSources {
                 LXSourcesSection(store: lxSources)
+            }
+
+            // Extensions (Phase 4): the user's own imported .ext
+            // scripts, asked after the LX sources.
+            if let extSources {
+                ExtSourcesSection(store: extSources)
+            }
+
+            // Source health (Phase 4): per-source status with a
+            // probe-all button.
+            if let healthStore {
+                SourceHealthSection(
+                    health: healthStore,
+                    subscription: subscription,
+                    settingsStore: settingsStore,
+                    extSources: extSources
+                )
             }
 
             Section {
@@ -131,6 +157,8 @@ struct SettingsView: View {
         switch style {
         case .standard: return L.string("settings.playerStyle.standard")
         case .glass: return L.string("settings.playerStyle.glass")
+        case .studio: return L.string("settings.playerStyle.studio")
+        case .turntable: return L.string("settings.playerStyle.turntable")
         }
     }
 

@@ -35,6 +35,14 @@ final class YTPlaylistViewModel: ObservableObject {
     let settingsStore: PluginSettingsStore
     let subscription: CloudMusicSubscription
     let lxSources: LXSourceLibraryStore
+    /// Imported music extensions (Phase 4), source health, and
+    /// playback history: the same stores the player and the
+    /// settings page use, so an extension toggled in settings
+    /// reaches the resolver without a restart.
+    let extSources: ExtLibraryStore
+    let healthStore: SourceHealthStore
+    let historyStore: PlaybackHistoryStore
+    let lyricsStore: LyricsStore
     let player: PlayerViewModel
 
     @Published var urlText = ""
@@ -42,15 +50,22 @@ final class YTPlaylistViewModel: ObservableObject {
     @Published var errorKey: String?
     @Published var playlists: [SavedPlaylist] = []
     @Published var refreshingPlaylistId: String?
+    /// Recently played tracks (Phase 4), newest first. Reloaded
+    /// whenever the player records a position.
+    @Published var recentHistory: [PlaybackHistoryEntry] = []
 
-    init(context: GnoixModuleContext, settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore) {
+    init(context: GnoixModuleContext, settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore, extSources: ExtLibraryStore, healthStore: SourceHealthStore, historyStore: PlaybackHistoryStore, lyricsStore: LyricsStore) {
         self.context = context
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
+        self.extSources = extSources
+        self.healthStore = healthStore
+        self.historyStore = historyStore
+        self.lyricsStore = lyricsStore
         self.store = PlaylistStore(directory: context.storage.dataDirectory)
         self.favoritesStore = FavoritesStore(directory: context.storage.dataDirectory)
-        self.player = PlayerViewModel(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, favoritesStore: favoritesStore) { message in
+        self.player = PlayerViewModel(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, favoritesStore: favoritesStore, extSources: extSources, historyStore: historyStore, healthStore: healthStore, lyricsStore: lyricsStore) { message in
             context.logger.log(message, level: .info, tag: "YTPlaylistPlugin")
         }
         // The player's own like toggle (Now Playing's menu) reloads
@@ -58,8 +73,12 @@ final class YTPlaylistViewModel: ObservableObject {
         player.onFavoritesChanged = { [weak self] in
             Task { await self?.reloadFavorites() }
         }
+        player.onHistoryChanged = { [weak self] in
+            Task { await self?.reloadHistory() }
+        }
         Task { await reload() }
         Task { await reloadFavorites() }
+        Task { await reloadHistory() }
         // Refresh the channel subscription in the background (the
         // bundled snapshot covers the offline case).
         Task { await subscription.refresh() }
@@ -74,6 +93,26 @@ final class YTPlaylistViewModel: ObservableObject {
 
     func reloadFavorites() async {
         favorites = await favoritesStore.load()
+    }
+
+    /// Reload the published recent list from the history store.
+    func reloadHistory() async {
+        recentHistory = await historyStore.recent()
+    }
+
+    /// Play one recently played track (an ephemeral one-track
+    /// playlist, never saved). Resume picks up where the track
+    /// last stopped, when the setting is on.
+    func playHistoryEntry(_ entry: PlaybackHistoryEntry) {
+        let playlist = SavedPlaylist(
+            playlistId: "history",
+            title: L.string("history.title"),
+            sourceInput: "",
+            isComplete: true,
+            tracks: [entry.track],
+            source: entry.track.source
+        )
+        player.play(playlist: playlist, at: 0)
     }
 
     /// Like or unlike a track, then refresh the published list so
@@ -314,9 +353,9 @@ struct YTPlaylistRootView: View {
     /// (e.g. tapping refresh) — the 1.0.1 bug.
     @ObservedObject private var player: PlayerViewModel
 
-    init(context: GnoixModuleContext, settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore) {
+    init(context: GnoixModuleContext, settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore, extSources: ExtLibraryStore, healthStore: SourceHealthStore, historyStore: PlaybackHistoryStore, lyricsStore: LyricsStore) {
         self.context = context
-        let vm = YTPlaylistViewModel(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources)
+        let vm = YTPlaylistViewModel(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, historyStore: historyStore, lyricsStore: lyricsStore)
         _viewModel = StateObject(wrappedValue: vm)
         _player = ObservedObject(wrappedValue: vm.player)
     }
@@ -408,6 +447,7 @@ struct YTPlaylistHomeView: View {
                         }
                     }
 
+                    recentHistorySection
                     collectedPlaylistsSection(containerWidth: geo.size.width)
                 }
                 .navigationTitle(L.string("plugin.title"))
@@ -433,6 +473,61 @@ struct YTPlaylistHomeView: View {
     /// all six Duo morphologies. Tapping a card opens the same
     /// TrackListView the old list row opened; long-press offers
     /// Refresh (manual sync) and Delete.
+    /// Recently played tracks (Phase 4): a horizontal row of
+    /// cover cards, newest first. Tapping one plays it (resume
+    /// picks up where it last stopped). Hidden while empty.
+    @ViewBuilder
+    private var recentHistorySection: some View {
+        if !viewModel.recentHistory.isEmpty {
+            Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(viewModel.recentHistory, id: \.track.videoId) { entry in
+                            Button {
+                                viewModel.playHistoryEntry(entry)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    if let cover = entry.track.coverURL {
+                                        AsyncImage(url: cover) { image in
+                                            image.resizable().scaledToFill()
+                                        } placeholder: {
+                                            Color.secondary.opacity(0.2)
+                                        }
+                                        .frame(width: 96, height: 96)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    } else {
+                                        RoundedRectangle(cornerRadius: 10)
+                                            .fill(Color.secondary.opacity(0.2))
+                                            .frame(width: 96, height: 96)
+                                            .overlay {
+                                                Image(systemName: "music.note")
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                    }
+                                    Text(entry.track.title)
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                        .frame(width: 96, alignment: .leading)
+                                    if let artist = entry.track.artist {
+                                        Text(artist)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .frame(width: 96, alignment: .leading)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            } header: {
+                Text(L.string("history.title"))
+            }
+        }
+    }
+
     private func collectedPlaylistsSection(containerWidth: CGFloat) -> some View {
         let cardWidth = min(containerWidth * 0.42, 220)
         // Cover (16:10) + title + count/badge + date rows.
@@ -541,6 +636,7 @@ struct YTPlaylistHomeView: View {
         case .netease: return L.platformName(.netease)
         case .kuwo: return L.platformName(.kuwo)
         case .migu: return L.platformName(.migu)
+        case .ext: return L.platformName(.ext)
         }
     }
 }
@@ -584,13 +680,13 @@ struct TrackListView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            // Sourced playlists (QQ / NetEase / Kuwo / Migu) come from
-            // search results, not from a pasted link, so they show a
-            // note. A `switch` with a `break`-only case is not allowed
-            // inside a ViewBuilder — it makes the compiler fail with
-            // "failed to produce diagnostic for expression" — so this
-            // is a plain `if`.
-            if [.qq, .netease, .kuwo, .migu].contains(currentPlaylist.effectiveSource) {
+            // Sourced playlists (QQ / NetEase / Kuwo / Migu / ext)
+            // come from search results, not from a pasted link, so
+            // they show a note. A `switch` with a `break`-only case
+            // is not allowed inside a ViewBuilder — it makes the
+            // compiler fail with "failed to produce diagnostic for
+            // expression" — so this is a plain `if`.
+            if [.qq, .netease, .kuwo, .migu, .ext].contains(currentPlaylist.effectiveSource) {
                 Section {
                     Label(L.string("tracklist.sourceNote"), systemImage: "info.circle")
                         .font(.footnote)

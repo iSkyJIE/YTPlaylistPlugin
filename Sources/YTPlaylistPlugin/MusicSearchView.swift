@@ -28,6 +28,12 @@ struct MusicSearchView: View {
     @State private var appleSongs: [AppleMusicMetadata] = []
     @State private var appleAlbums: [AppleMusicMetadata] = []
     @State private var failures: [MusicPlatform] = []
+    /// Search filters (Phase 4): which catalogs to ask, which
+    /// version of a song to keep. All four catalogs on by
+    /// default; the quality segment below binds the same setting
+    /// the settings page edits (it applies at play time).
+    @State private var selectedPlatforms: Set<MusicPlatform> = [.qq, .netease, .kuwo, .migu]
+    @State private var versionFilter: SearchVersionFilter = .all
     @State private var isSearching = false
     @State private var hasSearched = false
     @State private var debounceTask: Task<Void, Never>?
@@ -72,6 +78,52 @@ struct MusicSearchView: View {
                 if isSearching {
                     ProgressView(L.string("search.searching"))
                 }
+            }
+
+            Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach([MusicPlatform.qq, .netease, .kuwo, .migu], id: \.self) { platform in
+                            Button {
+                                if selectedPlatforms.contains(platform) {
+                                    selectedPlatforms.remove(platform)
+                                } else {
+                                    selectedPlatforms.insert(platform)
+                                }
+                                Task { await runSearch() }
+                            } label: {
+                                Text(L.platformName(platform))
+                                    .font(.subheadline)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(selectedPlatforms.contains(platform) ? Color.accentColor : Color.secondary.opacity(0.15))
+                                    .foregroundStyle(selectedPlatforms.contains(platform) ? .white : .primary)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                Picker(L.string("search.filter.version"), selection: $versionFilter) {
+                    ForEach(SearchVersionFilter.allCases, id: \.self) { filter in
+                        Text(versionLabel(filter)).tag(filter)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: versionFilter) { _ in
+                    Task { await runSearch() }
+                }
+                Picker(L.string("settings.audioQuality"), selection: Binding(
+                    get: { viewModel.settingsStore.settings.audioQuality },
+                    set: { viewModel.settingsStore.settings.audioQuality = $0 }
+                )) {
+                    ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
+                        Text(audioQualityLabel(quality)).tag(quality)
+                    }
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                Text(L.string("search.filter.title"))
             }
 
             if hasSearched, !failures.isEmpty {
@@ -216,15 +268,31 @@ struct MusicSearchView: View {
         hasSearched = true
         if playlistTitle.isEmpty { playlistTitle = text }
         defer { isSearching = false }
-        // Songs: four catalogs in parallel. The merge order is
-        // fixed (QQ, NetEase, Migu, Kuwo — Yingxia's order) rather
-        // than task-completion order, so a result keeps its place
-        // between searches.
+        // Songs: the selected catalogs in parallel, plus the
+        // enabled extensions (Phase 4). The merge order is fixed
+        // (QQ, NetEase, Migu, Kuwo — Yingxia's order) rather than
+        // task-completion order, so a result keeps its place
+        // between searches; `merge(query:)` ranks exact matches
+        // first (see MusicMatching). The version filter applies
+        // after the merge, so a filtered-out version never hides
+        // the same recording in another version.
+        let extCatalogs = viewModel.extSources.catalogs()
         let perPlatform = await withTaskGroup(of: (MusicPlatform, [PlaylistTrack]?).self) { group in
-            group.addTask { (.qq, try? await QQMusicCatalog().search(text, page: 1)) }
-            group.addTask { (.netease, try? await NeteaseMusicCatalog().search(text, page: 1)) }
-            group.addTask { (.migu, try? await MiguMusicCatalog().search(text, page: 1)) }
-            group.addTask { (.kuwo, try? await KuwoMusicCatalog().search(text, page: 1)) }
+            if selectedPlatforms.contains(.qq) {
+                group.addTask { (.qq, try? await QQMusicCatalog().search(text, page: 1)) }
+            }
+            if selectedPlatforms.contains(.netease) {
+                group.addTask { (.netease, try? await NeteaseMusicCatalog().search(text, page: 1)) }
+            }
+            if selectedPlatforms.contains(.migu) {
+                group.addTask { (.migu, try? await MiguMusicCatalog().search(text, page: 1)) }
+            }
+            if selectedPlatforms.contains(.kuwo) {
+                group.addTask { (.kuwo, try? await KuwoMusicCatalog().search(text, page: 1)) }
+            }
+            for catalog in extCatalogs {
+                group.addTask { (.ext, try? await catalog.search(text, page: 1)) }
+            }
             var collected: [(MusicPlatform, [PlaylistTrack]?)] = []
             for await item in group { collected.append(item) }
             return collected
@@ -232,14 +300,31 @@ struct MusicSearchView: View {
         var mergedLists: [[PlaylistTrack]] = []
         var failed: [MusicPlatform] = []
         for platform in [MusicPlatform.qq, .netease, .migu, .kuwo] {
+            guard selectedPlatforms.contains(platform) else { continue }
             if let tracks = perPlatform.first(where: { $0.0 == platform })?.1 {
                 mergedLists.append(tracks)
             } else {
                 failed.append(platform)
             }
         }
-        results = SourcedSearch.merge(mergedLists)
+        let extResults = perPlatform.filter { $0.0 == .ext }.compactMap { $0.1 }
+        if !extResults.isEmpty {
+            mergedLists.append(contentsOf: extResults)
+        } else if !extCatalogs.isEmpty, perPlatform.contains(where: { $0.0 == .ext && $0.1 == nil }) {
+            failed.append(.ext)
+        }
+        let merged = SourcedSearch.merge(mergedLists, query: text)
+        results = merged.filter { versionFilter.matches($0) }
         failures = failed
+        // A catalog that failed this search is recorded in the
+        // health store (Phase 4): the failure is a network-level
+        // one (it never counts toward a cooldown), but the
+        // settings health row shows the platform as down with
+        // the check time.
+        for platform in failed {
+            try? await viewModel.healthStore.recordFailure(
+                "catalog:\(platform.rawValue)", error: .network("search failed"))
+        }
         // Collections (albums + playlists, QQ + NetEase), artists
         // (NetEase + Apple Music) and Apple metadata (songs +
         // albums) run in parallel with the songs above and land
@@ -304,6 +389,26 @@ struct MusicSearchView: View {
 
     /// Play the results as an ephemeral playlist (never saved):
     /// the player owns the queue, the shelf is untouched.
+    /// Picker labels, as literal keys so `check-project.py`
+    /// can verify every one is defined in both languages.
+    private func versionLabel(_ filter: SearchVersionFilter) -> String {
+        switch filter {
+        case .all: return L.string("search.filter.version.all")
+        case .live: return L.string("search.filter.version.live")
+        case .remix: return L.string("search.filter.version.remix")
+        case .instrumental: return L.string("search.filter.version.instrumental")
+        case .cover: return L.string("search.filter.version.cover")
+        }
+    }
+
+    private func audioQualityLabel(_ quality: AudioQualityPreference) -> String {
+        switch quality {
+        case .auto: return L.string("settings.audioQuality.auto")
+        case .high: return L.string("settings.audioQuality.high")
+        case .standard: return L.string("settings.audioQuality.standard")
+        }
+    }
+
     private func playResults(from index: Int) {
         guard !results.isEmpty else { return }
         let playlist = SavedPlaylist(
@@ -520,5 +625,34 @@ struct MusicSearchView: View {
             return String(format: "%d:%02d:%02d", hours, minutes, secs)
         }
         return String(format: "%d:%02d", minutes, secs)
+    }
+}
+
+// MARK: - Search version filter (Phase 4)
+
+/// Which version of a song to keep in search results. Tags come
+/// from MusicMatching (lowercase, normalized): "live" covers the
+/// live family (live / 现场 / 演唱会), "remix" the remix family,
+/// "instrumental" the instrumental family (incl. 伴奏), "cover"
+/// the cover family (incl. 翻唱).
+private enum SearchVersionFilter: String, CaseIterable {
+    case all, live, remix, instrumental, cover
+
+    func matches(_ track: PlaylistTrack) -> Bool {
+        switch self {
+        case .all: return true
+        case .live:
+            let tags = MusicVersionTag.tags(in: track.title)
+            return tags.contains("live") || tags.contains("现场") || tags.contains("演唱会") || tags.contains("live版")
+        case .remix:
+            let tags = MusicVersionTag.tags(in: track.title)
+            return tags.contains("remix") || tags.contains("dj")
+        case .instrumental:
+            let tags = MusicVersionTag.tags(in: track.title)
+            return tags.contains("instrumental") || tags.contains("伴奏") || tags.contains("伴奏版") || tags.contains("纯音乐")
+        case .cover:
+            let tags = MusicVersionTag.tags(in: track.title)
+            return tags.contains("cover") || tags.contains("翻唱")
+        }
     }
 }
