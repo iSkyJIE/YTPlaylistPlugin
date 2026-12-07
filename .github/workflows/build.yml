@@ -1,0 +1,181 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # Pure-Swift core: runs on Linux, no Xcode, no host.
+  # NOTE: runs-on is pinned to ubuntu-24.04 on purpose. ubuntu-latest is
+  # now 26.04 and swift-actions/setup-swift@v2 fails there with
+  # 'Version "26.04" of Ubuntu is not supported'.
+  core-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.1.2"
+      - run: bash scripts/build-core-linux.sh
+      - run: python3 scripts/check-project.py
+      # Live network check against two public playlists (test fixtures
+      # only — the plugin itself accepts any playlist id from user
+      # input; see VERIFICATION.md). Runs on every build so a YouTube
+      # response-shape change fails loudly instead of shipping broken.
+      - name: Live InnerTube check
+        env:
+          YTPLAYLIST_LIVE_ID_1: PLBDG_SqWeA_ukMhs6frqIh-yXMdhlVC3h
+          YTPLAYLIST_LIVE_ID_2: PL6NdkXsPL07KN01gH2vucrHCEyyNmVEx4
+        run: swift test --filter LiveVerificationTests
+
+  # Full plugin framework: needs macOS + Xcode + the Gnoix host checkout
+  # for GnoixPluginKit. The plugin is NOT signed here (CODE_SIGNING_ALLOWED=NO);
+  # the Gnoix host re-signs external plugins with its own certificate on load.
+  # NOTE: macos-15-intel on purpose — the arm64 macos-15 pool is
+  # capacity-starved and jobs get cancelled without ever running.
+  plugin-ios:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out Gnoix host (for GnoixPluginKit)
+        uses: actions/checkout@v4
+        with:
+          repository: iSkyJIE/Gnoix
+          path: Gnoix
+      - name: Install CocoaPods dependencies
+        run: |
+          # The host project is CocoaPods-based: GnoixPluginKit links
+          # Kingfisher via the Podfile, and the project references the
+          # pod-generated xcconfig
+          # (Pods/Target Support Files/Pods-GnoixPluginKit/*.xcconfig).
+          # Without `pod install` that file does not exist and xcodebuild
+          # fails with "Unable to open base configuration reference file".
+          cd Gnoix
+          pod install
+      - name: Add shared scheme for GnoixPluginKit
+        run: |
+          # The host ships only a shared Gnoix scheme, and building it fails
+          # on the current SDK for a host-app reason, not a plugin reason:
+          # GnoixHostUI's PairingFile.swift:407 calls SecIdentityCreate,
+          # which is not in scope for iOS. We only need the framework, so
+          # generate a shared scheme for the GnoixPluginKit target alone.
+          # This writes into the runner's checkout only; the host repo
+          # itself is untouched. Target id B1A000000000000000000001 is
+          # taken from the host's project.pbxproj.
+          mkdir -p Gnoix/Gnoix.xcodeproj/xcshareddata/xcschemes
+          cat > Gnoix/Gnoix.xcodeproj/xcshareddata/xcschemes/GnoixPluginKit.xcscheme <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <Scheme
+             LastUpgradeVersion = "1640"
+             version = "1.7">
+             <BuildAction
+                parallelizeBuildables = "YES"
+                buildImplicitDependencies = "YES"
+                buildArchitectures = "Automatic">
+                <BuildActionEntries>
+                   <BuildActionEntry
+                      buildForTesting = "YES"
+                      buildForRunning = "YES"
+                      buildForProfiling = "YES"
+                      buildForArchiving = "YES"
+                      buildForAnalyzing = "YES">
+                      <BuildableReference
+                         BuildableIdentifier = "primary"
+                         BlueprintIdentifier = "B1A000000000000000000001"
+                         BuildableName = "GnoixPluginKit.framework"
+                         BlueprintName = "GnoixPluginKit"
+                         ReferencedContainer = "container:Gnoix.xcodeproj">
+                      </BuildableReference>
+                   </BuildActionEntry>
+                </BuildActionEntries>
+             </BuildAction>
+             <TestAction
+                buildConfiguration = "Debug"
+                selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
+                selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
+                shouldUseLaunchSchemeArgsEnv = "YES">
+             </TestAction>
+             <LaunchAction
+                buildConfiguration = "Debug"
+                selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
+                selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
+                launchStyle = "0"
+                useCustomWorkingDirectory = "NO"
+                ignoresPersistentStateOnLaunch = "NO"
+                debugDocumentVersioning = "YES"
+                debugServiceExtension = "internal"
+                allowLocationSimulation = "YES">
+                <MacroExpansion>
+                   <BuildableReference
+                      BuildableIdentifier = "primary"
+                      BlueprintIdentifier = "B1A000000000000000000001"
+                      BuildableName = "GnoixPluginKit.framework"
+                      BlueprintName = "GnoixPluginKit"
+                      ReferencedContainer = "container:Gnoix.xcodeproj">
+                   </BuildableReference>
+                </MacroExpansion>
+             </LaunchAction>
+             <ProfileAction
+                buildConfiguration = "Release"
+                shouldUseLaunchSchemeArgsEnv = "YES"
+                savedToolIdentifier = ""
+                useCustomWorkingDirectory = "NO"
+                debugDocumentVersioning = "YES">
+                <MacroExpansion>
+                   <BuildableReference
+                      BuildableIdentifier = "primary"
+                      BlueprintIdentifier = "B1A000000000000000000001"
+                      BuildableName = "GnoixPluginKit.framework"
+                      BlueprintName = "GnoixPluginKit"
+                      ReferencedContainer = "container:Gnoix.xcodeproj">
+                   </BuildableReference>
+                </MacroExpansion>
+             </ProfileAction>
+             <AnalyzeAction
+                buildConfiguration = "Debug">
+             </AnalyzeAction>
+             <ArchiveAction
+                buildConfiguration = "Release"
+                revealArchiveInOrganizer = "YES">
+             </ArchiveAction>
+          </Scheme>
+          EOF
+      - name: Build GnoixPluginKit.framework
+        run: |
+          # Build the framework scheme (generated in the step above), not
+          # the Gnoix app scheme: the app target does not compile on the
+          # current SDK (see above), and the plugin only needs the
+          # framework. With -scheme, -derivedDataPath is legal, so the
+          # framework lands at a known path.
+          xcodebuild -workspace Gnoix/Gnoix.xcworkspace -scheme GnoixPluginKit \
+            -configuration Release -destination "generic/platform=iOS" \
+            -derivedDataPath "$PWD/GnoixDerivedData" \
+            CODE_SIGNING_ALLOWED=NO build
+          KIT_FRAMEWORK="$PWD/GnoixDerivedData/Build/Products/Release-iphoneos/GnoixPluginKit.framework"
+          if [ ! -d "$KIT_FRAMEWORK" ]; then
+            echo "error: GnoixPluginKit.framework not found at $KIT_FRAMEWORK" >&2
+            ls -R "$PWD/GnoixDerivedData/Build/Products/Release-iphoneos" || true
+            exit 1
+          fi
+          echo "GnoixPluginKit.framework at: $KIT_FRAMEWORK"
+      - name: Package plugin
+        env:
+          GNOIX_PATH: ${{ github.workspace }}/Gnoix
+        run: |
+          # Point the framework search at the built PluginKit framework
+          # (explicit derived-data path, see the step above).
+          KIT_DIR="$PWD/GnoixDerivedData/Build/Products/Release-iphoneos"
+          echo "GnoixPluginKit.framework in: $KIT_DIR"
+          # NOTE: call via `bash` on purpose — scripts lose their +x bit
+          # when a repo is created through the GitHub web editor, and
+          # `./scripts/package-plugin.sh` fails with "Permission denied".
+          # `bash` does not need the executable bit.
+          GNOIX_PATH="$KIT_DIR" bash scripts/package-plugin.sh
+      - name: Upload .gnoixplugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: YTPlaylistPlugin-gnoixplugin
+          path: build/*.gnoixplugin.zip
+          retention-days: 14
