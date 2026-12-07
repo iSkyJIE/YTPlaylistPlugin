@@ -15,11 +15,15 @@ import XCTest
 // What it proves, end to end, in Swift (not just in Python):
 //   1. fetchPlaylist lists a real public playlist across pagination
 //      (>200 tracks means the continuation loop actually ran).
-//   2. resolveAudioURL returns a fresh audio URL for a track of a
-//      DIFFERENT playlist (genericity — the code knows no list).
-//   3. That URL serves bytes: a Range fetch returns HTTP 206 audio/mp4.
+//   2. resolveMedia returns a fresh audio source for a track of a
+//      DIFFERENT playlist (genericity — the code knows no list),
+//      plus a video URL and a true length that agrees with the
+//      listing.
+//   3. That audio source serves bytes: an HLS media playlist
+//      (m3u8 with segments) or a progressive Range fetch returning
+//      HTTP 206 audio/mp4.
 // The test never prints the audio URL (it expires in ~6h and is
-// IP-bound); it only asserts scheme/host shape and the 206 response.
+// IP-bound); it only asserts scheme/host shape and the responses.
 //
 // Bot-check resilience (CI run 47773729733): GitHub runner IPs are
 // datacenter IPs, and YouTube sometimes answers them with its bot-check
@@ -69,22 +73,83 @@ final class LiveVerificationTests: XCTestCase {
         XCTAssertEqual(Set(playlist1.tracks.map(\.videoId)).count, playlist1.tracks.count, "no duplicate tracks")
         XCTAssertTrue(playlist1.tracks.allSatisfy { !$0.videoId.isEmpty && !$0.title.isEmpty })
 
-        // 2. Resolve audio for the first track of list 2 (a different list).
+        // 2. Resolve media for the first track of list 2 (a different list).
         let playlist2 = try await client.fetchPlaylist(playlistId: id2, sourceInput: "https://www.youtube.com/playlist?list=\(id2)")
         XCTAssertFalse(playlist2.tracks.isEmpty)
         let first = try XCTUnwrap(playlist2.tracks.first)
-        let audioURL = try await client.resolveAudioURL(videoId: first.videoId)
-        XCTAssertEqual(audioURL.scheme, "https")
-        XCTAssertTrue(audioURL.host?.contains("googlevideo") == true, "audio must come from the media host")
+        let media = try await client.resolveMedia(videoId: first.videoId)
+        XCTAssertEqual(media.audio.url.scheme, "https")
+        XCTAssertTrue(media.audio.url.host?.contains("googlevideo") == true, "audio must come from the media host")
+        // The resolved video's true length agrees with the listing.
+        if let listed = first.durationSeconds, let trueLength = media.trueDurationSeconds {
+            XCTAssertEqual(listed, trueLength, accuracy: 3, "true length must agree with the listing")
+        }
+        XCTAssertNotNil(media.videoURL, "a video-only format must be resolvable for the expanded player")
 
-        // 3. The URL serves bytes.
-        var request = URLRequest(url: audioURL)
+        // 3. The audio source serves bytes. HLS-first: the audio URL
+        // is a media playlist (m3u8 with segments); the progressive
+        // fallback URL is a plain audio/mp4 range fetch.
+        switch media.audio {
+        case .hls(let playlistURL):
+            let (playlistData, playlistResponse) = try await URLSession.shared.fetchData(from: playlistURL)
+            let playlistHTTP = try XCTUnwrap(playlistResponse as? HTTPURLResponse)
+            XCTAssertEqual(playlistHTTP.statusCode, 200)
+            let playlistText = String(decoding: playlistData, as: UTF8.self)
+            XCTAssertTrue(playlistText.contains("#EXTM3U"))
+            XCTAssertTrue(playlistText.contains("#EXTINF"))
+        case .progressive(let url, _):
+            try await assertAudioRangeFetch(url: url)
+        }
+        if let progressiveURL = media.progressiveAudioURL {
+            try await assertAudioRangeFetch(url: progressiveURL)
+        }
+    }
+
+    /// A progressive audio URL serves bytes: a Range fetch returns
+    /// HTTP 206 audio/mp4. The test never prints the audio URL (it
+    /// expires in ~6h and is IP-bound); it only asserts shape and
+    /// the 206 response.
+    private func assertAudioRangeFetch(url: URL) async throws {
+        var request = URLRequest(url: url)
         request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
         let (data, response) = try await URLSession.shared.fetchData(for: request)
         let http = try XCTUnwrap(response as? HTTPURLResponse)
         XCTAssertEqual(http.statusCode, 206)
         XCTAssertEqual(http.value(forHTTPHeaderField: "Content-Type"), "audio/mp4")
         XCTAssertEqual(data.count, 1024)
+    }
+
+    /// Live Spotify chain (embed page -> track list -> YouTube
+    /// search match -> audio resolve). Runs ONLY when a public
+    /// Spotify playlist id is passed via
+    /// YTPLAYLIST_SPOTIFY_LIVE_ID. The embed read and the search
+    /// both work from datacenter IPs; the Web API pagination is
+    /// only exercised when the list exceeds the embed cap.
+    func testLiveSpotifyFetchAndMatch() async throws {
+        guard let spotifyID = ProcessInfo.processInfo.environment["YTPLAYLIST_SPOTIFY_LIVE_ID"],
+              !spotifyID.isEmpty else {
+            throw XCTSkip("Set YTPLAYLIST_SPOTIFY_LIVE_ID (a public Spotify playlist id) to run the Spotify live check.")
+        }
+        let spotify = SpotifyClient()
+        let playlist = try await spotify.fetchPlaylist(
+            playlistId: spotifyID, sourceInput: "https://open.spotify.com/playlist/\(spotifyID)")
+        XCTAssertEqual(playlist.effectiveSource, .spotify)
+        XCTAssertFalse(playlist.tracks.isEmpty)
+        let first = try XCTUnwrap(playlist.tracks.first)
+        XCTAssertEqual(first.effectiveSource, .spotify)
+        XCTAssertFalse(first.title.isEmpty)
+        XCTAssertNotNil(first.durationSeconds)
+
+        // Match the first track to YouTube and resolve audio.
+        let client = InnerTubeClient()
+        let query = [first.title, first.artist].compactMap { $0 }.joined(separator: " ")
+        let videoId = try await client.searchVideo(query: query)
+        let matched = try XCTUnwrap(videoId, "YouTube search found no match for the first Spotify track")
+        let media = try await client.resolveMedia(videoId: matched)
+        XCTAssertEqual(media.audio.url.scheme, "https")
+        XCTAssertTrue(media.audio.url.host?.contains("googlevideo") == true, "audio must come from the media host")
+        XCTAssertNotNil(media.trueDurationSeconds)
+        XCTAssertGreaterThan(media.trueDurationSeconds ?? 0, 0)
     }
 
     /// True when the error is YouTube's bot-check, however it surfaced:
