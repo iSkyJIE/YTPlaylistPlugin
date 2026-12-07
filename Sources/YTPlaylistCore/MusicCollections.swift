@@ -1,0 +1,189 @@
+import Foundation
+
+// MARK: - Collections (Yingxia `MusicCollections.swift`, `MusicCollectionCatalogs.swift`, `MusicNeteaseCollections.swift`)
+//
+// An album or a playlist in one catalog: the search lists it, the
+// detail page fetches its tracks when opened. Adapted from Yingxia's
+// collection model and ranking — the same shapes (kind / platform /
+// collectionID / title / subtitle / artwork / trackCount / year) and
+// the same ranking idea (exact title first, then artist match, then
+// title containment), rewritten against this plugin's PlaylistTrack
+// and SourcedSearch.normalize (the full MusicMatching pinyin/tags
+// machinery is not in this plugin; see the Phase 3 record in
+// docs/YINGXIA-FULL-PORT-PLAN.md).
+
+/// An album or a playlist in one catalog. Its tracks are fetched
+/// when the detail page opens.
+public struct MusicCollection: Identifiable, Hashable, Codable, Sendable {
+    public enum Kind: String, Codable, Sendable, Hashable {
+        case album
+        case playlist
+    }
+
+    public var kind: Kind
+    public var platform: MusicPlatform
+    public var collectionID: String
+    public var title: String
+    /// The artist of an album, the creator of a playlist.
+    public var subtitle: String?
+    public var artworkURLString: String?
+    public var trackCount: Int?
+    /// An album's release year.
+    public var year: String?
+
+    public init(
+        kind: Kind,
+        platform: MusicPlatform,
+        collectionID: String,
+        title: String,
+        subtitle: String? = nil,
+        artworkURLString: String? = nil,
+        trackCount: Int? = nil,
+        year: String? = nil
+    ) {
+        self.kind = kind
+        self.platform = platform
+        self.collectionID = collectionID
+        self.title = title
+        self.subtitle = subtitle.flatMap { $0.isEmpty ? nil : $0 }
+        self.artworkURLString = artworkURLString
+        self.trackCount = trackCount.flatMap { $0 > 0 ? $0 : nil }
+        self.year = year.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    public var id: String { platform.rawValue + ":" + kind.rawValue + ":" + collectionID }
+
+    public var artworkURL: URL? {
+        guard let artworkURLString else { return nil }
+        return URL(string: artworkURLString)
+    }
+}
+
+/// An artist as a catalog lists them — shown on the artist page,
+/// not played. `platform` is nil for Apple Music metadata artists
+/// (their songs live in the Apple catalog, not in a playable one).
+public struct MusicArtist: Identifiable, Hashable, Sendable {
+    public var artistID: String
+    public var name: String
+    public var platform: MusicPlatform?
+    public var artworkURLString: String?
+    public var albumCount: Int?
+    public var songCount: Int?
+
+    public init(
+        artistID: String,
+        name: String,
+        platform: MusicPlatform? = nil,
+        artworkURLString: String? = nil,
+        albumCount: Int? = nil,
+        songCount: Int? = nil
+    ) {
+        self.artistID = artistID
+        self.name = name
+        self.platform = platform
+        self.artworkURLString = artworkURLString
+        self.albumCount = albumCount
+        self.songCount = songCount
+    }
+
+    public var id: String { (platform?.rawValue ?? "apple") + ":" + artistID }
+
+    public var artworkURL: URL? {
+        guard let artworkURLString else { return nil }
+        return URL(string: artworkURLString)
+    }
+}
+
+/// Albums and playlists in a catalog: search, and their tracks.
+public protocol MusicCollectionSource: Sendable {
+    var platform: MusicPlatform { get }
+    func searchCollections(_ query: String, kind: MusicCollection.Kind, page: Int) async throws -> [MusicCollection]
+    /// The tracks in order, at most `MusicCollections.trackLimit`.
+    func tracks(of collection: MusicCollection) async throws -> [PlaylistTrack]
+}
+
+public enum MusicCollections {
+    /// A playlist can hold thousands of songs; a queue this long is
+    /// plenty to play through.
+    public static let trackLimit = 500
+
+    /// Best first: the title the query names, then an album whose
+    /// artist is the whole query, then titles holding the query,
+    /// then a subtitle (artist/creator) the query mentions; ties
+    /// keep catalog order. Simplified from Yingxia's rank (which
+    /// also weighs pinyin and full-artist-name matching).
+    public static func rank(_ collections: [MusicCollection], query: String) -> [MusicCollection] {
+        let core = SourcedSearch.normalize(query)
+        let scores: [Int] = collections.map { collection in
+            let title = SourcedSearch.normalize(collection.title)
+            let owner = SourcedSearch.normalize(collection.subtitle ?? "")
+            if title == core { return 100 }
+            if !title.isEmpty && !owner.isEmpty && core.contains(title) && core.contains(owner) { return 90 }
+            if !owner.isEmpty && owner == core { return 70 }
+            if !title.isEmpty && (core.contains(title) || title.contains(core)) { return 60 }
+            if !owner.isEmpty && (core.contains(owner) || owner.contains(core)) { return 40 }
+            return 0
+        }
+        let order = collections.indices.sorted { a, b in
+            scores[a] == scores[b] ? a < b : scores[a] > scores[b]
+        }
+        return order.map { collections[$0] }
+    }
+}
+
+/// The album a song is on, as its page opens ("Go to Album"): from
+/// an album ID the song's catalog listed, or else (a song saved
+/// before those were kept, or one only Migu or Kuwo listed) by
+/// searching albums for its album name and artist. Adapted from
+/// Yingxia's `MusicAlbumLookup` (QQ + NetEase only — Kuwo/Migu
+/// listings name the album but carry no album ID).
+public enum MusicAlbumLookup {
+    /// The catalogs whose album pages open, in the order tried.
+    public static let platforms: [MusicPlatform] = [.qq, .netease]
+
+    /// Whether "Go to Album" has anything to look for: a sourced
+    /// song that names its album.
+    public static func canLook(_ track: PlaylistTrack) -> Bool {
+        track.source != nil && track.source != .youtube && track.source != .spotify
+            && !(track.album ?? "").isEmpty
+    }
+
+    /// The album from an ID the song carries, without a request.
+    public static func known(_ track: PlaylistTrack) -> MusicCollection? {
+        guard canLook(track), let title = track.album, let ids = track.albumIDs,
+              let platform = platforms.first(where: { ids[$0] != nil }),
+              let id = ids[platform] else { return nil }
+        return MusicCollection(
+            kind: .album, platform: platform, collectionID: id, title: title,
+            subtitle: track.artist, artworkURLString: track.coverURLString)
+    }
+
+    /// The album, from an ID the song carries, or else the first
+    /// catalog whose album search lists it.
+    public static func find(_ track: PlaylistTrack, in sources: [any MusicCollectionSource]) async -> MusicCollection? {
+        if let known = known(track) { return known }
+        guard canLook(track), let title = track.album else { return nil }
+        let query = ([title] + [track.artist].compactMap { $0 }).joined(separator: " ")
+        for platform in platforms {
+            guard let source = sources.first(where: { $0.platform == platform }),
+                  let albums = try? await source.searchCollections(query, kind: .album, page: 1) else { continue }
+            if Task.isCancelled { return nil }
+            if let album = best(albums, for: track) { return album }
+        }
+        return nil
+    }
+
+    /// The album named as the song names it, by one of its artists:
+    /// catalogs list other artists' albums of that name ("Greatest
+    /// Hits"), which are not this song's.
+    static func best(_ albums: [MusicCollection], for track: PlaylistTrack) -> MusicCollection? {
+        let title = SourcedSearch.normalize(track.album ?? "")
+        let artist = SourcedSearch.normalize(track.artist ?? "")
+        guard !title.isEmpty else { return nil }
+        return albums.first { album in
+            guard album.kind == .album, SourcedSearch.normalize(album.title) == title else { return false }
+            let owner = SourcedSearch.normalize(album.subtitle ?? "")
+            return owner.isEmpty || artist.isEmpty || owner.contains(artist) || artist.contains(owner)
+        }
+    }
+}
