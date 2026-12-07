@@ -21,7 +21,7 @@ public enum RepeatMode: String, Codable, Sendable, CaseIterable {
 }
 
 public struct PlaybackQueue: Sendable {
-    public let tracks: [PlaylistTrack]
+    public private(set) var tracks: [PlaylistTrack]
     public private(set) var currentIndex: Int
     public private(set) var isShuffling: Bool
     public private(set) var repeatMode: RepeatMode
@@ -97,6 +97,46 @@ public struct PlaybackQueue: Sendable {
         guard tracks.indices.contains(index) else { return nil }
         currentIndex = index
         return currentTrack
+    }
+
+    /// Replace the track list with a freshly synced one, keeping the
+    /// current track (matched by videoId) and the shuffle/repeat
+    /// settings.
+    /// - Returns: `true` when the current track is still in the new
+    ///   list. `false` when it was removed upstream — the caller
+    ///   keeps playing it detached and resumes from the new list
+    ///   (index 0) when it ends. An empty new list leaves the queue
+    ///   untouched and returns `false`.
+    @discardableResult
+    public mutating func replaceTracks(_ newTracks: [PlaylistTrack]) -> Bool {
+        guard !newTracks.isEmpty else { return false }
+        guard let current = currentTrack else {
+            tracks = newTracks
+            currentIndex = 0
+            order = Array(newTracks.indices)
+            return false
+        }
+        tracks = newTracks
+        if let idx = newTracks.firstIndex(where: { $0.videoId == current.videoId }) {
+            currentIndex = idx
+            rebuildOrderKeepingCurrent()
+            return true
+        }
+        currentIndex = 0
+        order = Array(newTracks.indices)
+        return false
+    }
+
+    /// Rebuild `order` around the current track after the list
+    /// changed (shuffled: current first, rest re-shuffled).
+    private mutating func rebuildOrderKeepingCurrent() {
+        if isShuffling {
+            var rest = Array(tracks.indices).filter { $0 != currentIndex }
+            rest.shuffle()
+            order = [currentIndex] + rest
+        } else {
+            order = Array(tracks.indices)
+        }
     }
 
     /// Toggle shuffle. The current track keeps playing; only the order

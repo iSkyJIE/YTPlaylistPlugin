@@ -18,12 +18,24 @@ import Foundation
 
 // MARK: - Track
 
+/// Where a track comes from. YouTube tracks play their own video;
+/// Spotify tracks have no YouTube videoId and play by matching to
+/// YouTube at play time (see `InnerTubeClient.searchVideo`). The
+/// property is Optional so old saves (which predate it) decode as
+/// nil and default to `.youtube`.
+public enum PlaylistSource: String, Codable, Sendable {
+    case youtube
+    case spotify
+}
+
 /// One video inside a YouTube playlist: the unit of playback.
 /// `id` is the 11-character YouTube videoId.
 public struct PlaylistTrack: Identifiable, Hashable, Codable, Sendable {
     public var id: String { videoId }
 
     public let videoId: String
+    /// For Spotify tracks this is the Spotify track id (22 chars),
+    /// not a YouTube videoId — see `source`.
     public let title: String
     /// Channel / uploader display name, when the listing provides one.
     public let artist: String?
@@ -32,6 +44,12 @@ public struct PlaylistTrack: Identifiable, Hashable, Codable, Sendable {
     public let durationSeconds: Double?
     /// Cover image URL (i.ytimg.com thumbnail). Display only.
     public let coverURLString: String?
+    /// `.spotify` for tracks read from a Spotify playlist (they play
+    /// by YouTube matching); nil decodes as `.youtube`.
+    public let source: PlaylistSource?
+
+    /// Effective source (`.youtube` unless the track says otherwise).
+    public var effectiveSource: PlaylistSource { source ?? .youtube }
 
     public var coverURL: URL? {
         guard let coverURLString else { return nil }
@@ -43,13 +61,15 @@ public struct PlaylistTrack: Identifiable, Hashable, Codable, Sendable {
         title: String,
         artist: String? = nil,
         durationSeconds: Double? = nil,
-        coverURLString: String? = nil
+        coverURLString: String? = nil,
+        source: PlaylistSource? = nil
     ) {
         self.videoId = videoId
         self.title = title
         self.artist = artist
         self.durationSeconds = durationSeconds
         self.coverURLString = coverURLString
+        self.source = source
     }
 }
 
@@ -74,6 +94,18 @@ public struct SavedPlaylist: Identifiable, Hashable, Codable, Sendable {
     public let isComplete: Bool
     public let tracks: [PlaylistTrack]
     public let savedDate: Date
+    /// Last time this saved list was re-fetched from upstream
+    /// (auto-sync or manual refresh). Old saves predate the field and
+    /// decode it as nil — they fall back to `savedDate` (see
+    /// `effectiveLastSync`), so no migration is needed.
+    public let lastSyncAt: Date?
+    /// Where the list comes from (`.spotify` for Spotify playlists,
+    /// which sync and play through their own path). Nil decodes as
+    /// `.youtube`, like `PlaylistTrack.source`.
+    public let source: PlaylistSource?
+
+    /// Effective source (`.youtube` unless the list says otherwise).
+    public var effectiveSource: PlaylistSource { source ?? .youtube }
 
     public init(
         playlistId: String,
@@ -82,7 +114,9 @@ public struct SavedPlaylist: Identifiable, Hashable, Codable, Sendable {
         declaredTotalCount: Int? = nil,
         isComplete: Bool,
         tracks: [PlaylistTrack],
-        savedDate: Date = Date()
+        savedDate: Date = Date(),
+        lastSyncAt: Date? = nil,
+        source: PlaylistSource? = nil
     ) {
         self.playlistId = playlistId
         self.title = title
@@ -91,6 +125,41 @@ public struct SavedPlaylist: Identifiable, Hashable, Codable, Sendable {
         self.isComplete = isComplete
         self.tracks = tracks
         self.savedDate = savedDate
+        self.lastSyncAt = lastSyncAt
+        self.source = source
+    }
+
+    /// The last sync, or the save date for lists never synced.
+    public var effectiveLastSync: Date { lastSyncAt ?? savedDate }
+
+    /// Auto-sync throttle: background re-fetch at most once per
+    /// 30 minutes per playlist. Manual refresh always forces a
+    /// re-fetch regardless of this.
+    public static let autoSyncInterval: TimeInterval = 30 * 60
+
+    /// True when a background auto-sync is due (last sync older than
+    /// the throttle). Pure, so tests can cover it without a clock.
+    public func shouldAutoSync(now: Date = Date()) -> Bool {
+        now.timeIntervalSince(effectiveLastSync) >= Self.autoSyncInterval
+    }
+
+    /// Merge a fresh upstream fetch into this saved list: the fresh
+    /// track list replaces the old one in upstream order (new tracks
+    /// appear, removed tracks drop, metadata updates), the original
+    /// save date is kept, and the sync time is stamped. Pure, so
+    /// tests can cover it without the store.
+    public func merged(with fresh: SavedPlaylist, now: Date = Date()) -> SavedPlaylist {
+        SavedPlaylist(
+            playlistId: playlistId,
+            title: fresh.title,
+            sourceInput: sourceInput,
+            declaredTotalCount: fresh.declaredTotalCount,
+            isComplete: fresh.isComplete,
+            tracks: fresh.tracks,
+            savedDate: savedDate,
+            lastSyncAt: now,
+            source: source ?? fresh.source
+        )
     }
 }
 

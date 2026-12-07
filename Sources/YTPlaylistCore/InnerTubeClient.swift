@@ -21,10 +21,22 @@ import FoundationNetworking
 //     SABR-only responses with no direct URL at all, so neither is a
 //     fallback here.
 //
-// Audio format: itag 140 (audio/mp4, AAC ~130 kbps) is the pick — it is
-// what AVPlayer plays. itag 139 is the fallback. itag 251 (Opus/WebM) is
+// Audio is HLS-first: the player response carries an HLS master
+// playlist URL, and its default audio media playlist is what
+// AVPlayer plays (it reports the correct duration). The progressive
+// itag-140 file (audio/mp4, AAC ~130 kbps; itag 139 as its fallback)
+// is only the fallback — those files often have an empty `stts`
+// atom, so AVPlayer reports about twice the real duration and plays
+// silence in the second half (FreeTube iOS, CLAUDE.md §7). When the
+// fallback wins, the player layer clamps the timeline to the known
+// true duration (see PlaybackTimeline). itag 251 (Opus/WebM) is
 // never picked: AVPlayer cannot play it. Formats that only carry a
 // signatureCipher are skipped, never deciphered.
+//
+// Video is a separate adaptive format (itag 134/135/136, video
+// only); there is no muxed progressive format in these responses,
+// so video + audio are combined in an AVMutableComposition at
+// expand time.
 //
 // The response shape changed in late 2026: playlist items now arrive as
 // `lockupViewModel` (contentType LOCKUP_CONTENT_TYPE_VIDEO), not
@@ -52,6 +64,7 @@ public final class InnerTubeClient: Sendable {
 
     private static let browseEndpoint = URL(string: "https://www.youtube.com/youtubei/v1/browse")!
     private static let playerEndpoint = URL(string: "https://www.youtube.com/youtubei/v1/player")!
+    private static let searchEndpoint = URL(string: "https://www.youtube.com/youtubei/v1/search")!
     private static let homepageURL = URL(string: "https://www.youtube.com/")!
 
     /// WEB client version for /browse. Bump from
@@ -130,13 +143,15 @@ public final class InnerTubeClient: Sendable {
         )
     }
 
-    // MARK: - Audio resolution (play time only)
+    // MARK: - Media resolution (play time only)
 
-    /// Resolve a fresh itag-140 audio URL for one video. Call this when
-    /// the track starts playing and hand the URL straight to AVPlayer.
-    /// Never store the returned URL: it expires in ~6 hours and is bound
-    /// to the resolving IP.
-    public func resolveAudioURL(videoId: String) async throws -> URL {
+    /// Resolve everything one track needs, fresh at play time: the
+    /// audio source (HLS first, progressive itag 140/139 fallback),
+    /// the progressive audio URL (for the video composition — an HLS
+    /// playlist cannot go into a composition), the video URL, and
+    /// the true length. Never store the returned URLs: they expire
+    /// in ~6 hours and are bound to the resolving IP.
+    public func resolveMedia(videoId: String) async throws -> ResolvedMedia {
         // VisitorData is required for the visionOS player call (without
         // it every video comes back LOGIN_REQUIRED), so fetch it before
         // the first attempt instead of wasting one attempt to learn that.
@@ -144,22 +159,85 @@ public final class InnerTubeClient: Sendable {
         if visitorData == nil {
             visitorData = try await visitorDataCache.refresh(session: session)
         }
-        if let url = try await resolveAudioURL(videoId: videoId, visitorData: visitorData, isRetry: false) {
-            return url
+        if let media = try await resolveMediaAttempt(videoId: videoId, visitorData: visitorData, isRetry: false) {
+            return media
         }
         // Stale visitorData: exactly one refresh and one retry.
         let fresh = try await visitorDataCache.refresh(session: session)
-        if let url = try await resolveAudioURL(videoId: videoId, visitorData: fresh, isRetry: true) {
-            return url
+        if let media = try await resolveMediaAttempt(videoId: videoId, visitorData: fresh, isRetry: true) {
+            return media
         }
         throw PlaylistError.noAudioFormat
     }
 
-    /// One player attempt. Returns `nil` (instead of throwing) when the
-    /// failure is a stale visitorData, so the caller can retry once with
-    /// a fresh value. A LOGIN_REQUIRED on the retry is a real login gate
-    /// and throws.
-    private func resolveAudioURL(videoId: String, visitorData: String?, isRetry: Bool) async throws -> URL? {
+    /// Resolve a fresh audio URL for one video (HLS playlist or
+    /// progressive itag 140/139). Thin wrapper over `resolveMedia`
+    /// for callers that only need the audio URL.
+    public func resolveAudioURL(videoId: String) async throws -> URL {
+        try await resolveMedia(videoId: videoId).audio.url
+    }
+
+    /// One player attempt. Returns `nil` (instead of throwing) when
+    /// the failure is a stale visitorData, so the caller can retry
+    /// once with a fresh value. A LOGIN_REQUIRED on the retry is a
+    /// real login gate and throws. Also returns `nil` when the
+    /// response has no playable audio at all — the caller retries
+    /// once, then throws `.noAudioFormat`.
+    private func resolveMediaAttempt(videoId: String, visitorData: String?, isRetry: Bool) async throws -> ResolvedMedia? {
+        guard let root = try await playerResponse(videoId: videoId, visitorData: visitorData, isRetry: isRetry) else {
+            return nil
+        }
+        let streaming = (root["streamingData"] as? [String: Any]) ?? [:]
+        let formats = (streaming["adaptiveFormats"] as? [[String: Any]] ?? [])
+            + (streaming["formats"] as? [[String: Any]] ?? [])
+        let progressive = Self.selectProgressiveAudioURL(from: formats)
+        let videoURL = Self.selectVideoFormatURL(from: formats)
+        let trueDuration = Self.lengthSeconds(in: root)
+
+        // HLS first: the master playlist's default audio rendition.
+        // The master fetch failing (or no HLS URL in the response)
+        // falls through to the progressive file — never a throw here.
+        var audio: AudioSource?
+        if let manifestString = streaming["hlsManifestUrl"] as? String,
+           let manifestURL = URL(string: manifestString),
+           let playlistURL = await hlsAudioURL(from: manifestURL) {
+            audio = .hls(playlistURL)
+        }
+        if audio == nil, let prog = progressive {
+            audio = .progressive(prog.url, itag: prog.itag)
+        }
+        guard let audio else { return nil }
+        return ResolvedMedia(
+            audio: audio,
+            progressiveAudioURL: progressive?.url,
+            videoURL: videoURL,
+            trueDurationSeconds: trueDuration
+        )
+    }
+
+    /// Fetch an HLS master playlist and pick its default audio media
+    /// playlist. Returns `nil` on any failure (network, non-2xx, no
+    /// audio rendition) — the caller falls back to the progressive
+    /// file instead of failing the track.
+    private func hlsAudioURL(from manifestURL: URL) async -> URL? {
+        var request = URLRequest(url: manifestURL)
+        request.setValue(Self.visionOSUserAgent, forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, response) = try await session.fetchData(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                return nil
+            }
+            return Self.parseHLSMaster(String(decoding: data, as: UTF8.self), baseURL: manifestURL)
+        } catch {
+            return nil
+        }
+    }
+
+    /// One player call. Returns the response object, or `nil` when
+    /// the failure is a stale visitorData (LOGIN_REQUIRED on the
+    /// first attempt). A LOGIN_REQUIRED on the retry is a real
+    /// login gate and throws.
+    private func playerResponse(videoId: String, visitorData: String?, isRetry: Bool) async throws -> [String: Any]? {
         var client: [String: Any] = [
             "clientName": "VISIONOS",
             "clientVersion": Self.visionOSClientVersion,
@@ -217,17 +295,89 @@ public final class InnerTubeClient: Sendable {
             let reason = (root["playabilityStatus"] as? [String: Any])?["reason"] as? String ?? status ?? "unknown"
             throw PlaylistError.playability(reason)
         }
-        let formats = ((root["streamingData"] as? [String: Any])?["adaptiveFormats"] as? [[String: Any]] ?? [])
-            + ((root["streamingData"] as? [String: Any])?["formats"] as? [[String: Any]] ?? [])
-        // itag 140 first (AAC, AVPlayer-playable), 139 as fallback.
-        // Never 251 (Opus/WebM). Entries without a direct `url` carry a
-        // signatureCipher and are skipped, never deciphered.
-        for wanted in [140, 139] {
-            for format in formats where (format["itag"] as? Int) == wanted {
-                if let urlString = format["url"] as? String,
-                   let url = URL(string: urlString) {
-                    return url
+        return root
+    }
+
+    // MARK: - Search (Spotify matching)
+
+    /// Match a track to YouTube: the first video result for
+    /// "<title> <artist>". Used for Spotify tracks, which carry no
+    /// YouTube videoId of their own. WEB client, keyless, with the
+    /// same visitorData the player call uses. Returns `nil` when
+    /// nothing matches. A bot-check retries once with fresh
+    /// visitorData; a persistent bot-check throws `.botCheck` and
+    /// the caller skips the track like any unresolvable one.
+    public func searchVideo(query: String) async throws -> String? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var visitorData = await visitorDataCache.cached()
+        if visitorData == nil {
+            visitorData = try await visitorDataCache.refresh(session: session)
+        }
+        do {
+            return try await searchVideoAttempt(query: trimmed, visitorData: visitorData)
+        } catch let error as PlaylistError where error == .botCheck {
+            let fresh = try await visitorDataCache.refresh(session: session)
+            return try await searchVideoAttempt(query: trimmed, visitorData: fresh)
+        }
+    }
+
+    private func searchVideoAttempt(query: String, visitorData: String?) async throws -> String? {
+        var client: [String: Any] = [
+            "clientName": "WEB",
+            "clientVersion": Self.webClientVersion,
+            "hl": "en",
+            "gl": "US",
+        ]
+        if let visitorData { client["visitorData"] = visitorData }
+        var headers: [String: String] = ["Content-Type": "application/json"]
+        if let visitorData { headers["X-Goog-Visitor-Id"] = visitorData }
+        let response = try await postJSON(
+            url: Self.searchEndpoint,
+            body: ["context": ["client": client], "query": query],
+            headers: headers
+        )
+        return Self.firstVideoId(in: response)
+    }
+
+    /// The first video result of a search response: the structured
+    /// path (contents -> sectionListRenderer -> itemSectionRenderer
+    /// -> contents -> videoRenderer), with a document-order scan as
+    /// fallback for reshaped responses. Skips channels, playlists,
+    /// shelves and did-you-mean renderers — only `videoRenderer`
+    /// counts. Pure, so tests can cover it without network.
+    static func firstVideoId(in root: Any) -> String? {
+        guard let root = root as? [String: Any] else { return nil }
+        if let sections = ((root["contents"] as? [String: Any])?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
+            for section in sections {
+                if let items = (section["itemSectionRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
+                    for item in items {
+                        if let videoId = (item["videoRenderer"] as? [String: Any])?["videoId"] as? String,
+                           !videoId.isEmpty {
+                            return videoId
+                        }
+                    }
                 }
+            }
+        }
+        // Fallback: first videoRenderer anywhere in the response.
+        return firstVideoIdDeep(in: root)
+    }
+
+    private static func firstVideoIdDeep(in value: Any) -> String? {
+        if let dict = value as? [String: Any] {
+            if let renderer = dict["videoRenderer"] as? [String: Any],
+               let videoId = renderer["videoId"] as? String, !videoId.isEmpty {
+                return videoId
+            }
+            for (_, child) in dict {
+                if let found = firstVideoIdDeep(in: child) { return found }
+            }
+            return nil
+        }
+        if let array = value as? [Any] {
+            for child in array {
+                if let found = firstVideoIdDeep(in: child) { return found }
             }
         }
         return nil
