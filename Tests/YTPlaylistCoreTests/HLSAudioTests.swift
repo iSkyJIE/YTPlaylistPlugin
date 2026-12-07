@@ -107,22 +107,6 @@ final class HLSAudioTests: XCTestCase {
         XCTAssertNil(InnerTubeClient.selectProgressiveAudioURL(from: []))
     }
 
-    func testSelectVideoFormatPrefers134() {
-        let formats = [
-            format(itag: 136, url: "https://example.invalid/136"),
-            format(itag: 135, url: "https://example.invalid/135"),
-            format(itag: 134, url: "https://example.invalid/134"),
-        ]
-        XCTAssertEqual(
-            InnerTubeClient.selectVideoFormatURL(from: formats)?.absoluteString,
-            "https://example.invalid/134")
-    }
-
-    func testSelectVideoFormatSkipsCipherAndEmpty() {
-        XCTAssertNil(InnerTubeClient.selectVideoFormatURL(from: [format(itag: 134, url: nil)]))
-        XCTAssertNil(InnerTubeClient.selectVideoFormatURL(from: []))
-    }
-
     func testLengthSecondsStringAndNumber() {
         XCTAssertEqual(InnerTubeClient.lengthSeconds(in: ["videoDetails": ["lengthSeconds": "259"]]), 259)
         XCTAssertEqual(InnerTubeClient.lengthSeconds(in: ["videoDetails": ["lengthSeconds": 259]]), 259)

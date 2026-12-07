@@ -84,7 +84,17 @@ final class LiveVerificationTests: XCTestCase {
         if let listed = first.durationSeconds, let trueLength = media.trueDurationSeconds {
             XCTAssertEqual(listed, trueLength, accuracy: 3, "true length must agree with the listing")
         }
-        XCTAssertNotNil(media.videoURL, "a video-only format must be resolvable for the expanded player")
+        // The HLS master must be present for the video player: it
+        // carries the video variants, so AVPlayer plays it directly.
+        let masterURL = try XCTUnwrap(media.hlsMasterURL, "the HLS master must be present for the video player")
+        XCTAssertEqual(masterURL.scheme, "https")
+        XCTAssertTrue(masterURL.host?.contains("googlevideo") == true, "the master must come from the media host")
+        let (masterData, masterResponse) = try await URLSession.shared.fetchData(from: masterURL)
+        let masterHTTP = try XCTUnwrap(masterResponse as? HTTPURLResponse)
+        XCTAssertEqual(masterHTTP.statusCode, 200)
+        let masterText = String(decoding: masterData, as: UTF8.self)
+        XCTAssertTrue(masterText.contains("#EXT-X-STREAM-INF"), "the master must list video variants")
+        XCTAssertTrue(masterText.contains("avc1"), "the master must carry an H.264 video variant")
 
         // 3. The audio source serves bytes. HLS-first: the audio URL
         // is a media playlist (m3u8 with segments); the progressive

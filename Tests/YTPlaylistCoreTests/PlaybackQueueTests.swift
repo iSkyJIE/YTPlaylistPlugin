@@ -67,4 +67,15 @@ final class PlaybackQueueTests: XCTestCase {
         XCTAssertNil(queue.next())
         XCTAssertNil(queue.previous())
     }
+
+    func testQueuePosition() {
+        var queue = PlaybackQueue(tracks: tracks(5))
+        XCTAssertEqual(queue.queuePosition.index, 1)
+        XCTAssertEqual(queue.queuePosition.total, 5)
+        queue.next()
+        XCTAssertEqual(queue.queuePosition.index, 2)
+        queue.jump(to: 4)
+        XCTAssertEqual(queue.queuePosition.index, 5)
+        XCTAssertEqual(PlaybackQueue(tracks: []).queuePosition.total, 0)
+    }
 }
