@@ -14,9 +14,9 @@
 > 所以复用是逐段拿、逐段改，不是整文件原样粘。文档中出现的 Yingxia 文件名是来源
 > 标注。行数以 2026-12-07 克隆为准。
 >
-> 状态：路线图 + 1.0.5（Phase 1）与 1.0.6（Phase 2）实施记录。1.0.5 实施见 §6；
-> 1.0.6（Phase 2，LX 引擎 + 源管理 UI）已在本地实施完成，见 §6 末尾；Phase 3–4
-> 尚未开始。
+> 状态：路线图 + 1.0.5（Phase 1）、1.0.6（Phase 2）与 1.0.7（Phase 3）实施记录。1.0.5 实施见 §6；
+> 1.0.6（Phase 2，LX 引擎 + 源管理 UI）见 §7；1.0.7（Phase 3，酷我/咪咕目录 + 收藏/发现 +
+> 喜好 + Apple 元数据）已在本地实施完成，见 §8；Phase 4 尚未开始。
 
 ---
 
@@ -120,12 +120,19 @@ Aloha Music（Gnoix 插件，AGPL-3.0）
 - 源脚本只从用户明确导入的地址进；`console` 静默；不暴露文件系统；网络经宿主代理。
 - 实施记录见 §6 末尾、BUILD_LOG.md 1.0.6 节、VERIFICATION.md §14。
 
-### Phase 3 — 1.0.7：搜索全量 + 集合/发现 + 播放链路补齐
+### Phase 3 — 1.0.7：剩余目录 + 收藏/发现 + 喜好（已实施，本地，未推送）
 
-- 酷我/咪咕 Catalog；`MusicMatching` 全量（合并/排名/directHit）；跨平台补位
-  （Companion 查找）；探头（Range 读头 sniff + 完整度判定）；解析器并行波次、
-  预取下一首、失败恢复；健康全量 + 持久化；专辑/歌单集合页；发现架子；
-  “喜欢的歌曲”收藏；搜索过滤器；历史/续播点。
+- 酷我/咪咕 Catalog（搜索进四平台并行搜索，固定合并顺序 QQ → 网易 → 咪咕 → 酷我）；
+  专辑/歌单集合页（QQ + 网易专辑/歌单搜索与取曲，QQ 排行榜、网易榜单/推荐歌单/
+  新专辑）；发现架子（栏目合并，6 小时会话缓存）；艺人页（四平台歌曲过滤 +
+  QQ/网易专辑 + 网易艺人记录 + Apple 专辑）；“喜欢的歌曲/专辑/歌单”本地收藏
+  （`favorites.json`，与 `PlaylistStore` 同模式）；搜索页加专辑/歌单、艺人、
+  Apple Music 元数据三区；Apple Music 只做元数据（公开 iTunes Search API，无
+  MusicKit、无映匣 Worker）。
+- 本轮**没做**的仍在后面：`MusicMatching` 全量（合并/排名/directHit）、跨平台补位
+  （Companion 查找）、探头（Range 读头 sniff）、解析器并行波次、预取下一首、
+  健康全量 + 持久化、搜索过滤器、历史/续播点。实施记录见 §8、BUILD_LOG.md 1.0.7 节、
+  VERIFICATION.md §15。
 
 ### Phase 4 — 1.0.8（可选，视 Jack 决定）：歌词 + 扩展 + 皮肤
 
@@ -274,3 +281,52 @@ xinghai(kuwo)→nianxin(netease)→hyw(qq)→xinghai(netease)；`primaries` 4
 - JSC 运行时真实行为：真机上导入一个公开社区 LX 源、搜一首 QQ/网易云歌、看通道失败后 LX 是否接上并出声（仓库不内置任何第三方源脚本，须 Jack 提供或用公开社区源）。
 - 源管理 UI：设置页 LX 区的布局、文件导入（`.fileImporter` 在宿主内）、置顶/更新/删除、六形态。
 - LX 源兼容率：社区源质量参差，混淆脚本可能用到 prelude 未覆盖的 Node 语义——先保最常见路径（`lx.request` + crypto），个案按报错补。
+
+## 8. 1.0.7 实施记录（Phase 3：剩余目录 + 收藏/发现 + 喜好 + Apple 元数据）
+
+实施完成（2026-12-07，本地，未推送）。版本 1.0.7：酷我/咪咕目录 + 专辑/歌单集合页 + 发现架子 + 艺人页 + 喜欢收藏 + Apple Music 元数据。YouTube 歌单、Spotify 匹配、六通道、QQ/网易搜索、LX 引擎原样保留。
+
+### 许可证与复用
+- 本插件 AGPL-3.0，映匣 GPL-3.0：复用按“能抄就抄、改着用”，来源注明（VERIFICATION.md §15 与相关代码注释）。本轮改写复用：映匣 `MusicMiguKuwo.swift`（咪咕 MD5 签名搜索、酷我搜索）、`MusicCollectionCatalogs.swift`（QQ 集合）、`MusicNeteaseCollections.swift`（网易集合）、`MusicCollections.swift`（集合模型/排名/专辑查找）、`MusicBrowse.swift`（发现架子/栏目合并）、`MusicSearchModel.swift`（艺人页 = 歌曲搜索按艺人过滤）。逐段按本插件的 `MusicCatalogSource` / `MusicCollectionSource` / `MusicBrowseSource` 协议与 `PlaylistTrack` 模型改写，不是整段粘贴——映匣代码绑着自己的 App 壳与导航。
+- Apple Music 元数据走公开 iTunes Search API（匿名、无密钥），不是映匣的 Cloudflare Worker / MusicKit——那个后端搬不了，路线图 §3 的硬性规则仍然有效；元数据只做元数据，绝不接播放。
+
+### 新增文件（核心，Sources/YTPlaylistCore/）
+- `MD5.swift` — 纯 Swift MD5（RFC 1321；Linux 上没有 CryptoKit，咪咕签名要用）。
+- `MusicMiguKuwo.swift` — `MiguMusicCatalog`（`jadeite.migu.cn` 搜索，sign = MD5(查询 + 公开 Android 签名常量 + deviceID + 毫秒时间戳)；歌曲 ID 为 `contentId_copyrightId`）+ `KuwoMusicCatalog`（`search.kuwo.cn/r.s`；去 `MUSIC_` 前缀、`&` 拼接艺人拆开、封面 `web_albumpic_short` 拼出）。
+- `MusicCollections.swift` — `MusicCollection`（专辑/歌单，id 为 `平台:种类:集合ID`）、`MusicCollectionSource` 协议、trackLimit 500、简化 `rank`、同名专辑去重、`MusicArtist`（platform nil = Apple Music 元数据）、`MusicAlbumLookup`（known/find/best；QQ + 网易）。
+- `MusicBrowse.swift` — `MusicBrowseSection`、`MusicBrowseSource` 协议、`MusicBrowse.merge`（同 id 栏目跨目录交错合并、去重）、栏目 id charts/playlists/albums/moreCharts、shelfSize 30。
+- `MusicCollectionCatalogs.swift` — QQ 集合 + 发现 + 排行榜（集合搜索 search_type 2/3；专辑曲目 `musichallAlbum.AlbumSongList`；歌单曲目 `srfDissInfo.aiDissInfo`；排行榜 `musicToplist`，id 带 `toplist:` 前缀；歌单封面；新专辑）。
+- `NeteaseCollections.swift` — 网易集合 + 发现 + `searchArtists`（cloudsearch type 100）；专辑曲目 `/api/v1/album/<id>`；歌单曲目 `/api/v6/playlist/detail`（`n=1000`）+ trackIds 每 200 批回填 song/detail；发现 `/api/toplist`、`/api/personalized/playlist`、`/api/album/new`。有意偏离：映匣的集合搜索走 `/api/search/get/web`，该端点对数据中心 IP 回 AES 加密 `{"result": "<hex>"}`（标准 weapi 密钥解不开，2026-12-07 实测），本插件改走 `/api/cloudsearch/pc`（type 10/1000），解析形状相同、已实测明文。
+- `AppleMusicCatalog.swift` — 元数据目录（不是 `MusicCatalogSource`，没有任何播放路径）：`AppleMusicMetadata`（歌曲/专辑/艺人、iTunes ID、标题/艺人/专辑、600px 封面、发行年月/流派、曲目数/号、时长、ISRC）；`searchSongs`/`searchAlbums`/`searchArtists`、`albumTracks`/`artistAlbums`（lookup）；店面回退 TW → US（CN 店面搜中文歌常回 0 条）；封面 100px 升 600px。
+- `FavoritesStore.swift` — `Favorites`（歌曲 + 集合，新在前）+ `FavoritesStore` actor，`favorites.json` 与 `PlaylistStore` 同模式（原子写、ISO-8601、损坏读作空）；歌曲身份 = 平台 + 歌曲 ID。
+
+### 新增文件（插件，Sources/YTPlaylistPlugin/）
+- `MusicBrowseView.swift` — “发现”页：QQ + 网易架子并行取、单目录失败只丢自己的架子、6 小时会话缓存、手动刷新；横向卡片行（与首页收藏架同款）；点卡片进集合页。`CollectionCard`（封面/标题/副标题/种类·曲目数·年份）供发现页与喜欢页共用。
+- `MusicCollectionView.swift` — 集合页：封面头（标题/副标题/平台/年份/流派/曲目数）、全部播放、保存进收藏架、喜欢/取消喜欢；曲目行点播 + 长按菜单（喜欢/查看艺人/查看专辑）；专辑无年份时用 Apple 元数据补年份与流派（尽力而为，失败不显示）。
+- `MusicArtistView.swift` — 艺人页：头像/专辑数/歌曲数头、四平台歌曲搜索按艺人过滤（映匣的做法：艺人搜索就是歌曲搜索按艺人过滤）、QQ + 网易专辑搜索按艺人过滤、网易艺人记录（照片/计数）、Apple 专辑。入口：曲目行长按“查看艺人”、集合页专辑副标题、搜索页艺人行。
+- `AppleMusicAlbumView.swift` — Apple 专辑页（仅元数据）：封面头 + 曲目号/标题/时长列表，无播放入口，页内注明“仅显示曲目信息，不能播放”。
+- `FavoritesView.swift` — 喜欢页：喜欢的歌曲列表（点播、左滑取消喜欢、长按菜单）+ 喜欢的专辑/歌单横架；空态提示。
+- `MusicSearchView.swift`（改动）— 搜索并行四平台（QQ/网易/咪咕/酷我），合并顺序固定 QQ → 网易 → 咪咕 → 酷我（不再随任务完成顺序变）；新增专辑/歌单区（QQ + 网易，排名后取前 10）、艺人区（网易 + Apple，去重取前 10）、Apple Music 元数据区（歌曲点开专辑页、专辑进 Apple 专辑页，页脚注明仅元数据）；歌曲行长按菜单（喜欢/查看艺人/查看专辑）。
+
+### 改动文件
+- `Models.swift` — `PlaylistTrack` 加 `album: String? = nil`、`albumIDs: [MusicPlatform: String]? = nil`（带默认值，旧存档仍能解码）。
+- `MusicCatalogs.swift` — QQ `search` 改用共用 `call(module:method:param:)` 网关助手（请求形状不变）；QQ/网易 `track()` 补 `album`/`albumIDs`（QQ 歌单条目顶层 `albummid`/`albumname` 也要接——解析时发现的）。
+- `YTPlaylistHomeView.swift` — `YTPlaylistViewModel` 持 `FavoritesStore`（与 `PlaylistStore` 同目录）+ `@Published favorites`、`toggleLike(track:/collection:)`、`isLikedSync`（行菜单同步判断）、`openAlbum(for:)`（“查看专辑”）、`playFavorites(from:)`；首页加发现/喜欢入口；`albumDestination` / `artistDestination` 导航目的地挂在根列表上（任何已推页面都能设）；曲目行长按菜单（喜欢/查看艺人/查看专辑）。
+- `PlayerViewModel.swift` — 接 `favoritesStore`（可选参数）、`isCurrentTrackLiked`、`toggleLikeCurrentTrack()`、`refreshLikedState()`、`onFavoritesChanged` 回调（Now Playing 里点的喜欢回写首页的已发布列表）。
+- `NowPlayingView.swift` — 更多菜单加喜欢/取消喜欢当前曲目。
+- `manifest.json`、`GnoixPlugin-Info.plist`、`YTPlaylistModule.swift` — 版本 1.0.7、详情加新功能说明。
+- `Resources/zh-Hans.lproj/Localizable.strings`、`Resources/en.lproj/Localizable.strings` — 新增 `browse.*`、`collection.*`、`artist.*`、`favorites.*`、`search.collectionsHeader`、`search.artistsHeader`、`search.appleHeader`、`search.appleMusic`、`apple.metadataOnlyNote`（中英双语，140 键齐全无重复）。
+- `scripts/gen-xcodeproj.py` — CORE_FILES +8、PLUGIN_FILES +5，已重生成 `project.pbxproj`（47 个文件）。
+- `docs/YINGXIA-FULL-PORT-PLAN.md` 本节 + §2 Phase 3 描述按实做更新；`VERIFICATION.md` §15；`BUILD_LOG.md` 1.0.7 节；`README.md` 状态与新功能。
+
+### 测试（Tests/YTPlaylistCoreTests/）
+- 新增：`MiguKuwoParsingTests`（MD5 四向量、固定时间戳签名 `09e49f08…`、咪咕 ID 拆分、咪咕/酷我解析夹具）、`CollectionParsingTests`（QQ/网易专辑与歌单集合、专辑/歌单曲目、排行榜 id/解析、`MusicCollections.rank`、`MusicAlbumLookup.known/best`）、`MusicBrowseParsingTests`（QQ/网易发现解析、空答案、合并交错 + 去重）、`AppleMusicParsingTests`（iTunes 歌曲搜索、专辑 lookup 含 skipFirst、艺人搜索、封面升 600px、坏 JSON 抛错）、`FavoritesStoreTests`（喜欢/取消/切换、平台隔离身份、集合喜欢、跨实例持久化、损坏文件读作空）。
+- `LiveVerificationTests` 加 6 个门控 live 测试（`YTPLAYLIST_LIVE_SEARCH=1`）：Kuwo、Migu、网易集合、网易艺人、QQ 集合、Apple Music。
+- 结果：**200 测 0 失败，10 个 live 跳过**（无环境变量）。`swift build` 干净；`python3 scripts/check-project.py` 275 PASS 0 FAIL；`swiftc -parse` 9 个新增/改动插件文件无语法错（只剩 Linux 上无 SwiftUI/UIKit/GnoixPluginKit 的意料内报错）。
+- Live 实测（2026-12-07，本机数据中心 IP）：Kuwo 20 首（首首 晴天）、Migu 25 首（首首 晴天）、网易艺人 20（首位 周杰伦）、Apple Music 25 首（首首 晴天 — 周杰倫；艺人专辑 49 张）、QQ 集合 20 张专辑（首张 太阳之子——出乎意料，QQ 集合搜索在本机能通，歌曲搜索仍 2001）、网易集合 20 张专辑（首张 Partners 拍档 13 首）+ 20 个歌单（首个 周杰伦-Jay 『网易云精选』143 首）。网易集合 live 测试前两次跑都报 NSURLError -1001（60 秒超时，分别在 67.4s 与 62.1s 失败），第三次 4.0 秒通过——端点本身没问题（curl 与 Swift 探针同参数同代码路径 4 步全程 3 秒内），是数据中心 IP 的间歇性限流/抖动，不是代码缺陷；测试里不重试（真机 residential IP 不受影响）。
+
+### 未验证项（需 CI xcodebuild + Jack 真机）
+- 插件目标编译（Linux 无 Xcode/SwiftUI/MediaPlayer/UIKit/GnoixPluginKit）；新视图（发现/集合/艺人/喜欢/Apple 专辑）只在 iOS 工具链下解析。
+- 发现/集合/艺人/喜欢页的布局与六形态、长按菜单、“查看专辑/艺人”导航（目的地挂在根列表上，从已推页面触发的跳转）、Now Playing 喜欢按钮与首页列表的同步、收藏持久化跨 Gnoix 重启。
+- QQ 搜索在真机 residential IP 上是否正常（本机仍 2001；QQ 集合搜索却能通，两者行为不一致，以真机为准）；酷我/咪咕搜索在真机上；Apple 元数据店面回退（TW → US）在真机上。
+- 本轮没做的仍在后面：`MusicMatching` 全量（合并/排名/directHit）、跨平台补位、探头、解析器并行波次、预取、健康持久化、搜索过滤器、历史/续播点。
