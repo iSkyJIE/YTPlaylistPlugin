@@ -33,6 +33,14 @@ import Security
 /// One loaded script: its context, its serial queue, and the
 /// `__host` bridge state. All JavaScript evaluation happens on
 /// `queue`; everything else that crosses threads is lock-guarded.
+/// Weak holder for a session, safe to capture in @Sendable
+/// closures: the session's cross-thread state is lock-guarded,
+/// and the box itself only carries a weak reference.
+private final class WeakSessionBox: @unchecked Sendable {
+    weak var session: JSCSourceSession?
+    init(_ session: JSCSourceSession) { self.session = session }
+}
+
 final class JSCSourceSession {
     let sourceID: String
     let script: String
@@ -175,7 +183,7 @@ final class JSCSourceSession {
                 self?.context.evaluateScript(script)
             }
         } else {
-            queue.sync { [weak self] in
+            _ = queue.sync { [weak self] in
                 self?.context.evaluateScript(script)
             }
         }
@@ -420,6 +428,9 @@ final class JSCSourceSession {
         guard isECB || ivData.count == kCCBlockSizeAES128 else { return nil }
         var out = Data(count: data.count + kCCBlockSizeAES128)
         var outLen = 0
+        // `out.count` must not be read inside the closure: the
+        // buffer is exclusively borrowed there, so hoist it.
+        let outCapacity = out.count
         let status = out.withUnsafeMutableBytes { outPtr in
             data.withUnsafeBytes { dataPtr in
                 key.withUnsafeBytes { keyPtr in
@@ -430,7 +441,7 @@ final class JSCSourceSession {
                             keyPtr.baseAddress, key.count,
                             isECB ? nil : ivPtr.baseAddress,
                             dataPtr.baseAddress, data.count,
-                            outPtr.baseAddress, out.count, &outLen)
+                            outPtr.baseAddress, outCapacity, &outLen)
                     }
                 }
             }
@@ -582,16 +593,17 @@ final class JSCSourceRuntime {
             "musicInfo": musicInfo,
         ]
         let answer: String? = try await withTimeout(seconds: Self.lookupTimeout) { resume in
-            let callback: @convention(block) (JSValue?, JSValue?) -> Void = { [weak session] err, result in
-                guard let session, !session.invalid else { return }
+            let box = WeakSessionBox(session)
+            let callback: @convention(block) (JSValue?, JSValue?) -> Void = { err, result in
+                guard let session = box.session, !session.invalid else { return }
                 if let err, !err.isNull, !err.isUndefined {
                     resume(.failure(SourceError.noResource))
                     return
                 }
                 resume(.success(result?.toString()))
             }
-            session.queue.async { [weak session] in
-                guard let session else { return }
+            session.queue.async {
+                guard let session = box.session else { return }
                 guard let fn = session.context.objectForKeyedSubscript("__lxMusicUrl"),
                       !fn.isUndefined else {
                     // The driver is missing (prelude or script
