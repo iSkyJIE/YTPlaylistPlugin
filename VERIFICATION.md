@@ -4,10 +4,10 @@ Date: 2026-12-06 / 2026-12-07 (HST). All checks below were run on this
 Linux VM unless marked otherwise. Nothing in this file claims a device
 test that did not happen.
 
-## 1. Unit tests — 33/33 pass (+ 1 live test, skipped by default)
+## 1. Unit tests — 37/37 pass (+ 1 live test, skipped by default)
 
 `swift test` (Swift 6.1.2, Ubuntu 24.04), `scripts/build-core-linux.sh`:
-34 tests total — 33 unit tests pass, the live test skips without env
+38 tests total — 37 unit tests pass, the live test skips without env
 vars (it passed separately, see §2).
 
 | Suite | Tests | Result |
@@ -16,7 +16,7 @@ vars (it passed separately, see §2).
 | BrowseParsingTests (fixture: title/count/tracks/artist/duration/cover, continuation token, legacy fallback, visitorData) | 6 | pass |
 | PlaybackQueueTests (sequential, repeat all/one, shuffle, jump, empty) | 7 | pass |
 | PlaylistStoreTests (add/load/remove, no-audio-URL assertion, ordering) | 3 | pass |
-| BotCheckTests (bot-check detection, error message, classifier; §7) | 5 | pass |
+| BotCheckTests (bot-check detection, error message, classifier; §7, §9) | 9 | pass |
 | NowPlayingInfoTests (dictionary builder; §8) | 7 | pass |
 
 Two failures found and fixed during the run (both are now passing):
@@ -38,6 +38,8 @@ clean by the fixture generator (asserts no `googlevideo`, no real token).
 playlist ids from the environment (ids are not in any file). Re-run
 2026-12-07 07:56 HST after the bot-check retry rework (§7): passed in
 15.1 s with no retry triggered (this VM's IP is not bot-checked).
+Re-run 2026-12-07 08:45 HST after the §9 HTTP 403 rework: passed in
+15.2 s, again with no retry triggered.
 
 - List 1 (the user's original list, title "音乐"): full fetch returned
   **>200 tracks** (asserted), distinct videoIds, every track has a
@@ -273,3 +275,75 @@ fixed locally, and verified below. Nothing was pushed from this VM
   the wiring (session, info center, remote commands, artwork) is
   verified by code review against the MusicPlugin binary's symbol
   set, not by a device run. Device checklist for it is in §5.
+
+## 9. CI Build #11 repairs (2026-12-07, run 47781438439, commit ed491a6)
+
+Both failures of the 1.0.1 build, fixed locally; nothing pushed.
+
+### 9a. plugin-ios: "ambiguous expression" on all 5 remote commands
+
+- **Root cause (exact):** `PlayerViewModel.registerRemoteCommands`
+  used the trailing-closure form
+  `command.addTarget { [weak self] _ in ... }`. That form is
+  ambiguous between MPRemoteCommand's two `addTarget` overloads
+  (target/action vs handler), and Swift refused all five calls
+  with "ambiguous expression, needs type annotation".
+- **Fix:** every handler now uses the explicit `addTarget(handler:)`
+  form with a fully typed closure,
+  `(_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus`
+  (the change-position command takes a named
+  `commandEvent: MPRemoteCommandEvent` and downcasts it to
+  `MPChangePlaybackPositionCommandEvent`, as in Apple's own
+  examples). No handler body changed.
+- **Second latent error found while fixing:** `addTarget(handler:)`
+  returns `Any`, and an `Any` does not implicitly convert to
+  `NSObjectProtocol` — proven with a real compile test on this VM
+  (`value of type 'Any' does not conform to specified type
+  'NSObjectProtocol'`). Once the ambiguity was fixed, the token
+  storage would have failed next. The stored token type is now
+  `Any` (the time-observer token in the same file already uses
+  `Any?`; `removeTarget(_:)` takes `Any?`, so `deinit` is
+  unchanged).
+- **Evidence:** handler signatures checked against the documented
+  MediaPlayer API and the canonical
+  `addTarget(handler: { [weak self] (_) -> MPRemoteCommandHandlerStatus
+  in ... })` pattern; all five call sites re-read; no other bare
+  `addTarget` call remains in the plugin sources.
+- **Honest limit:** MediaPlayer/UIKit cannot compile on this Linux
+  VM, so the fix is verified by that review plus the token-type
+  compile test — only CI `xcodebuild` proves the plugin target
+  compiles. If CI still reports an error here, it will be a new
+  error, not this one.
+
+### 9b. core-linux: live test got HTTP 403 from YouTube
+
+- **Root cause:** the live check hit an HTTP 403 from the
+  player/browse endpoints on the GitHub runner IP — the same
+  datacenter-IP bot-check as before, but in a different shape: a
+  bare 403 with no JSON body, so there was no playability body to
+  inspect. `postJSON` threw it as plain `.httpStatus(403)`, which
+  the live test does not treat as retryable, so the job failed
+  with a generic error and no retry.
+- **Fix (live check NOT weakened, NOT deleted):** new pure
+  classifier `InnerTubeClient.botCheckError(statusCode:data:)` —
+  403 is BOT_CHECK regardless of body; a 2xx body carrying the
+  bot-check phrase is BOT_CHECK; anything else returns nil and
+  the caller applies its normal handling. `postJSON` (player +
+  browse) now consults it before the status guard, and the
+  homepage visitorData fetch (`VisitorDataCache.refresh`, the live
+  path used before every player call) does the same, so a 403
+  there also retries instead of failing as a misleading network
+  error. The live test's existing retry-once + explicit BOT_CHECK
+  failure message now triggers for the 403 shape too; its failure
+  message was updated to say "bot-check page / HTTP 403". The
+  `.botCheck` description now mentions the 403 shape as well.
+  (`fetchVisitorData()` is dead code — no callers, the actor cache
+  is the live path — left untouched.)
+- **Evidence:** `swift build` clean; `swift test` — 38 tests, 0
+  failures (37 unit + 1 live skipped without env vars), including
+  4 new `BotCheckTests` for the classifier (403 empty body, 403
+  with error JSON, 200 + bot phrase, nil for 200/404/500/429);
+  live test re-run from this VM 2026-12-07 08:45 HST: passed in
+  15.2 s (this IP is not challenged, so the retry path itself is
+  verified at the classification layer by the unit tests, as
+  before). `check-project.py` all pass.

@@ -241,3 +241,73 @@ display itself is still owed (checklist in VERIFICATION.md §5).
 
 No change to audio resolution or playlist logic; no hardcoded
 playlist or track; no API key or signed URL added anywhere.
+
+## Repair — CI Build #11 (2026-12-07, run 47781438439, commit ed491a6)
+
+Version stays 1.0.1 — this is a fix to the unreleased 1.0.1. Nothing
+pushed (no git auth on this VM).
+
+### 1. plugin-ios: "ambiguous expression" on the 5 remote commands
+
+- Root cause: `PlayerViewModel.registerRemoteCommands` used the
+  trailing-closure form `command.addTarget { [weak self] _ in ... }`,
+  ambiguous between MPRemoteCommand's two `addTarget` overloads
+  (target/action vs handler). Swift refused all five calls.
+- Fix: explicit `addTarget(handler:)` with fully typed closures
+  `(_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus`
+  (change-position takes a named `commandEvent` and downcasts to
+  `MPChangePlaybackPositionCommandEvent`). No handler body changed.
+- Second latent error found while fixing: `addTarget(handler:)`
+  returns `Any`, and `Any` does not implicitly convert to
+  `NSObjectProtocol` — proven with a real compile test on this VM.
+  The stored token type is now `Any` (same as the time-observer
+  token in the same file; `removeTarget(_:)` takes `Any?`).
+- Verified as far as this Linux VM allows: handler signatures
+  checked against the documented MediaPlayer API and the canonical
+  `addTarget(handler:)` pattern; all five call sites re-read; no
+  other bare `addTarget` remains in the plugin sources. MediaPlayer
+  cannot compile here — CI `xcodebuild` is still the proof.
+
+### 2. core-linux: live test got HTTP 403 from YouTube
+
+- Root cause: bare HTTP 403 with no JSON body from the
+  player/browse endpoints on the runner IP — same datacenter-IP
+  bot-check as before, different shape. `postJSON` threw it as
+  plain `.httpStatus(403)`, which the live test does not treat as
+  retryable, so the job failed generically with no retry.
+- Fix (live check NOT weakened, NOT deleted): new pure classifier
+  `InnerTubeClient.botCheckError(statusCode:data:)` — 403 is
+  BOT_CHECK regardless of body; 2xx + bot phrase is BOT_CHECK;
+  anything else returns nil. `postJSON` and the homepage
+  visitorData fetch (`VisitorDataCache.refresh`) consult it, so a
+  403 now retries once with fresh visitorData and, if it persists,
+  fails with an explicit BOT_CHECK message. `.botCheck`
+  description and the live-test failure message now mention the
+  403 shape. Dead `fetchVisitorData()` left untouched.
+- Verification: `swift build` clean; `swift test` — 38 tests, 0
+  failures (37 unit + 1 live skipped), including 4 new
+  `BotCheckTests` for the classifier; live test from this VM
+  2026-12-07 08:45 HST passed in 15.2 s (retry not triggered —
+  this IP is not challenged); `python3 scripts/check-project.py`
+  all pass.
+
+### Changed files (upload exactly these)
+
+1. `Sources/YTPlaylistPlugin/PlayerViewModel.swift` — explicit
+   typed `addTarget(handler:)` closures (5 commands); token type
+   `NSObjectProtocol` → `Any`.
+2. `Sources/YTPlaylistCore/InnerTubeClient.swift` — new
+   `botCheckError(statusCode:data:)` classifier; `postJSON` and
+   `VisitorDataCache.refresh` use it for HTTP 403.
+3. `Sources/YTPlaylistCore/Models.swift` — `.botCheck` doc +
+   description mention the HTTP 403 shape.
+4. `Tests/YTPlaylistCoreTests/BotCheckTests.swift` — 4 new tests
+   for the 403 classifier.
+5. `Tests/YTPlaylistCoreTests/LiveVerificationTests.swift` —
+   BOT_CHECK failure message mentions HTTP 403.
+6. `VERIFICATION.md` — §1 counts (37 unit), §2 re-run timing,
+   new §9.
+7. `BUILD_LOG.md` — this section.
+
+No change to playlist/audio logic; no hardcoded playlist or track;
+no API key or signed URL added anywhere.
