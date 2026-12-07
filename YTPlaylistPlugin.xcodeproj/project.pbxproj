@@ -76,12 +76,12 @@
 		100000000000000000000008 /* YTPlaylistCore */ = {
 			isa = PBXGroup;
 			children = (
-				300000000000000000000001 /* Models.swift */,,
-				300000000000000000000002 /* PlaylistURLParser.swift */,,
-				300000000000000000000003 /* InnerTubeClient.swift */,,
-				300000000000000000000004 /* PlaylistStore.swift */,,
-				300000000000000000000005 /* PlaybackQueue.swift */,,
-				300000000000000000000006 /* URLSession+Compat.swift */,
+				300000000000000000000001 /* Models.swift */,
+				300000000000000000000002 /* PlaylistURLParser.swift */,
+				300000000000000000000003 /* InnerTubeClient.swift */,
+				300000000000000000000004 /* PlaylistStore.swift */,
+				300000000000000000000005 /* PlaybackQueue.swift */,
+				300000000000000000000006 /* URLSession+Compat.swift */
 			);
 			path = YTPlaylistCore;
 			sourceTree = "<group>";
@@ -89,11 +89,11 @@
 		100000000000000000000009 /* YTPlaylistPlugin */ = {
 			isa = PBXGroup;
 			children = (
-				30000000000000000000000B /* YTPlaylistPluginEntry.swift */,,
-				30000000000000000000000C /* YTPlaylistModule.swift */,,
-				30000000000000000000000D /* YTPlaylistHomeView.swift */,,
-				30000000000000000000000E /* PlayerViewModel.swift */,,
-				30000000000000000000000F /* Localization.swift */,
+				30000000000000000000000B /* YTPlaylistPluginEntry.swift */,
+				30000000000000000000000C /* YTPlaylistModule.swift */,
+				30000000000000000000000D /* YTPlaylistHomeView.swift */,
+				30000000000000000000000E /* PlayerViewModel.swift */,
+				30000000000000000000000F /* Localization.swift */
 			);
 			path = YTPlaylistPlugin;
 			sourceTree = "<group>";
@@ -191,17 +191,17 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				200000000000000000000001 /* Models.swift in Sources */,,
-				200000000000000000000002 /* PlaylistURLParser.swift in Sources */,,
-				200000000000000000000003 /* InnerTubeClient.swift in Sources */,,
-				200000000000000000000004 /* PlaylistStore.swift in Sources */,,
-				200000000000000000000005 /* PlaybackQueue.swift in Sources */,,
-				200000000000000000000006 /* URLSession+Compat.swift in Sources */,,
-				20000000000000000000000B /* YTPlaylistPluginEntry.swift in Sources */,,
-				20000000000000000000000C /* YTPlaylistModule.swift in Sources */,,
-				20000000000000000000000D /* YTPlaylistHomeView.swift in Sources */,,
-				20000000000000000000000E /* PlayerViewModel.swift in Sources */,,
-				20000000000000000000000F /* Localization.swift in Sources */,
+				200000000000000000000001 /* Models.swift in Sources */,
+				200000000000000000000002 /* PlaylistURLParser.swift in Sources */,
+				200000000000000000000003 /* InnerTubeClient.swift in Sources */,
+				200000000000000000000004 /* PlaylistStore.swift in Sources */,
+				200000000000000000000005 /* PlaybackQueue.swift in Sources */,
+				200000000000000000000006 /* URLSession+Compat.swift in Sources */,
+				20000000000000000000000B /* YTPlaylistPluginEntry.swift in Sources */,
+				20000000000000000000000C /* YTPlaylistModule.swift in Sources */,
+				20000000000000000000000D /* YTPlaylistHomeView.swift in Sources */,
+				20000000000000000000000E /* PlayerViewModel.swift in Sources */,
+				20000000000000000000000F /* Localization.swift in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
