@@ -55,7 +55,7 @@ struct SettingsView: View {
             }
 
             Section {
-                ForEach(subscription.listing.channels) { channel in
+                ForEach(subscription.listing.channels, id: \.self) { channel in
                     channelRow(channel)
                 }
                 if subscription.listing.channels.isEmpty {
