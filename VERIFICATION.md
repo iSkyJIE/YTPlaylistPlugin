@@ -4,10 +4,10 @@ Date: 2026-12-06 / 2026-12-07 (HST). All checks below were run on this
 Linux VM unless marked otherwise. Nothing in this file claims a device
 test that did not happen.
 
-## 1. Unit tests — 21/21 pass (+ 1 live test, skipped by default)
+## 1. Unit tests — 26/26 pass (+ 1 live test, skipped by default)
 
 `swift test` (Swift 6.1.2, Ubuntu 24.04), `scripts/build-core-linux.sh`:
-22 tests total — 21 unit tests pass, the live test skips without env
+27 tests total — 26 unit tests pass, the live test skips without env
 vars (it passed separately, see §2).
 
 | Suite | Tests | Result |
@@ -16,6 +16,7 @@ vars (it passed separately, see §2).
 | BrowseParsingTests (fixture: title/count/tracks/artist/duration/cover, continuation token, legacy fallback, visitorData) | 6 | pass |
 | PlaybackQueueTests (sequential, repeat all/one, shuffle, jump, empty) | 7 | pass |
 | PlaylistStoreTests (add/load/remove, no-audio-URL assertion, ordering) | 3 | pass |
+| BotCheckTests (bot-check detection, error message, classifier; §7) | 5 | pass |
 
 Two failures found and fixed during the run (both are now passing):
 - PlaylistStore decoded nothing after save: the encoder wrote ISO-8601
@@ -30,10 +31,12 @@ thumbnail sources reduced to display images, continuation token replaced
 with `TEST_CONTINUATION_TOKEN`, all googlevideo URLs stripped. Verified
 clean by the fixture generator (asserts no `googlevideo`, no real token).
 
-## 2. Live network check in Swift — pass (11.2 s)
+## 2. Live network check in Swift — pass (15.1 s after the §7 rework)
 
 `swift test --filter LiveVerificationTests` with two different public
-playlist ids from the environment (ids are not in any file):
+playlist ids from the environment (ids are not in any file). Re-run
+2026-12-07 07:56 HST after the bot-check retry rework (§7): passed in
+15.1 s with no retry triggered (this VM's IP is not bot-checked).
 
 - List 1 (the user's original list, title "音乐"): full fetch returned
   **>200 tracks** (asserted), distinct videoIds, every track has a
@@ -69,10 +72,14 @@ Same JSON paths as the Swift code, run separately in Python:
 
 ## 4. Project consistency — `python3 scripts/check-project.py`
 
-Final run after the tree was complete (2026-12-07 07:30 HST):
+Final run after the §7 repairs (2026-12-07 07:57 HST):
 **all project checks passed** (exit 0), including the single-module
 rule below. What it checks:
 
+- (new, check 0) project.pbxproj parses as a strict OpenStep plist —
+  the format xcodebuild reads — and every object reference in it
+  resolves. Added after CI run 47773729733, where a `,,` generator bug
+  made the project unparseable (see §7).
 - pbxproj file references == files on disk (11 Swift files); all 11 in
   the Sources build phase.
 - Every `L.string("...")` key used in the plugin sources exists in both
@@ -97,7 +104,11 @@ rule below. What it checks:
   consistency, but only a real `xcodebuild` proves it compiles against
   GnoixPluginKit (SwiftUI/AVKit imports, `GnoixModuleContext` field
   names, `LanguageManager` API). Run `bash scripts/package-plugin.sh`
-  on macOS, or the `plugin-ios` CI job.
+  on macOS, or the `plugin-ios` CI job. Update 2026-12-07: the
+  project file itself is now verified parseable (strict OpenStep parse
+  + full object-graph check, §7), so the "corrupt project" failure
+  from run 47773729733 should not recur; what remains unverified is
+  compilation against the real GnoixPluginKit, not parsing.
 - [ ] **Install + device test**: needs the built `.gnoixplugin` on an
   iPhone with Gnoix. Checklist (from README): add list A (955 tracks,
   first track plays, "play all" runs several tracks), add list B
@@ -125,3 +136,84 @@ rule below. What it checks:
   app already provides to its modules. If background playback does not
   work on device, that is a host audio-session question, not a parser
   bug — file it separately with the device result.
+
+## 7. CI run 47773729733 repairs (2026-12-07, head f611452)
+
+First GitHub build failed in both jobs. Both root causes found,
+fixed locally, and verified below. Nothing was pushed from this VM
+(no git auth here); the changed files are listed in BUILD_LOG.md.
+
+### 7a. plugin-ios: "project is corrupt / cannot be parsed"
+
+- **Root cause:** `scripts/gen-xcodeproj.py` built the three list
+  joins (`core_children`, `plugin_children`, `sources_files`) as
+  `",\n".join("... /* %s */," % ...)` — every item already ended
+  with a comma, and `join` added another one between items. The
+  generated `project.pbxproj` had **19 `,,` sequences** (an empty
+  array element), which is a syntax error in the OpenStep plist
+  format xcodebuild reads. The old `check-project.py` never saw it:
+  its checks are regex-based and do not validate plist syntax.
+- **Fix:** items in the three joins no longer carry a trailing comma
+  (the join supplies the separators); `gen-xcodeproj.py` now carries
+  a comment explaining why. Regenerated `project.pbxproj` (`0` `,,`).
+- **Evidence (two independent checks):**
+  1. A strict OpenStep parser (written for this fix, stdlib only):
+     the fixed file parses; the pre-fix file fails at line 79 with
+     `expected a value (got , ',')`. The parser was validated against
+     three known-good, Xcode-generated projects (YTDLP template,
+     MagicDD, LiveContainer) — all parse OK. (The `pbxproj` pip
+     package was tried first and is NOT usable as a check: it rejects
+     even those proven files.)
+  2. `scripts/check-project.py` now includes the strict parse as
+     check 0 plus an object-reference resolution check; full run
+     passes (exit 0). A regression probe (one `,,` reintroduced)
+     is rejected by the same parser, so a future generator bug fails
+     fast on Linux before reaching macOS.
+  3. Parsed object graph of the fixed file: rootObject is PBXProject,
+     1 target, 11 source files in the Sources phase, 48 objects, all
+     references resolve, no duplicate ids. The `.xcscheme` was also
+     re-validated as XML plist.
+- **Still needs a real run:** only `xcodebuild` on macOS proves the
+  project compiles against GnoixPluginKit (§5).
+
+### 7b. core-linux: live test hit YouTube's bot-check
+
+- **Root cause:** not a code bug. The GitHub runner IP is a
+  datacenter IP, and YouTube answered the live test with "Sign in
+  to confirm you're not a bot" instead of data. The player call
+  already retried once with fresh visitorData inside
+  `resolveAudioURL`; the runner IP stayed challenged.
+- **Fix (no silent weakening — the live check still runs every
+  build):**
+  - New `PlaylistError.botCheck` case (`Models.swift`): `errorDescription`
+    is prefixed `BOT_CHECK: …`; the plugin UI maps it to the existing
+    `playlist.error.network` string (a bot-check is a network /
+    environment condition — no new strings, no behaviour change for
+    users, no login is ever attempted).
+  - `InnerTubeClient` now detects the bot-check phrase in raw
+    response bodies (`isBotCheckResponse`, pure function) in
+    `postJSON` (covers /browse and /player) and in the homepage
+    visitorData fetch, throwing `.botCheck` instead of a misleading
+    "parsing failed" or generic playability error. The player retry
+    branch now throws `.botCheck` on the second LOGIN_REQUIRED.
+  - `LiveVerificationTests` retries the whole check ONCE with a
+    fresh client (fresh visitorData), 10 s later; if the bot-check
+    persists it fails with an explicit `BOT_CHECK: …` message
+    naming the datacenter IP as the cause.
+  - New `BotCheckTests` (5 tests): detection on HTML and JSON
+    bodies, no false positive on normal JSON / empty data, error
+    message + UI key, classifier behaviour.
+  - `.github/workflows/build.yml`: live step unchanged (still runs
+    every build); comment added explaining the in-test retry and
+    that a BOT_CHECK failure means "re-run later", not "fix code".
+- **Evidence:** `swift build` clean; `swift test` — 27 tests, 0
+  failures (26 unit + 1 live skipped without env vars); live test
+  with env ids passed in 15.1 s from this VM (no bot-check here, so
+  the retry did not trigger); `check-project.py` all pass.
+- **Honest limit:** the retry-then-BOT_CHECK path itself could not
+  be triggered live from this VM (this IP is not challenged), so it
+  is verified at the classification layer (unit tests) and by code
+  review, not by an observed bot-check. The next CI run from a
+  challenged runner IP is the live proof: expect either a pass
+  (retry cleared it) or a failure whose log says BOT_CHECK.
+

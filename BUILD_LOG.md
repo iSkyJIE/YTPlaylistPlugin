@@ -77,3 +77,91 @@ Plugin source tree (complete) in this folder:
   there is no release to point at yet.
 - `manifest.json` id is the short `ytplaylist` (MagicDD convention),
   bundle id `com.gnoix.plugin.ytplaylist`.
+
+## Repair — CI run 47773729733 (2026-12-07, head f611452)
+
+First GitHub build failed in both jobs. Fixed locally in this folder;
+nothing was pushed from this VM (no git auth here). Upload only the
+files listed under "Changed files" below.
+
+### 1. plugin-ios: xcodebuild "project is corrupt / cannot be parsed"
+
+- Root cause: `scripts/gen-xcodeproj.py` built `core_children`,
+  `plugin_children` and `sources_files` as
+  `",\n".join("... /* %s */," % ...)` — each item already ended with a
+  comma and `join` added another one. The generated
+  `project.pbxproj` contained **19 `,,`** (empty array elements),
+  a syntax error in the OpenStep plist format xcodebuild reads.
+  The old `check-project.py` could not see it (regex checks only).
+- Fix: the three joins no longer put a trailing comma on items
+  (comment added in the generator explaining why); pbxproj
+  regenerated — `,,` count now 0.
+- Verification (two independent checks):
+  - Strict OpenStep parser (new, stdlib only): fixed file parses;
+    pre-fix file fails at line 79 (`expected a value (got , ',')`).
+    Validated against three known-good Xcode-generated projects
+    (YTDLP template, MagicDD, LiveContainer) — all parse OK. The
+    `pbxproj` pip package was tried and is NOT a valid check: it
+    rejects even those proven files.
+  - `scripts/check-project.py` now includes the strict parse as
+    check 0 plus object-reference resolution; full run passes
+    (exit 0). A probe with one `,,` reintroduced is rejected, so a
+    future generator bug fails fast on Linux. Parsed object graph:
+    rootObject PBXProject, 1 target, 11 source files, 48 objects,
+    all references resolve, no duplicate ids. `.xcscheme`
+    re-validated as XML plist.
+
+### 2. core-linux: live test hit YouTube's bot-check
+
+- Root cause: not a code bug. The GitHub runner IP is a datacenter
+  IP; YouTube answered "Sign in to confirm you're not a bot".
+  The player call's built-in single retry with fresh visitorData
+  was already there; the runner IP stayed challenged.
+- Fix (live check still runs on every build — not deleted, not
+  weakened, only classified):
+  - New `PlaylistError.botCheck` (`Models.swift`): description
+    prefixed `BOT_CHECK: …`; UI maps it to the existing
+    `playlist.error.network` string (no new strings, no behaviour
+    change, no login ever attempted).
+  - `InnerTubeClient.isBotCheckResponse(data:)` (pure, testable)
+    detects the bot-check phrase in raw bodies in `postJSON`
+    (/browse + /player) and in the homepage visitorData fetch;
+    the player retry branch throws `.botCheck` on the second
+    LOGIN_REQUIRED.
+  - `LiveVerificationTests` retries the whole check ONCE with a
+    fresh client (fresh visitorData), 10 s later; if the bot-check
+    persists it fails with an explicit `BOT_CHECK: …` message.
+  - New `BotCheckTests` (5 tests, no network).
+  - `build.yml`: live step unchanged; comment added (a BOT_CHECK
+    failure means "re-run later", not "fix code").
+- Verification: `swift build` clean; `swift test` — 27 tests,
+  0 failures (26 unit + 1 live skipped without env vars); live
+  test with env ids passed in 15.1 s from this VM (no bot-check
+  here, retry not triggered); `check-project.py` all pass.
+- Honest limit: the retry-then-BOT_CHECK path could not be
+  triggered live from this VM (this IP is not challenged) — it is
+  verified at the classification layer (unit tests) and by code
+  review. The next CI run from a challenged runner IP is the live
+  proof: expect a pass (retry cleared it) or a failure whose log
+  says BOT_CHECK.
+
+### Changed files (upload exactly these)
+
+1. `scripts/gen-xcodeproj.py` — trailing-comma fix in the 3 joins.
+2. `YTPlaylistPlugin.xcodeproj/project.pbxproj` — regenerated (no `,,`).
+3. `scripts/check-project.py` — new check 0: strict OpenStep parse
+   + object-reference resolution.
+4. `Sources/YTPlaylistCore/Models.swift` — new `PlaylistError.botCheck`.
+5. `Sources/YTPlaylistCore/InnerTubeClient.swift` — bot-check
+   detection (`isBotCheckResponse`), `.botCheck` in `postJSON`,
+   homepage fetch, and the player retry branch.
+6. `Tests/YTPlaylistCoreTests/LiveVerificationTests.swift` — retry
+   once on bot-check, then fail with BOT_CHECK.
+7. `Tests/YTPlaylistCoreTests/BotCheckTests.swift` — new, 5 tests.
+8. `.github/workflows/build.yml` — comment only (live step unchanged).
+9. `VERIFICATION.md` — §1 counts (26/26), §2 re-run timing, §4
+   check 0, §5 iOS-build note, new §7 repair record.
+10. `BUILD_LOG.md` — this section.
+
+No behaviour change to the plugin, no hardcoded playlist, no API
+key, no signed URL added anywhere.
