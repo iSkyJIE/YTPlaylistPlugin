@@ -1,10 +1,10 @@
-/* YouTube Playlist — English */
-"plugin.title" = "YouTube Playlist";
+/* Aloha Music — English */
+"plugin.title" = "Aloha";
 
 "home.addSection" = "Add playlist";
 "home.urlPlaceholder" = "Paste a YouTube or Spotify playlist link";
 "home.paste" = "Paste";
-"home.add" = "Add to My Playlists";
+"home.add" = "Add to Collected Playlists";
 "home.adding" = "Reading playlist…";
 "home.hint" = "Any public playlist works: YouTube (youtube.com / music.youtube.com playlist links, watch links with a list parameter, or a bare playlist ID) and Spotify (open.spotify.com playlist links, spotify:playlist: links, or a bare playlist ID). Public lists only; YouTube plays directly, Spotify tracks play by matching to YouTube — no matching to other sources.";
 "home.myPlaylists" = "My Playlists";
@@ -38,3 +38,60 @@
 "playlist.error.notAccessible" = "This playlist cannot be read: it may be private, unlisted or deleted. This plugin never logs in to YouTube, so only public playlists work.";
 "playlist.error.noTracks" = "No playable videos in this playlist.";
 "playlist.error.unplayable" = "This track cannot be played right now — skipped to the next one.";
+
+"tracklist.sourceNote" = "Sourced playlist: each track resolves its audio through the source channels when it plays (see the Sources switches in Settings).";
+
+"music.platform.qq" = "QQ Music";
+"music.platform.netease" = "NetEase Cloud Music";
+"music.platform.kuwo" = "Kuwo Music";
+"music.platform.migu" = "Migu Music";
+
+"settings.title" = "Settings";
+"settings.playback" = "Playback";
+"settings.audioQuality" = "Audio quality";
+"settings.audioQuality.auto" = "Auto";
+"settings.audioQuality.high" = "High";
+"settings.audioQuality.standard" = "Standard";
+"settings.audioQualityNote" = "Auto and High use the high-bitrate audio (YouTube's LC-AAC); Standard uses the low-bitrate one (HE-AAC) and saves data. Source channels pick their lossless / high / standard tier from this setting.";
+"settings.playerStyle" = "Player style";
+"settings.playerStyle.standard" = "Standard";
+"settings.playerStyle.glass" = "Glass";
+"settings.sync" = "Sync";
+"settings.autoSync" = "Auto-sync";
+"settings.autoSync.15" = "Every 15 minutes";
+"settings.autoSync.30" = "Every 30 minutes";
+"settings.autoSync.60" = "Every 60 minutes";
+"settings.autoSync.manual" = "Manual";
+"settings.sources" = "Sources";
+"settings.noChannels" = "No source channels available (subscription not loaded).";
+"settings.noteGD" = "GD Studio channel: personal non-commercial use, at most 50 requests per 5 minutes; it rate-limits beyond that.";
+"settings.noteXinghai" = "Xinghai channel: only used when every other channel fails (fallback channel).";
+"settings.hywKeyRequired" = "A key is required to enable this channel.";
+"settings.hywKeyPlaceholder" = "Enter the HYW key";
+"settings.subscription" = "Subscription";
+"settings.refreshSubscription" = "Refresh source subscription";
+"settings.refreshingSubscription" = "Refreshing subscription…";
+"settings.subscriptionRefreshed" = "Subscription refreshed (%@).";
+"settings.subscriptionNote" = "The channel list comes from Yingxia's public subscription; offline it uses the last cached copy, or the bundled snapshot when there is no cache.";
+
+"search.title" = "Search music";
+"search.placeholder" = "Search title, artist or album";
+"search.searching" = "Searching…";
+"search.resultsHeader" = "%d results";
+"search.noResults" = "No results — try a different keyword.";
+"search.platformFailed" = "%@ search failed; showing the other platform's results.";
+"search.playlistTitle" = "Playlist name";
+"search.savePlaylist" = "Save to Collected Playlists";
+"search.saved" = "Saved to Collected Playlists.";
+"search.saveFailed" = "Save failed — please try again.";
+
+"source.error.noResource" = "This source has no audio for the track — trying the next channel.";
+"source.error.rateLimited" = "Too many requests — trying the next channel.";
+"source.error.upstreamRisk" = "Upstream risk control flagged the request — trying the next channel.";
+"source.error.authRequired" = "This channel needs a key (see Settings).";
+"source.error.timeout" = "The source timed out — trying the next channel.";
+"source.error.invalidResponse" = "The source answered unexpectedly — trying the next channel.";
+"source.error.network" = "Network error. Check your connection and try again.";
+"source.error.cancelled" = "Cancelled.";
+"source.error.noChannels" = "No source channels are available — check the Sources switches in Settings.";
+
