@@ -120,3 +120,37 @@
 "lx.update.done" = "%@ updated.";
 "lx.update.unchanged" = "%@ is already up to date.";
 
+
+/* Phase 3 (1.0.7): Browse / Collections / Favorites / Apple metadata */
+"browse.title" = "Discover";
+"browse.loading" = "Loading charts…";
+"browse.empty" = "Nothing to browse right now — try again later.";
+"browse.platformFailed" = "%@ is unavailable for now";
+"browse.shelf.charts" = "Charts";
+"browse.shelf.playlists" = "Recommended Playlists";
+"browse.shelf.albums" = "New Albums";
+"browse.shelf.moreCharts" = "More Charts";
+"collection.album" = "Album";
+"collection.playlist" = "Playlist";
+"collection.viewAlbum" = "View Album";
+"collection.loading" = "Loading tracks…";
+"collection.loadFailed" = "Tracks failed to load — please try again later.";
+"artist.viewArtist" = "View Artist";
+"artist.loading" = "Loading artist…";
+"artist.topSongs" = "Top Songs";
+"artist.albums" = "Albums";
+"artist.appleAlbums" = "Apple Music Albums";
+"artist.albumsCount" = "%d albums";
+"artist.songsCount" = "%d songs";
+"artist.empty" = "No content found for this artist.";
+"favorites.title" = "Liked";
+"favorites.like" = "Like";
+"favorites.unlike" = "Unlike";
+"favorites.songsHeader" = "Liked Songs (%d)";
+"favorites.collectionsHeader" = "Liked Albums & Playlists";
+"favorites.empty" = "Nothing liked yet — tap “Like” on a song or album to save it here.";
+"search.collectionsHeader" = "Albums & Playlists";
+"search.artistsHeader" = "Artists";
+"search.appleHeader" = "Apple Music (metadata only)";
+"search.appleMusic" = "Apple Music";
+"apple.metadataOnlyNote" = "Apple Music shows track info only — it cannot play.";
