@@ -35,6 +35,18 @@ public final class PlayerViewModel: ObservableObject {
     /// after the subscription channels in the resolver, as the
     /// fallback. Nil when the module was created without them.
     private let lxSources: LXSourceLibraryStore?
+    /// Liked songs (Phase 3): the same store the home view model
+    /// owns, so Now Playing can like the current track and the
+    /// Favorites page sees it. Nil when the module was created
+    /// without it (older call sites).
+    private let favoritesStore: FavoritesStore?
+    /// Whether the current track is liked (for Now Playing's more
+    /// menu). Refreshed on track change and after a toggle.
+    @Published public private(set) var isCurrentTrackLiked = false
+    /// Called after the player toggles a like itself (Now Playing's
+    /// menu), so the home view model can reload its published
+    /// favorites list. Set by the view model that owns the player.
+    public var onFavoritesChanged: (() -> Void)?
     private let log: (String) -> Void
 
     public let player = AVPlayer()
@@ -127,12 +139,14 @@ public final class PlayerViewModel: ObservableObject {
         settingsStore: PluginSettingsStore? = nil,
         subscription: CloudMusicSubscription? = nil,
         lxSources: LXSourceLibraryStore? = nil,
+        favoritesStore: FavoritesStore? = nil,
         log: @escaping (String) -> Void = { _ in }
     ) {
         self.client = client
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
+        self.favoritesStore = favoritesStore
         self.log = log
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
@@ -312,6 +326,28 @@ public final class PlayerViewModel: ObservableObject {
         errorKey = nil
     }
 
+    /// Like or unlike the current track (Now Playing's more menu).
+    /// No-ops with no current track.
+    public func toggleLikeCurrentTrack() {
+        guard let track = currentTrack else { return }
+        Task {
+            if let updated = try? await favoritesStore?.toggle(track: track) {
+                isCurrentTrackLiked = updated.1
+                onFavoritesChanged?()
+            }
+        }
+    }
+
+    /// Re-read whether the current track is liked (after the home
+    /// view model toggled it from a row menu).
+    public func refreshLikedState() async {
+        guard let track = currentTrack else {
+            isCurrentTrackLiked = false
+            return
+        }
+        isCurrentTrackLiked = await favoritesStore?.isLiked(track: track) ?? false
+    }
+
     // MARK: - Internals
 
     private func playCurrent() async {
@@ -321,6 +357,8 @@ public final class PlayerViewModel: ObservableObject {
         errorKey = nil
         isResolving = true
         hasSynthesizedEnd = false
+        // The liked flag follows the track (see toggleLikeCurrentTrack).
+        Task { await refreshLikedState() }
         // Video is per-track and explicit: a track change closes
         // the video player (if open) and invalidates a pending
         // video open, so an old track's master URL can never be

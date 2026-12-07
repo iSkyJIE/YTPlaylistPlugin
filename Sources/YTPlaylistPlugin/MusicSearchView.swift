@@ -1,12 +1,15 @@
 import SwiftUI
 
-// MARK: - Music search (QQ + NetEase catalogs, channels for playback)
+// MARK: - Music search (QQ / NetEase / Kuwo / Migu catalogs, channels for playback)
 //
-// Searches the QQ and NetEase catalogs in parallel (Yingxia's
+// Searches the four song catalogs in parallel (Yingxia's
 // MusicSearchModel, adapted: one combined list, platform badges,
 // per-platform failure rows) and plays a result through the
 // channel chain — the same `playCurrent` branch as a saved sourced
-// playlist. Results can also be saved as a playlist into the
+// playlist. The same query also searches albums and playlists
+// (QQ + NetEase collections), artists (NetEase + Apple Music),
+// and Apple Music metadata (songs/albums — metadata only, no
+// playback). Results can also be saved as a playlist into the
 // 收藏歌单 shelf, where they behave like any other saved list
 // (except they never auto-sync: there is no upstream list to
 // re-fetch).
@@ -14,18 +17,25 @@ import SwiftUI
 // QQ search answers code 2001 to anonymous callers from datacenter
 // IPs; on a phone (residential IP) it answers normally. A failure
 // is shown as a per-platform row, not a blocking error, so the
-// other platform's results still play.
+// other platforms' results still play.
 
 struct MusicSearchView: View {
     @ObservedObject var viewModel: YTPlaylistViewModel
     @State private var query = ""
     @State private var results: [PlaylistTrack] = []
+    @State private var collections: [MusicCollection] = []
+    @State private var artists: [MusicArtist] = []
+    @State private var appleSongs: [AppleMusicMetadata] = []
+    @State private var appleAlbums: [AppleMusicMetadata] = []
     @State private var failures: [MusicPlatform] = []
     @State private var isSearching = false
     @State private var hasSearched = false
     @State private var debounceTask: Task<Void, Never>?
     @State private var playlistTitle = ""
     @State private var saveMessageKey: String?
+    /// An Apple album pushed from an Apple song row (the song's
+    /// own album, synthesized from its collection ID).
+    @State private var appleAlbumDestination: AppleMusicMetadata?
 
     var body: some View {
         List {
@@ -44,6 +54,10 @@ struct MusicSearchView: View {
                         let text = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !text.isEmpty else {
                             results = []
+                            collections = []
+                            artists = []
+                            appleSongs = []
+                            appleAlbums = []
                             failures = []
                             hasSearched = false
                             isSearching = false
@@ -97,11 +111,89 @@ struct MusicSearchView: View {
                             .onTapGesture {
                                 playResults(from: index)
                             }
+                            .contextMenu {
+                                Button {
+                                    Task { await viewModel.toggleLike(track: track) }
+                                } label: {
+                                    Label(
+                                        L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
+                                        systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+                                }
+                                if let artist = track.artist, !artist.isEmpty {
+                                    Button {
+                                        viewModel.artistDestination = artist
+                                    } label: {
+                                        Label(L.string("artist.viewArtist"), systemImage: "person")
+                                    }
+                                }
+                                if MusicAlbumLookup.canLook(track) {
+                                    Button {
+                                        Task { await viewModel.openAlbum(for: track) }
+                                    } label: {
+                                        Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
+                                    }
+                                }
+                            }
                     }
                 } header: {
                     Text(String(format: L.string("search.resultsHeader"), results.count))
                 }
-            } else if hasSearched, !isSearching {
+            }
+
+            if !collections.isEmpty {
+                Section {
+                    ForEach(collections) { collection in
+                        NavigationLink {
+                            MusicCollectionView(collection: collection, viewModel: viewModel)
+                        } label: {
+                            collectionRow(collection)
+                        }
+                    }
+                } header: {
+                    Text(L.string("search.collectionsHeader"))
+                }
+            }
+
+            if !artists.isEmpty {
+                Section {
+                    ForEach(artists) { artist in
+                        NavigationLink {
+                            MusicArtistView(name: artist.name, artist: artist, viewModel: viewModel)
+                        } label: {
+                            artistRow(artist)
+                        }
+                    }
+                } header: {
+                    Text(L.string("search.artistsHeader"))
+                }
+            }
+
+            if !appleSongs.isEmpty || !appleAlbums.isEmpty {
+                Section {
+                    ForEach(appleSongs) { song in
+                        Button {
+                            openAppleAlbum(for: song)
+                        } label: {
+                            appleRow(song)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    ForEach(appleAlbums) { album in
+                        NavigationLink {
+                            AppleMusicAlbumView(metadata: album, viewModel: viewModel)
+                        } label: {
+                            appleRow(album)
+                        }
+                    }
+                } header: {
+                    Text(L.string("search.appleHeader"))
+                } footer: {
+                    Text(L.string("apple.metadataOnlyNote"))
+                }
+            }
+
+            if results.isEmpty, collections.isEmpty, artists.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty,
+               hasSearched, !isSearching {
                 Section {
                     Text(L.string("search.noResults"))
                         .foregroundStyle(.secondary)
@@ -110,6 +202,9 @@ struct MusicSearchView: View {
         }
         .navigationTitle(L.string("search.title"))
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $appleAlbumDestination) { album in
+            AppleMusicAlbumView(metadata: album, viewModel: viewModel)
+        }
     }
 
     // MARK: Search
@@ -121,19 +216,23 @@ struct MusicSearchView: View {
         hasSearched = true
         if playlistTitle.isEmpty { playlistTitle = text }
         defer { isSearching = false }
-        let qq = QQMusicCatalog()
-        let netease = NeteaseMusicCatalog()
+        // Songs: four catalogs in parallel. The merge order is
+        // fixed (QQ, NetEase, Migu, Kuwo — Yingxia's order) rather
+        // than task-completion order, so a result keeps its place
+        // between searches.
         let perPlatform = await withTaskGroup(of: (MusicPlatform, [PlaylistTrack]?).self) { group in
-            group.addTask { (.qq, try? await qq.search(text, page: 1)) }
-            group.addTask { (.netease, try? await netease.search(text, page: 1)) }
+            group.addTask { (.qq, try? await QQMusicCatalog().search(text, page: 1)) }
+            group.addTask { (.netease, try? await NeteaseMusicCatalog().search(text, page: 1)) }
+            group.addTask { (.migu, try? await MiguMusicCatalog().search(text, page: 1)) }
+            group.addTask { (.kuwo, try? await KuwoMusicCatalog().search(text, page: 1)) }
             var collected: [(MusicPlatform, [PlaylistTrack]?)] = []
             for await item in group { collected.append(item) }
             return collected
         }
         var mergedLists: [[PlaylistTrack]] = []
         var failed: [MusicPlatform] = []
-        for (platform, tracks) in perPlatform {
-            if let tracks {
+        for platform in [MusicPlatform.qq, .netease, .migu, .kuwo] {
+            if let tracks = perPlatform.first(where: { $0.0 == platform })?.1 {
                 mergedLists.append(tracks)
             } else {
                 failed.append(platform)
@@ -141,6 +240,64 @@ struct MusicSearchView: View {
         }
         results = SourcedSearch.merge(mergedLists)
         failures = failed
+        // Collections (albums + playlists, QQ + NetEase), artists
+        // (NetEase + Apple Music) and Apple metadata (songs +
+        // albums) run in parallel with the songs above and land
+        // in their own sections. Each is best-effort: a failure
+        // leaves its section empty, never blocks the songs.
+        async let albumLists = withTaskGroup(of: [MusicCollection].self) { group in
+            for source in [QQMusicCatalog(), NeteaseMusicCatalog()] as [any MusicCollectionSource] {
+                group.addTask { (try? await source.searchCollections(text, kind: .album, page: 1)) ?? [] }
+            }
+            var collected: [[MusicCollection]] = []
+            for await items in group { collected.append(items) }
+            return collected
+        }
+        async let playlistLists = withTaskGroup(of: [MusicCollection].self) { group in
+            for source in [QQMusicCatalog(), NeteaseMusicCatalog()] as [any MusicCollectionSource] {
+                group.addTask { (try? await source.searchCollections(text, kind: .playlist, page: 1)) ?? [] }
+            }
+            var collected: [[MusicCollection]] = []
+            for await items in group { collected.append(items) }
+            return collected
+        }
+        async let neteaseArtists = (try? await NeteaseMusicCatalog().searchArtists(text, page: 1)) ?? []
+        let apple = AppleMusicCatalog()
+        async let appleSongs = (try? await apple.searchSongs(text)) ?? []
+        async let appleAlbums = (try? await apple.searchAlbums(text)) ?? []
+        async let appleArtists = (try? await apple.searchArtists(text)) ?? []
+        let ranked = MusicCollections.rank(
+            (await albumLists).flatMap { $0 } + (await playlistLists).flatMap { $0 }, query: text)
+        collections = Array(ranked.prefix(10))
+        // Artists: NetEase first (photo, counts), then Apple;
+        // the same name from both shows once.
+        var seenNames: Set<String> = []
+        artists = Array((neteaseArtists + appleArtists).filter { artist in
+            seenNames.insert(SourcedSearch.normalize(artist.name)).inserted
+        }.prefix(10))
+        self.appleSongs = Array(appleSongs.prefix(10))
+        self.appleAlbums = Array(appleAlbums.prefix(10))
+    }
+
+    /// An Apple song row opens its album page (metadata only):
+    /// the album record is synthesized from the song's own
+    /// collection ID, title and artist.
+    private func openAppleAlbum(for song: AppleMusicMetadata) {
+        guard let collectionID = song.collectionID else { return }
+        let album = AppleMusicMetadata(
+            kind: .album,
+            collectionID: collectionID,
+            title: song.album ?? song.title,
+            artist: song.artist,
+            artworkURL: song.artworkURL,
+            releaseDate: nil,
+            genre: nil,
+            trackCount: nil,
+            trackNumber: nil,
+            durationSeconds: nil,
+            isrc: nil
+        )
+        appleAlbumDestination = album
     }
 
     // MARK: Play / save
@@ -171,6 +328,140 @@ struct MusicSearchView: View {
     }
 
     // MARK: Rows
+
+    private func collectionRow(_ collection: MusicCollection) -> some View {
+        HStack(spacing: 12) {
+            if let cover = collection.artworkURL {
+                AsyncImage(url: cover) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.2)
+                }
+                .frame(width: 56, height: 42)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                Image(systemName: collection.kind == .album ? "opticaldisc" : "music.note.list")
+                    .frame(width: 56, height: 42)
+                    .background(Color.secondary.opacity(0.2))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(collection.title)
+                    .font(.subheadline)
+                    .lineLimit(2)
+                HStack(spacing: 6) {
+                    if let subtitle = collection.subtitle {
+                        Text(subtitle)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Text(L.string(collection.kind == .album ? "collection.album" : "collection.playlist"))
+                        .font(.caption2)
+                        .fontWeight(.semibold)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.secondary.opacity(0.15))
+                        .clipShape(Capsule())
+                }
+            }
+            Spacer()
+            if let count = collection.trackCount {
+                Text(String(format: L.string("home.tracksCount"), count))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func artistRow(_ artist: MusicArtist) -> some View {
+        HStack(spacing: 12) {
+            if let cover = artist.artworkURL {
+                AsyncImage(url: cover) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.2)
+                }
+                .frame(width: 48, height: 48)
+                .clipShape(Circle())
+            } else {
+                Image(systemName: "person.circle.fill")
+                    .font(.system(size: 48))
+                    .foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(artist.name)
+                    .font(.subheadline)
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    if let albums = artist.albumCount {
+                        Text(String(format: L.string("artist.albumsCount"), albums))
+                    }
+                    if let songs = artist.songCount {
+                        Text(String(format: L.string("artist.songsCount"), songs))
+                    }
+                    if artist.platform == nil {
+                        Text(L.string("search.appleMusic"))
+                            .font(.caption2)
+                            .fontWeight(.semibold)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.secondary.opacity(0.15))
+                            .clipShape(Capsule())
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// An Apple Music metadata row: title, artist, album and (for
+    /// songs) duration. The footer of its section says these are
+    /// metadata only.
+    private func appleRow(_ metadata: AppleMusicMetadata) -> some View {
+        HStack(spacing: 12) {
+            if let cover = metadata.artworkURL {
+                AsyncImage(url: cover) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.2)
+                }
+                .frame(width: 56, height: 42)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                Image(systemName: metadata.kind == .album ? "opticaldisc" : "music.note")
+                    .frame(width: 56, height: 42)
+                    .background(Color.secondary.opacity(0.2))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(metadata.title)
+                    .font(.subheadline)
+                    .lineLimit(2)
+                HStack(spacing: 6) {
+                    if let artist = metadata.artist {
+                        Text(artist)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    if let album = metadata.album, metadata.kind == .song {
+                        Text(album)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            Spacer()
+            if let duration = metadata.durationSeconds {
+                Text(formatDuration(duration))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
 
     private func searchRow(_ track: PlaylistTrack) -> some View {
         HStack(spacing: 12) {

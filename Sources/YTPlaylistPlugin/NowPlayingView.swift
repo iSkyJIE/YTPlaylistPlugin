@@ -196,6 +196,15 @@ struct NowPlayingView: View {
             }
             Spacer()
             Menu {
+                if player.currentTrack != nil {
+                    Button {
+                        player.toggleLikeCurrentTrack()
+                    } label: {
+                        Label(
+                            L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"),
+                            systemImage: player.isCurrentTrackLiked ? "heart.fill" : "heart")
+                    }
+                }
                 if player.showsVideoAction {
                     Button {
                         player.openVideoPlayer()
