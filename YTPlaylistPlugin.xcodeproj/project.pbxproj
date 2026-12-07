@@ -23,6 +23,8 @@
 		200000000000000000000034 /* CloudMusicChannels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000034 /* CloudMusicChannels.swift */; };
 		200000000000000000000035 /* ChannelProviders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000035 /* ChannelProviders.swift */; };
 		200000000000000000000036 /* SourceResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000036 /* SourceResolver.swift */; };
+		200000000000000000000037 /* LXSourceInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000037 /* LXSourceInfo.swift */; };
+		200000000000000000000038 /* LXSourceLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000038 /* LXSourceLibrary.swift */; };
 		20000000000000000000000B /* YTPlaylistPluginEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000B /* YTPlaylistPluginEntry.swift */; };
 		20000000000000000000000C /* YTPlaylistModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000C /* YTPlaylistModule.swift */; };
 		20000000000000000000000D /* YTPlaylistHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000D /* YTPlaylistHomeView.swift */; };
@@ -34,6 +36,11 @@
 		200000000000000000000041 /* CloudMusicSubscription.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000041 /* CloudMusicSubscription.swift */; };
 		200000000000000000000042 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000042 /* SettingsView.swift */; };
 		200000000000000000000043 /* MusicSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000043 /* MusicSearchView.swift */; };
+		200000000000000000000044 /* LXHostAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000044 /* LXHostAPI.swift */; };
+		200000000000000000000045 /* JSCSourceRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000045 /* JSCSourceRuntime.swift */; };
+		200000000000000000000046 /* LXMusicProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000046 /* LXMusicProvider.swift */; };
+		200000000000000000000047 /* LXSourceLibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000047 /* LXSourceLibraryStore.swift */; };
+		200000000000000000000048 /* LXSourcesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000048 /* LXSourcesView.swift */; };
 		200000000000000000000020 /* GnoixPluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 300000000000000000000020 /* GnoixPluginKit.framework */; };
 		200000000000000000000021 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 /* End PBXBuildFile section */
@@ -56,6 +63,8 @@
 		300000000000000000000034 /* CloudMusicChannels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudMusicChannels.swift; sourceTree = "<group>"; };
 		300000000000000000000035 /* ChannelProviders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelProviders.swift; sourceTree = "<group>"; };
 		300000000000000000000036 /* SourceResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceResolver.swift; sourceTree = "<group>"; };
+		300000000000000000000037 /* LXSourceInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LXSourceInfo.swift; sourceTree = "<group>"; };
+		300000000000000000000038 /* LXSourceLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LXSourceLibrary.swift; sourceTree = "<group>"; };
 		30000000000000000000000B /* YTPlaylistPluginEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YTPlaylistPluginEntry.swift; sourceTree = "<group>"; };
 		30000000000000000000000C /* YTPlaylistModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YTPlaylistModule.swift; sourceTree = "<group>"; };
 		30000000000000000000000D /* YTPlaylistHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YTPlaylistHomeView.swift; sourceTree = "<group>"; };
@@ -67,6 +76,11 @@
 		300000000000000000000041 /* CloudMusicSubscription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudMusicSubscription.swift; sourceTree = "<group>"; };
 		300000000000000000000042 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		300000000000000000000043 /* MusicSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSearchView.swift; sourceTree = "<group>"; };
+		300000000000000000000044 /* LXHostAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LXHostAPI.swift; sourceTree = "<group>"; };
+		300000000000000000000045 /* JSCSourceRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSCSourceRuntime.swift; sourceTree = "<group>"; };
+		300000000000000000000046 /* LXMusicProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LXMusicProvider.swift; sourceTree = "<group>"; };
+		300000000000000000000047 /* LXSourceLibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LXSourceLibraryStore.swift; sourceTree = "<group>"; };
+		300000000000000000000048 /* LXSourcesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LXSourcesView.swift; sourceTree = "<group>"; };
 		300000000000000000000022 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000023 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000020 /* GnoixPluginKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GnoixPluginKit.framework; path = "$(GNOIX_PATH)/GnoixPluginKit.framework"; sourceTree = SOURCE_ROOT; };
@@ -123,7 +137,9 @@
 				300000000000000000000033 /* MusicCatalogs.swift */,
 				300000000000000000000034 /* CloudMusicChannels.swift */,
 				300000000000000000000035 /* ChannelProviders.swift */,
-				300000000000000000000036 /* SourceResolver.swift */
+				300000000000000000000036 /* SourceResolver.swift */,
+				300000000000000000000037 /* LXSourceInfo.swift */,
+				300000000000000000000038 /* LXSourceLibrary.swift */
 			);
 			path = YTPlaylistCore;
 			sourceTree = "<group>";
@@ -141,7 +157,12 @@
 				300000000000000000000040 /* PluginSettingsStore.swift */,
 				300000000000000000000041 /* CloudMusicSubscription.swift */,
 				300000000000000000000042 /* SettingsView.swift */,
-				300000000000000000000043 /* MusicSearchView.swift */
+				300000000000000000000043 /* MusicSearchView.swift */,
+				300000000000000000000044 /* LXHostAPI.swift */,
+				300000000000000000000045 /* JSCSourceRuntime.swift */,
+				300000000000000000000046 /* LXMusicProvider.swift */,
+				300000000000000000000047 /* LXSourceLibraryStore.swift */,
+				300000000000000000000048 /* LXSourcesView.swift */
 			);
 			path = YTPlaylistPlugin;
 			sourceTree = "<group>";
@@ -255,6 +276,8 @@
 				200000000000000000000034 /* CloudMusicChannels.swift in Sources */,
 				200000000000000000000035 /* ChannelProviders.swift in Sources */,
 				200000000000000000000036 /* SourceResolver.swift in Sources */,
+				200000000000000000000037 /* LXSourceInfo.swift in Sources */,
+				200000000000000000000038 /* LXSourceLibrary.swift in Sources */,
 				20000000000000000000000B /* YTPlaylistPluginEntry.swift in Sources */,
 				20000000000000000000000C /* YTPlaylistModule.swift in Sources */,
 				20000000000000000000000D /* YTPlaylistHomeView.swift in Sources */,
@@ -265,7 +288,12 @@
 				200000000000000000000040 /* PluginSettingsStore.swift in Sources */,
 				200000000000000000000041 /* CloudMusicSubscription.swift in Sources */,
 				200000000000000000000042 /* SettingsView.swift in Sources */,
-				200000000000000000000043 /* MusicSearchView.swift in Sources */
+				200000000000000000000043 /* MusicSearchView.swift in Sources */,
+				200000000000000000000044 /* LXHostAPI.swift in Sources */,
+				200000000000000000000045 /* JSCSourceRuntime.swift in Sources */,
+				200000000000000000000046 /* LXMusicProvider.swift in Sources */,
+				200000000000000000000047 /* LXSourceLibraryStore.swift in Sources */,
+				200000000000000000000048 /* LXSourcesView.swift in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
