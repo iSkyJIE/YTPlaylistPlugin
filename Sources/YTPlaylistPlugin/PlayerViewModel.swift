@@ -55,7 +55,9 @@ public final class PlayerViewModel: ObservableObject {
     /// Lyrics (Phase 4): loaded for each track as it starts, so
     /// the Now Playing panel just displays. Nil when the module
     /// was created without it (then the lyrics toggle is hidden).
-    public let lyricsStore: LyricsStore?
+    /// Internal: LyricsStore is a plugin-internal type, and every
+    /// reader (Now Playing panel) is in this module.
+    let lyricsStore: LyricsStore?
     /// Called after the player records a history entry, so the
     /// home view model can reload its published recent list. Set
     /// by the view model that owns the player.
