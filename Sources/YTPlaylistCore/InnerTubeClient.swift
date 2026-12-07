@@ -205,9 +205,11 @@ public final class InnerTubeClient: Sendable {
         if status == "LOGIN_REQUIRED" {
             // Stale or missing visitorData (bot check). On the first
             // attempt the caller retries once with a fresh value; on the
-            // retry it is a real login gate.
+            // retry it is a real bot-check on this IP — classify it as
+            // such instead of a generic playability failure so CI logs
+            // (and the UI) show the true cause.
             if isRetry {
-                throw PlaylistError.playability("Sign in to confirm you're not a bot")
+                throw PlaylistError.botCheck
             }
             return nil
         }
@@ -229,6 +231,18 @@ public final class InnerTubeClient: Sendable {
             }
         }
         return nil
+    }
+
+    // MARK: - Bot-check detection
+
+    /// True when a raw response body is YouTube's bot-check page
+    /// ("Sign in to confirm you're not a bot") rather than the JSON the
+    /// endpoint normally returns. Pure function so tests can cover it
+    /// without network. A normal InnerTube JSON body never contains
+    /// this phrase, so there are no false positives on real responses.
+    static func isBotCheckResponse(data: Data) -> Bool {
+        String(decoding: data, as: UTF8.self)
+            .contains("Sign in to confirm you're not a bot")
     }
 
     // MARK: - visitorData
@@ -285,6 +299,13 @@ public final class InnerTubeClient: Sendable {
         }
         guard (200..<300).contains(http.statusCode) else {
             throw PlaylistError.httpStatus(http.statusCode)
+        }
+        // A bot-check interstitial comes back HTTP 200 with an HTML
+        // body, not JSON. Catch it here — before JSON parsing turns it
+        // into a misleading "parsing failed" — so the caller (and CI)
+        // sees BOT_CHECK, the true cause.
+        if Self.isBotCheckResponse(data: data) {
+            throw PlaylistError.botCheck
         }
         do {
             return try JSONSerialization.jsonObject(with: data)
@@ -548,6 +569,9 @@ private actor VisitorDataCache {
         let (data, response) = try await session.fetchData(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw PlaylistError.networkFailure("homepage fetch failed")
+        }
+        if InnerTubeClient.isBotCheckResponse(data: data) {
+            throw PlaylistError.botCheck
         }
         let html = String(decoding: data, as: UTF8.self)
         guard let value = InnerTubeClient.extractVisitorData(from: html) else {

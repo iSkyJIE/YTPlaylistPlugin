@@ -131,6 +131,14 @@ public enum PlaylistError: Error, LocalizedError, Equatable, Sendable {
     /// (only signature-ciphered or SABR-only formats were returned).
     case noAudioFormat
     case playability(String)
+    /// YouTube answered with its bot-check ("Sign in to confirm you're
+    /// not a bot"), usually because the resolving IP is a datacenter IP
+    /// (e.g. a CI runner). This is NOT a code failure and NOT a login
+    /// prompt: the plugin never logs in to YouTube. The CI live check
+    /// treats this as BOT_CHECK, retries once with fresh visitorData,
+    /// and if it persists fails with this message so the cause is
+    /// obvious instead of looking like a generic failure.
+    case botCheck
 
     public var errorDescription: String? {
         switch self {
@@ -142,6 +150,7 @@ public enum PlaylistError: Error, LocalizedError, Equatable, Sendable {
         case .noTracks: return "No playable tracks found in this playlist"
         case .noAudioFormat: return "No playable audio format for this video"
         case .playability(let reason): return "Video not playable: \(reason)"
+        case .botCheck: return "BOT_CHECK: YouTube returned 'Sign in to confirm you're not a bot' from this IP (datacenter bot-check, not a code failure — try again later)"
         }
     }
 
@@ -154,6 +163,10 @@ public enum PlaylistError: Error, LocalizedError, Equatable, Sendable {
         case .notAccessible: return "playlist.error.notAccessible"
         case .noTracks: return "playlist.error.noTracks"
         case .noAudioFormat, .playability: return "playlist.error.unplayable"
+        // A bot-check is a network/environment condition (the IP is
+        // being challenged), so the UI shows the existing network error
+        // — same as any other network failure, no new strings needed.
+        case .botCheck: return "playlist.error.network"
         }
     }
 }
