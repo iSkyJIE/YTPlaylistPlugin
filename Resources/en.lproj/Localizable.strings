@@ -1,0 +1,29 @@
+/* YouTube Playlist — English */
+"plugin.title" = "YouTube Playlist";
+
+"home.addSection" = "Add playlist";
+"home.urlPlaceholder" = "Paste a YouTube playlist link";
+"home.paste" = "Paste";
+"home.add" = "Add to My Playlists";
+"home.adding" = "Reading playlist…";
+"home.hint" = "Any public playlist works: youtube.com / music.youtube.com playlist links, watch links with a list parameter, or a bare playlist ID. Public lists only; plays YouTube audio directly, with no matching to other sources.";
+"home.myPlaylists" = "My Playlists";
+"home.emptyPlaylists" = "No playlists yet — paste a public playlist link above.";
+"home.tracksCount" = "%d tracks";
+"home.declaredTotal" = "%d total";
+"home.incomplete" = "Incomplete";
+"home.refresh" = "Refresh";
+
+"tracklist.header" = "%d tracks";
+"tracklist.playAll" = "Play all";
+"tracklist.incompleteNote" = "This playlist was not read to the end (page cap or a failed page); what you see is the part that was read.";
+
+"player.unknownArtist" = "Unknown channel";
+"player.resolving" = "Resolving audio…";
+
+"playlist.error.invalidInput" = "That link is not a YouTube playlist — paste a playlist link or a playlist ID.";
+"playlist.error.network" = "Network error. Check your connection and try again.";
+"playlist.error.parseFailed" = "Could not parse this playlist — YouTube may have changed its page structure.";
+"playlist.error.notAccessible" = "This playlist cannot be read: it may be private, unlisted or deleted. This plugin never logs in to YouTube, so only public playlists work.";
+"playlist.error.noTracks" = "No playable videos in this playlist.";
+"playlist.error.unplayable" = "This track cannot be played right now — skipped to the next one.";
