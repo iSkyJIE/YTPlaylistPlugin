@@ -1,6 +1,8 @@
 import AVFoundation
 import Combine
 import Foundation
+import MediaPlayer
+import UIKit
 
 // MARK: - Player view model (AVPlayer)
 //
@@ -35,6 +37,25 @@ public final class PlayerViewModel: ObservableObject {
     private var consecutiveFailures = 0
     private static let maxConsecutiveFailures = 3
 
+    // MARK: - Now Playing (lock screen / Control Center / Dynamic Island)
+    //
+    // The upstream MusicPlugin drives exactly this surface
+    // (AVAudioSessionCategoryPlayback + MPNowPlayingInfoCenter +
+    // MPRemoteCommandCenter); 1.0.0 had none of it, so audio kept
+    // playing in the background with nothing shown anywhere.
+    private var audioSessionConfigured = false
+    /// (command, token) pairs from MPRemoteCommand.addTarget(handler:);
+    /// the token is per-command, so it must be removed from the same
+    /// command that issued it. Removing every target of a shared
+    /// command (removeTarget(nil)) would also drop the host's or
+    /// another plugin's handlers — never do that.
+    private var remoteCommandTokens: [(command: MPRemoteCommand, token: NSObjectProtocol)] = []
+    /// Cover art, in memory only, keyed by videoId. Never persisted:
+    /// the track model stores only the cover URL, not image data.
+    private var artworkCache: [String: MPMediaItemArtwork] = [:]
+    private var lastNowPlayingUpdate = Date.distantPast
+    private static let nowPlayingUpdateInterval: TimeInterval = 1.0
+
     public init(client: InnerTubeClient = InnerTubeClient(), log: @escaping (String) -> Void = { _ in }) {
         self.client = client
         self.log = log
@@ -50,6 +71,11 @@ public final class PlayerViewModel: ObservableObject {
                     self.duration = itemDuration
                 }
                 self.isPlaying = self.player.timeControlStatus == .playing
+                // Keep lock screen / Control Center progress fresh,
+                // throttled to ~1 s (this observer fires every 0.5 s).
+                if Date().timeIntervalSince(self.lastNowPlayingUpdate) >= Self.nowPlayingUpdateInterval {
+                    self.updateNowPlaying()
+                }
             }
         }
         endObserver = NotificationCenter.default.addObserver(
@@ -63,11 +89,16 @@ public final class PlayerViewModel: ObservableObject {
                 await self.handleTrackEnded()
             }
         }
+        registerRemoteCommands()
     }
 
     deinit {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        for (command, token) in remoteCommandTokens {
+            command.removeTarget(token)
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
     // MARK: - Playback entry points
@@ -90,14 +121,27 @@ public final class PlayerViewModel: ObservableObject {
 
     public func togglePlayPause() {
         if player.timeControlStatus == .playing {
-            player.pause()
-            isPlaying = false
-        } else if player.currentItem != nil {
+            pause()
+        } else {
+            resume()
+        }
+    }
+
+    private func pause() {
+        player.pause()
+        isPlaying = false
+        updateNowPlaying()
+    }
+
+    private func resume() {
+        configureAudioSession()
+        if player.currentItem != nil {
             player.play()
             isPlaying = true
         } else {
             Task { await playCurrent() }
         }
+        updateNowPlaying()
     }
 
     public func nextTrack() {
@@ -106,6 +150,7 @@ public final class PlayerViewModel: ObservableObject {
             // End of the list with repeat off.
             player.pause()
             isPlaying = false
+            updateNowPlaying()
             self.queue = queue
             return
         }
@@ -141,6 +186,7 @@ public final class PlayerViewModel: ObservableObject {
         guard player.currentItem != nil else { return }
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
         currentTime = seconds
+        updateNowPlaying()
     }
 
     public func stop() {
@@ -150,6 +196,7 @@ public final class PlayerViewModel: ObservableObject {
         currentTrack = nil
         currentTime = 0
         duration = 0
+        clearNowPlaying()
     }
 
     public func clearError() {
@@ -160,6 +207,7 @@ public final class PlayerViewModel: ObservableObject {
 
     private func playCurrent() async {
         guard let track = queue?.currentTrack else { return }
+        configureAudioSession()
         currentTrack = track
         errorKey = nil
         isResolving = true
@@ -173,6 +221,8 @@ public final class PlayerViewModel: ObservableObject {
             duration = track.durationSeconds ?? 0
             player.play()
             isPlaying = true
+            updateNowPlaying()
+            fetchArtwork(for: track)
             log("Playing \(track.videoId) (itag 140, resolved at play time)")
         } catch let error as PlaylistError {
             consecutiveFailures += 1
@@ -184,11 +234,13 @@ public final class PlayerViewModel: ObservableObject {
                 errorKey = error.localizationKey
                 player.pause()
                 isPlaying = false
+                updateNowPlaying()
             }
         } catch {
             errorKey = "playlist.error.unplayable"
             player.pause()
             isPlaying = false
+            updateNowPlaying()
         }
     }
 
@@ -203,10 +255,112 @@ public final class PlayerViewModel: ObservableObject {
         guard queue.next() != nil else {
             player.pause()
             isPlaying = false
+            updateNowPlaying()
             self.queue = queue
             return
         }
         self.queue = queue
         await playCurrent()
+    }
+
+    // MARK: - Now Playing (MPNowPlayingInfoCenter / MPRemoteCommandCenter)
+
+    /// One-time audio session setup, mirroring the upstream
+    /// MusicPlugin: playback category + default mode, activated so the
+    /// system treats this as media playback (background audio + Now
+    /// Playing surface). A failure only logs — playback itself must
+    /// never crash because the session refused.
+    private func configureAudioSession() {
+        guard !audioSessionConfigured else { return }
+        audioSessionConfigured = true
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default)
+            try session.setActive(true)
+            log("Audio session configured: playback category")
+        } catch {
+            log("Audio session setup failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Push the current track + position to the lock screen / Control
+    /// Center / Dynamic Island. No-ops when nothing is playing.
+    private func updateNowPlaying() {
+        guard let track = currentTrack else { return }
+        var info = nowPlayingInfo(
+            for: track,
+            albumTitle: playlist?.title,
+            elapsedSeconds: currentTime,
+            playbackRate: isPlaying ? 1.0 : 0.0
+        )
+        if let artwork = artworkCache[track.videoId] {
+            info[NowPlayingInfoKey.artwork] = artwork
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        lastNowPlayingUpdate = Date()
+    }
+
+    private func clearNowPlaying() {
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    /// Wire the lock screen / headset / Control Center commands to the
+    /// existing playback methods. Registered once in init; the tokens
+    /// are removed in deinit (see the stored-property comment — never
+    /// removeTarget(nil) on the shared center).
+    private func registerRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+
+        remoteCommandTokens.append((center.playCommand, center.playCommand.addTarget { [weak self] _ in
+            guard let self else { return .commandFailed }
+            Task { @MainActor in self.resume() }
+            return .success
+        }))
+        remoteCommandTokens.append((center.pauseCommand, center.pauseCommand.addTarget { [weak self] _ in
+            guard let self else { return .commandFailed }
+            Task { @MainActor in self.pause() }
+            return .success
+        }))
+        remoteCommandTokens.append((center.nextTrackCommand, center.nextTrackCommand.addTarget { [weak self] _ in
+            guard let self else { return .commandFailed }
+            Task { @MainActor in self.nextTrack() }
+            return .success
+        }))
+        remoteCommandTokens.append((center.previousTrackCommand, center.previousTrackCommand.addTarget { [weak self] _ in
+            guard let self else { return .commandFailed }
+            Task { @MainActor in self.previousTrack() }
+            return .success
+        }))
+        remoteCommandTokens.append((center.changePlaybackPositionCommand, center.changePlaybackPositionCommand.addTarget { [weak self] commandEvent in
+            guard let self else { return .commandFailed }
+            guard let event = commandEvent as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            let position = event.positionTime
+            Task { @MainActor in self.seek(to: position) }
+            return .success
+        }))
+    }
+
+    /// Fetch the track cover for the Now Playing artwork, in memory
+    /// only (see `artworkCache`). A failure only logs — playback and
+    /// the rest of the Now Playing info are unaffected.
+    private func fetchArtwork(for track: PlaylistTrack) {
+        if artworkCache[track.videoId] != nil {
+            updateNowPlaying()
+            return
+        }
+        guard let url = track.coverURL else { return }
+        Task {
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                guard let image = UIImage(data: data) else { return }
+                let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                artworkCache[track.videoId] = artwork
+                if currentTrack?.videoId == track.videoId {
+                    updateNowPlaying()
+                }
+            } catch {
+                log("Artwork fetch failed for \(track.videoId): \(error.localizedDescription)")
+            }
+        }
     }
 }
