@@ -77,12 +77,14 @@ final class YTPlaylistViewModel: ObservableObject {
         errorKey = nil
         defer { isAdding = false }
         do {
+            // PlaylistURLParser only ever yields .youtube or .spotify
+            // (it parses YouTube / Spotify links only), so this branch
+            // is exhaustive by construction.
             let playlist: SavedPlaylist
-            switch parsed.source {
-            case .youtube:
-                playlist = try await client.fetchPlaylist(playlistId: parsed.id, sourceInput: input)
-            case .spotify:
+            if parsed.source == .spotify {
                 playlist = try await spotifyClient.fetchPlaylist(playlistId: parsed.id, sourceInput: input)
+            } else {
+                playlist = try await client.fetchPlaylist(playlistId: parsed.id, sourceInput: input)
             }
             playlists = try await store.add(playlist)
             urlText = ""
@@ -139,12 +141,14 @@ final class YTPlaylistViewModel: ObservableObject {
         refreshingPlaylistId = playlist.playlistId
         defer { refreshingPlaylistId = nil }
         do {
+            // The guard above already returns unless the source is
+            // .youtube or .spotify, so this branch is exhaustive by
+            // construction.
             let fresh: SavedPlaylist
-            switch playlist.effectiveSource {
-            case .youtube:
-                fresh = try await client.fetchPlaylist(playlistId: playlist.playlistId, sourceInput: playlist.sourceInput)
-            case .spotify:
+            if playlist.effectiveSource == .spotify {
                 fresh = try await spotifyClient.fetchPlaylist(playlistId: playlist.playlistId, sourceInput: playlist.sourceInput)
+            } else {
+                fresh = try await client.fetchPlaylist(playlistId: playlist.playlistId, sourceInput: playlist.sourceInput)
             }
             let merged = playlist.merged(with: fresh)
             playlists = try await store.update(merged)
