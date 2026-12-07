@@ -49,7 +49,7 @@ final class LiveVerificationTests: XCTestCase {
                 try await runLiveCheck(id1: id1, id2: id2)
             } catch {
                 if Self.isBotCheck(error) {
-                    XCTFail("BOT_CHECK: YouTube still returns 'Sign in to confirm you're not a bot' after a retry with fresh visitorData. This is a bot-check on the runner's datacenter IP, not a code failure — re-run the job later or from a non-datacenter IP.")
+                    XCTFail("BOT_CHECK: YouTube still blocks this IP (bot-check page / HTTP 403) after a retry with fresh visitorData. This is a bot-check on the runner's datacenter IP, not a code failure — re-run the job later or from a non-datacenter IP.")
                     return
                 }
                 throw error
