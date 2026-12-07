@@ -43,6 +43,12 @@ CORE_FILES = [
     "NeteaseCollections.swift",
     "AppleMusicCatalog.swift",
     "FavoritesStore.swift",
+    "MusicMatching.swift",
+    "MusicLyrics.swift",
+    "MusicProber.swift",
+    "MusicSourceHealth.swift",
+    "MusicExtensions.swift",
+    "PlaybackHistory.swift",
 ]
 PLUGIN_FILES = [
     "YTPlaylistPluginEntry.swift",
@@ -66,17 +72,30 @@ PLUGIN_FILES = [
     "MusicArtistView.swift",
     "AppleMusicAlbumView.swift",
     "FavoritesView.swift",
+    "ExtHostAPI.swift",
+    "ExtRuntime.swift",
+    "ExtProvider.swift",
+    "ExtLibraryStore.swift",
+    "ExtSourcesView.swift",
+    "LyricsView.swift",
+    "SourceHealthView.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
 # The original 9 core files keep ids 01..09 and the original 7 plugin
-# files keep 0B..11; files added later use the 30.. (core) and 40..
-# (plugin) ranges, because the core series would otherwise run into
-# the plugin series once core has more than 10 files. The 1000... ids
+# files keep 0B..11. Files added later use disjoint ranges so the two
+# series can never meet: core 60.. and plugin 40... The 1000... ids
 # are the template's fixed ids for project / target / groups / phases
 # / configurations.
+#
+# History: core's extended range used to be 30.., which only holds
+# 16 files (30..3F). The 17th added core file (index 25,
+# FavoritesStore.swift) spilled into 40 and collided with plugin
+# index 7 (PluginSettingsStore.swift), so Xcode silently skipped the
+# duplicate build file and CI failed with "cannot find 'Favorites' in
+# scope" (Build #87). The generator now asserts all ids are unique.
 def core_id(i):
-    return 0x30 + (i - 9) if i >= 9 else i + 1
+    return 0x60 + (i - 9) if i >= 9 else i + 1
 
 def plugin_id(i):
     return 0x40 + (i - 7) if i >= 7 else i + 11
@@ -91,6 +110,19 @@ STRINGS_VARIANT = "300000000000000000000021"
 STRINGS_ZH = "300000000000000000000022"
 STRINGS_EN = "300000000000000000000023"
 PLIST_REF = "300000000000000000000024"
+
+# Every generated id must be unique and exactly 24 hex chars: a
+# duplicate makes Xcode silently drop a file from the build (see the
+# 30../40.. collision above), and an overflowed id corrupts the
+# project. Fail loudly here instead of in CI.
+_all_ids = (
+    list(core_refs.values()) + list(plugin_refs.values())
+    + list(core_builds.values()) + list(plugin_builds.values())
+    + [KIT_REF, KIT_BUILD, STRINGS_VARIANT, STRINGS_ZH, STRINGS_EN, PLIST_REF]
+)
+assert len(_all_ids) == len(set(_all_ids)), \
+    "duplicate xcodeproj id: %s" % sorted({i for i in _all_ids if _all_ids.count(i) > 1})
+assert all(len(i) == 24 for i in _all_ids), "xcodeproj id is not 24 hex chars"
 FRAMEWORK_PRODUCT = "10000000000000000000000D"
 
 ALL_SWIFT = CORE_FILES + PLUGIN_FILES
