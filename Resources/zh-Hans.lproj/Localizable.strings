@@ -1,10 +1,10 @@
-/* YouTube 歌单 — 简体中文 */
-"plugin.title" = "YouTube 歌单";
+/* 阿罗哈音乐 — 简体中文 */
+"plugin.title" = "Aloha";
 
 "home.addSection" = "添加歌单";
 "home.urlPlaceholder" = "粘贴 YouTube 或 Spotify 播放列表链接";
 "home.paste" = "粘贴";
-"home.add" = "添加到我的歌单";
+"home.add" = "添加到收藏歌单";
 "home.adding" = "正在读取歌单…";
 "home.hint" = "支持任意公开播放列表：YouTube（youtube.com / music.youtube.com 的 playlist 链接、带 list 参数的 watch 链接，或直接粘贴歌单 ID）与 Spotify（open.spotify.com 的 playlist 链接、spotify:playlist: 链接，或直接粘贴歌单 ID）。只读公开列表；YouTube 直接播，Spotify 曲目通过 YouTube 匹配播放，不匹配其他音源。";
 "home.myPlaylists" = "我的歌单";
@@ -38,3 +38,60 @@
 "playlist.error.notAccessible" = "这个歌单读不了：可能是私密、未列出或已删除。本插件不登录 YouTube，只能读公开歌单。";
 "playlist.error.noTracks" = "这个歌单里没有可播的视频。";
 "playlist.error.unplayable" = "这首歌现在播不了，已自动跳到下一首。";
+
+"tracklist.sourceNote" = "来源歌单：每首歌在播放时通过音源通道取音频（见设置里的音源开关）。";
+
+"music.platform.qq" = "QQ音乐";
+"music.platform.netease" = "网易云音乐";
+"music.platform.kuwo" = "酷我音乐";
+"music.platform.migu" = "咪咕音乐";
+
+"settings.title" = "设置";
+"settings.playback" = "播放";
+"settings.audioQuality" = "音质";
+"settings.audioQuality.auto" = "自动";
+"settings.audioQuality.high" = "高";
+"settings.audioQuality.standard" = "标准";
+"settings.audioQualityNote" = "自动和高用高码率音频（YouTube 的 LC-AAC），标准用低码率（HE-AAC），更省流量。音源通道的无损/高/标准档位按此设置取。";
+"settings.playerStyle" = "播放器样式";
+"settings.playerStyle.standard" = "标准";
+"settings.playerStyle.glass" = "玻璃";
+"settings.sync" = "同步";
+"settings.autoSync" = "自动同步";
+"settings.autoSync.15" = "每 15 分钟";
+"settings.autoSync.30" = "每 30 分钟";
+"settings.autoSync.60" = "每 60 分钟";
+"settings.autoSync.manual" = "手动";
+"settings.sources" = "音源";
+"settings.noChannels" = "暂无可用音源通道（订阅未加载）。";
+"settings.noteGD" = "GD Studio 频道：个人非商业使用，每 5 分钟最多 50 次请求，超了会先限流。";
+"settings.noteXinghai" = "星海频道：只在其他通道都失败时才用（备用通道）。";
+"settings.hywKeyRequired" = "需要输入密钥才能启用此通道。";
+"settings.hywKeyPlaceholder" = "输入 HYW 密钥";
+"settings.subscription" = "订阅";
+"settings.refreshSubscription" = "刷新音源订阅";
+"settings.refreshingSubscription" = "正在刷新订阅…";
+"settings.subscriptionRefreshed" = "订阅已刷新（%@）。";
+"settings.subscriptionNote" = "音源列表来自映匣的公开订阅；离线时用上次缓存，缓存也没有时用内置快照。";
+
+"search.title" = "搜索音乐";
+"search.placeholder" = "搜歌名、歌手或专辑";
+"search.searching" = "正在搜索…";
+"search.resultsHeader" = "%d 个结果";
+"search.noResults" = "没有找到结果，换个关键词试试。";
+"search.platformFailed" = "%@ 搜索失败，只显示其他平台的结果。";
+"search.playlistTitle" = "歌单名";
+"search.savePlaylist" = "保存到收藏歌单";
+"search.saved" = "已保存到收藏歌单。";
+"search.saveFailed" = "保存失败，请重试。";
+
+"source.error.noResource" = "这个音源没有这首歌，正在试下一个通道。";
+"source.error.rateLimited" = "请求太频繁，正在试下一个通道。";
+"source.error.upstreamRisk" = "上游风控，正在试下一个通道。";
+"source.error.authRequired" = "这个通道需要密钥（见设置）。";
+"source.error.timeout" = "音源响应超时，正在试下一个通道。";
+"source.error.invalidResponse" = "音源返回异常，正在试下一个通道。";
+"source.error.network" = "网络出错，请检查网络后重试。";
+"source.error.cancelled" = "已取消。";
+"source.error.noChannels" = "没有可用的音源通道，请检查设置里的音源开关。";
+
