@@ -49,6 +49,9 @@ CORE_FILES = [
     "MusicSourceHealth.swift",
     "MusicExtensions.swift",
     "PlaybackHistory.swift",
+    "DownloadsStore.swift",
+    "MusicSkinAccess.swift",
+    "MusicHomeSections.swift",
 ]
 PLUGIN_FILES = [
     "YTPlaylistPluginEntry.swift",
@@ -78,7 +81,9 @@ PLUGIN_FILES = [
     "ExtLibraryStore.swift",
     "ExtSourcesView.swift",
     "LyricsView.swift",
-    "SourceHealthView.swift",
+    "RecentSearches.swift",
+    "MusicDownloadsView.swift",
+    "MusicPlayerSkins.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
