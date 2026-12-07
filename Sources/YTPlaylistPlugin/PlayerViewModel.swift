@@ -31,11 +31,40 @@ public final class PlayerViewModel: ObservableObject {
     @Published public private(set) var errorKey: String?
     @Published public private(set) var currentTime: Double = 0
     @Published public private(set) var duration: Double = 0
+    /// Full-screen Now Playing (Apple Music style) presentation.
+    /// Public setter: SwiftUI's fullScreenCover binding writes it
+    /// on interactive dismiss (the view then calls
+    /// `nowPlayingDismissed()` for cleanup).
+    @Published public var nowPlayingPresented = false
+    /// Video in the Now Playing artwork area (itag 134 + itag 140
+    /// composition). Off by default; audio keeps playing either way.
+    @Published public private(set) var videoEnabled = false
+    @Published public private(set) var videoLoading = false
+    @Published public private(set) var videoErrorKey: String?
 
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var consecutiveFailures = 0
     private static let maxConsecutiveFailures = 3
+
+    /// The media resolved for the current track (audio source, video
+    /// URL, true length), in memory only — never persisted.
+    private var resolvedMedia: ResolvedMedia?
+    /// Known true length of the current track
+    /// (`videoDetails.lengthSeconds`, else the listing duration).
+    /// The display trusts this over the item clock (see
+    /// PlaybackTimeline): the progressive itag-140 fallback can
+    /// report ~2x the real duration with silence in the second half.
+    private var trustedDuration: Double?
+    /// Guard so the synthesized end-of-track fires once per track.
+    private var hasSynthesizedEnd = false
+    /// Spotify tracks resolved to YouTube videoIds, in memory for
+    /// the session only (track id -> YouTube videoId).
+    private var resolvedVideoIDs: [String: String] = [:]
+    /// The track currently playing after it was removed upstream by
+    /// a background sync: it plays to its end, then the player
+    /// continues with the fresh queue.
+    private var detachedTrack: PlaylistTrack?
 
     // MARK: - Now Playing (lock screen / Control Center / Dynamic Island)
     //
@@ -67,12 +96,24 @@ public final class PlayerViewModel: ObservableObject {
         ) { [weak self] time in
             guard let self else { return }
             Task { @MainActor in
-                self.currentTime = time.seconds.isFinite ? time.seconds : 0
-                if let itemDuration = self.player.currentItem?.duration.seconds,
-                   itemDuration.isFinite {
-                    self.duration = itemDuration
-                }
+                // Display trusts the known true duration, not the item
+                // clock: the progressive itag-140 fallback reports
+                // ~2x the real length with silence in the second half
+                // (see PlaybackTimeline). Reaching the true length
+                // counts as the natural end, so auto-next fires on
+                // time instead of waiting out the silent pad.
+                let reconciled = reconciledPlayback(
+                    itemCurrentTime: time.seconds,
+                    itemDuration: self.player.currentItem?.duration.seconds,
+                    trustedDuration: self.trustedDuration
+                )
+                self.currentTime = reconciled.displayTime
+                self.duration = reconciled.displayDuration
                 self.isPlaying = self.player.timeControlStatus == .playing
+                if reconciled.hasEnded, !self.hasSynthesizedEnd, self.currentTrack != nil {
+                    self.hasSynthesizedEnd = true
+                    await self.handleTrackEnded()
+                }
                 // Keep lock screen / Control Center progress fresh,
                 // throttled to ~1 s (this observer fires every 0.5 s).
                 if Date().timeIntervalSince(self.lastNowPlayingUpdate) >= Self.nowPlayingUpdateInterval {
@@ -108,6 +149,7 @@ public final class PlayerViewModel: ObservableObject {
     /// Start a playlist at a track index.
     public func play(playlist: SavedPlaylist, at index: Int) {
         self.playlist = playlist
+        detachedTrack = nil
         // PlaybackQueue's init already positions at `index`.
         self.queue = PlaybackQueue(tracks: playlist.tracks, startIndex: index)
         Task { await playCurrent() }
@@ -117,6 +159,7 @@ public final class PlayerViewModel: ObservableObject {
     public func playTrack(at index: Int) {
         guard var queue else { return }
         guard queue.jump(to: index) != nil else { return }
+        detachedTrack = nil
         self.queue = queue
         Task { await playCurrent() }
     }
@@ -147,6 +190,13 @@ public final class PlayerViewModel: ObservableObject {
     }
 
     public func nextTrack() {
+        // Detached track (removed upstream by a background sync):
+        // finish it, then continue with the fresh queue from its start.
+        if detachedTrack != nil {
+            detachedTrack = nil
+            Task { await playCurrent() }
+            return
+        }
         guard var queue else { return }
         guard queue.next() != nil else {
             // End of the list with repeat off.
@@ -161,6 +211,11 @@ public final class PlayerViewModel: ObservableObject {
     }
 
     public func previousTrack() {
+        // Detached track: "previous" just restarts it.
+        if detachedTrack != nil {
+            seek(to: 0)
+            return
+        }
         guard var queue else { return }
         // Within the first 3 seconds, "previous" restarts the track.
         if currentTime > 3 {
@@ -198,6 +253,13 @@ public final class PlayerViewModel: ObservableObject {
         currentTrack = nil
         currentTime = 0
         duration = 0
+        videoEnabled = false
+        videoLoading = false
+        videoErrorKey = nil
+        nowPlayingPresented = false
+        detachedTrack = nil
+        resolvedMedia = nil
+        trustedDuration = nil
         clearNowPlaying()
     }
 
@@ -213,19 +275,27 @@ public final class PlayerViewModel: ObservableObject {
         currentTrack = track
         errorKey = nil
         isResolving = true
+        hasSynthesizedEnd = false
+        // A new track means a video composition (if any) belongs to
+        // the old track: drop back to audio-only for the new one.
+        // Now Playing itself stays open.
+        if videoEnabled { videoEnabled = false }
         defer { isResolving = false }
         do {
-            let url = try await client.resolveAudioURL(videoId: track.videoId)
+            let videoId = try await youTubeVideoID(for: track)
+            let media = try await client.resolveMedia(videoId: videoId)
             consecutiveFailures = 0
-            let item = AVPlayerItem(url: url)
+            resolvedMedia = media
+            trustedDuration = media.trueDurationSeconds ?? track.durationSeconds
+            let item = AVPlayerItem(url: media.audio.url)
             player.replaceCurrentItem(with: item)
             currentTime = 0
-            duration = track.durationSeconds ?? 0
+            duration = trustedDuration ?? 0
             player.play()
             isPlaying = true
             updateNowPlaying()
             fetchArtwork(for: track)
-            log("Playing \(track.videoId) (itag 140, resolved at play time)")
+            log("Playing \(track.videoId) -> \(videoId) (\(media.audio.label), resolved at play time)")
         } catch let error as PlaylistError {
             consecutiveFailures += 1
             log("Resolve failed for \(track.videoId): \(error.localizedDescription)")
@@ -246,7 +316,48 @@ public final class PlayerViewModel: ObservableObject {
         }
     }
 
+    /// The YouTube videoId to play for a track. YouTube tracks carry
+    /// their own; Spotify tracks are matched by InnerTube search
+    /// ("<title> <artist>", first video result), cached in memory
+    /// for the session so a track is only searched once. A failed
+    /// search or no match throws `.noAudioFormat`, so the caller
+    /// skips the track under the existing skip rule.
+    private func youTubeVideoID(for track: PlaylistTrack) async throws -> String {
+        guard track.effectiveSource == .spotify else { return track.videoId }
+        if let cached = resolvedVideoIDs[track.videoId] { return cached }
+        let query = [track.title, track.artist].compactMap { $0 }.joined(separator: " ")
+        guard let found = try await client.searchVideo(query: query) else {
+            throw PlaylistError.noAudioFormat
+        }
+        resolvedVideoIDs[track.videoId] = found
+        return found
+    }
+
+    /// Background sync replaced the track list of the playlist
+    /// currently playing. The current track keeps playing (matched
+    /// by videoId); if it was removed upstream it plays to its end
+    /// detached, then the player continues with the fresh queue.
+    /// No-ops when another playlist (or nothing) is playing.
+    public func syncQueue(playlistId: String, tracks: [PlaylistTrack]) {
+        guard self.playlist?.playlistId == playlistId else { return }
+        guard var queue else { return }
+        let stillPresent = queue.replaceTracks(tracks)
+        self.queue = queue
+        if stillPresent {
+            detachedTrack = nil
+        } else if let current = currentTrack {
+            detachedTrack = current
+        }
+    }
+
     private func handleTrackEnded() async {
+        // Detached track (removed upstream): continue with the fresh
+        // queue from its start.
+        if detachedTrack != nil {
+            detachedTrack = nil
+            await playCurrent()
+            return
+        }
         guard var queue else { return }
         if queue.repeatMode == .one {
             seek(to: 0)
@@ -289,8 +400,19 @@ public final class PlayerViewModel: ObservableObject {
     /// Center / Dynamic Island. No-ops when nothing is playing.
     private func updateNowPlaying() {
         guard let track = currentTrack else { return }
+        // The lock screen duration is the trusted length: when the
+        // listing has none (live video, or a Spotify track before its
+        // match resolves), use the resolved video's true length.
+        let infoTrack: PlaylistTrack
+        if track.durationSeconds == nil, let trusted = trustedDuration {
+            infoTrack = PlaylistTrack(
+                videoId: track.videoId, title: track.title, artist: track.artist,
+                durationSeconds: trusted, coverURLString: track.coverURLString, source: track.source)
+        } else {
+            infoTrack = track
+        }
         var info = nowPlayingInfo(
-            for: track,
+            for: infoTrack,
             albumTitle: playlist?.title,
             elapsedSeconds: currentTime,
             playbackRate: isPlaying ? 1.0 : 0.0
@@ -304,6 +426,120 @@ public final class PlayerViewModel: ObservableObject {
 
     private func clearNowPlaying() {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    // MARK: - Now Playing presentation + video
+
+    /// Open the full-screen Now Playing view.
+    public func openNowPlaying() {
+        nowPlayingPresented = true
+    }
+
+    /// Close it from the chevron button. Video (if on) goes back to
+    /// audio-only at the current position; playback continues.
+    public func closeNowPlaying() {
+        if videoEnabled { disableVideo() }
+        nowPlayingPresented = false
+    }
+
+    /// Called when Now Playing dismisses any other way (interactive
+    /// swipe-down). Same cleanup as the chevron button.
+    public func nowPlayingDismissed() {
+        if videoEnabled { disableVideo() }
+    }
+
+    /// Turn the video in the Now Playing artwork area on or off.
+    public func setVideoEnabled(_ enabled: Bool) {
+        if enabled {
+            Task { await enableVideo() }
+        } else {
+            disableVideo()
+        }
+    }
+
+    /// Build the video item (itag 134 video + itag 140 audio in one
+    /// composition) and swap to it at the current position. A failure
+    /// only marks the video unavailable — the audio keeps playing.
+    private func enableVideo() async {
+        guard !videoEnabled, let track = currentTrack else { return }
+        guard let media = resolvedMedia,
+              let videoURL = media.videoURL,
+              let audioURL = media.progressiveAudioURL else {
+            videoErrorKey = "nowplaying.videoUnavailable"
+            return
+        }
+        videoLoading = true
+        videoErrorKey = nil
+        defer { videoLoading = false }
+        do {
+            let item = try await buildVideoItem(videoURL: videoURL, audioURL: audioURL)
+            let position = currentTime
+            player.replaceCurrentItem(with: item)
+            hasSynthesizedEnd = false
+            if position > 0 {
+                player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+            }
+            player.play()
+            isPlaying = true
+            videoEnabled = true
+            updateNowPlaying()
+        } catch {
+            log("Video composition failed for \(track.videoId): \(error.localizedDescription)")
+            videoErrorKey = "nowplaying.videoUnavailable"
+        }
+    }
+
+    private func disableVideo() {
+        guard videoEnabled else { return }
+        videoEnabled = false
+        swapToAudioOnly()
+    }
+
+    /// Swap back to the audio-only item at the current position
+    /// (used when video turns off and when Now Playing dismisses).
+    /// Background audio keeps working: the item is the same HLS /
+    /// progressive audio the player had before the video.
+    private func swapToAudioOnly() {
+        guard let media = resolvedMedia else { return }
+        let position = currentTime
+        let item = AVPlayerItem(url: media.audio.url)
+        player.replaceCurrentItem(with: item)
+        hasSynthesizedEnd = false
+        if position > 0 {
+            player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+        }
+        if isPlaying { player.play() }
+        updateNowPlaying()
+    }
+
+    /// One composition from the video-only and audio-only files:
+    /// duration = min(video, audio), capped at the trusted length
+    /// (both files can misreport their duration — the same empty
+    /// `stts` quirk as the audio fallback — so the trusted length
+    /// is the cap, never the asset's own duration). Inserted at
+    /// zero, so the composition timeline IS the true timeline and
+    /// seeking stays 1:1.
+    private func buildVideoItem(videoURL: URL, audioURL: URL) async throws -> AVPlayerItem {
+        let videoAsset = AVURLAsset(url: videoURL)
+        let audioAsset = AVURLAsset(url: audioURL)
+        let videoDuration = try await videoAsset.load(.duration)
+        let audioDuration = try await audioAsset.load(.duration)
+        var length = min(videoDuration.seconds, audioDuration.seconds)
+        if let trusted = trustedDuration { length = min(length, trusted) }
+        guard length.isFinite, length > 0 else {
+            throw PlaylistError.playability("video composition: bad duration")
+        }
+        let range = CMTimeRange(start: .zero, duration: CMTime(seconds: length, preferredTimescale: 600))
+        let composition = AVMutableComposition()
+        guard let videoTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+              let audioTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid),
+              let videoAssetTrack = try await videoAsset.loadTracks(withMediaType: .video).first,
+              let audioAssetTrack = try await audioAsset.loadTracks(withMediaType: .audio).first else {
+            throw PlaylistError.playability("video composition: missing track")
+        }
+        try videoTrack.insertTimeRange(range, of: videoAssetTrack, at: .zero)
+        try audioTrack.insertTimeRange(range, of: audioAssetTrack, at: .zero)
+        return AVPlayerItem(asset: composition)
     }
 
     /// Wire the lock screen / headset / Control Center commands to the

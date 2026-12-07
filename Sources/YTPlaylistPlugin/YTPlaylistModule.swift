@@ -25,7 +25,7 @@ public final class YTPlaylistModule: GnoixModule {
         title: "YouTube 歌单",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.1"
+        version: "1.0.2"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -44,8 +44,8 @@ public final class YTPlaylistModule: GnoixModule {
     }
 
     /// No native settings view in 1.0.0: there is nothing to configure
-    /// (no quality picker — YouTube audio is itag 140 AAC by design; no
-    /// account, no matching source to pick).
+    /// (no quality picker — audio plays HLS-first, itag 140 only as
+    /// a fallback; no account, no matching source to pick).
     public func makeSettingsView(context: GnoixModuleContext) -> AnyView? {
         nil
     }

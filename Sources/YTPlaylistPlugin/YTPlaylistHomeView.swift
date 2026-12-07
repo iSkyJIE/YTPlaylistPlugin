@@ -15,6 +15,7 @@ import GnoixPluginKit
 final class YTPlaylistViewModel: ObservableObject {
     let context: GnoixModuleContext
     private let client = InnerTubeClient()
+    private let spotifyClient = SpotifyClient()
     private let store: PlaylistStore
     let player: PlayerViewModel
 
@@ -45,13 +46,16 @@ final class YTPlaylistViewModel: ObservableObject {
     }
 
     /// Parse the pasted link, fetch the whole playlist and save it.
+    /// YouTube lists are read through InnerTube; Spotify lists
+    /// through the embed-token path (their tracks play by YouTube
+    /// matching — see SpotifyClient).
     func addPlaylist() async {
         let input = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else {
             errorKey = "playlist.error.invalidInput"
             return
         }
-        guard let playlistId = PlaylistURLParser.playlistID(from: input) else {
+        guard let parsed = PlaylistURLParser.parse(input: input) else {
             errorKey = "playlist.error.invalidInput"
             return
         }
@@ -63,7 +67,13 @@ final class YTPlaylistViewModel: ObservableObject {
         errorKey = nil
         defer { isAdding = false }
         do {
-            let playlist = try await client.fetchPlaylist(playlistId: playlistId, sourceInput: input)
+            let playlist: SavedPlaylist
+            switch parsed.source {
+            case .youtube:
+                playlist = try await client.fetchPlaylist(playlistId: parsed.id, sourceInput: input)
+            case .spotify:
+                playlist = try await spotifyClient.fetchPlaylist(playlistId: parsed.id, sourceInput: input)
+            }
             playlists = try await store.add(playlist)
             urlText = ""
             context.logger.log(
@@ -79,20 +89,62 @@ final class YTPlaylistViewModel: ObservableObject {
     }
 
     /// Re-fetch a saved playlist (its track list may have changed).
+    /// Manual refresh always forces it and shows errors.
     func refresh(_ playlist: SavedPlaylist) async {
+        await syncPlaylist(playlist, manual: true)
+    }
+
+    /// Background auto-sync: re-fetch a playlist when its last sync
+    /// is older than the 30-minute throttle. Silent on failure.
+    func autoSyncIfNeeded(_ playlist: SavedPlaylist) async {
+        guard playlist.shouldAutoSync() else { return }
+        await syncPlaylist(playlist, manual: false)
+    }
+
+    /// Auto-sync every saved playlist that is due (home appears).
+    /// Sequential — one re-fetch at a time, no hammering upstream.
+    func autoSyncAllIfNeeded() async {
+        for playlist in playlists {
+            await autoSyncIfNeeded(playlist)
+        }
+    }
+
+    /// Re-fetch a playlist and merge it into the saved list
+    /// (upstream order; new tracks appear, removed tracks drop).
+    /// The playing queue follows the fresh list without interrupting
+    /// the current track (see `PlayerViewModel.syncQueue`).
+    /// Manual refresh shows errors as before; an automatic sync
+    /// fails silently — it keeps the old list and only logs.
+    private func syncPlaylist(_ playlist: SavedPlaylist, manual: Bool) async {
         guard context.network.isConnected else {
-            errorKey = "playlist.error.network"
+            if manual { errorKey = "playlist.error.network" }
             return
         }
         refreshingPlaylistId = playlist.playlistId
         defer { refreshingPlaylistId = nil }
         do {
-            let fresh = try await client.fetchPlaylist(playlistId: playlist.playlistId, sourceInput: playlist.sourceInput)
-            playlists = try await store.update(fresh)
+            let fresh: SavedPlaylist
+            switch playlist.effectiveSource {
+            case .youtube:
+                fresh = try await client.fetchPlaylist(playlistId: playlist.playlistId, sourceInput: playlist.sourceInput)
+            case .spotify:
+                fresh = try await spotifyClient.fetchPlaylist(playlistId: playlist.playlistId, sourceInput: playlist.sourceInput)
+            }
+            let merged = playlist.merged(with: fresh)
+            playlists = try await store.update(merged)
+            player.syncQueue(playlistId: playlist.playlistId, tracks: merged.tracks)
         } catch let error as PlaylistError {
-            errorKey = error.localizationKey
+            if manual {
+                errorKey = error.localizationKey
+            } else {
+                context.logger.log("Auto-sync failed for \(playlist.playlistId): \(error.localizedDescription)", level: .warn, tag: "YTPlaylistPlugin")
+            }
         } catch {
-            errorKey = "playlist.error.network"
+            if manual {
+                errorKey = "playlist.error.network"
+            } else {
+                context.logger.log("Auto-sync failed for \(playlist.playlistId): \(error.localizedDescription)", level: .warn, tag: "YTPlaylistPlugin")
+            }
         }
     }
 
@@ -110,10 +162,17 @@ struct YTPlaylistHomeView: View {
     let context: GnoixModuleContext
     @StateObject private var viewModel: YTPlaylistViewModel
     @StateObject private var language = LanguageRefresh()
+    /// The player is observed directly: its @Published changes
+    /// (currentTrack, isPlaying, …) must re-render this view, or
+    /// the mini player only appears after an unrelated re-render
+    /// (e.g. tapping refresh) — the 1.0.1 bug.
+    @ObservedObject private var player: PlayerViewModel
 
     init(context: GnoixModuleContext) {
         self.context = context
-        _viewModel = StateObject(wrappedValue: YTPlaylistViewModel(context: context))
+        let vm = YTPlaylistViewModel(context: context)
+        _viewModel = StateObject(wrappedValue: vm)
+        _player = ObservedObject(wrappedValue: vm.player)
     }
 
     var body: some View {
@@ -179,20 +238,33 @@ struct YTPlaylistHomeView: View {
                 }
                 .navigationTitle(L.string("plugin.title"))
 
-                if viewModel.player.currentTrack != nil {
-                    PlayerBar(player: viewModel.player)
+                if player.currentTrack != nil {
+                    PlayerBar(player: player)
                 }
             }
         }
         // Re-render when the host language changes (see Localization.swift).
         .id(language.tick)
+        .onAppear {
+            Task { await viewModel.autoSyncAllIfNeeded() }
+        }
     }
 
     private func playlistRow(_ playlist: SavedPlaylist) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(playlist.title)
-                .font(.headline)
-                .lineLimit(2)
+            HStack(spacing: 8) {
+                Text(playlist.title)
+                    .font(.headline)
+                    .lineLimit(2)
+                // Source badge: where the list comes from.
+                Text(playlist.effectiveSource == .spotify ? "Spotify" : "YouTube")
+                    .font(.caption2)
+                    .fontWeight(.semibold)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.secondary.opacity(0.15))
+                    .clipShape(Capsule())
+            }
             HStack(spacing: 8) {
                 Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
                 if let total = playlist.declaredTotalCount, total > playlist.tracks.count {
@@ -207,7 +279,8 @@ struct YTPlaylistHomeView: View {
             }
             .font(.footnote)
             .foregroundStyle(.secondary)
-            Text(playlist.savedDate.formatted(date: .abbreviated, time: .omitted))
+            // Last sync (or the save date before any sync).
+            Text(playlist.effectiveLastSync.formatted(date: .abbreviated, time: .omitted))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -220,45 +293,72 @@ struct YTPlaylistHomeView: View {
 struct TrackListView: View {
     let playlist: SavedPlaylist
     @ObservedObject var viewModel: YTPlaylistViewModel
+    /// The player is observed directly, like in the home view: the
+    /// playing indicator (waveform / resolving spinner) must update
+    /// when the player changes, not only when the list re-renders.
+    @ObservedObject private var player: PlayerViewModel
+
+    init(playlist: SavedPlaylist, viewModel: YTPlaylistViewModel) {
+        self.playlist = playlist
+        self.viewModel = viewModel
+        _player = ObservedObject(wrappedValue: viewModel.player)
+    }
+
+    /// The list as saved right now: after a background sync the
+    /// view model's copy is the fresh one, while the `playlist`
+    /// this view was created with is the old snapshot.
+    private var currentPlaylist: SavedPlaylist {
+        viewModel.playlists.first(where: { $0.playlistId == playlist.playlistId }) ?? playlist
+    }
 
     var body: some View {
         List {
-            if !playlist.isComplete {
+            if !currentPlaylist.isComplete {
                 Section {
                     Label(L.string("tracklist.incompleteNote"), systemImage: "exclamationmark.triangle")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
+            if currentPlaylist.effectiveSource == .spotify {
+                Section {
+                    Label(L.string("tracklist.spotifyNote"), systemImage: "info.circle")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
             Section {
-                ForEach(Array(playlist.tracks.enumerated()), id: \.element.id) { index, track in
+                ForEach(Array(currentPlaylist.tracks.enumerated()), id: \.element.id) { index, track in
                     trackRow(track, index: index)
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            viewModel.player.play(playlist: playlist, at: index)
+                            player.play(playlist: currentPlaylist, at: index)
                         }
                 }
             } header: {
-                Text(String(format: L.string("tracklist.header"), playlist.tracks.count))
+                Text(String(format: L.string("tracklist.header"), currentPlaylist.tracks.count))
             }
         }
-        .navigationTitle(playlist.title)
+        .navigationTitle(currentPlaylist.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    Task { await viewModel.refresh(playlist) }
+                    Task { await viewModel.refresh(currentPlaylist) }
                 } label: {
                     Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
                 }
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    viewModel.player.play(playlist: playlist, at: 0)
+                    player.play(playlist: currentPlaylist, at: 0)
                 } label: {
                     Label(L.string("tracklist.playAll"), systemImage: "play.fill")
                 }
             }
+        }
+        .onAppear {
+            Task { await viewModel.autoSyncIfNeeded(playlist) }
         }
     }
 
@@ -290,8 +390,8 @@ struct TrackListView: View {
                 }
             }
             Spacer()
-            if viewModel.player.currentTrack?.videoId == track.videoId {
-                if viewModel.player.isResolving {
+            if player.currentTrack?.videoId == track.videoId {
+                if player.isResolving {
                     ProgressView()
                 } else {
                     Image(systemName: "waveform")
@@ -317,17 +417,20 @@ struct TrackListView: View {
     }
 }
 
-// MARK: - Player bar
-
+// MARK: - Mini player (Apple Music style)
+//
+// Liquid Glass mini player: cover + title/artist + prev/play/next
+// + a thin progress line. Tapping the track info expands to the
+// full-screen Now Playing view; shuffle/repeat/stop live there.
 struct PlayerBar: View {
     @ObservedObject var player: PlayerViewModel
-    @State private var dragValue: Double?
 
     var body: some View {
-        VStack(spacing: 6) {
-            if let track = player.currentTrack {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                // Track info: tap to expand into Now Playing.
                 HStack(spacing: 12) {
-                    if let cover = track.coverURL {
+                    if let cover = player.currentTrack?.coverURL {
                         AsyncImage(url: cover) { image in
                             image.resizable().scaledToFill()
                         } placeholder: {
@@ -335,115 +438,85 @@ struct PlayerBar: View {
                         }
                         .frame(width: 44, height: 44)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
+                    } else {
+                        Image(systemName: "music.note")
+                            .frame(width: 44, height: 44)
+                            .background(Color.secondary.opacity(0.2))
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(track.title)
+                        Text(player.currentTrack?.title ?? "")
                             .font(.subheadline)
                             .lineLimit(1)
-                        Text(track.artist ?? L.string("player.unknownArtist"))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Button {
-                        player.previousTrack()
-                    } label: {
-                        Image(systemName: "backward.fill")
-                    }
-                    Button {
-                        player.togglePlayPause()
-                    } label: {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    }
-                    .font(.title3)
-                    Button {
-                        player.nextTrack()
-                    } label: {
-                        Image(systemName: "forward.fill")
-                    }
-                }
-                HStack(spacing: 8) {
-                    Text(formatTime(dragValue ?? player.currentTime))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                    Slider(
-                        value: Binding(
-                            get: { dragValue ?? player.currentTime },
-                            set: { dragValue = $0 }
-                        ),
-                        in: 0...max(player.duration, 1),
-                        onEditingChanged: { editing in
-                            if !editing, let value = dragValue {
-                                player.seek(to: value)
-                                dragValue = nil
-                            }
+                        if let errorKey = player.errorKey {
+                            Button(L.string(errorKey)) { player.clearError() }
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                                .lineLimit(1)
+                        } else {
+                            Text(player.currentTrack?.artist ?? L.string("player.unknownArtist"))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
-                    )
-                    Text(formatTime(player.duration))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+                    }
                 }
-                HStack(spacing: 20) {
-                    Button {
-                        player.toggleShuffle()
-                    } label: {
-                        Image(systemName: "shuffle")
-                            .foregroundStyle(player.queue?.isShuffling == true ? Color.accentColor : .secondary)
-                    }
-                    Button {
-                        player.cycleRepeatMode()
-                    } label: {
-                        Image(systemName: repeatIcon)
-                            .foregroundStyle(player.queue?.repeatMode == .off ? .secondary : Color.accentColor)
-                    }
-                    Spacer()
-                    if player.isResolving {
-                        ProgressView(L.string("player.resolving"))
-                            .font(.footnote)
-                    } else if let errorKey = player.errorKey {
-                        Button(L.string(errorKey)) { player.clearError() }
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                    }
-                    Button {
-                        player.stop()
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+                .onTapGesture { player.openNowPlaying() }
+
+                Spacer()
+
+                if player.isResolving {
+                    ProgressView()
                 }
-                .font(.footnote)
+                Button {
+                    player.previousTrack()
+                } label: {
+                    Image(systemName: "backward.fill")
+                }
+                Button {
+                    player.togglePlayPause()
+                } label: {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                }
+                .font(.title3)
+                Button {
+                    player.nextTrack()
+                } label: {
+                    Image(systemName: "forward.fill")
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+
+            // Thin progress line.
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.secondary.opacity(0.25))
+                        .frame(height: 3)
+                    Capsule()
+                        .fill(Color.accentColor)
+                        .frame(width: progressFraction * geo.size.width, height: 3)
+                }
+            }
+            .frame(height: 3)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
         .background(.regularMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .shadow(radius: 4)
-    }
-
-    private var repeatIcon: String {
-        switch player.queue?.repeatMode {
-        case .one: return "repeat.1"
-        case .all: return "repeat"
-        default: return "repeat"
+        .fullScreenCover(isPresented: $player.nowPlayingPresented, onDismiss: {
+            player.nowPlayingDismissed()
+        }) {
+            NowPlayingView(player: player)
         }
     }
 
-    private func formatTime(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
-        let total = Int(seconds)
-        let minutes = total / 60
-        let secs = total % 60
-        let hours = total / 3600
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes % 60, secs)
-        }
-        return String(format: "%d:%02d", minutes, secs)
+    private var progressFraction: Double {
+        guard player.duration > 0 else { return 0 }
+        return min(max(player.currentTime / player.duration, 0), 1)
     }
 }
