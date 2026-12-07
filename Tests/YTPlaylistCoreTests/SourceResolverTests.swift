@@ -138,6 +138,37 @@ final class SourceResolverTests: XCTestCase {
         try budget.admit(service: "gdstudio", limit: 1, now: now.addingTimeInterval(5 * 60 + 1))
     }
 
+    func testResolverPassesTrackToProviders() async throws {
+        // Providers that need more than an ID (LX sources need the
+        // title/artist for musicInfo) receive the track through the
+        // track-based overload; the resolver forwards it.
+        final class TrackCapturingProvider: MusicStreamProvider, @unchecked Sendable {
+            let id = "lx-test"
+            let platforms: Set<MusicPlatform> = [.qq]
+            var seenTrack: PlaylistTrack?
+            func resolve(_ songID: String, platform: MusicPlatform, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
+                throw SourceError.noResource
+            }
+            func resolve(_ songID: String, platform: MusicPlatform, track: PlaylistTrack?, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
+                seenTrack = track
+                return ResolvedSourceStream(url: URL(string: "https://example.com/lx.mp3")!, upstream: "lx-test")
+            }
+        }
+        let provider = TrackCapturingProvider()
+        let resolver = SourceResolver(
+            providers: [provider],
+            order: [MusicRoutes.Route(.qq, "lx-test")]
+        )
+        let track = PlaylistTrack(
+            videoId: "004abc", title: "晴天", artist: "周杰伦",
+            durationSeconds: 259, source: .qq, catalogIDs: [.qq: "004abc"])
+        let stream = try await resolver.select(
+            trackIDs: track.allSongIDs, track: track, quality: .high, key: "")
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/lx.mp3")
+        XCTAssertEqual(provider.seenTrack?.title, "晴天")
+        XCTAssertEqual(provider.seenTrack?.artist, "周杰伦")
+    }
+
     func testResolverHonoursBudget() async throws {
         // GD with a budget of 1: the first select succeeds, the
         // second select skips GD (rate-limited) and fails with the
