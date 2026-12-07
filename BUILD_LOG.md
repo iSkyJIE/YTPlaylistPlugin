@@ -311,3 +311,186 @@ pushed (no git auth on this VM).
 
 No change to playlist/audio logic; no hardcoded playlist or track;
 no API key or signed URL added anywhere.
+
+## 1.0.2 — five items in one round (2026-12-07)
+
+User reports (side chat 7f684731): every song shows ~8+ min total;
+player bar only appears after tapping refresh; tap the player bar
+to watch the video; Apple Music style UI redesign (user picked
+2026-12-06 23:53 HST); saved playlists must dynamically sync with
+the upstream public list; Spotify playlists played via YouTube
+matching (user confirmed 2026-12-07 00:00 HST). Version 1.0.2.
+
+### 1. Duration 2x — root cause confirmed, HLS-first
+
+Root cause (FreeTube iOS CLAUDE.md §7, confirmed by Spotube and
+phonto-native): progressive itag 140 DASH m4a often has an empty
+stts atom, so AVPlayer reports about twice the real duration and
+plays silence in the second half. Fix: `resolveMedia` reads
+`streamingData.hlsManifestUrl` first and hands AVPlayer the
+default audio media playlist from the HLS master (LC-AAC 234 over
+HE-AAC 233); itag 140 is fallback only, and when it wins the
+timeline is clamped to the known true duration with synthesized
+natural end (`PlaybackTimeline.reconciledPlayback` — position
+clamped, never rescaled). Live-verified from this VM: HLS master
+has two AUDIO renditions, the 234 media playlist sums to 258.72 s
+over 51 segments; the live test resolves an HLS playlist URL and a
+true duration that agrees with the listing.
+
+### 2. Player bar needs refresh — observation fix
+
+`YTPlaylistHomeView` and `TrackListView` now observe the player
+directly (`@ObservedObject player` from `viewModel.player`) so
+currentTrack/isResolving/isPlaying changes re-render them. Minimal
+change, no layout change. Verified by code review (SwiftUI cannot
+run on Linux) + build/test + check-project.
+
+### 3. Video in the expanded player
+
+No progressive formats exist (formats array empty); adaptive
+video-only itag 134/135/136 do. Tapping the mini player opens the
+full-screen Now Playing view; at expand time the itag 134 video URL
+is resolved (async, loading spinner; failure only shows an error
+and keeps the audio playing), an `AVMutableComposition` combines
+video + itag-140 audio (duration = min(video, audio) capped at the
+trusted length), the player's item swaps to the composition at the
+current position, shown with a bare `AVPlayerLayer`; dismiss swaps
+back to audio-only. Confirmed by SmartTubeIOS (composition
+approach). AVFoundation part verified by code review only.
+
+### 4. Apple Music style UI redesign
+
+Mini player: `.regularMaterial` Liquid Glass, rounded, cover +
+title/artist + prev/play/next + thin progress line, tap to expand.
+Full-screen Now Playing: blurred-cover background + darkening
+gradient (white text in light and dark mode), artwork area that
+plays video when video is on and springs on play/pause, big
+title/artist, scrubber with elapsed and -remaining, large controls,
+shuffle/repeat, stop, chevron-down close. Simple transition
+(matched-geometry across fullScreenCover is unreliable — recorded
+decision). Relative sizing only, no fixed widths, all six Duo
+morphologies. References: Tempo template, ShoutKit, Kodeco
+(VERIFICATION.md §10d). Layout verified by code review only.
+
+### 5. Auto-sync
+
+`SavedPlaylist.lastSyncAt` (persisted, old saves default to
+`savedDate`), 30-minute throttle (`autoSyncInterval`), merge
+replaces the saved list with the fresh fetch in upstream order;
+playback is not interrupted — the queue updates but keeps the
+current track by videoId; a removed current track finishes, then
+playback continues with the fresh queue. Background sync fails
+silently; only manual refresh shows errors. 10 unit tests for the
+merge/throttle logic.
+
+### 6. Spotify playlists (YouTube matching)
+
+Embed-first read (no login / no API key / no credentials): the
+embed page's `__NEXT_DATA__` carries name + track list + the
+anonymous embed token; past the ~100-track cap the remainder is
+paged from the Web API (Bearer token, 429 Retry-After respected,
+one retry). Why embed-first: the Web API 429s anonymous tokens
+from datacenter IPs with Retry-After ≈ 7 hours (verified live
+from this VM, two playlists). Spotify tracks carry
+`source = .spotify`; at play time the player resolves them by
+InnerTube search (`"<title> <artist>"`, first video result) and
+plays through the existing HLS-first path; resolved videoIds are
+cached in memory for the session only; no match -> existing skip
+rule. UI: Spotify links accepted in the add field, source badge on
+rows, track-list note, auto-sync applies. Live chain verified from
+this VM in Swift (2.7 s): embed read -> search match -> audio
+resolve. The tracks API itself could not be verified live from
+this VM (7-hour 429) — unit-test layer + CI live check only.
+
+### Verification (this VM, 2026-12-07)
+
+- `swift build` clean; `swift test`: 81 tests, 0 failures, 2
+  skipped (live tests, no env vars). With env vars both live tests
+  pass (YouTube 19.9 s, Spotify 2.7 s).
+- `python3 scripts/check-project.py`: all checks pass.
+- Honest limits: SwiftUI layout, AVFoundation composition and the
+  AVPlayerItem duration behaviour cannot run on this Linux VM —
+  code review + unit tests only; CI xcodebuild + Jack's device
+  prove the plugin target compiles and the fixes hold.
+
+### Changed files (upload exactly these)
+
+Core (new):
+1. `Sources/YTPlaylistCore/MediaResolution.swift` — `AudioSource`
+   / `ResolvedMedia`, HLS master parsing, progressive/video
+   format selection.
+2. `Sources/YTPlaylistCore/PlaybackTimeline.swift` —
+   `reconciledPlayback` (clamp + synthesized end).
+3. `Sources/YTPlaylistCore/SpotifyClient.swift` — embed-first
+   Spotify read + API pagination for the remainder.
+
+Core (edited):
+4. `Sources/YTPlaylistCore/Models.swift` — `PlaylistSource`,
+   `PlaylistTrack.source`, `SavedPlaylist.source` +
+   `lastSyncAt` / `effectiveLastSync` / `shouldAutoSync` /
+   `merged(with:now:)` / `autoSyncInterval`.
+5. `Sources/YTPlaylistCore/PlaybackQueue.swift` —
+   `replaceTracks(_:)` + `rebuildOrderKeepingCurrent()`.
+6. `Sources/YTPlaylistCore/PlaylistURLParser.swift` — unified
+   `parse(input:)` (YouTube + Spotify).
+7. `Sources/YTPlaylistCore/InnerTubeClient.swift` —
+   `resolveMedia` (HLS-first), `resolveAudioURL` wrapper,
+   `searchVideo` + `firstVideoId(in:)`, `hlsAudioURL`.
+
+Plugin (new):
+8. `Sources/YTPlaylistPlugin/NowPlayingView.swift` — full-screen
+   Now Playing (blurred-cover background, video in the artwork
+   area via `PlayerLayerView`, scrubber, controls).
+
+Plugin (edited):
+9. `Sources/YTPlaylistPlugin/PlayerViewModel.swift` — HLS/clamp
+   timeline, `resolveMedia` + Spotify search matching (session
+   cache), video composition + swap, Now Playing presentation,
+   `syncQueue`, detached-track handling.
+10. `Sources/YTPlaylistPlugin/YTPlaylistHomeView.swift` — player
+    observation fix, mini-player restyle (Liquid Glass + thin
+    progress + fullScreenCover), auto-sync wiring, Spotify badge
+    + note + source branching.
+11. `Sources/YTPlaylistPlugin/YTPlaylistModule.swift` — version
+    1.0.2, itag-140 comment updated.
+
+Resources / packaging:
+12. `Resources/zh-Hans.lproj/Localizable.strings` and
+    `Resources/en.lproj/Localizable.strings` — Spotify hint/
+    placeholder, `tracklist.spotifyNote`, `nowplaying.loadingVideo`,
+    `nowplaying.videoUnavailable`, invalid-input wording.
+13. `manifest.json`, `GnoixPlugin-Info.plist` — version 1.0.2
+    (manifest details also mention Spotify).
+14. `scripts/gen-xcodeproj.py` — new files appended to
+    CORE_FILES / PLUGIN_FILES.
+15. `YTPlaylistPlugin.xcodeproj/project.pbxproj` — regenerated
+    (15 files).
+16. `.github/workflows/build.yml` — `YTPLAYLIST_SPOTIFY_LIVE_ID`
+    env for the live Spotify check.
+
+Tests:
+17. `Tests/YTPlaylistCoreTests/HLSAudioTests.swift` — 12 tests
+    (HLS master selection, progressive/video itag choice,
+    lengthSeconds).
+18. `Tests/YTPlaylistCoreTests/PlaybackTimelineTests.swift` — 8
+    tests (clamp, synthesized end, tolerance edges).
+19. `Tests/YTPlaylistCoreTests/PlaylistSyncTests.swift` — 10 tests
+    (throttle, merge, queue replace).
+20. `Tests/YTPlaylistCoreTests/SpotifyParsingTests.swift` — 12
+    tests (token extraction, API mapping, embed-page parsing,
+    parser for both sources, search-result picker).
+21. `Tests/YTPlaylistCoreTests/LiveVerificationTests.swift` —
+    step 2/3 use `resolveMedia` (HLS branch + progressive
+    range-fetch), new `testLiveSpotifyFetchAndMatch`.
+
+Docs:
+22. `VERIFICATION.md` — new §10 (all five items, sources, live
+    numbers, honest limits).
+23. `BUILD_LOG.md` — this section.
+24. `docs/INNERTUBE-MAPPING.md` — HLS note.
+
+No hardcoded playlist/track/duration in the product; no API key
+or signed URL anywhere. The only playlist ids in the repo are the
+three CI live-check env vars in `build.yml` (the same pattern as
+the two YouTube ids already there) — test fixtures, not product
+behaviour.

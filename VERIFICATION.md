@@ -347,3 +347,261 @@ Both failures of the 1.0.1 build, fixed locally; nothing pushed.
   15.2 s (this IP is not challenged, so the retry path itself is
   verified at the classification layer by the unit tests, as
   before). `check-project.py` all pass.
+
+## 10. 1.0.2 — five items in one round (2026-12-07)
+
+User reports, all in side chat 7f684731: (a) every song shows ~8+ min
+total though real songs are shorter (screenshot: "总会有人
+(现场大合唱live版)", 4:58 elapsed / 8:37 total; true length 4:19);
+(b) the player bar only appears after tapping refresh; (c) tap the
+player bar to watch the video; (d) Apple Music style UI redesign
+(user picked 2026-12-06 23:53 HST); (e) saved playlists must
+dynamically sync with the upstream public list; (f) Spotify
+playlist support, played via YouTube matching (user confirmed
+2026-12-07 00:00 HST). Version 1.0.2 in manifest.json,
+YTPlaylistModule.swift, GnoixPlugin-Info.plist.
+
+### 10a. Duration 2x — root cause confirmed by existing projects
+
+- **Evidence (this VM, 2026-12-06):** true length from player API
+  `videoDetails.lengthSeconds` = 259 s (4:19); browse lockup badge
+  "4:19" — the parser is correct. itag 140 stream header: mvhd/mdhd
+  timescale 44100, duration 11409553 -> 258.72 s; `approxDurationMs`
+  258720; `dur` param 258.720. Stream header correct. Displayed
+  total 517 s = exactly 2 x 258.7 s; elapsed ran past the true 259 s
+  while the same title was still shown.
+- **Root cause (FreeTube iOS, chocolatemale/freetube, CLAUDE.md §7,
+  verified wording):** "do not play progressive itag 140 DASH m4a
+  first. Those files often have an empty stts atom, so AVPlayer
+  reports about twice the real duration and plays silence in the
+  second half." Independent confirmation: Spotube — "AVPlayer
+  misreports the duration of some fragmented MP4 streams (doubling
+  it, which leaves the second half silent)" (they switched iOS audio
+  to VLCKit; we are NOT switching engines). phonto-native changelog:
+  fragmented MP4, AVFoundation reported 10.93 container seconds vs
+  5.51 sample seconds; their fix was to compare container vs probed
+  duration and, on >0.1 s discrepancy, build a zero-based
+  AVMutableComposition trimmed to the true duration.
+- **Fix (FreeTube's pipeline): HLS-first.** `resolveMedia` reads
+  `streamingData.hlsManifestUrl` BEFORE touching adaptive formats
+  and hands AVPlayer the default audio media playlist from the HLS
+  master (LC-AAC itag 234 preferred over HE-AAC 233; relative URIs
+  resolved against the master). Verified live 2026-12-06: the
+  VISIONOS player response DOES include `hlsManifestUrl`; the
+  master lists two AUDIO renditions (233, 234, both DEFAULT=YES);
+  the 234 media playlist fetched fine: 51 segments, sum of
+  #EXTINF = 258.72 s, #EXT-X-ENDLIST present, TARGETDURATION 6.
+  itag 140 is fallback only; when the fallback wins, the timeline
+  is clamped to the known true duration (`videoDetails.lengthSeconds`
+  / browse badge) and natural end is synthesized so auto-next fires
+  on time instead of waiting out the silent pad
+  (`PlaybackTimeline.reconciledPlayback`: agrees within
+  max(2 s, 5% of trusted) -> item as-is; item longer than trusted
+  -> display clamped to trusted, `hasEnded` when the item clock
+  reaches trusted; the item clock is real time — position is
+  clamped, NEVER rescaled, so seeking stays 1:1).
+- **Evidence:** `MediaResolution.swift` + `PlaybackTimeline.swift`
+  (new), 12 + 8 unit tests; live test re-run from this VM
+  2026-12-07 10:12 HST: passed in 19.9 s — resolved audio is the
+  HLS playlist (`application/vnd.apple.mpegurl`, m3u8 with #EXTM3U
+  + #EXTINF), true duration agrees with the listing, progressive
+  fallback URL still Range-fetches HTTP 206 audio/mp4. HLS URLs are
+  signed/expiring like itag URLs — resolved at play time, never
+  persisted.
+
+### 10b. Player bar needs refresh — observation staleness
+
+- **Root cause:** `YTPlaylistHomeView` gated `PlayerBar` on
+  `viewModel.player.currentTrack != nil` but only observed
+  `viewModel` (@StateObject); `PlayerViewModel`'s @Published
+  changes never re-rendered HomeView. Tapping refresh mutated
+  `viewModel.playlists` (@Published), which re-rendered and
+  revealed the bar. Same staleness in `TrackListView`'s playing
+  indicator.
+- **Fix:** both views now observe the player directly
+  (`@ObservedObject player` taken from `viewModel.player`), so
+  currentTrack/isResolving/isPlaying changes re-render them.
+  Minimal change, no layout change.
+- **Honest limit:** SwiftUI cannot run on this Linux VM — verified
+  by code review + `swift build`/`swift test` + `check-project.py`;
+  only CI xcodebuild + Jack's device prove the bar appears without
+  refresh.
+
+### 10c. Video in the expanded player
+
+- **Evidence (this VM, 2026-12-06):** YouTube returns NO
+  progressive formats (`formats` array empty — no itag 18/22).
+  Adaptive video-only formats DO have direct URLs: itag 134
+  (360p), 135 (480p), 136 (720p), all dur 258720. Audio is itag
+  140 as before. No single URL — combine them.
+- **Fix:** tapping the mini player opens the full-screen Now
+  Playing view (the video lives in its artwork area, see §10d).
+  At expand time the player resolves the itag 134 video URL
+  (async, loading spinner; failure only shows
+  `nowplaying.videoUnavailable` and keeps the audio playing —
+  never breaks playback), builds an `AVMutableComposition` with
+  the video track from the itag-134 URL and the audio track from
+  the already-resolved itag-140 URL (duration = min(video, audio)
+  capped at the trusted length, both tracks inserted at zero so
+  the composition timeline IS the true timeline), swaps the
+  player's item to the composition at the current playback
+  position, and shows it with a bare `AVPlayerLayer`
+  (`UIViewRepresentable`, no transport controls). On dismiss it
+  swaps back to the audio-only item at the current position.
+  `PlayerViewModel` stays the single source of truth
+  (currentTrack, currentTime, duration, isPlaying, Now Playing,
+  remote commands). Background audio keeps working when the
+  expanded view is dismissed and when the app backgrounds while
+  video is open.
+- **Confirmation:** SmartTubeIOS (milika/SmartTubeIOS) does "DASH
+  adaptive quality switching via AVMutableComposition" and
+  audio-only + mini-player with background audio — the composition
+  approach is proven. XCDYouTubeKit's muxed itag 18/22 do NOT exist
+  in VISIONOS responses, so composition stays the way.
+- **Honest limit:** AVFoundation composition cannot compile or run
+  on this Linux VM — verified by code review + unit tests for the
+  video-URL selection (134 > 135 > 136, cipher skipped); only CI
+  xcodebuild + Jack's device prove the video plays.
+
+### 10d. Apple Music style UI redesign
+
+- **References (verified wording):** Tempo template — "Now Playing
+  screen where the background is an animated blurred mesh gradient
+  taken from the album art colors... large album art that springs
+  when play/pause is tapped, a scrubber... mini-player that sits as
+  a Liquid Glass accessory... expands into Now Playing with a
+  matched-geometry animation. Native SwiftUI for iOS 26 using the
+  Liquid Glass design language." ShoutKit
+  (cascadiacollections/shoutkit, open source) — "A Liquid Glass
+  mini-player above the tab bar and a full-screen Now Playing".
+  Kodeco — recreating the Apple Music Now Playing transition (mini
+  player -> full screen).
+- **Implementation:** mini player (replaces the old PlayerBar
+  styling): `.regularMaterial` Liquid Glass, rounded, cover thumb +
+  title/artist + prev/play/next + thin progress line; tap the info
+  area to expand. Full-screen Now Playing (`fullScreenCover`):
+  background = cover blurred heavily (AsyncImage + .blur, no heavy
+  color extraction) + darkening gradient, so white text reads in
+  light and dark mode (a media surface, mode-independent by
+  design; the mini player and lists stay fully adaptive via system
+  materials); large artwork area (video when video is on, cover
+  otherwise) that springs on play/pause; big title/artist;
+  scrubber with elapsed and -remaining; large playback controls,
+  shuffle/repeat, stop, chevron-down close. A matched-geometry
+  transition across the fullScreenCover boundary is unreliable, so
+  the expansion is a simple transition (recorded decision). All
+  sizing is relative (GeometryReader, container proportions) — no
+  fixed widths, all six iPhone Duo morphologies. Every existing
+  behaviour kept: play/pause/prev/next/seek/shuffle/repeat/stop,
+  HLS duration fix, observation fix, Now Playing info, remote
+  commands. No layout change to the playlist list beyond the
+  source badge / last-sync date in rows.
+- **Honest limit:** SwiftUI layout verified by code review only
+  (cannot run on Linux); only CI xcodebuild + Jack's device prove
+  it looks right.
+
+### 10e. Auto-sync (saved lists track the upstream list)
+
+- `SavedPlaylist.lastSyncAt: Date?` (persisted; old saves default
+  to `savedDate`), `autoSyncInterval = 30*60` (named constant),
+  `shouldAutoSync(now:)`, `merged(with:now:)` (fresh tracks/title/
+  counts replace, original `savedDate` kept, `lastSyncAt` stamped,
+  source preserved). When a track list is opened and when the home
+  view appears, the list re-fetches in the background if its last
+  sync is older than 30 minutes; manual refresh always forces a
+  re-fetch. Merge replaces the saved track list with the fresh
+  fetch in upstream order; playback is not interrupted — if the
+  player is playing from that playlist, its queue updates to the
+  fresh track list but keeps the current track (match by videoId);
+  if the current track was removed upstream, it finishes, then
+  playback continues with the fresh queue (`PlaybackQueue.
+  replaceTracks`). The existing `refreshingPlaylistId` ProgressView
+  is the syncing indicator; counts/date update after sync. A
+  failed background sync fails silently (old list kept, logged) —
+  never an error for an automatic sync; only manual refresh shows
+  errors as before.
+- **Evidence:** 10 unit tests (throttle edges, merge semantics,
+  queue replace incl. removed-current and shuffle order); the
+  SwiftUI appear-trigger is verified by code review.
+
+### 10f. Spotify playlists (played via YouTube matching)
+
+- **Read path (researched on GitHub, no login / no API key / no
+  embedded credentials):** parse the id from
+  `open.spotify.com/playlist/<id>`, `spotify:playlist:<id>`, or a
+  bare id. Fetch `https://open.spotify.com/embed/playlist/<id>`
+  and parse the Next.js `__NEXT_DATA__` JSON: playlist name +
+  track list (uri, title, subtitle/artists, duration in ms) are
+  already in the page, and the same JSON carries the anonymous
+  embed bearer token
+  (`props.pageProps.state.settings.session.accessToken`) for
+  pagination. The embed list is capped at about 100 tracks
+  (downloadify); past the cap the remainder is paged from the Web
+  API (`/v1/playlists/<id>/tracks?limit=100&offset=N`, Bearer
+  token, 429 waits out Retry-After and retries once). Public
+  playlists only; private/liked need OAuth and are out of scope —
+  the existing invalid-input error is shown for those.
+  Sources: LStanbrook/downloadify (embed page, first ~100 tracks),
+  SoujiOkita98/playlist-roast-skill SKILL.md (token method),
+  spotifyscraper (same anonymous-token approach).
+- **Why embed-first (verified live from this VM 2026-12-07):** the
+  Web API rate-limits anonymous tokens hard from datacenter IPs —
+  the tracks endpoint answers HTTP 429 with Retry-After ≈ 7 hours
+  (25550 s on the first attempt, ~25188 s after 6 minutes of
+  waiting; a different playlist 429s the same way), so the API
+  cannot be the primary read path. The embed page works from the
+  same IP: "Today's Top Hits" (50 tracks) returns name + all 50
+  tracks + token; "Top 50 USA" (listed 166 songs) returns 83
+  tracks in the embed list. Embed tracks carry no per-track cover
+  art (the API remainder does); `duration` is in ms; the entity
+  has no total/track-count field, so completeness is decided by
+  the ~100-track cap (below it: complete; at it: page the API,
+  mark incomplete if the API fails).
+- **Playback (matching):** Spotify tracks carry title/artist/
+  album/duration_ms/cover but no YouTube videoId. `PlaylistTrack.
+  source = .spotify` (vs `.youtube`) marks them; at play time the
+  player resolves by InnerTube search
+  (`youtubei/v1/search`, WEB client, keyless + visitorData) with
+  query `"<title> <artist>"`, takes the first video result, then
+  plays it through the existing audio path (HLS-first + clamp).
+  Resolved videoIds are cached in memory for the session only. If
+  search fails or finds nothing, the track is skipped under the
+  existing skip rule (max 3 consecutive, then error). Display
+  duration comes from Spotify `duration_ms` until resolved; after
+  resolving, the played video's true duration governs.
+- **UI + sync:** the add-playlist field accepts Spotify links too
+  (hint/placeholder updated in both languages); playlist rows show
+  a small source badge (YouTube / Spotify) and the track list notes
+  Spotify tracks play via YouTube matching; auto-sync applies to
+  Spotify playlists as well (same embed-token path, same
+  30-minute throttle, same silent-failure rule).
+- **Evidence:** 9 + 3 unit tests (token extraction, API track
+  mapping, embed-page parsing, search-result picker, URL parser
+  for both sources); live chain run from this VM in Swift
+  2026-12-07 10:10 HST — `testLiveSpotifyFetchAndMatch` passed in
+  2.7 s: embed read (50 tracks) -> first track ("DtMF", Bad Bunny)
+  -> YouTube search matched a video -> `resolveMedia` returned an
+  HLS audio URL with a true duration. InnerTube search works
+  WITHOUT visitorData from this VM ("Babydoll Jamie Miller" ->
+  first videoRenderer); the implemented path still sends
+  visitorData for robustness. The tracks API itself could NOT be
+  verified live from this VM (7-hour 429, above); it is verified
+  at the unit-test layer and by the CI live check when the list
+  exceeds the embed cap.
+
+### 10g. Verification summary (this VM, 2026-12-07)
+
+- `swift build` clean (YTPlaylistCore only — the plugin target
+  needs Xcode/GnoixPluginKit; see Package.swift).
+- `swift test`: 81 tests, 0 failures, 2 skipped (the two live
+  tests, no env vars). With env vars: both live tests pass —
+  YouTube 19.9 s, Spotify 2.7 s.
+- `python3 scripts/check-project.py`: all checks pass (15 files
+  in pbxproj, 19 L.string keys in both languages, manifest/plist/
+  source agreement, no googlevideo/API key/real playlist id in
+  Sources).
+- **Honest limits:** SwiftUI layout, AVFoundation composition and
+  the AVPlayerItem duration behaviour cannot run on this Linux VM
+  — verified by code review + unit tests; only CI xcodebuild +
+  Jack's device prove the plugin target compiles and the fixes
+  hold on device.
