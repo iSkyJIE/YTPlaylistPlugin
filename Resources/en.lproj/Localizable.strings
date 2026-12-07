@@ -2,11 +2,11 @@
 "plugin.title" = "YouTube Playlist";
 
 "home.addSection" = "Add playlist";
-"home.urlPlaceholder" = "Paste a YouTube playlist link";
+"home.urlPlaceholder" = "Paste a YouTube or Spotify playlist link";
 "home.paste" = "Paste";
 "home.add" = "Add to My Playlists";
 "home.adding" = "Reading playlist…";
-"home.hint" = "Any public playlist works: youtube.com / music.youtube.com playlist links, watch links with a list parameter, or a bare playlist ID. Public lists only; plays YouTube audio directly, with no matching to other sources.";
+"home.hint" = "Any public playlist works: YouTube (youtube.com / music.youtube.com playlist links, watch links with a list parameter, or a bare playlist ID) and Spotify (open.spotify.com playlist links, spotify:playlist: links, or a bare playlist ID). Public lists only; YouTube plays directly, Spotify tracks play by matching to YouTube — no matching to other sources.";
 "home.myPlaylists" = "My Playlists";
 "home.emptyPlaylists" = "No playlists yet — paste a public playlist link above.";
 "home.tracksCount" = "%d tracks";
@@ -17,11 +17,15 @@
 "tracklist.header" = "%d tracks";
 "tracklist.playAll" = "Play all";
 "tracklist.incompleteNote" = "This playlist was not read to the end (page cap or a failed page); what you see is the part that was read.";
+"tracklist.spotifyNote" = "Spotify playlist: each track is matched to YouTube when it plays.";
 
 "player.unknownArtist" = "Unknown channel";
 "player.resolving" = "Resolving audio…";
 
-"playlist.error.invalidInput" = "That link is not a YouTube playlist — paste a playlist link or a playlist ID.";
+"nowplaying.loadingVideo" = "Loading video…";
+"nowplaying.videoUnavailable" = "Video is unavailable right now — audio keeps playing.";
+
+"playlist.error.invalidInput" = "That link is not a playlist — paste a YouTube or Spotify playlist link, or a playlist ID.";
 "playlist.error.network" = "Network error. Check your connection and try again.";
 "playlist.error.parseFailed" = "Could not parse this playlist — YouTube may have changed its page structure.";
 "playlist.error.notAccessible" = "This playlist cannot be read: it may be private, unlisted or deleted. This plugin never logs in to YouTube, so only public playlists work.";
