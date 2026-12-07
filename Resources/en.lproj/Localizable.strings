@@ -95,3 +95,28 @@
 "source.error.cancelled" = "Cancelled.";
 "source.error.noChannels" = "No source channels are available — check the Sources switches in Settings.";
 
+"lx.title" = "LX Sources";
+"lx.footer" = "LX sources are community-written .js scripts. The plugin ships with none — only scripts you explicitly add here ever run. A script only fetches audio addresses over the network; it never touches your files. Only add scripts from sources you trust.";
+"lx.empty" = "No LX sources imported yet — add one below.";
+"lx.addTitle" = "Add an LX Source";
+"lx.addURLPlaceholder" = "Paste a .js source script URL";
+"lx.add" = "Add";
+"lx.addFromPaste" = "Paste script text…";
+"lx.addFromFile" = "Import from file…";
+"lx.importing" = "Importing…";
+"lx.moveToTop" = "Move to top";
+"lx.update" = "Update";
+"lx.delete" = "Delete";
+"lx.notLoaded" = "Not loaded";
+"lx.cancel" = "Cancel";
+"lx.pasteTitle" = "Paste an LX Source Script";
+"lx.import.added" = "%@ added.";
+"lx.import.invalidURL" = "That URL is not valid — paste an http(s) address of a .js script.";
+"lx.import.downloadFailed" = "Download failed — check the network or the URL and try again.";
+"lx.import.notText" = "That file is not a text script.";
+"lx.import.tooLarge" = "The script is too large (over 9 MB).";
+"lx.import.loadFailed" = "That script failed to load and was not saved.";
+"lx.import.noOrigin" = "This source has no download URL, so it cannot be updated.";
+"lx.update.done" = "%@ updated.";
+"lx.update.unchanged" = "%@ is already up to date.";
+
