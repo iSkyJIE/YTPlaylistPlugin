@@ -109,8 +109,18 @@ final class CloudMusicSubscription: ObservableObject {
         for channel in listing.channels {
             if let budget = channel.budget { budgets[channel.id] = budget }
         }
-        let verifier: (@Sendable (URL, [String: String]) async -> Bool)? =
-            verifyStreams ? { url, headers in await MusicProber.verify(url, headers: headers) } : nil
+        // The ternary form does not type-check here: the compiler
+        // cannot infer the closure's parameter types through the
+        // `? : nil` unification, so build it in an if/else with
+        // the closure's types written out.
+        let verifier: (@Sendable (URL, [String: String]) async -> Bool)?
+        if verifyStreams {
+            verifier = { (url: URL, headers: [String: String]) async -> Bool in
+                await MusicProber.verify(url, headers: headers)
+            }
+        } else {
+            verifier = nil
+        }
         return SourceResolver(
             providers: providers,
             order: listing.routes.order + extraOrder,

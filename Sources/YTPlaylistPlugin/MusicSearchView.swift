@@ -362,7 +362,11 @@ struct MusicSearchView: View {
         // Artists: NetEase first (photo, counts), then Apple;
         // the same name from both shows once.
         var seenNames: Set<String> = []
-        artists = Array((await neteaseArtists + await appleArtists).filter { artist in
+        // `await` cannot sit after `+`, so await each async-let
+        // binding into its own value first.
+        let neteaseList = await neteaseArtists
+        let appleList = await appleArtists
+        artists = Array((neteaseList + appleList).filter { artist in
             seenNames.insert(SourcedSearch.normalize(artist.name)).inserted
         }.prefix(10))
         self.appleSongs = Array((await appleSongs).prefix(10))
