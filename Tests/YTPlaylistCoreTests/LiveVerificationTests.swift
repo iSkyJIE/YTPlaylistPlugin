@@ -169,4 +169,47 @@ final class LiveVerificationTests: XCTestCase {
         if case PlaylistError.botCheck = error { return true }
         return error.localizedDescription.contains("not a bot")
     }
+
+    // MARK: - Music search catalogs (1.0.5)
+    //
+    // Gated on YTPLAYLIST_LIVE_SEARCH=1 (set in CI's core-linux
+    // env). NetEase search is expected to answer from anywhere;
+    // QQ search answers code 2001 to anonymous callers from
+    // datacenter IPs, so that outcome is recorded, not failed —
+    // Jack's phone (residential IP) is the real QQ verification.
+
+    func testLiveNeteaseSearch() async throws {
+        guard ProcessInfo.processInfo.environment["YTPLAYLIST_LIVE_SEARCH"] == "1" else {
+            throw XCTSkip("Set YTPLAYLIST_LIVE_SEARCH=1 to run the live catalog search check.")
+        }
+        let tracks = try await NeteaseMusicCatalog().search("周杰伦 晴天", page: 1)
+        XCTAssertFalse(tracks.isEmpty, "NetEase search returned no tracks")
+        let first = try XCTUnwrap(tracks.first)
+        XCTAssertFalse(first.title.isEmpty)
+        XCTAssertEqual(first.source, .netease)
+        XCTAssertEqual(first.catalogIDs?[.netease], first.videoId)
+        print("NetEase live search: \(tracks.count) tracks, first: \(first.title)")
+    }
+
+    func testLiveQQSearch() async throws {
+        guard ProcessInfo.processInfo.environment["YTPLAYLIST_LIVE_SEARCH"] == "1" else {
+            throw XCTSkip("Set YTPLAYLIST_LIVE_SEARCH=1 to run the live catalog search check.")
+        }
+        do {
+            let tracks = try await QQMusicCatalog().search("周杰伦 晴天", page: 1)
+            XCTAssertFalse(tracks.isEmpty, "QQ search returned no tracks")
+            let first = try XCTUnwrap(tracks.first)
+            XCTAssertFalse(first.title.isEmpty)
+            XCTAssertEqual(first.source, .qq)
+            print("QQ live search: \(tracks.count) tracks, first: \(first.title)")
+        } catch let error as SourceError {
+            // Code 2001: the anonymous-caller refusal from datacenter
+            // IPs. Recorded honestly, not failed — the phone verifies.
+            if case .invalidResponse(let detail) = error, detail.contains("2001") {
+                print("QQ live search: code 2001 (anonymous refusal from this IP) — needs a residential IP to verify.")
+                return
+            }
+            throw error
+        }
+    }
 }
