@@ -1,0 +1,299 @@
+import Foundation
+
+// MARK: - LX source info (Yingxia `MusicLXSources`)
+//
+// The LX Music source format: a community `.js` script whose first
+// block comment declares its name/version/author/homepage, and which
+// talks to the host through a `lx` object (see
+// docs/YINGXIA-SOURCES-PLAN.md §3). This file is the pure-logic half:
+// header parsing, the LX platform keys, the quality mapping, and the
+// `musicInfo` object the host hands a script when asking for an
+// audio address. Everything here runs on Linux and is covered by
+// tests. The JavaScriptCore half lives in the plugin target
+// (`JSCSourceRuntime.swift` + `LXHostAPI.swift`).
+//
+// License: Yingxia is GPL-3.0, this plugin is AGPL-3.0 — GPL code
+// may be reused into the plugin under AGPL with attribution,
+// adapted to the plugin's interfaces. The code here happens to be
+// written fresh against the public LX Music documentation (the
+// header format, the `lx` API contract, and the `musicInfo` field
+// layout); the host prelude in `LXHostAPI.swift` is likewise
+// written fresh.
+
+// MARK: - LX platform keys
+
+/// The platform keys LX sources use. `tx` = QQ, `wy` = NetEase,
+/// `kw` = Kuwo, `mg` = Migu. `kg` (Kugou) has no catalog in this
+/// plugin, so a source that only declares `kg` resolves nothing.
+public enum LXSourceKey: String, Codable, CaseIterable, Sendable {
+    case kw
+    case kg
+    case tx
+    case wy
+    case mg
+
+    /// The plugin platform this key plays, or nil when the plugin
+    /// has no catalog for it (`kg`).
+    public var platform: MusicPlatform? {
+        switch self {
+        case .tx: return .qq
+        case .wy: return .netease
+        case .kw: return .kuwo
+        case .mg: return .migu
+        case .kg: return nil
+        }
+    }
+
+    /// The LX key for a plugin platform, or nil for `.ext`.
+    public static func key(for platform: MusicPlatform) -> LXSourceKey? {
+        switch platform {
+        case .qq: return .tx
+        case .netease: return .wy
+        case .kuwo: return .kw
+        case .migu: return .mg
+        case .ext: return nil
+        }
+    }
+}
+
+/// The quality tiers an LX source declares, in LX Music's own
+/// names. The host asks for one of these; the source answers with
+/// an audio address for that tier.
+public enum LXQuality: String, Codable, CaseIterable, Sendable {
+    case q128k = "128k"
+    case q320k = "320k"
+    case flac
+    case flac24bit
+}
+
+// MARK: - Source header
+
+/// The header comment at the top of an LX source script
+/// (`@name` / `@description` / `@version` / `@author` /
+///
+/// `@homepage`). Lengths follow the LX Music limits; longer values
+/// are truncated on parse, never rejected — a long name is a
+/// display problem, not a reason to refuse a script the user chose
+/// to import.
+public struct LXSourceInfo: Codable, Hashable, Sendable {
+    public var name: String
+    public var description: String
+    public var version: String
+    public var author: String
+    public var homepage: String
+
+    public static let defaultName = "LX Music Source"
+
+    public init(
+        name: String = defaultName,
+        description: String = "",
+        version: String = "",
+        author: String = "",
+        homepage: String = ""
+    ) {
+        self.name = name
+        self.description = description
+        self.version = version
+        self.author = author
+        self.homepage = homepage
+    }
+
+    /// Parse the first `/* ... */` block at the start of a script
+    /// (a BOM or leading whitespace is allowed) for `@key value`
+    /// lines. Returns the defaults when there is no header block at
+    /// all — the script is still importable; its declared sources
+    /// are discovered by loading it (see `JSCSourceRuntime`).
+    public static func parseHeader(script: String) -> LXSourceInfo {
+        var text = script
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.hasPrefix("/*"),
+              let end = text.range(of: "*/") else { return LXSourceInfo() }
+        let block = String(text[text.index(text.startIndex, offsetBy: 2)..<end.lowerBound])
+        var values: [String: String] = [:]
+        for line in block.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "*"))
+                .trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("@") else { continue }
+            let rest = String(trimmed.dropFirst())
+            let parts = rest.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+            guard parts.count == 2 else { continue }
+            values[String(parts[0]).lowercased()] = String(parts[1]).trimmingCharacters(in: .whitespaces)
+        }
+        func capped(_ key: String, limit: Int, fallback: String) -> String {
+            guard let value = values[key], !value.isEmpty else { return fallback }
+            return String(value.prefix(limit))
+        }
+        return LXSourceInfo(
+            name: capped("name", limit: 24, fallback: defaultName),
+            description: capped("description", limit: 36, fallback: ""),
+            version: capped("version", limit: 36, fallback: ""),
+            author: capped("author", limit: 56, fallback: ""),
+            homepage: capped("homepage", limit: 1024, fallback: "")
+        )
+    }
+}
+
+// MARK: - Quality selection
+
+extension LXSourceInfo {
+    /// Which LX tier to ask a source for, given the tier the user
+    /// wants and the tiers the source declared. `nil` means "do not
+    /// ask this source for this tier" (the resolver moves on).
+    ///
+    /// - lossless: `flac → flac24bit → 320k → 128k`.
+    /// - high: `320k → 128k`.
+    /// - standard: only `128k` — never ask a source for lossless
+    ///   when the user asked for standard.
+    /// - A source that declared nothing defaults to `320k` for
+    ///   lossless/high and `128k` for standard (the LX Music
+    ///   default when a source omits its quality list).
+    public static func qualityFor(
+        requested: MusicAudioQuality,
+        declared: [LXQuality]
+    ) -> LXQuality? {
+        if declared.isEmpty {
+            switch requested {
+            case .lossless, .high: return .q320k
+            case .standard: return .q128k
+            }
+        }
+        let order: [LXQuality]
+        switch requested {
+        case .lossless: order = [.flac, .flac24bit, .q320k, .q128k]
+        case .high: order = [.q320k, .q128k]
+        case .standard: order = [.q128k]
+        }
+        return order.first { declared.contains($0) }
+    }
+}
+
+// MARK: - musicInfo
+
+/// The song description a script gets when the host asks for an
+/// audio address (`__lx.musicUrl`, see the sources plan §3.3).
+/// Field layout follows the LX Music contract; the code is fresh.
+/// Migu splits its `"contentId_copyrightId"` song ID: `songmid`
+/// carries the copyrightId, with both parts also present.
+public enum LXMusicInfo {
+    /// Build the `musicInfo` object for a track on a platform.
+    /// The result is JSON-shaped (`[String: Any]`): strings,
+    /// arrays, and dictionaries only, so it can be passed straight
+    /// into the script runtime.
+    public static func build(track: PlaylistTrack, platform: MusicPlatform) -> [String: Any] {
+        guard let key = LXSourceKey.key(for: platform) else { return [:] }
+        let songID = track.songID(for: platform) ?? track.videoId
+        var info: [String: Any] = [
+            "source": key.rawValue,
+            "songmid": songID,
+            "name": track.title,
+            "singer": track.artist ?? "",
+            "albumName": "",
+            "img": track.coverURLString ?? "",
+            "interval": intervalString(track.durationSeconds),
+            "types": [String](),
+            "_types": [String: Any](),
+            "typeUrl": [String: Any](),
+        ]
+        switch platform {
+        case .qq:
+            info["strMediaMid"] = songID
+        case .kuwo:
+            info["rid"] = songID
+        case .migu:
+            if let ids = MiguProvider.splitID(songID) {
+                info["songmid"] = ids.copyright
+                info["copyrightId"] = ids.copyright
+                info["contentId"] = ids.content
+            }
+        case .netease, .ext:
+            break
+        }
+        return info
+    }
+
+    /// `"MM:SS"` (or `"H:MM:SS"` past an hour), or `""` with no
+    /// duration. Pure, tested.
+    public static func intervalString(_ seconds: Double?) -> String {
+        guard let seconds, seconds.isFinite, seconds > 0 else { return "" }
+        let total = Int(seconds)
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let secs = total % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, secs)
+        }
+        return String(format: "%d:%02d", minutes, secs)
+    }
+}
+
+// MARK: - Stored source
+
+/// One imported LX source, as persisted in `lx-sources.json`.
+/// The script itself lives in `LXSources/<id>.js`; this record
+/// carries the metadata, the platforms the source declared at load
+/// time, and the origin URL for updates. Order in the stored array
+/// is the ask order (move-to-top reorders it).
+public struct LXSource: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var info: LXSourceInfo
+    /// Declared qualities by LX key (`"tx": ["320k", "flac"]`).
+    /// Empty before the source has been loaded once.
+    public var sources: [String: [String]]
+    /// The URL the script was fetched from, for updates. Nil for
+    /// pasted / file-imported scripts.
+    public var origin: String?
+    public var enabled: Bool
+    public var added: Date
+    /// Checksum of the stored script (FNV-1a hex), so an update
+    /// that downloads the same script again is a no-op.
+    public var checksum: String
+
+    public init(
+        id: String,
+        info: LXSourceInfo,
+        sources: [String: [String]] = [:],
+        origin: String? = nil,
+        enabled: Bool = true,
+        added: Date = Date(),
+        checksum: String = ""
+    ) {
+        self.id = id
+        self.info = info
+        self.sources = sources
+        self.origin = origin
+        self.enabled = enabled
+        self.added = added
+        self.checksum = checksum
+    }
+
+    /// The platforms this source can play, from its declared keys
+    /// (in LX key order: kuwo, QQ, NetEase, Migu). `kg` is dropped
+    /// — the plugin has no Kugou catalog.
+    public var platforms: [MusicPlatform] {
+        LXSourceKey.allCases.compactMap { key in
+            guard let declared = sources[key.rawValue], !declared.isEmpty,
+                  let platform = key.platform else { return nil }
+            return platform
+        }
+    }
+
+    /// The declared qualities for an LX key, as `LXQuality`
+    /// values (unknown names dropped).
+    public func declaredQualities(for key: LXSourceKey) -> [LXQuality] {
+        (sources[key.rawValue] ?? []).compactMap { LXQuality(rawValue: $0) }
+    }
+}
+
+/// A short deterministic checksum for script bytes (FNV-1a, 64-bit).
+/// Not cryptographic — it only detects "the update downloaded the
+/// same script again". Pure, tested.
+public func lxChecksum(_ data: Data) -> String {
+    var hash: UInt64 = 0xcbf29ce484222325
+    for byte in data {
+        hash ^= UInt64(byte)
+        hash &*= 0x100000001b3
+    }
+    return String(format: "%016llx", hash)
+}
