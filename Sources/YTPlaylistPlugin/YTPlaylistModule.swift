@@ -32,7 +32,7 @@ public final class YTPlaylistModule: GnoixModule {
         title: "阿罗哈音乐",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.6"
+        version: "1.0.7"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -73,7 +73,7 @@ public final class YTPlaylistModule: GnoixModule {
 
     /// Settings page: audio quality, player style, auto-sync
     /// interval, per-channel toggles, HYW key, subscription
-    /// refresh, and the LX source library (1.0.6).
+    /// refresh, the LX source library (1.0.6), and the Kuwo/Migu catalogs, collections/browse/favorites and Apple Music metadata (1.0.7).
     public func makeSettingsView(context: GnoixModuleContext) -> AnyView? {
         let (settingsStore, subscription, lxSources) = sharedStores(context: context)
         return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources))

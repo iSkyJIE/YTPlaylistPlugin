@@ -20,6 +20,18 @@ final class YTPlaylistViewModel: ObservableObject {
     private let client = InnerTubeClient()
     private let spotifyClient = SpotifyClient()
     private let store: PlaylistStore
+    /// Liked songs and collections (favorites.json, same directory
+    /// as the playlists file). The same store is handed to the
+    /// player, so Now Playing can like the current track.
+    private let favoritesStore: FavoritesStore
+    @Published var favorites = Favorites()
+    /// A collection pushed from "Go to Album" (a track row's
+    /// context menu) or an artist page: the root list owns the
+    /// navigation destination, any pushed page can set it.
+    @Published var albumDestination: MusicCollection?
+    /// An artist name pushed from "View Artist": the artist page
+    /// looks the artist up itself.
+    @Published var artistDestination: String?
     let settingsStore: PluginSettingsStore
     let subscription: CloudMusicSubscription
     let lxSources: LXSourceLibraryStore
@@ -37,10 +49,17 @@ final class YTPlaylistViewModel: ObservableObject {
         self.subscription = subscription
         self.lxSources = lxSources
         self.store = PlaylistStore(directory: context.storage.dataDirectory)
-        self.player = PlayerViewModel(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources) { message in
+        self.favoritesStore = FavoritesStore(directory: context.storage.dataDirectory)
+        self.player = PlayerViewModel(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, favoritesStore: favoritesStore) { message in
             context.logger.log(message, level: .info, tag: "YTPlaylistPlugin")
         }
+        // The player's own like toggle (Now Playing's menu) reloads
+        // this view model's published favorites list.
+        player.onFavoritesChanged = { [weak self] in
+            Task { await self?.reloadFavorites() }
+        }
         Task { await reload() }
+        Task { await reloadFavorites() }
         // Refresh the channel subscription in the background (the
         // bundled snapshot covers the offline case).
         Task { await subscription.refresh() }
@@ -51,6 +70,72 @@ final class YTPlaylistViewModel: ObservableObject {
 
     func reload() async {
         playlists = await store.loadAll()
+    }
+
+    func reloadFavorites() async {
+        favorites = await favoritesStore.load()
+    }
+
+    /// Like or unlike a track, then refresh the published list so
+    /// the Favorites page and the heart states update.
+    func toggleLike(track: PlaylistTrack) async {
+        if let updated = try? await favoritesStore.toggle(track: track) {
+            favorites = updated.0
+            await player.refreshLikedState()
+        }
+    }
+
+    /// Whether a track is liked (for the row heart / menu label).
+    func isLiked(track: PlaylistTrack) async -> Bool {
+        await favoritesStore.isLiked(track: track)
+    }
+
+    /// Like or unlike a collection, then refresh the published list.
+    func toggleLike(collection: MusicCollection) async {
+        if let updated = try? await favoritesStore.toggle(collection: collection) {
+            favorites = updated.0
+        }
+    }
+
+    /// Whether a collection is liked.
+    func isLiked(collection: MusicCollection) async -> Bool {
+        await favoritesStore.isLiked(collection: collection)
+    }
+
+    /// Synchronous liked check against the published list (for row
+    /// menus — the async store read would need a Task per row).
+    func isLikedSync(track: PlaylistTrack) -> Bool {
+        favorites.tracks.contains { FavoritesStore.trackKey($0) == FavoritesStore.trackKey(track) }
+    }
+
+    /// Synchronous liked check for a collection.
+    func isLikedSync(collection: MusicCollection) -> Bool {
+        favorites.collections.contains { $0.id == collection.id }
+    }
+
+    /// "Go to Album" for a sourced track: the album from an ID the
+    /// track carries, else the first catalog whose album search
+    /// lists it. Sets the navigation destination; a no-op when
+    /// there is nothing to look for.
+    func openAlbum(for track: PlaylistTrack) async {
+        let sources: [any MusicCollectionSource] = [QQMusicCatalog(), NeteaseMusicCatalog()]
+        if let album = await MusicAlbumLookup.find(track, in: sources) {
+            albumDestination = album
+        }
+    }
+
+    /// Play the liked songs as an ephemeral playlist (never saved).
+    func playFavorites(from index: Int) {
+        guard !favorites.tracks.isEmpty else { return }
+        let playlist = SavedPlaylist(
+            playlistId: "favorites",
+            title: L.string("favorites.title"),
+            sourceInput: "",
+            isComplete: true,
+            tracks: favorites.tracks,
+            source: favorites.tracks.first?.source
+        )
+        player.play(playlist: playlist, at: index)
     }
 
     func pasteFromClipboard() {
@@ -301,18 +386,41 @@ struct YTPlaylistHomeView: View {
 
                     // Search (QQ / NetEase catalogs) is an additional
                     // entry point next to pasting a playlist link —
-                    // not a replacement for the shelf below.
+                    // not a replacement for the shelf below. Browse
+                    // (charts / recommended / new albums) and
+                    // Favorites (liked songs and collections) live
+                    // next to it.
                     Section {
                         NavigationLink {
                             MusicSearchView(viewModel: viewModel)
                         } label: {
                             Label(L.string("search.title"), systemImage: "magnifyingglass")
                         }
+                        NavigationLink {
+                            MusicBrowseView(viewModel: viewModel)
+                        } label: {
+                            Label(L.string("browse.title"), systemImage: "square.grid.2x2")
+                        }
+                        NavigationLink {
+                            FavoritesView(viewModel: viewModel)
+                        } label: {
+                            Label(L.string("favorites.title"), systemImage: "heart")
+                        }
                     }
 
                     collectedPlaylistsSection(containerWidth: geo.size.width)
                 }
                 .navigationTitle(L.string("plugin.title"))
+                // The album/artist destinations live on the root
+                // list: any pushed page (track list, search,
+                // collection page) can set them through the shared
+                // view model and the stack pushes the page.
+                .navigationDestination(item: $viewModel.albumDestination) { collection in
+                    MusicCollectionView(collection: collection, viewModel: viewModel)
+                }
+                .navigationDestination(item: $viewModel.artistDestination) { name in
+                    MusicArtistView(name: name, viewModel: viewModel)
+                }
             }
         }
     }
@@ -495,6 +603,29 @@ struct TrackListView: View {
                         .contentShape(Rectangle())
                         .onTapGesture {
                             player.play(playlist: currentPlaylist, at: index)
+                        }
+                        .contextMenu {
+                            Button {
+                                Task { await viewModel.toggleLike(track: track) }
+                            } label: {
+                                Label(
+                                    L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
+                                    systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+                            }
+                            if let artist = track.artist, !artist.isEmpty {
+                                Button {
+                                    viewModel.artistDestination = artist
+                                } label: {
+                                    Label(L.string("artist.viewArtist"), systemImage: "person")
+                                }
+                            }
+                            if MusicAlbumLookup.canLook(track) {
+                                Button {
+                                    Task { await viewModel.openAlbum(for: track) }
+                                } label: {
+                                    Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
+                                }
+                            }
                         }
                 }
             } header: {
