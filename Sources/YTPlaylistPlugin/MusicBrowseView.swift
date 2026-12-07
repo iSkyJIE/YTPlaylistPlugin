@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Browse (Yingxia's Music page shelves)
+// MARK: - Browse shelves (Yingxia UI spec §1, 1.0.9)
 //
 // Charts, recommended playlists and new albums from the QQ and
 // NetEase catalogs, merged into shared rows (Yingxia's
@@ -10,84 +10,139 @@ import SwiftUI
 // Shelves are cached for the session (6 hours, Yingxia's lifetime);
 // the reload button fetches everything again. Tapping a card opens
 // the collection page; the card style matches the home shelf.
+//
+// `MusicBrowseShelves` is the embeddable piece: the home page
+// renders it inline, and `MusicBrowseView` (the full page) wraps
+// it. Each instance loads once, on first display.
+
+/// Group order on the page: charts, recommended playlists, new
+/// albums, then any further chart groups.
+private let browseGroupOrder = [
+    MusicBrowse.charts, MusicBrowse.playlists, MusicBrowse.albums, MusicBrowse.moreCharts,
+]
+
+private func browseGroupIndex(_ id: String) -> Int {
+    browseGroupOrder.firstIndex(of: id) ?? browseGroupOrder.count
+}
 
 struct MusicBrowseView: View {
+    @ObservedObject var viewModel: YTPlaylistViewModel
+
+    var body: some View {
+        ScrollView {
+            MusicBrowseShelves(viewModel: viewModel)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+        }
+        .navigationTitle(L.string("browse.title"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The shelves themselves: one group after another (28pt apart).
+/// Each group is a title row (title .title3.bold + grey chevron,
+/// opening the whole group as a grid page) over a horizontal strip
+/// of 148pt cards, 14pt apart, 8pt under the title.
+struct MusicBrowseShelves: View {
     @ObservedObject var viewModel: YTPlaylistViewModel
     @State private var sections: [MusicBrowseSection] = []
     @State private var failedPlatforms: [MusicPlatform] = []
     @State private var isLoading = false
     @State private var loadedAt: Date?
+    @State private var gridSection: MusicBrowseSection?
     static let lifetime: TimeInterval = 6 * 60 * 60
 
-    var body: some View {
-        GeometryReader { geo in
-            List {
-                if !failedPlatforms.isEmpty {
-                    Section {
-                        ForEach(failedPlatforms, id: \.self) { platform in
-                            Label(
-                                String(format: L.string("browse.platformFailed"), L.platformName(platform)),
-                                systemImage: "exclamationmark.triangle"
-                            )
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                if isLoading, sections.isEmpty {
-                    Section {
-                        ProgressView(L.string("browse.loading"))
-                    }
-                }
-                ForEach(sections) { section in
-                    Section {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .top, spacing: 12) {
-                                ForEach(section.collections) { collection in
-                                    NavigationLink {
-                                        MusicCollectionView(collection: collection, viewModel: viewModel)
-                                    } label: {
-                                        CollectionCard(collection: collection, width: cardWidth(containerWidth: geo.size.width))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .padding(.horizontal, 2)
-                            .padding(.vertical, 2)
-                        }
-                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                    } header: {
-                        Text(shelfTitle(section.id))
-                    }
-                }
-                if sections.isEmpty, !isLoading {
-                    Section {
-                        Text(L.string("browse.empty"))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .navigationTitle(L.string("browse.title"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        Task { await load(refresh: true) }
-                    } label: {
-                        Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
-                    }
-                }
-            }
-            .task {
-                await load(refresh: false)
-            }
-        }
+    /// Sections in display order: charts → recommended playlists →
+    /// new albums → anything else the catalogs sent.
+    private var orderedSections: [MusicBrowseSection] {
+        sections.sorted { browseGroupIndex($0.id) < browseGroupIndex($1.id) }
     }
 
-    /// Card width mirrors the home shelf (~42% of the container,
-    /// capped) so the rows fit every Duo morphology.
-    private func cardWidth(containerWidth: CGFloat) -> CGFloat {
-        min(containerWidth * 0.42, 220)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            if !failedPlatforms.isEmpty, !sections.isEmpty {
+                HStack(spacing: 8) {
+                    Text(L.string("browse.partialFailed"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Button(L.string("browse.retry")) {
+                        Task { await load(refresh: true) }
+                    }
+                    .font(.footnote)
+                }
+            }
+            if isLoading, sections.isEmpty {
+                ProgressView(L.string("browse.loading"))
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
+            ForEach(orderedSections) { section in
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        gridSection = section
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(shelfTitle(section.id))
+                                .font(.title3.bold)
+                            Image(systemName: "chevron.right")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 14) {
+                            ForEach(section.collections) { collection in
+                                NavigationLink {
+                                    MusicCollectionView(collection: collection, viewModel: viewModel)
+                                } label: {
+                                    CollectionCard(collection: collection, width: 148)
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button {
+                                        Task { await viewModel.toggleLike(collection: collection) }
+                                    } label: {
+                                        Label(
+                                            L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
+                                            systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 2)
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+            if sections.isEmpty, !isLoading {
+                if !failedPlatforms.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L.string("browse.partialFailed"))
+                            .foregroundStyle(.secondary)
+                        Button(L.string("browse.retry")) {
+                            Task { await load(refresh: true) }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                } else {
+                    Text(L.string("browse.empty"))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationDestination(isPresented: Binding(
+            get: { gridSection != nil },
+            set: { if !$0 { gridSection = nil } }
+        )) {
+            if let section = gridSection {
+                MusicCollectionsPage(section: section, viewModel: viewModel)
+            }
+        }
+        // First display loads the shelves; later displays reuse
+        // the session cache (see `load`).
+        .task {
+            await load(refresh: false)
+        }
     }
 
     /// Shelf title from the shelf id. Written out as a switch so
@@ -133,8 +188,64 @@ struct MusicBrowseView: View {
     }
 }
 
-/// One collection card: square cover, title, subtitle — the same
-/// card the home shelf uses, shared by Browse and Favorites.
+// MARK: - Whole-group grid page
+
+/// One shelf as a grid: two columns of the same 148pt-style
+/// cards, opening the collection page on tap. Reached from a
+/// shelf's title row.
+struct MusicCollectionsPage: View {
+    let section: MusicBrowseSection
+    @ObservedObject var viewModel: YTPlaylistViewModel
+
+    var body: some View {
+        GeometryReader { geo in
+            ScrollView {
+                let columns = [
+                    GridItem(.flexible(), spacing: 14),
+                    GridItem(.flexible(), spacing: 14),
+                ]
+                let cardWidth = max((geo.size.width - 32 - 14) / 2, 0)
+                LazyVGrid(columns: columns, spacing: 20) {
+                    ForEach(section.collections) { collection in
+                        NavigationLink {
+                            MusicCollectionView(collection: collection, viewModel: viewModel)
+                        } label: {
+                            CollectionCard(collection: collection, width: cardWidth)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button {
+                                Task { await viewModel.toggleLike(collection: collection) }
+                            } label: {
+                                Label(
+                                    L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
+                                    systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+        }
+        .navigationTitle(shelfTitle(section.id))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func shelfTitle(_ id: String) -> String {
+        switch id {
+        case MusicBrowse.charts: return L.string("browse.shelf.charts")
+        case MusicBrowse.playlists: return L.string("browse.shelf.playlists")
+        case MusicBrowse.albums: return L.string("browse.shelf.albums")
+        default: return L.string("browse.shelf.moreCharts")
+        }
+    }
+}
+
+/// One collection card (spec §1): square cover (corner radius
+/// 12) + title (.subheadline.medium, one line) + subtitle
+/// (.caption grey, one line, `subtitle ?? platform name`). Shared
+/// by Browse, Favorites and the artist page.
 struct CollectionCard: View {
     let collection: MusicCollection
     let width: CGFloat
@@ -149,36 +260,23 @@ struct CollectionCard: View {
                 }
                 .frame(width: width, height: width)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
             } else {
                 Image(systemName: collection.kind == .album ? "opticaldisc" : "music.note.list")
                     .font(.title)
                     .foregroundStyle(.secondary)
                     .frame(width: width, height: width)
                     .background(Color.secondary.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(collection.title)
-                    .font(.headline)
-                    .lineLimit(2)
-                if let subtitle = collection.subtitle {
-                    Text(subtitle)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                HStack(spacing: 6) {
-                    Text(L.string(collection.kind == .album ? "collection.album" : "collection.playlist"))
-                    if let count = collection.trackCount {
-                        Text(String(format: L.string("home.tracksCount"), count))
-                    }
-                    if let year = collection.year {
-                        Text(year)
-                    }
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                Text(collection.subtitle ?? L.platformName(collection.platform))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
             .padding(.horizontal, 2)
         }

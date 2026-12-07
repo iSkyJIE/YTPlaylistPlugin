@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Artist page
+// MARK: - Artist page (1.0.9 spec §5)
 //
 // An artist's songs, albums and Apple Music albums. The songs come
 // from the four song catalogs searched for the artist's name and
@@ -10,6 +10,12 @@ import SwiftUI
 // NetEase album searches filtered the same way, plus NetEase's
 // artist record for the photo and counts, plus Apple Music's
 // albums for the artist when Apple knows them.
+//
+// Header: purple "Artist" kind word, the photo, the name, counts,
+// and Play / Shuffle buttons over the top songs. There is no
+// biography text to show: neither the catalogs nor the Apple
+// Music metadata carry one, so the summary is the photo + counts
+// + top songs (see the handoff).
 
 struct MusicArtistView: View {
     let name: String
@@ -50,8 +56,12 @@ struct MusicArtistView: View {
                             .foregroundStyle(.secondary)
                     }
                     VStack(alignment: .leading, spacing: 6) {
+                        Text(L.string("artist.kind"))
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(.purple)
                         Text(name)
-                            .font(.title2.weight(.semibold))
+                            .font(.title2.bold)
                             .lineLimit(2)
                         if let record {
                             HStack(spacing: 6) {
@@ -72,12 +82,31 @@ struct MusicArtistView: View {
                     }
                 }
                 .padding(.vertical, 4)
+                HStack(spacing: 12) {
+                    Button {
+                        playSongs(from: 0)
+                    } label: {
+                        Label(L.string("collection.play"), systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(songs.isEmpty)
+                    Button {
+                        playSongs(from: 0)
+                        viewModel.player.toggleShuffle()
+                    } label: {
+                        Label(L.string("collection.shuffle"), systemImage: "shuffle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(songs.isEmpty)
+                }
             }
 
             if !songs.isEmpty {
                 Section {
                     ForEach(Array(songs.enumerated()), id: \.element.id) { index, track in
-                        artistRow(track)
+                        MusicTrackRow(track: track, viewModel: viewModel)
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 playSongs(from: index)
@@ -96,6 +125,11 @@ struct MusicArtistView: View {
                                     } label: {
                                         Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
                                     }
+                                }
+                                Button {
+                                    Task { await viewModel.player.download(track: track) }
+                                } label: {
+                                    Label(L.string("search.download"), systemImage: "arrow.down.to.line")
                                 }
                             }
                     }
@@ -224,7 +258,7 @@ struct MusicArtistView: View {
             ?? matches?.first?.artistID
     }
 
-    // MARK: Play / rows
+    // MARK: Play
 
     private func playSongs(from index: Int) {
         guard !songs.isEmpty else { return }
@@ -237,65 +271,6 @@ struct MusicArtistView: View {
             source: songs.first?.source
         )
         viewModel.player.play(playlist: playlist, at: index)
-    }
-
-    private func artistRow(_ track: PlaylistTrack) -> some View {
-        HStack(spacing: 12) {
-            if let cover = track.coverURL {
-                AsyncImage(url: cover) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Color.secondary.opacity(0.2)
-                }
-                .frame(width: 56, height: 42)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-            } else {
-                Image(systemName: "music.note")
-                    .frame(width: 56, height: 42)
-                    .background(Color.secondary.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(track.title)
-                    .font(.subheadline)
-                    .lineLimit(2)
-                HStack(spacing: 6) {
-                    if let artist = track.artist {
-                        Text(artist)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    if let source = track.source,
-                       let platform = MusicPlatform(rawValue: source.rawValue) {
-                        Text(L.platformName(platform))
-                            .font(.caption2)
-                            .fontWeight(.semibold)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.15))
-                            .clipShape(Capsule())
-                    }
-                }
-            }
-            Spacer()
-            if let duration = track.durationSeconds {
-                Text(formatDuration(duration))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func formatDuration(_ seconds: Double) -> String {
-        let total = Int(seconds)
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let secs = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, secs)
-        }
-        return String(format: "%d:%02d", minutes, secs)
     }
 }
 
@@ -317,22 +292,22 @@ struct AppleAlbumCard: View {
                 }
                 .frame(width: width, height: width)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
             } else {
                 Image(systemName: "opticaldisc")
                     .font(.title)
                     .foregroundStyle(.secondary)
                     .frame(width: width, height: width)
                     .background(Color.secondary.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(metadata.title)
-                    .font(.headline)
-                    .lineLimit(2)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
                 if let artist = metadata.artist {
                     Text(artist)
-                        .font(.footnote)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -344,7 +319,7 @@ struct AppleAlbumCard: View {
                         Text(String(format: L.string("home.tracksCount"), count))
                     }
                 }
-                .font(.footnote)
+                .font(.caption)
                 .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 2)

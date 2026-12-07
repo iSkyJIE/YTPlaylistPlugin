@@ -1,24 +1,78 @@
 import SwiftUI
 
-// MARK: - Favorites ("喜欢")
+// MARK: - Favorites ("喜欢", 1.0.9 spec §5)
 //
 // Liked songs (tap to play, swipe to unlike) and liked collections
 // (a shelf of cards, like the home shelf). The list comes from the
 // view model's published favorites, reloaded whenever a like
 // toggles anywhere (track rows, collection pages, Now Playing).
+// Top: a search box filtering the liked songs, the count, and
+// Play / Shuffle over the filtered list. Each song row carries its
+// own heart button beside the row.
 
 struct FavoritesView: View {
     @ObservedObject var viewModel: YTPlaylistViewModel
+    @State private var filter = ""
+
+    /// Liked songs matching the search box (title or artist).
+    private var filteredTracks: [PlaylistTrack] {
+        let text = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return viewModel.favorites.tracks }
+        let wanted = SourcedSearch.normalize(text)
+        return viewModel.favorites.tracks.filter { track in
+            SourcedSearch.normalize(track.title).contains(wanted)
+                || (track.artist.map { SourcedSearch.normalize($0).contains(wanted) } ?? false)
+        }
+    }
+
+    /// Liked collections matching the search box (title).
+    private var filteredCollections: [MusicCollection] {
+        let text = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return viewModel.favorites.collections }
+        let wanted = SourcedSearch.normalize(text)
+        return viewModel.favorites.collections.filter { collection in
+            SourcedSearch.normalize(collection.title).contains(wanted)
+        }
+    }
 
     var body: some View {
         List {
-            if !viewModel.favorites.tracks.isEmpty {
+            Section {
+                TextField(L.string("favorites.searchPlaceholder"), text: $filter)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                HStack(spacing: 12) {
+                    Button {
+                        playFiltered(from: 0)
+                    } label: {
+                        Label(L.string("collection.play"), systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(filteredTracks.isEmpty)
+                    Button {
+                        playFiltered(from: 0)
+                        viewModel.player.toggleShuffle()
+                    } label: {
+                        Label(L.string("collection.shuffle"), systemImage: "shuffle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(filteredTracks.isEmpty)
+                }
+            }
+
+            if !filteredTracks.isEmpty {
                 Section {
-                    ForEach(Array(viewModel.favorites.tracks.enumerated()), id: \.element.id) { index, track in
-                        favoriteRow(track)
+                    ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { index, track in
+                        MusicTrackRow(track: track, viewModel: viewModel, showsLikeButton: true)
                             .contentShape(Rectangle())
                             .onTapGesture {
-                                viewModel.playFavorites(from: index)
+                                // Play the filtered list from this
+                                // row: the index is into the filtered
+                                // list, so play that list, not the
+                                // full favorites list.
+                                playFiltered(from: index)
                             }
                             .contextMenu {
                                 Button(role: .destructive) {
@@ -46,7 +100,7 @@ struct FavoritesView: View {
                         // Capture the tracks first: each unlike
                         // reloads the published list, so indices
                         // would shift under a one-by-one loop.
-                        let tracks = offsets.map { viewModel.favorites.tracks[$0] }
+                        let tracks = offsets.map { filteredTracks[$0] }
                         Task {
                             for track in tracks {
                                 await viewModel.toggleLike(track: track)
@@ -54,15 +108,15 @@ struct FavoritesView: View {
                         }
                     }
                 } header: {
-                    Text(String(format: L.string("favorites.songsHeader"), viewModel.favorites.tracks.count))
+                    Text(String(format: L.string("favorites.songsHeader"), filteredTracks.count))
                 }
             }
 
-            if !viewModel.favorites.collections.isEmpty {
+            if !filteredCollections.isEmpty {
                 Section {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 12) {
-                            ForEach(viewModel.favorites.collections) { collection in
+                            ForEach(filteredCollections) { collection in
                                 NavigationLink {
                                     MusicCollectionView(collection: collection, viewModel: viewModel)
                                 } label: {
@@ -87,7 +141,7 @@ struct FavoritesView: View {
                 }
             }
 
-            if viewModel.favorites.tracks.isEmpty, viewModel.favorites.collections.isEmpty {
+            if filteredTracks.isEmpty, filteredCollections.isEmpty {
                 Section {
                     Text(L.string("favorites.empty"))
                         .foregroundStyle(.secondary)
@@ -101,62 +155,18 @@ struct FavoritesView: View {
         }
     }
 
-    private func favoriteRow(_ track: PlaylistTrack) -> some View {
-        HStack(spacing: 12) {
-            if let cover = track.coverURL {
-                AsyncImage(url: cover) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Color.secondary.opacity(0.2)
-                }
-                .frame(width: 56, height: 42)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-            } else {
-                Image(systemName: "music.note")
-                    .frame(width: 56, height: 42)
-                    .background(Color.secondary.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(track.title)
-                    .font(.subheadline)
-                    .lineLimit(2)
-                HStack(spacing: 6) {
-                    if let artist = track.artist {
-                        Text(artist)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    if let source = track.source,
-                       let platform = MusicPlatform(rawValue: source.rawValue) {
-                        Text(L.platformName(platform))
-                            .font(.caption2)
-                            .fontWeight(.semibold)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.15))
-                            .clipShape(Capsule())
-                    }
-                }
-            }
-            Spacer()
-            if let duration = track.durationSeconds {
-                Text(formatDuration(duration))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func formatDuration(_ seconds: Double) -> String {
-        let total = Int(seconds)
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let secs = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, secs)
-        }
-        return String(format: "%d:%02d", minutes, secs)
+    /// Play the filtered liked songs from an index (an ephemeral
+    /// playlist, never saved).
+    private func playFiltered(from index: Int) {
+        guard !filteredTracks.isEmpty else { return }
+        let playlist = SavedPlaylist(
+            playlistId: "favorites",
+            title: L.string("favorites.title"),
+            sourceInput: "",
+            isComplete: true,
+            tracks: filteredTracks,
+            source: filteredTracks.first?.source
+        )
+        viewModel.player.play(playlist: playlist, at: index)
     }
 }

@@ -45,7 +45,7 @@ struct ExtSourcesSection: View {
         } header: {
             Text(L.string("ext.title"))
         } footer: {
-            Text(L.string("ext.footer"))
+            Text(L.string("ext.footer109"))
         }
 
         Section {
@@ -64,7 +64,7 @@ struct ExtSourcesSection: View {
                 isShowingPaste = true
             }
             .disabled(isBusy)
-            Button(L.string("ext.addFromFile")) {
+            Button(L.string("ext.addFromFile109")) {
                 isShowingFileImporter = true
             }
             .disabled(isBusy)
@@ -81,7 +81,7 @@ struct ExtSourcesSection: View {
                     .foregroundStyle(.secondary)
             }
         } header: {
-            Text(L.string("ext.addTitle"))
+            Text(L.string("ext.addTitle109"))
         }
         .sheet(isPresented: $isShowingPaste) {
             pasteSheet
@@ -98,22 +98,32 @@ struct ExtSourcesSection: View {
     // MARK: Rows
 
     private func extensionRow(_ ext: MusicExtension) -> some View {
-        Toggle(isOn: Binding(
-            get: { ext.enabled },
-            set: { enabled in Task { await store.setEnabled(ext, enabled: enabled) } }
-        )) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(ext.name)
-                    .font(.subheadline)
-                Text(extensionDetail(ext))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                if !ext.author.isEmpty {
-                    Text(ext.author)
+        HStack(spacing: 8) {
+            Toggle(isOn: Binding(
+                get: { ext.enabled },
+                set: { enabled in Task { await store.setEnabled(ext, enabled: enabled) } }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(ext.name)
+                        .font(.subheadline)
+                    Text(extensionDetail(ext))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    if !ext.author.isEmpty {
+                        Text(ext.author)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
+            Button(role: .destructive) {
+                Task { await store.remove(ext) }
+            } label: {
+                Image(systemName: "trash")
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L.string("ext.delete"))
         }
         .contextMenu {
             Button {

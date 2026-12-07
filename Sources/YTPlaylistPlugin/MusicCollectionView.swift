@@ -1,14 +1,20 @@
 import SwiftUI
 
-// MARK: - Collection page (album / playlist / chart)
+// MARK: - Collection page (album / playlist / chart, 1.0.9 spec §5)
 //
 // The tracks of one collection, fetched when the page opens from
-// the collection's own catalog (QQ or NetEase). Play All plays
-// them as an ephemeral playlist; Save stores them into the 收藏歌单
-// shelf (they never auto-sync — there is no upstream list to
-// re-fetch); the heart likes the collection into Favorites.
-// Albums are enriched with Apple Music metadata when the collection
-// itself lacks a year or genre (best-effort, no failure shown).
+// the collection's own catalog (QQ or NetEase). Header: 150pt
+// cover, purple kind word ("Album" / "Playlist"), title
+// .title2.bold (at most 2 lines), a details line (subtitle ·
+// track count · year · platform), then Play / Shuffle / Download /
+// Like (icon only). Tracks are numbered song rows; when Apple
+// Music has data for the album, an intro section follows.
+// Play All plays them as an ephemeral playlist; Save stores them
+// into the 收藏歌单 shelf (they never auto-sync — there is no
+// upstream list to re-fetch); the heart likes the collection into
+// Favorites. Albums are enriched with Apple Music metadata when
+// the collection itself lacks a year or genre (best-effort, no
+// failure shown).
 
 struct MusicCollectionView: View {
     let collection: MusicCollection
@@ -18,6 +24,23 @@ struct MusicCollectionView: View {
     @State private var loadFailed = false
     @State private var apple: AppleMusicMetadata?
     @State private var saveMessageKey: String?
+    @State private var isDownloading = false
+
+    /// The details line: subtitle · N songs · year · platform.
+    private var detailsText: String {
+        var parts: [String] = []
+        if let subtitle = collection.subtitle, !subtitle.isEmpty {
+            parts.append(subtitle)
+        }
+        if let count = collection.trackCount ?? (tracks.isEmpty ? nil : tracks.count) {
+            parts.append(String(format: L.string("home.tracksCount"), count))
+        }
+        if let year = collection.year ?? apple?.year {
+            parts.append(year)
+        }
+        parts.append(L.platformName(collection.platform))
+        return parts.joined(separator: " · ")
+    }
 
     var body: some View {
         List {
@@ -29,52 +52,28 @@ struct MusicCollectionView: View {
                         } placeholder: {
                             Color.secondary.opacity(0.2)
                         }
-                        .frame(width: 120, height: 120)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .frame(width: 150, height: 150)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                     } else {
                         Image(systemName: collection.kind == .album ? "opticaldisc" : "music.note.list")
                             .font(.largeTitle)
                             .foregroundStyle(.secondary)
-                            .frame(width: 120, height: 120)
+                            .frame(width: 150, height: 150)
                             .background(Color.secondary.opacity(0.2))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     VStack(alignment: .leading, spacing: 6) {
+                        Text(L.string(collection.kind == .album ? "collection.album" : "collection.playlist"))
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(.purple)
                         Text(collection.title)
-                            .font(.title3.weight(.semibold))
-                            .lineLimit(3)
-                        if let subtitle = collection.subtitle {
-                            Button {
-                                // An album's subtitle is its artist.
-                                if collection.kind == .album {
-                                    viewModel.artistDestination = subtitle
-                                }
-                            } label: {
-                                Text(subtitle)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(collection.kind != .album)
-                        }
-                        HStack(spacing: 6) {
-                            Text(L.string(collection.kind == .album ? "collection.album" : "collection.playlist"))
-                            Text(L.platformName(collection.platform))
-                            if let year = collection.year ?? apple?.year {
-                                Text(year)
-                            }
-                            if let genre = apple?.genre {
-                                Text(genre)
-                            }
-                        }
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        if let count = collection.trackCount ?? (tracks.isEmpty ? nil : tracks.count) {
-                            Text(String(format: L.string("home.tracksCount"), count))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
+                            .font(.title2.bold)
+                            .lineLimit(2)
+                        Text(detailsText)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
                     }
                 }
                 .padding(.vertical, 4)
@@ -82,28 +81,42 @@ struct MusicCollectionView: View {
                     Button {
                         playAll()
                     } label: {
-                        Label(L.string("tracklist.playAll"), systemImage: "play.fill")
+                        Label(L.string("collection.play"), systemImage: "play.fill")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(tracks.isEmpty)
                     Button {
-                        Task { await saveToShelf() }
+                        playShuffled()
                     } label: {
-                        Label(L.string("search.savePlaylist"), systemImage: "plus")
+                        Label(L.string("collection.shuffle"), systemImage: "shuffle")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
+                    .disabled(tracks.isEmpty)
+                    Button {
+                        downloadAll()
+                    } label: {
+                        Label(L.string("collection.download"), systemImage: "arrow.down.to.line")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(tracks.isEmpty || isDownloading)
                     Button {
                         Task { await viewModel.toggleLike(collection: collection) }
                     } label: {
-                        Label(
-                            L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
-                            systemImage: viewModel.isLikedSync(collection: collection) ? "heart.fill" : "heart")
-                            .frame(maxWidth: .infinity)
+                        Image(systemName: viewModel.isLikedSync(collection: collection) ? "heart.fill" : "heart")
+                            .foregroundStyle(viewModel.isLikedSync(collection: collection) ? .red : .primary)
                     }
                     .buttonStyle(.bordered)
+                    .accessibilityLabel(L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"))
                 }
+                Button {
+                    Task { await saveToShelf() }
+                } label: {
+                    Label(L.string("search.savePlaylist"), systemImage: "plus")
+                        .font(.footnote)
+                }
+                .disabled(tracks.isEmpty)
                 if let saveMessageKey {
                     Text(L.string(saveMessageKey))
                         .font(.footnote)
@@ -124,7 +137,7 @@ struct MusicCollectionView: View {
             } else if !tracks.isEmpty {
                 Section {
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                        collectionRow(track)
+                        MusicTrackRow(track: track, viewModel: viewModel, index: index)
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 playTracks(from: index)
@@ -151,10 +164,36 @@ struct MusicCollectionView: View {
                                         Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
                                     }
                                 }
+                                Button {
+                                    Task { await viewModel.player.download(track: track) }
+                                } label: {
+                                    Label(L.string("search.download"), systemImage: "arrow.down.to.line")
+                                }
                             }
                     }
                 } header: {
                     Text(String(format: L.string("tracklist.header"), tracks.count))
+                }
+            }
+
+            if let apple {
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let genre = apple.genre {
+                            Text(genre)
+                                .font(.subheadline)
+                        }
+                        if let year = apple.year {
+                            Text(year)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(L.string("apple.metadataOnlyNote"))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text(L.string("collection.about"))
                 }
             }
         }
@@ -205,10 +244,17 @@ struct MusicCollectionView: View {
         }
     }
 
-    // MARK: Play / save
+    // MARK: Play / save / download
 
     private func playAll() {
         playTracks(from: 0)
+    }
+
+    /// Shuffle play: start at the first track, then shuffle the
+    /// rest (the queue keeps the current track first).
+    private func playShuffled() {
+        playTracks(from: 0)
+        viewModel.player.toggleShuffle()
     }
 
     private func playTracks(from index: Int) {
@@ -224,60 +270,25 @@ struct MusicCollectionView: View {
         viewModel.player.play(playlist: playlist, at: index)
     }
 
+    /// Download every track in order, one at a time. A single
+    /// failure only marks the player's error key; the rest still
+    /// download.
+    private func downloadAll() {
+        guard !isDownloading else { return }
+        isDownloading = true
+        Task {
+            for track in tracks {
+                await viewModel.player.download(track: track)
+            }
+            isDownloading = false
+        }
+    }
+
     private func saveToShelf() async {
         if await viewModel.saveSourcedPlaylist(title: collection.title, tracks: tracks) {
             saveMessageKey = "search.saved"
         } else {
             saveMessageKey = "search.saveFailed"
         }
-    }
-
-    // MARK: Rows
-
-    private func collectionRow(_ track: PlaylistTrack) -> some View {
-        HStack(spacing: 12) {
-            if let cover = track.coverURL {
-                AsyncImage(url: cover) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Color.secondary.opacity(0.2)
-                }
-                .frame(width: 56, height: 42)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-            } else {
-                Image(systemName: "music.note")
-                    .frame(width: 56, height: 42)
-                    .background(Color.secondary.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(track.title)
-                    .font(.subheadline)
-                    .lineLimit(2)
-                if let artist = track.artist {
-                    Text(artist)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            Spacer()
-            if let duration = track.durationSeconds {
-                Text(formatDuration(duration))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func formatDuration(_ seconds: Double) -> String {
-        let total = Int(seconds)
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let secs = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, secs)
-        }
-        return String(format: "%d:%02d", minutes, secs)
     }
 }

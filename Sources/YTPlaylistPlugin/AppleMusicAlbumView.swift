@@ -1,14 +1,17 @@
 import SwiftUI
 
-// MARK: - Apple Music album page (metadata only)
+// MARK: - Apple Music album page (metadata only, 1.0.9 spec §5)
 //
 // The tracks of one Apple Music album, from the iTunes Lookup API.
-// Metadata only: the rows show title, track number and duration,
-// but there is no play action — Apple Music audio needs MusicKit,
-// which this plugin does not have (see AppleMusicCatalog). The
-// note under the header says so, so a tap that does nothing is
-// never a surprise. A song's album opens here from the search
-// page's Apple Music section.
+// Header: 150pt cover, purple "Album" kind word, title
+// .title2.bold (at most 2 lines), a details line (artist · year ·
+// genre · track count), and the metadata-only note. Metadata only:
+// the rows show title, track number and duration, but there is no
+// play action — Apple Music audio needs MusicKit, which this
+// plugin does not have (see AppleMusicCatalog). The note under the
+// header says so, so a tap that does nothing is never a surprise.
+// A song's album opens here from the search page's Apple Music
+// section.
 
 struct AppleMusicAlbumView: View {
     let metadata: AppleMusicMetadata
@@ -16,6 +19,24 @@ struct AppleMusicAlbumView: View {
     @State private var tracks: [AppleMusicMetadata] = []
     @State private var isLoading = false
     @State private var loadFailed = false
+
+    /// The details line: artist · year · genre · track count.
+    private var detailsText: String {
+        var parts: [String] = []
+        if let artist = metadata.artist, !artist.isEmpty {
+            parts.append(artist)
+        }
+        if let year = metadata.year {
+            parts.append(year)
+        }
+        if let genre = metadata.genre {
+            parts.append(genre)
+        }
+        if let count = metadata.trackCount {
+            parts.append(String(format: L.string("home.tracksCount"), count))
+        }
+        return parts.joined(separator: " · ")
+    }
 
     var body: some View {
         List {
@@ -27,44 +48,40 @@ struct AppleMusicAlbumView: View {
                         } placeholder: {
                             Color.secondary.opacity(0.2)
                         }
-                        .frame(width: 120, height: 120)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .frame(width: 150, height: 150)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                     } else {
                         Image(systemName: "opticaldisc")
                             .font(.largeTitle)
                             .foregroundStyle(.secondary)
-                            .frame(width: 120, height: 120)
+                            .frame(width: 150, height: 150)
                             .background(Color.secondary.opacity(0.2))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     VStack(alignment: .leading, spacing: 6) {
+                        Text(L.string("collection.album"))
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(.purple)
                         Text(metadata.title)
-                            .font(.title3.weight(.semibold))
-                            .lineLimit(3)
-                        if let artist = metadata.artist {
+                            .font(.title2.bold)
+                            .lineLimit(2)
+                        if let artist = metadata.artist, !artist.isEmpty {
                             Button {
                                 viewModel.artistDestination = artist
                             } label: {
-                                Text(artist)
-                                    .font(.subheadline)
+                                Text(detailsText)
+                                    .font(.footnote)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
                             }
                             .buttonStyle(.plain)
+                        } else {
+                            Text(detailsText)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
                         }
-                        HStack(spacing: 6) {
-                            if let year = metadata.year {
-                                Text(year)
-                            }
-                            if let genre = metadata.genre {
-                                Text(genre)
-                            }
-                            if let count = metadata.trackCount {
-                                Text(String(format: L.string("home.tracksCount"), count))
-                            }
-                        }
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                         Text(L.string("apple.metadataOnlyNote"))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -96,7 +113,7 @@ struct AppleMusicAlbumView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(track.title)
                                     .font(.subheadline)
-                                    .lineLimit(2)
+                                    .lineLimit(1)
                                 if let artist = track.artist {
                                     Text(artist)
                                         .font(.footnote)
@@ -106,8 +123,8 @@ struct AppleMusicAlbumView: View {
                             }
                             Spacer()
                             if let duration = track.durationSeconds {
-                                Text(formatDuration(duration))
-                                    .font(.footnote)
+                                Text(formatTrackDuration(duration))
+                                    .font(.footnote.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -135,16 +152,5 @@ struct AppleMusicAlbumView: View {
         } catch {
             loadFailed = true
         }
-    }
-
-    private func formatDuration(_ seconds: Double) -> String {
-        let total = Int(seconds)
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let secs = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, secs)
-        }
-        return String(format: "%d:%02d", minutes, secs)
     }
 }

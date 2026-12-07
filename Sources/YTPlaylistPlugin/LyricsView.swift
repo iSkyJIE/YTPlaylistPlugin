@@ -1,27 +1,77 @@
 import SwiftUI
+import Foundation
 
-// MARK: - Lyrics (Yingxia `MusicLyricsChoice` / `MusicNowPlayingPanels`)
+// MARK: - Lyrics (1.0.9, Yingxia `MusicLyricsChoice` /
+// `MusicNowPlayingPanels` / `MusicOnlineTTML`, adapted)
 //
 // The Now Playing lyrics panel: timed lines that scroll with the
 // song, the current line highlighted (and the current word, when
-// the lyric carries word timings), tap a line to seek there. A
-// track without lyrics shows no panel at all - never an error.
-// The mirror editor lets the user paste or correct the lyric for
-// the current track; a mirrored lyric always wins over the online
-// one and is stored locally (see `LyricsMirrorStore`).
+// the lyric carries word timings — plain LRC, enhanced LRC, or
+// TTML word timings from `LyricParser.parseTTML`), tap a line to
+// seek there. A track without lyrics shows the empty state in
+// place — never an error. The mirror editor lets the user paste
+// or correct the lyric for the current track; a mirrored lyric
+// always wins over the online one and is stored locally (see
+// `LyricsMirrorStore`).
+//
+// Panel (§3): 28pt large text, current line bright white, the
+// rest dimmed, anchor at 30% of the panel height, tap a line to
+// jump, footer "歌词来自 %@". The standalone lyrics page
+// (`MusicLyricsView`) is 22pt lines, current line bold + word
+// highlight for word-timed lyrics only, auto-scroll centred,
+// with a "歌词时间…" adjust bar (±0.5 s / reset) and a
+// "选择歌词…" button at the bottom.
+//
+// TTML: the loader's TTML source (model layer,
+// `TTMLLyricsSource`) does the whole online-TTML path — mirror
+// template first (QQ before NetEase, IDs percent-encoded,
+// `%p` = ncm-lyrics / qq-lyrics, word-timed acceptance gate),
+// then the official AMLL service (ID lookup, then title
+// search). Any TTML failure falls back to LRC silently, and
+// mirrored lyrics always win. The old mirror-only fetch that
+// lived here was replaced by that tested path (1.0.9).
+// Translation lines: the lyric model carries no translation
+// field, so no translation row is shown (see the report).
 
 @MainActor
 final class LyricsStore: ObservableObject {
     @Published private(set) var lyrics: Lyrics?
     @Published private(set) var isLoading = false
+    /// Manual lyric-time offset in seconds (±0.5 s steps, see
+    /// `LyricsTimeAdjustView`): added to the playhead when
+    /// picking the current line, subtracted when seeking to one.
+    @Published var timeOffset: Double = 0
+    /// Simplified / Traditional display toggle (1.0.9): when on,
+    /// displayed lines run through the Hant→Hans transform.
+    /// Display-only — the stored lyric is untouched.
+    @Published var useSimplifiedChinese = false
 
-    private let loader: LyricsLoader
+    /// Settings for the online-TTML switch + mirror URL (1.0.9).
+    /// Set by PlayerViewModel, which owns both stores.
+    var settingsStore: PluginSettingsStore?
+
     private let mirror: LyricsMirrorStore
+    private let session: URLSession
     private var loadedTrackKey: String?
 
     init(mirror: LyricsMirrorStore, session: URLSession = .shared) {
         self.mirror = mirror
-        self.loader = LyricsLoader(mirror: mirror, session: session)
+        self.session = session
+    }
+
+    /// The loader for one load, built from the current settings
+    /// so toggling the TTML switch or mirror URL takes effect
+    /// without a restart. The TTML source is nil-safe: with the
+    /// switch off it never fetches, and the LRC path runs
+    /// exactly as before.
+    private func loader() -> LyricsLoader {
+        let settings = settingsStore?.settings
+        let ttml = TTMLLyricsSource(
+            enabled: settings?.onlineTTMLLyrics ?? false,
+            mirrorTemplate: settings?.ttmlMirrorURL,
+            session: session
+        )
+        return LyricsLoader(mirror: mirror, session: session, ttml: ttml)
     }
 
     /// Load the lyric for a track (no-op when it is already the
@@ -35,7 +85,7 @@ final class LyricsStore: ObservableObject {
         guard let track else { return }
         isLoading = true
         defer { isLoading = false }
-        lyrics = await loader.load(track: track)
+        lyrics = await loader().load(track: track)
     }
 
     /// Forget the loaded track (after a mirror save / delete, so
@@ -47,6 +97,31 @@ final class LyricsStore: ObservableObject {
     /// The line playing at `time`, for the highlight.
     func lineIndex(at time: Double) -> Int? {
         lyrics?.lineIndex(at: time)
+    }
+
+    /// Whether the loaded lyric has line timings at all (the
+    /// "歌词时间…" menu item only shows then).
+    var hasSyncedLyrics: Bool {
+        guard let lyrics, !lyrics.lines.isEmpty else { return false }
+        return true
+    }
+
+    /// Whether the loaded lyric contains Chinese (the
+    /// simplified / traditional menu item only shows then).
+    var lyricsContainChinese: Bool {
+        guard let lyrics else { return false }
+        return lyrics.lines.contains { line in
+            line.text.unicodeScalars.contains { scalar in
+                (0x4E00...0x9FFF).contains(scalar.value)
+            }
+        }
+    }
+
+    /// Display text for a line: the original, or simplified
+    /// Chinese when the toggle is on.
+    func displayText(_ text: String) -> String {
+        guard useSimplifiedChinese else { return text }
+        return text.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? text
     }
 
     /// The source label for the panel footer: the platform name
@@ -84,6 +159,17 @@ final class LyricsStore: ObservableObject {
         await load(for: track)
     }
 
+    /// Nudge the lyric-time offset by `delta` seconds, clamped
+    /// to ±5 s.
+    func adjustTimeOffset(by delta: Double) {
+        timeOffset = min(5, max(-5, timeOffset + delta))
+    }
+
+    /// Reset the lyric-time offset to zero.
+    func resetTimeOffset() {
+        timeOffset = 0
+    }
+
     private func formatLRCtime(_ seconds: Double) -> String {
         let total = Int(seconds)
         let minutes = total / 60
@@ -96,12 +182,16 @@ final class LyricsStore: ObservableObject {
 // MARK: - Lyrics panel
 
 /// Scrolling lyric lines for Now Playing. The current line is
-/// white and semibold; the rest are dimmed. Word-timed lines
-/// highlight the current word. Tapping a line seeks there.
-/// Auto-scrolls to the current line as the song plays.
+/// bright white and semibold; the rest are dimmed. Word-timed
+/// lines highlight the current word. Tapping a line seeks there.
+/// Auto-scrolls so the current line sits at 30% of the panel
+/// height. Footer: "歌词来自 %@".
 struct LyricsPanelView: View {
     @ObservedObject var store: LyricsStore
     @ObservedObject var player: PlayerViewModel
+    /// Display size: 28pt in the Now Playing panel, 22pt on the
+    /// standalone lyrics page.
+    var fontSize: CGFloat = 28
     @State private var isShowingEditor = false
 
     var body: some View {
@@ -117,7 +207,7 @@ struct LyricsPanelView: View {
                                 lyricLine(line, index: index)
                                     .id(index)
                                     .onTapGesture {
-                                        player.seek(to: line.time)
+                                        player.seek(to: line.time - store.timeOffset)
                                     }
                             }
                         }
@@ -125,15 +215,15 @@ struct LyricsPanelView: View {
                         .padding(.horizontal, 8)
                     }
                     .onChange(of: player.currentTime) { _ in
-                        if let index = store.lineIndex(at: player.currentTime) {
+                        if let index = store.lineIndex(at: player.currentTime + store.timeOffset) {
                             withAnimation(.easeOut(duration: 0.4)) {
-                                proxy.scrollTo(index, anchor: .center)
+                                proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.3))
                             }
                         }
                     }
                 }
                 HStack {
-                    Text(store.sourceLabel)
+                    Text(String(format: L.string("lyrics.source"), store.sourceLabel))
                         .font(.caption2)
                         .foregroundStyle(.white.opacity(0.5))
                     Spacer()
@@ -163,26 +253,138 @@ struct LyricsPanelView: View {
     /// rest dimmed).
     @ViewBuilder
     private func lyricLine(_ line: LyricLine, index: Int) -> some View {
-        let isCurrent = store.lineIndex(at: player.currentTime) == index
+        let isCurrent = store.lineIndex(at: player.currentTime + store.timeOffset) == index
+        let lineFont: Font = .system(size: isCurrent ? fontSize : fontSize - 4, weight: isCurrent ? .semibold : .regular)
         if line.words.isEmpty {
-            Text(line.text)
-                .font(isCurrent ? .title3.weight(.semibold) : .body)
+            Text(store.displayText(line.text))
+                .font(lineFont)
                 .foregroundStyle(isCurrent ? .white : .white.opacity(0.55))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
         } else {
             // The current word is the last one whose start is at
             // or before now - earlier words go dim again.
-            let currentWordIndex = line.words.lastIndex(where: { $0.time <= player.currentTime })
+            let currentWordIndex = line.words.lastIndex(where: { $0.time <= player.currentTime + store.timeOffset })
             HStack(spacing: 0) {
                 ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
                     let isWordCurrent = isCurrent && currentWordIndex == wordIndex
-                    Text(word.text)
-                        .font(isWordCurrent ? .title3.weight(.semibold) : .body)
+                    Text(store.displayText(word.text))
+                        .font(isWordCurrent
+                              ? .system(size: fontSize, weight: .semibold)
+                              : .system(size: fontSize - 4))
                         .foregroundStyle(isWordCurrent ? .white : .white.opacity(0.55))
                 }
             }
             .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+// MARK: - Standalone lyrics page
+
+/// Independent lyrics sheet (§3): title = song title, 22pt
+/// lines, current line bold + word highlight (word-timed lyrics
+/// only), tap a line to jump, auto-scroll centred, bottom bar
+/// with the "歌词时间…" adjuster and the "选择歌词…" button.
+struct MusicLyricsView: View {
+    @ObservedObject var store: LyricsStore
+    @ObservedObject var player: PlayerViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var isShowingEditor = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                LyricsPanelView(store: store, player: player, fontSize: 22)
+                    .padding(.horizontal, 8)
+                Divider()
+                VStack(spacing: 10) {
+                    LyricsTimeAdjustRow(store: store)
+                    Button(L.string("nowplaying.chooseLyrics")) {
+                        isShowingEditor = true
+                    }
+                    .font(.subheadline)
+                }
+                .padding(.vertical, 12)
+            }
+            .navigationTitle(player.currentTrack?.title ?? L.string("lyrics.title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L.string("lyrics.cancel")) { dismiss() }
+                }
+            }
+            .sheet(isPresented: $isShowingEditor) {
+                if let track = player.currentTrack {
+                    LyricsEditorView(store: store, track: track)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Lyric time adjust
+
+/// The "歌词时间…" adjuster: ±0.5 s steps and a reset. The
+/// offset shifts which line is current (and where a tap seeks).
+struct LyricsTimeAdjustRow: View {
+    @ObservedObject var store: LyricsStore
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Button {
+                store.adjustTimeOffset(by: -0.5)
+            } label: {
+                Image(systemName: "minus.circle.fill")
+                    .font(.title2)
+            }
+            Text(offsetLabel)
+                .font(.subheadline.monospacedDigit())
+                .frame(minWidth: 64)
+            Button {
+                store.adjustTimeOffset(by: 0.5)
+            } label: {
+                Image(systemName: "plus.circle.fill")
+                    .font(.title2)
+            }
+            Button(L.string("lyrics.timeReset")) {
+                store.resetTimeOffset()
+            }
+            .font(.subheadline)
+            .disabled(store.timeOffset == 0)
+        }
+    }
+
+    private var offsetLabel: String {
+        if store.timeOffset == 0 { return "0.0s" }
+        return String(format: "%+.1fs", store.timeOffset)
+    }
+}
+
+/// The same adjuster as a sheet (from the Now Playing "..."
+/// menu's "歌词时间…" item).
+struct LyricsTimeAdjustView: View {
+    @ObservedObject var store: LyricsStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 20) {
+                Text(L.string("lyrics.timeHint"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                LyricsTimeAdjustRow(store: store)
+                Spacer()
+            }
+            .padding()
+            .navigationTitle(L.string("nowplaying.lyricsTime"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L.string("lyrics.save")) { dismiss() }
+                }
+            }
         }
     }
 }

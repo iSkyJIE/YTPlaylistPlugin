@@ -41,9 +41,14 @@ struct LXSourcesSection: View {
                     .foregroundStyle(.secondary)
             }
         } header: {
-            Text(L.string("lx.title"))
+            Text(L.string("lx.title109"))
         } footer: {
-            Text(L.string("lx.footer"))
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L.string("lx.footer109"))
+                if store.sources.count > 1 {
+                    Text(L.string("lx.footerOrder109"))
+                }
+            }
         }
 
         Section {
@@ -62,7 +67,7 @@ struct LXSourcesSection: View {
                 isShowingPaste = true
             }
             .disabled(isBusy)
-            Button(L.string("lx.addFromFile")) {
+            Button(L.string("lx.addFromFile109")) {
                 isShowingFileImporter = true
             }
             .disabled(isBusy)
@@ -75,7 +80,7 @@ struct LXSourcesSection: View {
                     .foregroundStyle(.secondary)
             }
         } header: {
-            Text(L.string("lx.addTitle"))
+            Text(L.string("lx.addTitle109"))
         }
         .sheet(isPresented: $isShowingPaste) {
             pasteSheet
@@ -92,22 +97,32 @@ struct LXSourcesSection: View {
     // MARK: Rows
 
     private func sourceRow(_ source: LXSource) -> some View {
-        Toggle(isOn: Binding(
-            get: { source.enabled },
-            set: { enabled in Task { await store.setEnabled(source, enabled: enabled) } }
-        )) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(source.info.name)
-                    .font(.subheadline)
-                Text(sourceDetail(source))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                if !source.info.author.isEmpty {
-                    Text(source.info.author)
+        HStack(spacing: 8) {
+            Toggle(isOn: Binding(
+                get: { source.enabled },
+                set: { enabled in Task { await store.setEnabled(source, enabled: enabled) } }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(source.info.name)
+                        .font(.subheadline)
+                    Text(sourceDetail(source))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    if !source.info.author.isEmpty {
+                        Text(source.info.author)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
+            Button(role: .destructive) {
+                Task { await store.remove(source) }
+            } label: {
+                Image(systemName: "trash")
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L.string("lx.delete"))
         }
         .contextMenu {
             Button {
@@ -130,9 +145,9 @@ struct LXSourcesSection: View {
         }
     }
 
-    /// "1.2.3 · QQ音乐 · 网易云音乐", or "not loaded" when the
-    /// source declared no platforms (it never loaded, or it
-    /// declares nothing this plugin can play).
+    /// "1.2.3 · QQ音乐, 咪咕音乐, 酷我音乐", or "not loaded"
+    /// when the source declared no platforms (it never loaded, or
+    /// it declares nothing this plugin can play).
     private func sourceDetail(_ source: LXSource) -> String {
         var parts: [String] = []
         if !source.info.version.isEmpty {
@@ -142,7 +157,7 @@ struct LXSourcesSection: View {
         if platforms.isEmpty {
             parts.append(L.string("lx.notLoaded"))
         } else {
-            parts.append(platforms.map { L.platformName($0) }.joined(separator: " · "))
+            parts.append(platforms.map { L.platformName($0) }.joined(separator: ", "))
         }
         return parts.joined(separator: " · ")
     }
