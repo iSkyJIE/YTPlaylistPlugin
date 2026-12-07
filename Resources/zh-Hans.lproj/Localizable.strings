@@ -120,3 +120,37 @@
 "lx.update.done" = "%@ 已更新。";
 "lx.update.unchanged" = "%@ 已经是最新了。";
 
+
+/* Phase 3 (1.0.7): 发现 / 收藏 / 喜好 / Apple 元数据 */
+"browse.title" = "发现";
+"browse.loading" = "正在加载榜单…";
+"browse.empty" = "暂时没有可浏览的内容，稍后再试。";
+"browse.platformFailed" = "%@ 暂时不可用";
+"browse.shelf.charts" = "排行榜";
+"browse.shelf.playlists" = "推荐歌单";
+"browse.shelf.albums" = "新专辑";
+"browse.shelf.moreCharts" = "更多榜单";
+"collection.album" = "专辑";
+"collection.playlist" = "歌单";
+"collection.viewAlbum" = "查看专辑";
+"collection.loading" = "正在加载曲目…";
+"collection.loadFailed" = "曲目加载失败，请稍后再试。";
+"artist.viewArtist" = "查看艺人";
+"artist.loading" = "正在加载艺人…";
+"artist.topSongs" = "热门歌曲";
+"artist.albums" = "专辑";
+"artist.appleAlbums" = "Apple Music 专辑";
+"artist.albumsCount" = "%d 张专辑";
+"artist.songsCount" = "%d 首歌";
+"artist.empty" = "没有找到这位艺人的内容。";
+"favorites.title" = "喜欢";
+"favorites.like" = "喜欢";
+"favorites.unlike" = "取消喜欢";
+"favorites.songsHeader" = "喜欢的歌曲（%d）";
+"favorites.collectionsHeader" = "喜欢的专辑与歌单";
+"favorites.empty" = "还没有喜欢的内容，在歌曲或专辑上点“喜欢”即可收藏。";
+"search.collectionsHeader" = "专辑与歌单";
+"search.artistsHeader" = "艺人";
+"search.appleHeader" = "Apple Music（仅元数据）";
+"search.appleMusic" = "Apple Music";
+"apple.metadataOnlyNote" = "Apple Music 仅显示曲目信息，不能播放。";
