@@ -630,3 +630,40 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - `swiftc -parse` on the four changed plugin files: no syntax errors (only the expected "no such module" for SwiftUI/UIKit/GnoixPluginKit on Linux).
 - Version 1.0.3 consistent in `manifest.json`, `YTPlaylistModule.swift`, `GnoixPlugin-Info.plist`.
 - **Honest limits:** SwiftUI layout (portrait/landscape branch, safe-area padding) and AVPlayerLayer backing-layer behaviour cannot run on this Linux VM — verified by code review + build/tests only; only CI xcodebuild + Jack's device prove the plugin target compiles and the fixes hold on device, in all six Duo morphologies.
+
+## 12. 1.0.4 — 按 Yingxia（tvbox-silicon）重做播放器 + 收藏歌单横架（Jack 2026-12-07 01:15 HST）
+
+### 12a. 设计来源与许可证界限
+- Jack 指定参考 https://github.com/jo32/tvbox-silicon（Yingxia，原生 SwiftUI TVBox 播放器）。研读的文件：`App/MusicMiniPlayer.swift`、`App/MusicPlayerViews.swift`（MusicNowPlaying、MusicScrubber）、`App/MusicPlayerSkins.swift`（仅扫结构）、`App/MusicVideoViews.swift`、`Sources/TVCore/MusicVideos.swift`、`App/MobilePlayer.swift` / `App/PlayerView.swift`（视频控制条与画中画，扫关键部分）。
+- **Yingxia 是 GPL-3.0，本插件是 MIT：只学设计，不抄代码。** 本版所有代码均为新写；此处记录设计来源，不复制其代码。Yingxia 的关键模式：迷你播放器条（方形封面切歌时淡入淡出、标题/艺人、播放/下一首/停止、点开 Now Playing、左右滑动切歌、长按菜单停止）；MusicNowPlaying 面板结构（标题行 + “艺人 · 3/12”队列行、从起点拖拽的进度条、状态/来源行、控制组、更多菜单）；MusicVideoViews 的“播放视频”动作（一个按钮 + 一个菜单项，用单个 URL 打开全屏视频播放器）；MusicScrubber 的拖拽行为（从当前点按手指位移走、点按才跳点、填充用矩形裁进胶囊避免尖端）。
+- 画中画未做：Yingxia 的 PiP 需 AVPictureInPictureController 代理 + 设置项 + 后台模式联动，在本插件里不 trivial，按任务要求跳过；音频本身已通过 playback 音频会话在后台继续。
+
+### 12b. 视频：删合成，改播 HLS 主清单（单 URL）
+- 旧路（1.0.2/1.0.3）：点开 Now Playing 时自动开视频，用 itag 134 视频 + itag 140 音频拼 `AVMutableComposition`，嵌在封面区里播。
+- 新路：Now Playing 里“播放视频”是显式动作（控制行按钮 `play.rectangle` + 更多菜单项 `music.note.tv`），打开全屏视频播放器，播单个 URL——该曲的 HLS 主清单。关视频（“完成”）切回音频 HLS 项、同一位置继续播。
+- 实测验证（本机 2026-12-07 01:20 HST，Python 直接调 InnerTube，与插件同款 VISIONOS 客户端 + homepage 现取 visitorData）：视频 `4llGXrICmDY` 的 player 响应 `playabilityStatus: OK`，`videoDetails.lengthSeconds = 259`，`streamingData.hlsManifestUrl` 存在；主清单含 2 条 AAC 音频媒体（itag 233 HE-AAC、234 LC-AAC）与 15 条视频变体，其中 H.264（avc1）144p/240p/360p/480p/720p/1080p 各一档（另有 VP9 变体，AVPlayer 用 H.264 档自适应）。因此 AVPlayer 播主清单 URL 即可，无需合成。
+- 代码：`ResolvedMedia` 的 `videoURL` 改为 `hlsMasterURL: URL?`（`resolveMediaAttempt` 保留主清单 URL；即使音频媒体列表拉取失败、音频兜底到 itag 140，主清单仍可供视频用）；`selectVideoFormatURL` 及配套测试删除；`PlayerViewModel` 删除 `videoEnabled` / `videoWanted` / `enableVideo` / `disableVideo` / `swapToAudioOnly` / `buildVideoItem` / `setVideoEnabled`，新增 `videoPresented`、`openVideoPlayer()`、`closeVideoPlayer()`、`hasVideo`、`audioSourceLabel`、`queuePositionText`。打开时先关 Now Playing、500ms 后再播主清单（Yingxia 同款等待，避免两个全屏盖子重叠）；切歌/停止/关视频时 generation 计数作废待处理的打开，旧曲主清单绝不会换到新曲下面。无主清单时显示既有“视频暂不可用”，音频继续；解析中点“播放视频”不报错（静默忽略）。`PlayerLayerView`（layerClass backing layer，1.0.3 已修）保留，现供全屏视频播放器用。
+- 新文件 `Sources/YTPlaylistPlugin/VideoPlayerView.swift`：黑底全屏、`PlayerLayerView` 铺满（`.resizeAspect` 留黑边）、点视频切换控制条、播放中 4 秒自动藏条、暂停时常显；顶栏“完成”按钮 + 曲名，底栏共用 `SeekBar` + 上一首/播放/下一首。`scripts/gen-xcodeproj.py` 的 `PLUGIN_FILES` 已加该文件并重生成 `project.pbxproj`。
+
+### 12c. 迷你播放器：Yingxia 条
+- `PlayerBar`（`YTPlaylistHomeView.swift`）按 MusicMiniPlayer 重写：44pt 方形封面，`.id(coverURL)` + `.transition(.opacity)` 切歌淡入淡出；标题 semibold、艺人 caption、失败行琥珀色（原红色）；按钮只剩播放/暂停（36pt）、下一首、停止 `xmark`（上一首移出条子，Now Playing 与右滑仍有）；解析中显示 ProgressView；左右滑动切歌（16pt 起滑、横向主导、内容跟手位移 + 淡出、队首队尾给 1/4 阻力、60pt 且横向位移大于纵向 2 倍才切、弹簧回位）；长按菜单“停止”。点信息区开 Now Playing、进度细线、Liquid Glass 外观、根级常驻（1.0.3 的 `YTPlaylistRootView` + `safeAreaInset`）不变。Now Playing 与视频播放器的两个 fullScreenCover 都挂在 PlayerBar 上。
+
+### 12d. Now Playing：Yingxia 面板结构，Apple Music 外观不变
+- `NowPlayingView` 保留 1.0.3 的横竖屏分支与安全区处理、模糊封面底 + 暗渐变、白字、封面弹簧。结构改为 Yingxia 面板：标题 + “艺人 · 3/12”队列行（`PlaybackQueue.queuePosition` 新加纯逻辑 + 测试）；`Slider` 换成共用 `SeekBar`（Yingxia 式拖拽进度条：从起点按位移走、点按跳点、矩形填充裁进胶囊、左已播右 -剩余、VoiceOver ±10 秒，视频播放器共用）；状态/来源行（`ViewThatFits`：左为音频质量 `HLS`/`itag 140`、解析中为“正在取音频…”，右为 `YouTube` 来源；一行放不下变两行）；控制组保留随机/上一首/播放/下一首/循环，横屏窄列加 `play.rectangle` 播放视频按钮；顶栏右改为更多菜单（`ellipsis`：播放视频 + 停止），`video.fill` 开关删除；停止键保留。封面区不再嵌视频（永远是封面）。
+- 新增字符串（中英双语）：`nowplaying.playVideo`（播放视频 / Play Video）、`videoplayer.done`（完成 / Done）、`player.stop`（停止 / Stop）、`player.more`（更多 / More）、`player.scrubber`（播放位置 / Playback Position）；删除无人用的 `nowplaying.loadingVideo`。
+
+### 12e. 首页：收藏歌单横架（Jack 2026-12-07 补充确认）
+- 纵向“我的歌单”列表删除，改为“收藏歌单”横向架子：`ScrollView(.horizontal, showsIndicators: false)`，每张卡片为一个已存歌单；卡片宽取容器宽度的约 42%（上限 220pt），高由宽推导（封面 16:10 + 文字区），无固定宽度，六形态通用。
+- 卡片内容：首曲封面（无封面时 `music.note` 占位）、标题（2 行）、曲数 + 声明总数 + 来源徽章（YouTube/Spotify）+ 上次同步日期；正在同步的卡片显示 spinner（`refreshingPlaylistId`）。点卡片打开同一 `TrackListView`；长按菜单：刷新（手动同步，与旧滑动操作相同）与删除（与旧 `onDelete` 相同，现为 `delete(_:)`）。空态保留既有“还没有歌单”文案。首页出现时自动同步不变。
+- 新增字符串（中英双语）：`home.collectedPlaylists`（收藏歌单 / Collected Playlists）、`home.delete`（删除 / Delete）。`home.myPlaylists` 旧 key 留在 strings 文件中（未再引用，无害）。
+
+### 12f. Verification summary (this VM, 2026-12-07)
+- `swift build`: clean. (Note: this VM had no Swift toolchain when the work started; Swift 6.1.2 for Ubuntu 24.04 was downloaded from download.swift.org and installed at `~/swift-6.1.2-RELEASE-ubuntu24.04` for this verification. The tarball `~/swift-6.1.2-ubuntu24.04.tar.gz` is left in place for later builds.)
+- `swift test`: 80 tests, 0 failures, 2 skipped (the two live tests, no env vars) — 81 in 1.0.3 minus the 2 deleted `selectVideoFormatURL` tests plus the new `testQueuePosition`.
+- Live tests with env vars (both passed): `testLiveFetchAndResolve` 14.0 s — full playlist fetch across pagination, `resolveMedia` returns `hlsMasterURL`, master fetches HTTP 200 and contains `#EXT-X-STREAM-INF` + `avc1` variants; `testLiveSpotifyFetchAndMatch` 2.4 s.
+- HLS master verified independently in Python (2026-12-07 01:20 HST): video `4llGXrICmDY`, playability OK, master carries H.264 144p–1080p + AAC.
+- `python3 scripts/check-project.py`: all checks pass (new `VideoPlayerView.swift` in pbxproj, all new `L.string` keys in both languages).
+- `swiftc -parse` on the five changed/new plugin files: no syntax errors (only the expected "no such module" for SwiftUI/UIKit/GnoixPluginKit on Linux).
+- 测试改动：删除 `selectVideoFormatURL` 的两个测试；`LiveVerificationTests` 的视频断言改为 `hlsMasterURL` 存在且主清单可拉取、含 `#EXT-X-STREAM-INF` 与 `avc1` 变体；`PlaybackQueueTests` 新加 `testQueuePosition`。
+- 版本 1.0.4 一致于 `manifest.json`、`YTPlaylistModule.swift`、`GnoixPlugin-Info.plist`。
+- **Honest limits:** SwiftUI 布局（横竖屏分支、安全区、横架卡片尺寸）、`AVPlayerLayer` backing-layer 行为与视频播放器自动藏条在 Linux 虚拟机上跑不了——代码审查 + 构建/测试而已，真正证明靠 CI xcodebuild + Jack 真机（六形态 + 视频实际出画面 + 滑动切歌 + 横架长按菜单）。
