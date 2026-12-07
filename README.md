@@ -4,14 +4,14 @@
 
 > Paste **any** public YouTube playlist link to read it and play its YouTube audio directly. **No matching to other music sources**: no NetEase / Kuwo / QQ lookup, no title search — the videos in the list are the tracks.
 
-**状态 / Status：1.0.0，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.0 当作已验证可用的发布。
+**状态 / Status：1.0.1，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.1 当作已验证可用的发布。
 
 ---
 
 ## 它是什么 / What it is
 
 - **加歌单**：粘贴链接 → 插件用 InnerTube `/browse` 直接读公开歌单（100 首一页，自动翻页），存进“我的歌单”。支持 `youtube.com` / `music.youtube.com` 的 playlist 链接、带 `list=` 的 watch 链接、或直接粘贴歌单 ID。
-- **播放**：点一首就播，播完自动下一首（顺序/随机/循环，进度条可拖）。音频在播放时现取：InnerTube `/player`（VISIONOS 客户端 + visitorData）拿 itag 140（m4a AAC，AVPlayer 可播）的直链，交给 AVPlayer。直链约 6 小时过期且绑定 IP，所以**从不存进歌单**，每次播放都现取。
+- **播放**：点一首就播，播完自动下一首（顺序/随机/循环，进度条可拖）。音频在播放时现取：InnerTube `/player`（VISIONOS 客户端 + visitorData）拿 itag 140（m4a AAC，AVPlayer 可播）的直链，交给 AVPlayer。直链约 6 小时过期且绑定 IP，所以**从不存进歌单**，每次播放都现取。1.0.1 起，播放时锁屏 / 控制中心 / 灵动岛显示当前曲目（标题、频道、歌单、进度），并支持锁屏和耳机线控的播放/暂停/上下首/快进。
 - **只存元数据**：歌单文件里只有 videoId、标题、频道、时长、封面，没有音频链接，没有账号，没有登录。
 
 ## 诚实说明 / Honest limits
@@ -20,18 +20,18 @@
 - **歌单里已死的视频播不了**：比如原列表标 1,051 首，实际能读到的只有 955 首——剩下的是已删除/私密/地区受限的视频，YouTube 的列表接口本身就不返回它们。播到这类视频会自动跳过（连续 3 首失败后停下并提示）。
 - **YouTube 内部接口**：用的是 YouTube 自己的 InnerTube 接口（和 YouTube.js / yt-dlp 用的同一套），不是官方 Data API。YouTube 改结构时可能失效；`docs/INNERTUBE-MAPPING.md` 列了需要跟随上游更新的常量，CI 每次构建都会跑一次真网检查，结构变了会直接报错而不是静默发坏包。
 - **音质固定**：只取 itag 140（约 130 kbps AAC）。YouTube 没有无损音频；Opus（itag 251）码率更高但 AVPlayer 播不了，所以不选。
-- **不支持**：登录/收藏同步、歌词、下载、后台播放以外的系统集成（锁屏/耳机线控走 AVPlayer 默认行为）。
+- **不支持**：登录/收藏同步、歌词、下载。
 
 ## 安装 / Install
 
-1. 用下面的构建步骤产出 `YTPlaylistPlugin-1.0.0.gnoixplugin.zip`，解压得到 `YTPlaylistPlugin.gnoixplugin` 目录。
+1. 用下面的构建步骤产出 `YTPlaylistPlugin-1.0.1.gnoixplugin.zip`，解压得到 `YTPlaylistPlugin.gnoixplugin` 目录。
 2. 把该目录放进 Gnoix 的插件目录：**文件 App → Gnoix → Plugins**（或用宿主的插件导入功能导入 zip）。
 3. **重启 Gnoix**。宿主启动时扫描 `Documents/Plugins`，用宿主证书递归重签后 `dlopen` 加载；入口类注册成功后模块出现在 Tab 栏。
 4. 插件管理页可单独启用 / 禁用本插件（改动需重启生效）。
 
-插件清单 `manifest.json`：id `ytplaylist`，apiVersion `1`，入口类 `YTPlaylistPluginEntry`，版本 `1.0.0`。
+插件清单 `manifest.json`：id `ytplaylist`，apiVersion `1`，入口类 `YTPlaylistPluginEntry`，版本 `1.0.1`。
 
-> 注意：1.0.0 的 manifest 里**没有 `updateURL`**（也没有对应的 Info.plist 键）。原因是这个插件还没有发布仓库，没有可指向的 Release。发布时再补上指向 Releases 的地址，宿主的 `PluginUpdateService` 才会检查更新。不要填一个不存在的地址。
+> 注意：1.0.1 的 manifest 里**没有 `updateURL`**（也没有对应的 Info.plist 键）。原因是这个插件还没有发布仓库，没有可指向的 Release。发布时再补上指向 Releases 的地址，宿主的 `PluginUpdateService` 才会检查更新。不要填一个不存在的地址。
 
 ## 测试方法 / How to test (proves it is generic)
 

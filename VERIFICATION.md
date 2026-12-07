@@ -1,13 +1,13 @@
-# Verification — YouTube 歌单 (YTPlaylistPlugin) 1.0.0
+# Verification — YouTube 歌单 (YTPlaylistPlugin) 1.0.1
 
 Date: 2026-12-06 / 2026-12-07 (HST). All checks below were run on this
 Linux VM unless marked otherwise. Nothing in this file claims a device
 test that did not happen.
 
-## 1. Unit tests — 26/26 pass (+ 1 live test, skipped by default)
+## 1. Unit tests — 33/33 pass (+ 1 live test, skipped by default)
 
 `swift test` (Swift 6.1.2, Ubuntu 24.04), `scripts/build-core-linux.sh`:
-27 tests total — 26 unit tests pass, the live test skips without env
+34 tests total — 33 unit tests pass, the live test skips without env
 vars (it passed separately, see §2).
 
 | Suite | Tests | Result |
@@ -17,6 +17,7 @@ vars (it passed separately, see §2).
 | PlaybackQueueTests (sequential, repeat all/one, shuffle, jump, empty) | 7 | pass |
 | PlaylistStoreTests (add/load/remove, no-audio-URL assertion, ordering) | 3 | pass |
 | BotCheckTests (bot-check detection, error message, classifier; §7) | 5 | pass |
+| NowPlayingInfoTests (dictionary builder; §8) | 7 | pass |
 
 Two failures found and fixed during the run (both are now passing):
 - PlaylistStore decoded nothing after save: the encoder wrote ISO-8601
@@ -114,7 +115,11 @@ rule below. What it checks:
   first track plays, "play all" runs several tracks), add list B
   (78 tracks, first track plays), add a third arbitrary public list;
   delete a list; kill and reopen Gnoix (lists persist); switch host
-  language to English (UI follows).
+  language to English (UI follows). 1.0.1 extra: while playing, the
+  lock screen / Control Center / Dynamic Island shows the track
+  (title, channel, playlist, progress); play/pause, next/previous
+  and scrub work from there and from headset controls; cover art
+  appears when the thumbnail loads; stopping clears the display.
 - [ ] **Long-list add time**: fetching 955 tracks is 10 sequential
   browse calls (~11 s for the whole live test including a resolve).
   Acceptable, but on a slow connection the add screen should still
@@ -131,11 +136,14 @@ rule below. What it checks:
   never offer updates for it.
 - No settings view (`makeSettingsView` returns nil): nothing to
   configure in 1.0.0.
-- No background-audio entitlement work: AVPlayer plays in the
-  foreground; lock-screen / background behaviour is whatever the host
-  app already provides to its modules. If background playback does not
-  work on device, that is a host audio-session question, not a parser
-  bug — file it separately with the device result.
+- No background-audio entitlement work: the host app already
+  provides the audio background mode (1.0.0 on the user's phone
+  kept playing in the background; only the Now Playing display was
+  missing). 1.0.1 adds the missing half itself: AVAudioSession
+  playback category + MPNowPlayingInfoCenter + MPRemoteCommandCenter
+  (§8). If background playback ever stops working on device, that
+  is a host audio-session question, not a parser bug — file it
+  separately with the device result.
 
 ## 7. CI run 47773729733 repairs (2026-12-07, head f611452)
 
@@ -217,3 +225,51 @@ fixed locally, and verified below. Nothing was pushed from this VM
   challenged runner IP is the live proof: expect either a pass
   (retry cleared it) or a failure whose log says BOT_CHECK.
 
+
+## 8. 1.0.1: Now Playing display (user device report, 2026-12-07)
+
+- **Report:** on 1.0.0 audio kept playing in the background, but
+  nothing showed in the lock screen / Control Center / Dynamic
+  Island Now Playing area, while the upstream Gnoix MusicPlugin
+  does show there.
+- **Root cause (verified in the MusicPlugin 1.3.35 binary by
+  `strings`):** 1.0.0 owned only an AVPlayer — no AVAudioSession
+  setup, no MPNowPlayingInfoCenter, no MPRemoteCommandCenter. The
+  MusicPlugin binary contains exactly `AVAudioSessionCategoryPlayback`
+  + `AVAudioSessionModeDefault`, `MPNowPlayingInfoCenter` /
+  `setNowPlayingInfo:`, `MPRemoteCommandCenter`, and the
+  `MPMediaItemPropertyTitle/Artist/AlbumTitle/Artwork/
+  PlaybackDuration` + `MPNowPlayingInfoPropertyElapsedPlaybackTime/
+  PlaybackRate` keys. 1.0.1 mirrors that set.
+- **What changed:**
+  - `PlayerViewModel`: AVAudioSession `.playback` / `.default`,
+    activated once on playback start (failure only logs, never
+    blocks playback); `MPNowPlayingInfoCenter` updated on every
+    track change and on play/pause, plus throttled (~1 s) from the
+    existing time observer; cleared on `stop()` and in `deinit`.
+    `MPRemoteCommandCenter` play/pause/next/previous/seek wired to
+    the existing methods, registered once in `init`, removed by
+    per-command token in `deinit` (never `removeTarget(nil)` on the
+    shared center, which would drop the host's or another plugin's
+    handlers). Cover art fetched async, cached in memory per videoId,
+    attached when ready; a failed fetch only logs.
+  - `Models.swift`: `nowPlayingInfo(for:albumTitle:elapsedSeconds:
+    playbackRate:)` — pure function building the dictionary, keys
+    in `NowPlayingInfoKey` (documented NSString values of the
+    MediaPlayer constants, so it stays testable on Linux where
+    MediaPlayer does not exist). No new user-visible strings.
+  - New `NowPlayingInfoTests` (7 tests): key values, full track,
+    paused rate, omitted artist/album/duration (live videos), empty
+    strings omitted, zero/negative duration omitted, elapsed clamped
+    (negative and NaN both become 0).
+- **Evidence:** `swift build` clean; `swift test` — 34 tests, 0
+  failures (33 unit + 1 live skipped without env vars); one real
+  bug found by the tests and fixed (a bare `0` in the elapsed-time
+  ternary was inferred as Int, so `as? Double` read back nil —
+  now an explicit `0.0`); `check-project.py` all pass.
+- **Honest limit:** the plugin target (MediaPlayer / UIKit /
+  GnoixPluginKit) cannot compile on this Linux VM — only CI
+  `xcodebuild` proves it. The dictionary builder is unit-tested;
+  the wiring (session, info center, remote commands, artwork) is
+  verified by code review against the MusicPlugin binary's symbol
+  set, not by a device run. Device checklist for it is in §5.

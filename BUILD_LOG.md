@@ -165,3 +165,79 @@ files listed under "Changed files" below.
 
 No behaviour change to the plugin, no hardcoded playlist, no API
 key, no signed URL added anywhere.
+
+## 1.0.1 — Now Playing display (2026-12-07)
+
+User device report on 1.0.0: audio kept playing in the background,
+but nothing showed in the lock screen / Control Center / Dynamic
+Island Now Playing area, while the upstream Gnoix MusicPlugin does
+show there.
+
+Root cause (verified, not assumed): `strings` on the MusicPlugin
+1.3.35 binary shows it uses `AVAudioSessionCategoryPlayback` +
+`AVAudioSessionModeDefault`, `MPNowPlayingInfoCenter` /
+`setNowPlayingInfo:`, `MPRemoteCommandCenter`, and the
+`MPMediaItemPropertyTitle/Artist/AlbumTitle/Artwork/
+PlaybackDuration` + `MPNowPlayingInfoPropertyElapsedPlaybackTime/
+PlaybackRate` keys. 1.0.0 had none of that — only an AVPlayer.
+
+Changes (version 1.0.0 -> 1.0.1 in manifest.json, module
+descriptor, and CFBundleShortVersionString):
+
+- `Sources/YTPlaylistPlugin/PlayerViewModel.swift` — AVAudioSession
+  `.playback` / `.default`, activated once on playback start
+  (failure logs only); `MPNowPlayingInfoCenter` updated on track
+  change, play/pause, and throttled (~1 s) from the time observer;
+  cleared on `stop()` and in `deinit`; `MPRemoteCommandCenter`
+  play/pause/next/previous/changePlaybackPosition wired to the
+  existing methods (registered in `init`, removed by per-command
+  token in `deinit` — never `removeTarget(nil)` on the shared
+  center); cover art fetched async, cached in memory per videoId,
+  attached when ready (failure logs only).
+- `Sources/YTPlaylistCore/Models.swift` — pure
+  `nowPlayingInfo(for:albumTitle:elapsedSeconds:playbackRate:)` +
+  `NowPlayingInfoKey` (documented MediaPlayer string values, no
+  MediaPlayer import, so it stays testable on Linux).
+- `Tests/YTPlaylistCoreTests/NowPlayingInfoTests.swift` — new, 7 tests.
+- `manifest.json`, `Sources/YTPlaylistPlugin/YTPlaylistModule.swift`
+  (descriptor), `GnoixPlugin-Info.plist` (CFBundleShortVersionString)
+  — version 1.0.1.
+- `README.md` — status/zip name/manifest version updated; playback
+  bullet now mentions lock screen / Control Center / headset
+  control; the "不支持" line no longer claims lock screen is
+  unsupported.
+- `VERIFICATION.md` — title and §1 counts (33/33), §5 device
+  checklist extended with Now Playing checks, §6 background-audio
+  gap updated, new §8 record.
+
+Verification: `swift build` clean; `swift test` — 34 tests, 0
+failures (33 unit + 1 live skipped); one real bug found by the new
+tests and fixed (bare `0` in a ternary inferred as Int, so the
+stored elapsed time read back nil as Double — now explicit `0.0`);
+`python3 scripts/check-project.py` — all pass. No new user-visible
+strings, so no Localizable.strings change was needed.
+
+Honest limit: the plugin target imports MediaPlayer/UIKit and can
+only be proven by CI `xcodebuild` (no MediaPlayer on this Linux
+VM). System frameworks auto-link from Swift `import`, the same way
+the existing AVFoundation import already links today, so no
+pbxproj change was needed. Device verification of the Now Playing
+display itself is still owed (checklist in VERIFICATION.md §5).
+
+### Changed files (upload exactly these)
+
+1. `Sources/YTPlaylistCore/Models.swift` — `nowPlayingInfo` +
+   `NowPlayingInfoKey`.
+2. `Sources/YTPlaylistPlugin/PlayerViewModel.swift` — audio session,
+   Now Playing info, remote commands, artwork.
+3. `Tests/YTPlaylistCoreTests/NowPlayingInfoTests.swift` — new, 7 tests.
+4. `manifest.json` — version 1.0.1.
+5. `Sources/YTPlaylistPlugin/YTPlaylistModule.swift` — descriptor
+   version 1.0.1.
+6. `GnoixPlugin-Info.plist` — CFBundleShortVersionString 1.0.1.
+7. `README.md` — 1.0.1 status + Now Playing description.
+8. `VERIFICATION.md` — §1 counts, §5 checklist, §6 gap, new §8.
+9. `BUILD_LOG.md` — this section.
+
+No change to audio resolution or playlist logic; no hardcoded
+playlist or track; no API key or signed URL added anywhere.
