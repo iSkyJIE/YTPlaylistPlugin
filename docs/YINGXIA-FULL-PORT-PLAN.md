@@ -106,7 +106,7 @@ Aloha Music（Gnoix 插件，AGPL-3.0）
 
 ### Phase 1 — 1.0.5：改名 + 设置页 + 订阅通道 + QQ/网易搜索（本轮实施）
 
-- 改名阿罗哈音乐（导航栏只叫 `Aloha`）；设置页（音质/播放器样式/自动同步/音源开关）；
+- 改名 Aloha（导航栏只叫 `Aloha`）；设置页（音质/播放器样式/自动同步/音源开关）；
   6 个订阅通道原生 Swift 实现（见 §4）；QQ + 网易搜索 Catalog；搜到的歌经通道解析播放。
 - 协议骨架先立好（`MusicCatalogSource` / `MusicStreamProvider` / `MusicRoutes`），
   后续 Phase 只加实现、不改接口。
@@ -206,7 +206,7 @@ xinghai(kuwo)→nianxin(netease)→hyw(qq)→xinghai(netease)；`primaries` 4
 
 ## 6. 1.0.5 实施记录
 
-实施完成（2026-12-07，本地，未推送）。版本 1.0.5：改名阿罗哈音乐（导航栏 Aloha）、设置页、6 通道音源（原生 Swift）、QQ + 网易云搜索、通道播放。YouTube 歌单功能原样保留为第一等来源。
+实施完成（2026-12-07，本地，未推送）。版本 1.0.5：改名 Aloha（导航栏 Aloha）、设置页、6 通道音源（原生 Swift）、QQ + 网易云搜索、通道播放。YouTube 歌单功能原样保留为第一等来源。
 
 ### 新增文件（核心，Sources/YTPlaylistCore/）
 - `MusicPlatform.swift` — 平台/音质/播放器样式枚举。
@@ -232,7 +232,7 @@ xinghai(kuwo)→nianxin(netease)→hyw(qq)→xinghai(netease)；`primaries` 4
 - `NowPlayingView.swift` — 玻璃样式（ultraThinMaterial + 浅渐变 + 封面玻璃边）；播放视频按钮/菜单按 `showsVideoAction` 显隐；来源行显示平台名。
 - `Localization.swift` — `L.platformName(_:)`（显式分支，字面 key，可供 check-project.py 核对）。
 - `Resources/zh-Hans.lproj/Localizable.strings`、`Resources/en.lproj/Localizable.strings` — `plugin.title` = "Aloha"、`home.add` 改为“添加到收藏歌单”；新增 settings.*/search.*/source.error.*/music.platform.*/tracklist.sourceNote（中英双语，另补 `source.error.upstreamRisk`）。
-- `manifest.json`、`GnoixPlugin-Info.plist` — 名称“阿罗哈音乐”、版本 1.0.5、详情重写（YouTube/Spotify + QQ/网易云搜索）。
+- `manifest.json`、`GnoixPlugin-Info.plist` — 名称“Aloha”、版本 1.0.5、详情重写（YouTube/Spotify + QQ/网易云搜索）。
 - `scripts/gen-xcodeproj.py` — CORE_FILES +7、PLUGIN_FILES +4；**实测修正**：原 id 分配（core 1..N、plugin 11..）在 core 超过 10 个文件时会撞号，新增文件改走 0x30..（core）/0x40..（plugin），原有文件 id 不变；已重生成 `project.pbxproj`（27 个文件）。
 - `.github/workflows/build.yml` — core-linux live 环境加 `YTPLAYLIST_LIVE_SEARCH: 1`。
 - `docs/YINGXIA-FULL-PORT-PLAN.md` 本节；`VERIFICATION.md` §13；`BUILD_LOG.md` 1.0.5 节；`README.md` 改名与 1.0.5 说明。
@@ -388,3 +388,48 @@ xinghai(kuwo)→nianxin(netease)→hyw(qq)→xinghai(netease)；`primaries` 4
 - 扩展真跑（JS 契约同步 search/getUrl、答案 ≤2048 字符）、示例扩展（iTunes 预览）真点、歌词真显（逐行滚动/词级高亮/点行 seek/自动滚动）、MV 真播与关回原音频项、健康探测真网、预取与断点续播、六形态布局。
 - 酷我歌词未在真机验证（本机回 301，失败即跳过是设计）；QQ 搜索在真机 residential IP 上是否正常（本机歌曲搜索仍 2001，集合搜索却能通，以真机为准）。
 - 明确未做的项：拼音、TTML、咪咕歌词、下载、macOS/tvOS、Siri、AppleMusicCatalog Worker 后端、音频电平可视化、唱臂。
+
+## 10. 1.0.9 实施记录（映匣界面重做 + TTML + 下载，2026-12-07，本地未推送）
+
+起因：1.0.8 交付后 Jack 真机反馈两点——①设置页没有；②界面完全不是映匣的。并附映匣本体截图（首页、迷你条、正在播放、设置页）为目标。调查代理按截图 + jo32/tvbox-silicon 源码逐项拆解，写成 `docs/YINGXIA-UI-SPEC.md`（截图为准、源码为证）。本轮按该规格重做。
+
+### 10a. 设置页没有的根因（已修）
+
+宿主根本不调用 `makeSettingsView`（Gnoix 全仓库 0 调用点，协议要求 + 默认 nil 而已）；宿主设置页只渲染插件自己向 `ModuleSettingsRegistry.shared.register(...)` 注册的入口。1.0.8 的 `makeSettingsView` 是死代码。修复（主代理，`YTPlaylistModule.swift`）：`makeRootView` 首行调 `registerSettingsEntry()`（一次性守卫，register 无去重），入口标题 "Aloha"。限制：模块懒加载，入口行只在用户第一次打开过 Aloha Tab 之后才出现（Release 包不跑启动自检）。`makeSettingsView` 保留作备用。
+
+### 10b. 界面重做（按 YINGXIA-UI-SPEC.md）
+
+- 首页（`YTPlaylistHomeView.swift` 重写）：`ScrollView + LazyVStack`、导航栏 `.searchable`（prompt“歌曲、歌手、专辑或歌单”）、工具栏调色板（样式菜单）+ 滑块（音乐设置 sheet）；区块按 `MusicHomeSections.sections(...)` 顺序：继续播放卡片（67pt 封面、三行文字、紫色播放钮）→ 喜欢的歌曲/专辑歌单入口 → 我的歌单入口 → 下载入口（仅有已下载时）→ 浏览横架（148pt 封面卡片，排行榜→推荐歌单→新碟上架）→ 最近播放（20 条 + 清空 + 查看全部 + 单条删除）→ 空态页。YouTube 粘贴入口改为顶部“导入外部歌单”行，点开 sheet 再贴链接，不再占大输入框；最近搜索 chips（`RecentSearches.swift`，UserDefaults `aloha.recentSearches`，上限 20）。
+- 迷你条（根视图 `safeAreaInset` 顶出，iOS 26 的 `tabViewBottomAccessory` 不可用）：56pt 胶囊（iOS 16 用 ultraThinMaterial 兜底）、34pt 封面、歌名/歌手两行、播放暂停/下一首/关闭 X 三钮、左右滑动切歌（>60pt 横向为主，到头/到尾 1/4 跟手位移）、点按进正在播放、长按菜单只有“停止”。
+- 正在播放标准页（`NowPlayingView.swift` 重做）：`fullScreenCover` 呈现、28pt 边距、chevron 关闭 + 中央抓手、封面撑满暂停缩 0.84（弹簧动画）、`matchedGeometryEffect` 到标题旁 64pt、标题行（爱心 + “…”菜单：喜欢/歌曲信息/添加到歌单/查看歌手/查看专辑/播放 MV/选择歌词…/歌词时间…/简繁转换/在视频播放器中打开/下载/重复选择器/样式选择器/定时关闭/停止）、细进度条（7pt/拖动 12pt，拖动跟随手指、轻点跳转）、26pt 状态行（失败琥珀色/寻找渠道/睡眠徽标 + 重复手绘 Off 图标）、84pt 传输行、40pt 音量条（背后藏 1×1 `MPVolumeView`）、50pt 底栏三等分（歌词/AirPlay/待播清单）、封面模糊 + 呼吸 + 平均色渐变（上黑混 0.2 → 下黑混 0.62）、强制深色；歌词/待播面板取代封面位置；横屏双列。
+- 皮肤（`MusicPlayerSkins.swift` 新建）：玻璃（全屏模糊封面 + 厚玻璃板宽 ≤560、高 420–620、圆角 34 贴底，上半透明玻璃 + 下半近黑面板，大号红色时间 40pt；涟漪简化为轻点弹簧动画）、录音室（浅色 #ECECF0/#121212/#EE3333，390×812 设计稿等比缩放，296pt 转盘拖动快进、58pt 大时间、178pt 波形 + 歌词、传输胶囊、随机/重复小卡片）、黑胶（2D 近似：转盘 + 唱片套架子 + 玻璃面板三态，见 §17 差距）。Pro 试用按映匣做成本地计数（`MusicSkinAccess`：玻璃/录音室各 3 次，`music.playerSkin.freeTriesUsed.<skin>` 存 `PluginSettings.skinFreeTriesUsed`，用完回落标准 + 拒绝提示条 3.5 秒，设置页脚注显示剩余次数；计数持久化在 `PluginSettingsStore` 的 `aloha.*` 键）。
+- 设置页（`SettingsView.swift` 重做）：`NavigationStack`、标题“音乐设置”、右上“完成”；顺序：音质（无损优先/仅无损/高 320/标准 128 + 映匣脚注全文）→ 播放器样式（四款 + 玻璃 tint 滑块 0–100% + Pro 脚注）→ 播放渠道（6 通道开关，需密钥的跟 TextField，订阅 notes 脚注，底部“刷新订阅”行）→ TTML 歌词（在线 TTML 开关 + AMLL 地址按钮 + AMLL TTML DB 链接 + 镜像编辑器）→ 洛雪音乐自定义源（改名，置顶/更新/删除长按菜单，地址添加 + 从文件添加）→ 音乐扩展。删掉本地多余的“源健康”区与 `SourceHealthView.swift`（健康探测后台记录保留）。
+- 音质四档（`AudioQualityPreference`：`losslessFirst`（默认）/`losslessOnly`/`high`/`standard`；`auto` 只剩静态兼容属性；`requiresLossless` 透传；`SourceResolver.select(requiresLossless:)`：有损答案视为该渠道失败继续下一家，全失败报 `.noResource`；`isLossless` 严格判定——未知质量在仅无损下不许播）。
+- TTML 歌词（`MusicLyrics.swift`：`LyricParser.parseTTML` 手写扫描器 + `TTMLLyricsSource` + `LyricsLoader(ttml:)`）：官方服务 `https://api.amll.dev/v1/lyrics`（ID 查询 `/get?ncmMusicId=`/`?qqMusicId=`，标题搜索 `/search?musicName=` 仅官方），镜像模板 `%s` = 歌曲 ID（单 URL 组件编码）、`%p` = `ncm-lyrics`/`qq-lyrics`，校验规则照搬映匣（空 = 官方；非空须含 `%s`、≤2048 字节、HTTPS、无 user/password/fragment）；顺序 QQ 优先当曲目本平台是 QQ，否则网易优先；接受门：每行都有时间且至少一行有逐字时间，否则算无匹配；任何失败静默回落 LRC。两处有意偏离：标题搜索不强制专辑匹配（本插件曲目常无专辑）、未复现内存缓存与 QQ MID→数字 ID 解析。
+- 搜索页（`MusicSearchView.swift` 重写）：种类 chips（歌曲/歌手/专辑/歌单）+ 年代/流派/语言筛选菜单（本地过滤，× 清除全部）+ 提交时强匹配（标题 + 歌手）直接播放 + 最近搜索 + 平台失败提示条；歌曲行按 §5（48pt 封面、版本标签、当前播放紫色 + 波形、等宽时长；长按菜单：喜欢/下一首播放/添加到待播清单/添加到歌单/查看歌手/查看专辑/播放 MV/下载）。1.0.8 的版本/音质段选已拿掉（音质归设置页管）。
+- 专辑/歌单/艺人页：150pt 大封面头 + 紫色种类小字 + 标题 `.title2.bold`（≤2 行）+ 详情行 + 播放/随机播放/下载/喜欢一排按钮 + 带序号曲目行 + Apple 简介区；艺人页 Apple 摘要（照片 + 专辑/歌曲数 + 热门歌曲，无 bio 字段，不编造简介）。
+- 下载（基础版）：`DownloadsStore.swift`（`Downloads/` 目录 + `downloads.json` 索引，孤儿文件列出，缺失文件清索引）、`MusicDownloadsView.swift`（列表/左滑删除/导出/点按播放本地文件 `playLocalFile`）；`PlayerViewModel.download(track:)` 只下直链（YouTube/Spotify 优先 progressive 音频，音源取解析直链 + 渠道请求头），只有 HLS 时不下载（置 `download.hlsUnsupported`）；睡眠定时 `setSleepTimer`（到时 `stop()`）；队列插入 `playNext`/`enqueue`（供搜索菜单用）。
+- 命名：全用 Aloha，中文也不用阿罗哈（Jack 2026-12-07 09:20 定）。manifest name、descriptor title、设置入口标题、plist 均为 "Aloha"。docs/README 里的“阿罗哈音乐”说法统一成 Aloha（BUILD_LOG 历史条目不动；UI-SPEC 第 7 行是定名规则本身的说明，保留原文）。
+
+### 10c. 新增/改动文件
+
+- 新增核心（3）：`DownloadsStore.swift`、`MusicSkinAccess.swift`、`MusicHomeSections.swift`。
+- 新增插件（3）：`RecentSearches.swift`、`MusicDownloadsView.swift`、`MusicPlayerSkins.swift`。
+- 删除插件（1）：`SourceHealthView.swift`。
+- 改动核心：`MusicPlatform.swift`（四档音质）、`PluginSettings.swift`（默认无损优先 + `glassTint`/`onlineTTMLLyrics`/`ttmlMirrorURL`/`skinFreeTriesUsed` + `requiresLossless` 透传）、`MusicLyrics.swift`（TTML 解析 + 获取 + loader 接入）、`SourceResolver.swift`（`select` 加 `requiresLossless` + `isLossless`）。
+- 改动插件：`YTPlaylistHomeView.swift`（首页重写 + 迷你条 + 下载库接线 + “更多”菜单回调接线）、`MusicBrowseView.swift`（148pt 横架）、`MusicSearchView.swift`（种类 chips + 筛选 + 直接命中 + 播放下一首/待播菜单）、`MusicCollectionView.swift`/`MusicArtistView.swift`/`AppleMusicAlbumView.swift`/`FavoritesView.swift`（§5 对齐）、`NowPlayingView.swift`（标准页重做）、`LyricsView.swift`（TTML 走模型层 loader，删掉镜像-only 的 `loadTTML`）、`SettingsView.swift`（§4 重做）、`LXSourcesView.swift`（改名 + 长按菜单）、`ExtSourcesView.swift`（脚注 + 垃圾桶）、`PlayerViewModel.swift`（试用计数/下载/本地播放/睡眠定时/队列插入/`select` 传 `requiresLossless`）、`CloudMusicSubscription.swift`（删掉误传进 init 的 `requiresLossless` 参数——`SourceResolver` 没这个 init 参数，它是 `select` 的参数）、`PluginSettingsStore.swift`（新字段持久化：`aloha.glassTint`/`aloha.onlineTTMLLyrics`/`aloha.ttmlMirrorURL`/`aloha.skinFreeTriesUsed`，否则重启丢试用计数）、`YTPlaylistModule.swift`（版本 1.0.9）。
+- 字符串：中英各 330 键（195 − 死键 2 + 新增 137；`settings.audioQuality.auto`、`settings.audioQualityNote` 已删，无引用）。
+- `scripts/gen-xcodeproj.py` — CORE +3、PLUGIN +3 −1（删 SourceHealthView），重生成 pbxproj（65 文件）。
+
+### 10d. 测试（Tests/YTPlaylistCoreTests/）
+
+- 更新 `QualityMappingTests`（四档映射 + `isLossless` 全 claim 表 + resolver 三测：跳过有损取无损、全有损报 `.noResource`、默认仍接受有损回落）、`SettingsTests`（新默认值、四档、`glassTint` clamp、空镜像归 nil、round-trip 含新字段、旧 `"auto"` 解码）。
+- 新增 4 文件：`SkinTrialTests`（试用计数/余量/用完）、`TTMLParsingTests`（17 测：解析/模板/信封/搜索匹配 + `enabled:false` 不触网）、`DownloadsStoreTests`、`HomeSectionsTests`。
+- 结果：**304 测 0 失败，10 个 live 跳过**。`swift build` 干净；`python3 scripts/check-project.py` 全过；`swiftc -parse` 17 个插件文件无语法错。
+
+### 10e. 未验证项（需 CI xcodebuild + Jack 真机）
+
+- 插件目标编译（Linux 无 Xcode/SwiftUI/MediaPlayer/UIKit/GnoixPluginKit）；全部新视图与六形态只在 iOS 工具链下解析。
+- 映匣界面还原度（首页/迷你条/正在播放四皮肤/设置页）只在真机能验；玻璃涟漪、黑胶 3D 的差距见 VERIFICATION.md §17。
+- TTML 真网（官方服务 + 镜像）、下载真下（直链/HLS 拒绝）、Pro 试用真计数（重启不丢）、仅无损真生效（有损渠道跳过）、QQ 搜索 residential IP、酷我歌词 301。
+- 明确未做的项：拼音、咪咕歌词、macOS/tvOS、Siri、AppleMusicCatalog Worker 后端、音频电平可视化、唱臂、跳过片头片尾/播放速度（仅有声书，插件无此类型）、歌词翻译行（`LyricLine` 无翻译字段）、“选择歌词…”多候选选择器（接的是镜像编辑器）。
