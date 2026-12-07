@@ -49,7 +49,9 @@ public final class PlayerViewModel: ObservableObject {
     /// command that issued it. Removing every target of a shared
     /// command (removeTarget(nil)) would also drop the host's or
     /// another plugin's handlers — never do that.
-    private var remoteCommandTokens: [(command: MPRemoteCommand, token: NSObjectProtocol)] = []
+    /// The token is `Any` because addTarget(handler:) returns `Any`
+    /// (an `Any` does not implicitly convert to NSObjectProtocol).
+    private var remoteCommandTokens: [(command: MPRemoteCommand, token: Any)] = []
     /// Cover art, in memory only, keyed by videoId. Never persisted:
     /// the track model stores only the cover URL, not image data.
     private var artworkCache: [String: MPMediaItemArtwork] = [:]
@@ -308,36 +310,46 @@ public final class PlayerViewModel: ObservableObject {
     /// existing playback methods. Registered once in init; the tokens
     /// are removed in deinit (see the stored-property comment — never
     /// removeTarget(nil) on the shared center).
+    ///
+    /// The handlers use the explicit `addTarget(handler:)` form with
+    /// fully typed closures: the trailing-closure form is ambiguous
+    /// between MPRemoteCommand's two addTarget overloads (target/action
+    /// vs handler) and Swift refuses it with "ambiguous expression,
+    /// needs type annotation" (CI Build #11, one error per command).
+    /// The handler signature is exactly
+    /// `(MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus`; the
+    /// change-position command downcasts the event to
+    /// MPChangePlaybackPositionCommandEvent, as in Apple's own examples.
     private func registerRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
 
-        remoteCommandTokens.append((center.playCommand, center.playCommand.addTarget { [weak self] _ in
+        remoteCommandTokens.append((center.playCommand, center.playCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
             Task { @MainActor in self.resume() }
             return .success
-        }))
-        remoteCommandTokens.append((center.pauseCommand, center.pauseCommand.addTarget { [weak self] _ in
+        })))
+        remoteCommandTokens.append((center.pauseCommand, center.pauseCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
             Task { @MainActor in self.pause() }
             return .success
-        }))
-        remoteCommandTokens.append((center.nextTrackCommand, center.nextTrackCommand.addTarget { [weak self] _ in
+        })))
+        remoteCommandTokens.append((center.nextTrackCommand, center.nextTrackCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
             Task { @MainActor in self.nextTrack() }
             return .success
-        }))
-        remoteCommandTokens.append((center.previousTrackCommand, center.previousTrackCommand.addTarget { [weak self] _ in
+        })))
+        remoteCommandTokens.append((center.previousTrackCommand, center.previousTrackCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
             Task { @MainActor in self.previousTrack() }
             return .success
-        }))
-        remoteCommandTokens.append((center.changePlaybackPositionCommand, center.changePlaybackPositionCommand.addTarget { [weak self] commandEvent in
+        })))
+        remoteCommandTokens.append((center.changePlaybackPositionCommand, center.changePlaybackPositionCommand.addTarget(handler: { [weak self] (commandEvent: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
             guard let event = commandEvent as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let position = event.positionTime
             Task { @MainActor in self.seek(to: position) }
             return .success
-        }))
+        })))
     }
 
     /// Fetch the track cover for the Now Playing artwork, in memory
