@@ -34,6 +34,7 @@ PLUGIN_FILES = [
     "PlayerViewModel.swift",
     "Localization.swift",
     "NowPlayingView.swift",
+    "VideoPlayerView.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series),
