@@ -1,4 +1,4 @@
-# Build log — YouTube 歌单 (YTPlaylistPlugin) 1.0.0
+# Build log — 阿罗哈音乐 (YTPlaylistPlugin) 1.0.5
 
 Date: 2026-12-06 / 2026-12-07 (HST). Builder: Muse (subagent).
 Environment: Ubuntu 24.04.5 LTS, 4 CPU, 7.7 GB RAM, no Xcode, no Swift
@@ -517,3 +517,14 @@ behaviour.
 - 测试：删 `selectVideoFormatURL` 两测；live 测试视频断言改为主清单存在、可拉取、含 `#EXT-X-STREAM-INF` 与 `avc1`；新加 `PlaybackQueueTests.testQueuePosition`。
 - 版本 1.0.4：manifest.json、YTPlaylistModule.swift、GnoixPlugin-Info.plist 三处一致；无写死歌单/视频；不改歌单读取、同步、Spotify 匹配、HLS 音频、时长钳制、锁屏代码。
 - 本地验证（2026-12-07 11:24 HST）：`swift build` 干净；`swift test` 80 测 0 失败（2 个 live 跳过，无环境变量；1.0.3 的 81 测减去删掉的 2 个 `selectVideoFormatURL` 测试、加上新 `testQueuePosition`）；live 测试带环境变量全过（`testLiveFetchAndResolve` 14.0 秒，主清单含 `#EXT-X-STREAM-INF` 与 `avc1`；`testLiveSpotifyFetchAndMatch` 2.4 秒）；`swiftc -parse` 五个改动/新增插件文件无语法错（只剩 Linux 上无 SwiftUI/UIKit/GnoixPluginKit 的意料内报错）；python3 scripts/check-project.py 全过。本机原无 Swift 工具链，为验证现装了 Swift 6.1.2（`~/swift-6.1.2-RELEASE-ubuntu24.04`，tarball 留在 `~/swift-6.1.2-ubuntu24.04.tar.gz` 供以后构建用）。诚实限度：SwiftUI 布局、AVPlayerLayer 与视频播放器行为在 Linux 上跑不了——代码审查 + 构建/测试而已，真正证明靠 CI xcodebuild + Jack 真机。
+
+## 1.0.5 — 阿罗哈音乐：改名 + 设置页 + 6 通道音源 + QQ/网易云搜索（Jack 2026-12-07 01:51 HST）
+- 改名：manifest / plist / Module descriptor 名称“阿罗哈音乐”，版本 1.0.5；导航栏标题 `plugin.title` = "Aloha"（中英同值）；id `ytplaylist`、framework/binary 名、仓库名不变；`home.add` 改为“添加到收藏歌单”。
+- 设置页（`makeSettingsView`，之前为 nil）：音质自动/高/标准（自动与高取 HLS LC-AAC 234 与通道无损档，标准取 HE-AAC 233 与通道标准档；不宣称 YouTube 无损）、播放器样式标准/玻璃（均已实现、实时切换）、自动同步 15/30/60 分钟/手动（取代写死 30 分钟）、逐通道开关 + HYW 密钥栏 + GD 50 次/5 分钟个人非商业备注 + 星海仅备用备注 + 订阅刷新。存宿主 preferences（`aloha.*` 键），改动立即生效。
+- 通道（原生 Swift，协议架构 `MusicCatalogSource` / `MusicStreamProvider`）：vkeys（QQ）、gdstudio（网易云）、nianxin（酷我/网易云）、xinghai（酷我/网易云，仅兜底）、migu（咪咕，base64 解扰 + 档位重调 + HEAD 校验）、hyw（QQ，需密钥）。解析链 `SourceResolver` 按订阅顺序、跳禁用通道、全败抛最后一个错误、15 秒总限；`SourceBudget` 计 GD 50/5 分钟、星海 30/5 分钟。通道列表 + 顺序运行时拉 Yingxia 公开订阅 `https://bright-harbor.pages.dev/v1/tvbox.json`，缓存到 `dataDirectory/tvbox-music.json`，离线用内置快照（2026-12-07 抓取）。**依赖如实说明**：通道是第三方服务，可能改接口、限流、下线；订阅文件长期不可达则只剩内置快照。Yingxia 自有 Cloudflare Worker（Apple Music）与自有订阅频道不搬；HYW 需用户输入密钥。
+- 搜索（首页附加入口，不取代收藏歌单横架）：350ms 防抖，QQ mobile search 与网易云 cloudsearch（GD Studio 兜底 + song/detail 补时长/封面）并行，平台顺序 + 标题/艺人去重，逐平台失败行，点播走通道链（临时歌单），可保存为来源歌单（来源歌单永不同步）。QQ 从数据中心 IP 匿名调用回 code 2001（本机已验证），真机 residential IP 待验。
+- 播放分支：`playCurrent` 按曲源分流（YouTube/Spotify 走 InnerTube、来源曲走通道链，AVURLAsset 带 headers、无视频）；`audioSourceLabel` 来源曲显示通道上游；Now Playing 玻璃样式（ultraThinMaterial + 浅渐变 + 封面玻璃边）；播放视频按钮/菜单来源曲不出现。
+- 核心改动：`PlaylistSource` 加 qq/netease/kuwo/migu；`PlaylistTrack` 加 `catalogIDs` + `songID(for:)` / `allSongIDs`；`parseHLSMaster` / `resolveMedia` 加 `preferHighQuality`（默认 true）；`SavedPlaylist.shouldAutoSync(now:interval:)`；`PluginSettings` 加 `autoSyncInterval` / `qualityTier` / `preferHighQuality`，宽容解码改为先按字符串读枚举（`decodeIfPresent` 对未知 raw 值会抛错，实测修正）。
+- 字符串：新增 settings.*/search.*/source.error.*/music.platform.*/tracklist.sourceNote（中英双语，含补上的 `source.error.upstreamRisk`）；`L.platformName(_:)` 显式分支供 check-project.py 核对。
+- 脚本：`gen-xcodeproj.py` CORE_FILES +7、PLUGIN_FILES +4；id 分配修正（core 超 10 文件时原方案撞 plugin 号段，新增走 0x30../0x40..，原有 id 不变），已重生成 pbxproj（27 文件）。CI core-linux live 环境加 `YTPLAYLIST_LIVE_SEARCH: 1`。
+- 测试：新增 6 个测试文件 + 2 个 live 搜索测试（CloudChannelTests、ChannelProviderTests、SourceResolverTests、CatalogParsingTests、SettingsTests、QualityMappingTests）。本地验证（2026-12-07）：`swift build` 干净；`swift test` 133 测 0 失败（4 个 live 跳过，无环境变量）；`YTPLAYLIST_LIVE_SEARCH=1` 实测网易云 20 首、QQ code 2001（预期内）；`swiftc -parse` 9 个改动/新增插件文件无语法错；`python3 scripts/check-project.py` 165 PASS 0 FAIL。诚实限度：SwiftUI 布局、AVPlayer 通道音频、HYW 流程、QQ 真机、Migu 真实端点形状在 Linux 上跑不了——真正证明靠 CI xcodebuild + Jack 真机。

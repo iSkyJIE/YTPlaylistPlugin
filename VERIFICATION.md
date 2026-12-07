@@ -1,4 +1,4 @@
-# Verification — YouTube 歌单 (YTPlaylistPlugin) 1.0.1
+# Verification — 阿罗哈音乐 (YTPlaylistPlugin) 1.0.5
 
 Date: 2026-12-06 / 2026-12-07 (HST). All checks below were run on this
 Linux VM unless marked otherwise. Nothing in this file claims a device
@@ -667,3 +667,40 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - 测试改动：删除 `selectVideoFormatURL` 的两个测试；`LiveVerificationTests` 的视频断言改为 `hlsMasterURL` 存在且主清单可拉取、含 `#EXT-X-STREAM-INF` 与 `avc1` 变体；`PlaybackQueueTests` 新加 `testQueuePosition`。
 - 版本 1.0.4 一致于 `manifest.json`、`YTPlaylistModule.swift`、`GnoixPlugin-Info.plist`。
 - **Honest limits:** SwiftUI 布局（横竖屏分支、安全区、横架卡片尺寸）、`AVPlayerLayer` backing-layer 行为与视频播放器自动藏条在 Linux 虚拟机上跑不了——代码审查 + 构建/测试而已，真正证明靠 CI xcodebuild + Jack 真机（六形态 + 视频实际出画面 + 滑动切歌 + 横架长按菜单）。
+
+## 13. 1.0.5 — 阿罗哈音乐：改名 + 设置页 + 6 通道音源 + QQ/网易云搜索（Jack 2026-12-07 01:51 HST：“把整个映匣的音乐搬出来，做成我们的插件；YouTube 歌单功能另外加进去”）
+
+### 13a. 设计来源与许可证界限
+- 来源：Yingxia https://github.com/jo32/tvbox-silicon（GPL-3.0）音乐模块全清单与订阅机制，见 `docs/YINGXIA-FULL-PORT-PLAN.md`（74 个音乐文件逐一盘点 + 分阶段映射）。**Yingxia 是 GPL-3.0，本插件是 MIT：只学设计，不抄代码。** 六通道全部是原生 Swift 重写：端点、请求形状、响应解析是公开 HTTP 行为的事实，代码全新。LX `.js` 源引擎、歌词、扩展、studio/turntable 皮肤、健康探测是 Phase 2–4，本版不做。
+- 订阅：通道列表 + 解析顺序来自 Yingxia 的公开订阅 `https://bright-harbor.pages.dev/v1/tvbox.json`（Jack 2026-12-07 01:28 HST 提供）。插件运行时在线拉取并缓存到 `dataDirectory/tvbox-music.json`，离线用缓存、再离线用内置快照（2026-12-07 抓取）。**依赖关系如实说明**：通道本身是第三方服务（vkeys / GD Studio / 念心 / 星海 / HYW / 咪咕），各自可能改接口、限流、下线；订阅文件若长期不可达，插件仍用内置快照播放，但新通道/顺序变更不再到来。
+- 不能搬的部分：Yingxia 自有的 Cloudflare Worker（AppleMusicCatalog，持有他们的 MusicKit key）不搬；映匣自有订阅频道不搬；HYW 需用户在设置里输入其公开脚本中的密钥才启用。
+
+### 13b. 改名
+- `manifest.json`、`GnoixPlugin-Info.plist`、`YTPlaylistModule.swift` descriptor：名称“阿罗哈音乐”，版本 1.0.5；id `ytplaylist`、framework/binary 名、仓库名不变。导航栏标题 `plugin.title` = "Aloha"（中英双语同值，Jack 要求短标题）。`home.add` 改为“添加到收藏歌单”（列表自 1.0.4 起就是收藏歌单横架）。
+
+### 13c. 设置页（makeSettingsView，1.0.5 前为 nil）
+- 结构跟 Yingxia MusicSettingsView，只放能用的设置：音质（自动/高/标准——自动与高取 HLS 高码 LC-AAC 234 与通道无损档，标准取 HE-AAC 233 与通道标准档；绝不宣称 YouTube 有无损）、播放器样式（标准 1.0.4 外观 / 玻璃加重 Liquid Glass，均已实现、可实时切换）、自动同步（15/30/60 分钟/手动，取代写死的 30 分钟）、音源（逐通道开关 + HYW 密钥栏 + GD 50 次/5 分钟个人非商业备注 + 星海仅备用备注 + 订阅刷新）。
+- 持久化：宿主 preferences，`aloha.*` 键；改动立即生效，无需重启。`PluginSettings` 宽容解码：缺失/错型/未知枚举值全部回默认值（实测发现 `decodeIfPresent` 对未知枚举 raw 值会抛错，已改先按字符串读再映射）。
+
+### 13d. 通道（原生 Swift，协议架构）
+- `MusicCatalogSource` / `MusicStreamProvider` 协议在核心层，后续阶段（Kuwo/Migu 目录、LX 源）直接插进来，不写死双目录搜索。
+- 六通道：vkeys（QQ）、gdstudio（网易云）、nianxin（酷我/网易云）、xinghai（酷我/网易云，仅当其他通道失败时按订阅顺序走到）、migu（咪咕：base64 解扰 + 档位重调 + HEAD 校验）、hyw（QQ，需密钥，无密钥抛 `authRequired`，通道保持关闭）。
+- 解析链 `SourceResolver`：按订阅顺序走、跳过禁用通道与无 ID 路由、首个成功即返回、全败抛最后一个错误、无路可走抛 `.noChannels`、15 秒总限；`SourceBudget` 计数 GD 50/5 分钟、星海 30/5 分钟（预算拒绝的路由算“已尝试”，错误为 rateLimited 而非 noChannels）。
+- 错误分类：noResource / rateLimited / upstreamRisk / authRequired / timeout / invalidResponse / network / cancelled / noChannels，`source.error.*` 双语。
+
+### 13e. 搜索
+- 首页新增搜索入口（附加项，不取代收藏歌单横架）：350ms 防抖，QQ（`u.y.qq.com/cgi-bin/musicu.fcg` mobile search）与网易云（`music.163.com/api/cloudsearch/pc`，GD Studio 兜底 + song/detail 补时长/封面）并行搜，`SourcedSearch.merge` 按平台顺序 + 标题/艺人去重；逐平台失败行（不阻塞另一平台结果）；点播走通道链（临时歌单，不进横架）；可保存为来源歌单进横架（来源歌单永不同步——没有上游列表可重取）。
+- QQ 搜索已知从数据中心 IP 匿名调用回 code 2001（本机已验证），实现照做、Jack 手机（residential IP）验证；网易云本机实测通。
+
+### 13f. 播放分支与 Now Playing
+- `PlayerViewModel.playCurrent` 分支：YouTube/Spotify 曲走既有 InnerTube 路（`preferHighQuality` 取自设置）；来源曲走通道链（`AVURLAsset` 带 headers、trustedDuration 取列表时长、无视频）。`audioSourceLabel` 来源曲显示通道上游（如 vkeys）；`showsVideoAction` 来源曲为 false，播放视频按钮/菜单不出现。
+- Now Playing 玻璃样式：ultraThinMaterial 盖在模糊封面之上 + 浅色暗渐变 + 封面玻璃边，同一布局。来源行显示平台名（QQ音乐/网易云音乐/酷我音乐/咪咕音乐）。
+
+### 13g. Verification summary (this VM, 2026-12-07)
+- `swift build`: clean.
+- `swift test`: **133 tests, 0 failures, 4 skipped** (live tests, no env vars). 新增 53 测：CloudChannelTests、ChannelProviderTests、SourceResolverTests、CatalogParsingTests、SettingsTests、QualityMappingTests + 2 个 live 搜索测试。
+- Live with `YTPLAYLIST_LIVE_SEARCH=1` (both passed): NetEase 搜“周杰伦 晴天”回 20 首，首首“晴天 (原唱 周杰伦)”；QQ 回 code 2001（本机数据中心 IP 的匿名拒绝，符合预期，记录在案不算失败——真机 residential IP 待验）。
+- `python3 scripts/check-project.py`: 165 PASS, 0 FAIL（27 个文件在 pbxproj 中，全部新 `L.string` key 中英双语齐全；`gen-xcodeproj.py` id 方案已修：core 超 10 文件时原分配会撞 plugin 号段，新增文件走 0x30../0x40..，原有 id 不变）。
+- `swiftc -parse` on the nine changed/new plugin files: no syntax errors (only the expected "no such module" for SwiftUI/UIKit/GnoixPluginKit on Linux).
+- 版本 1.0.5 一致于 `manifest.json`、`YTPlaylistModule.swift`、`GnoixPlugin-Info.plist`。
+- **Honest limits:** SwiftUI 布局（设置页、搜索页、玻璃样式）、AVPlayer 通道音频实际出声、HYW 密钥流程、QQ 搜索真机、Migu 解扰/档位重调的真实端点形状、GD/星海预算窗口在 Linux 虚拟机上跑不了——代码审查 + 构建/测试而已，真正证明靠 CI xcodebuild + Jack 真机（六形态 + 设置页 + 搜索 + 通道播放 + 来源歌单保存）。

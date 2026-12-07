@@ -1,17 +1,19 @@
-# YouTube 歌单 — Gnoix 插件
+# 阿罗哈音乐 — Gnoix 插件
 
-> 粘贴**任意**公开 YouTube 播放列表链接，直接读列表、直接播 YouTube 音频。**不匹配其他音源**：没有网易云/酷我/QQ 查找，没有歌名搜索，歌单里的视频就是播放的曲目。
+> 粘贴**任意**公开 YouTube 播放列表链接，直接读列表、直接播 YouTube 音频；也可以直接搜 QQ 音乐与网易云音乐，搜索结果通过音源通道播放。YouTube 歌单功能保留：**不匹配其他音源**——YouTube 歌单里的视频就是播放的曲目，Spotify 曲目通过 YouTube 匹配播放。
 
-> Paste **any** public YouTube playlist link to read it and play its YouTube audio directly. **No matching to other music sources**: no NetEase / Kuwo / QQ lookup, no title search — the videos in the list are the tracks.
+> Paste **any** public YouTube playlist link to read it and play its YouTube audio directly — or search QQ Music and NetEase Cloud Music and play results through the source channels. The YouTube playlist feature stays: **no matching to other music sources** for YouTube lists — the videos in the list are the tracks, Spotify tracks play by matching to YouTube.
 
-**状态 / Status：1.0.1，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.1 当作已验证可用的发布。
+**状态 / Status：1.0.5，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.5 当作已验证可用的发布。
 
 ---
 
 ## 它是什么 / What it is
 
-- **加歌单**：粘贴链接 → 插件用 InnerTube `/browse` 直接读公开歌单（100 首一页，自动翻页），存进“我的歌单”。支持 `youtube.com` / `music.youtube.com` 的 playlist 链接、带 `list=` 的 watch 链接、或直接粘贴歌单 ID。
+- **加歌单**：粘贴链接 → 插件用 InnerTube `/browse` 直接读公开歌单（100 首一页，自动翻页），存进“收藏歌单”。支持 `youtube.com` / `music.youtube.com` 的 playlist 链接、带 `list=` 的 watch 链接、或直接粘贴歌单 ID。
 - **播放**：点一首就播，播完自动下一首（顺序/随机/循环，进度条可拖）。音频在播放时现取：InnerTube `/player`（VISIONOS 客户端 + visitorData）拿 itag 140（m4a AAC，AVPlayer 可播）的直链，交给 AVPlayer。直链约 6 小时过期且绑定 IP，所以**从不存进歌单**，每次播放都现取。1.0.1 起，播放时锁屏 / 控制中心 / 灵动岛显示当前曲目（标题、频道、歌单、进度），并支持锁屏和耳机线控的播放/暂停/上下首/快进。
+- **搜索（1.0.5）**：首页搜 QQ 音乐与网易云音乐，点结果通过音源通道播放（vkeys / GD Studio / 念心 / 星海 / HYW / 咪咕，按 Yingxia 公开订阅的顺序解析），可保存为来源歌单进收藏歌单。来源歌单永不同步——没有上游列表可重取。
+- **设置（1.0.5）**：音质（自动/高/标准）、播放器样式（标准/玻璃）、自动同步间隔、逐通道开关、HYW 密钥。设置页在宿主的插件设置里。
 - **只存元数据**：歌单文件里只有 videoId、标题、频道、时长、封面，没有音频链接，没有账号，没有登录。
 
 ## 诚实说明 / Honest limits
@@ -20,18 +22,19 @@
 - **歌单里已死的视频播不了**：比如原列表标 1,051 首，实际能读到的只有 955 首——剩下的是已删除/私密/地区受限的视频，YouTube 的列表接口本身就不返回它们。播到这类视频会自动跳过（连续 3 首失败后停下并提示）。
 - **YouTube 内部接口**：用的是 YouTube 自己的 InnerTube 接口（和 YouTube.js / yt-dlp 用的同一套），不是官方 Data API。YouTube 改结构时可能失效；`docs/INNERTUBE-MAPPING.md` 列了需要跟随上游更新的常量，CI 每次构建都会跑一次真网检查，结构变了会直接报错而不是静默发坏包。
 - **音质固定**：只取 itag 140（约 130 kbps AAC）。YouTube 没有无损音频；Opus（itag 251）码率更高但 AVPlayer 播不了，所以不选。
+- **音源通道是第三方服务**：搜索结果的音频来自 vkeys / GD Studio / 念心 / 星海 / HYW / 咪咕等公开服务，按 Yingxia 公开订阅的顺序解析。它们可能改接口、限流、下线；订阅文件长期不可达时只剩内置快照。QQ 搜索从数据中心 IP 匿名调用会回 code 2001（手机 residential IP 可用）；HYW 需用户在设置里输入密钥才启用。
 - **不支持**：登录/收藏同步、歌词、下载。
 
 ## 安装 / Install
 
-1. 用下面的构建步骤产出 `YTPlaylistPlugin-1.0.1.gnoixplugin.zip`，解压得到 `YTPlaylistPlugin.gnoixplugin` 目录。
+1. 用下面的构建步骤产出 `YTPlaylistPlugin-1.0.5.gnoixplugin.zip`，解压得到 `YTPlaylistPlugin.gnoixplugin` 目录。
 2. 把该目录放进 Gnoix 的插件目录：**文件 App → Gnoix → Plugins**（或用宿主的插件导入功能导入 zip）。
 3. **重启 Gnoix**。宿主启动时扫描 `Documents/Plugins`，用宿主证书递归重签后 `dlopen` 加载；入口类注册成功后模块出现在 Tab 栏。
 4. 插件管理页可单独启用 / 禁用本插件（改动需重启生效）。
 
-插件清单 `manifest.json`：id `ytplaylist`，apiVersion `1`，入口类 `YTPlaylistPluginEntry`，版本 `1.0.1`。
+插件清单 `manifest.json`：id `ytplaylist`，apiVersion `1`，入口类 `YTPlaylistPluginEntry`，版本 `1.0.5`。
 
-> 注意：1.0.1 的 manifest 里**没有 `updateURL`**（也没有对应的 Info.plist 键）。原因是这个插件还没有发布仓库，没有可指向的 Release。发布时再补上指向 Releases 的地址，宿主的 `PluginUpdateService` 才会检查更新。不要填一个不存在的地址。
+> 注意：1.0.5 的 manifest 里**没有 `updateURL`**（也没有对应的 Info.plist 键）。原因是这个插件还没有发布仓库，没有可指向的 Release。发布时再补上指向 Releases 的地址，宿主的 `PluginUpdateService` 才会检查更新。不要填一个不存在的地址。
 
 ## 测试方法 / How to test (proves it is generic)
 
@@ -85,7 +88,7 @@ xcodebuild -project ~/workspace/Gnoix/Gnoix.xcodeproj -target GnoixPluginKit \
 
 # 2. 把 GNOIX_PATH 指向包含 GnoixPluginKit.framework 的目录，打包插件
 GNOIX_PATH=<含 GnoixPluginKit.framework 的目录> bash scripts/package-plugin.sh
-# 产物：build/YTPlaylistPlugin.gnoixplugin/ 与 build/YTPlaylistPlugin-1.0.0.gnoixplugin.zip
+# 产物：build/YTPlaylistPlugin.gnoixplugin/ 与 build/YTPlaylistPlugin-1.0.5.gnoixplugin.zip
 ```
 
 构建产物**不签名**（`CODE_SIGNING_ALLOWED=NO`）；宿主加载外部插件时会用宿主证书重签，这是宿主 `ModulePluginLoader` 的既有行为。
@@ -130,13 +133,29 @@ YTPlaylist/
 │   │   ├── InnerTubeClient.swift  # /browse 读列表 + /player 取音频（VISIONOS + visitorData）
 │   │   ├── PlaylistStore.swift    # 歌单存盘（只存元数据，绝不存音频链接）
 │   │   ├── PlaybackQueue.swift    # 顺序/随机/循环队列逻辑
-│   │   └── URLSession+Compat.swift# Linux 兼容的 URLSession 异步封装
+│   │   ├── URLSession+Compat.swift# Linux 兼容的 URLSession 异步封装
+│   │   ├── MediaResolution.swift  # HLS 主清单选档
+│   │   ├── PlaybackTimeline.swift # 时长钳制
+│   │   ├── SpotifyClient.swift    # Spotify 歌单读取
+│   │   ├── MusicPlatform.swift    # 平台/音质/播放器样式枚举
+│   │   ├── MusicSourceErrors.swift# SourceError 错误分类
+│   │   ├── PluginSettings.swift   # 设置值（宽容解码）
+│   │   ├── MusicCatalogs.swift    # QQ/网易云搜索目录
+│   │   ├── CloudMusicChannels.swift # 订阅解析 + 内置快照
+│   │   ├── ChannelProviders.swift # 六通道原生实现
+│   │   └── SourceResolver.swift   # 通道链 + 预算
 │   └── YTPlaylistPlugin/          # 宿主插件层（import GnoixPluginKit）
 │       ├── YTPlaylistPluginEntry.swift # @objc 入口类
 │       ├── YTPlaylistModule.swift      # GnoixModule 实现
-│       ├── YTPlaylistHomeView.swift    # 粘贴/我的歌单/曲目列表/播放条
+│       ├── YTPlaylistHomeView.swift    # 粘贴/收藏歌单/曲目列表/播放条
 │       ├── PlayerViewModel.swift       # AVPlayer 接线、自动下一首、失败跳过
-│       └── Localization.swift          # 跟随系统语言
+│       ├── Localization.swift          # 跟随系统语言
+│       ├── NowPlayingView.swift        # 全屏 Now Playing + SeekBar
+│       ├── VideoPlayerView.swift       # 全屏 HLS 视频播放器
+│       ├── PluginSettingsStore.swift   # 设置存取（宿主 preferences）
+│       ├── CloudMusicSubscription.swift# 订阅拉取 + 缓存
+│       ├── SettingsView.swift          # 设置页
+│       └── MusicSearchView.swift       # 搜索页
 ├── Resources/
 │   ├── zh-Hans.lproj/Localizable.strings
 │   └── en.lproj/Localizable.strings
@@ -149,7 +168,9 @@ YTPlaylist/
 │   └── check-project.py           # 工程一致性检查（无 Xcode 可跑）
 ├── .github/workflows/build.yml    # macOS 打包 + Linux 核心测试 + 真网检查
 ├── docs/
-│   └── INNERTUBE-MAPPING.md       # InnerTube 概念映射表（已实现 / 未实现）
+│   ├── INNERTUBE-MAPPING.md       # InnerTube 概念映射表（已实现 / 未实现）
+│   ├── YINGXIA-SOURCES-PLAN.md    # 映匣音源调研（§1.3 已过时，见正文）
+│   └── YINGXIA-FULL-PORT-PLAN.md  # 映匣音乐全量移植路线图（1.0.5 实施记录 §6）
 ├── BUILD_LOG.md                   # 构建记录
 └── VERIFICATION.md                # 验证记录（已验证什么、还没验证什么）
 ```
@@ -160,4 +181,4 @@ YTPlaylist/
 
 ## 许可 / License
 
-本仓库原创 Swift 代码为 **MIT**（见 [LICENSE](LICENSE)）。YouTube.js（MIT）与 yt-dlp（Unlicense）是参考实现：本插件不包含它们的源码，只是按同一套 InnerTube 接口重新实现；概念映射见 [docs/INNERTUBE-MAPPING.md](docs/INNERTUBE-MAPPING.md)。
+本仓库原创 Swift 代码为 **MIT**（见 [LICENSE](LICENSE)）。YouTube.js（MIT）与 yt-dlp（Unlicense）是参考实现：本插件不包含它们的源码，只是按同一套 InnerTube 接口重新实现；概念映射见 [docs/INNERTUBE-MAPPING.md](docs/INNERTUBE-MAPPING.md)。映匣（jo32/tvbox-silicon，GPL-3.0）是音乐功能的设计参考：只学设计、不抄代码，六通道均为原生 Swift 重写；移植范围与界限见 [docs/YINGXIA-FULL-PORT-PLAN.md](docs/YINGXIA-FULL-PORT-PLAN.md)。

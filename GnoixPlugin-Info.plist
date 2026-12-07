@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh-Hans</string>
 	<key>CFBundleDisplayName</key>
-	<string>YouTube 歌单</string>
+	<string>阿罗哈音乐</string>
 	<key>CFBundleExecutable</key>
 	<string>YTPlaylistPlugin</string>
 	<key>CFBundleIdentifier</key>
@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>FMWK</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.4</string>
+	<string>1.0.5</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>MinimumOSVersion</key>
@@ -29,12 +29,12 @@
 	<key>GnoixPluginEntryClass</key>
 	<string>YTPlaylistPluginEntry</string>
 	<key>GnoixPluginName</key>
-	<string>YouTube 歌单</string>
+	<string>阿罗哈音乐</string>
 	<key>GnoixPluginAPIVersion</key>
 	<integer>1</integer>
 	<key>GnoixPluginAuthor</key>
 	<string>iSkyJIE</string>
 	<key>GnoixPluginDescription</key>
-	<string>YouTube 歌单：粘贴任意公开 YouTube 播放列表链接，直接读列表、直接播 YouTube 音频，不匹配其他音源。Paste any public YouTube playlist link to read it and play its YouTube audio directly — no matching to other music sources.</string>
+	<string>阿罗哈音乐：粘贴任意公开 YouTube 播放列表链接，直接读列表、直接播 YouTube 音频；也可以直接搜 QQ 音乐与网易云音乐，搜索结果通过音源通道播放。Aloha Music: paste any public YouTube playlist link to read it and play its YouTube audio directly — or search QQ Music and NetEase Cloud Music and play results through the source channels.</string>
 </dict>
 </plist>
