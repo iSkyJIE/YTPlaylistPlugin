@@ -22,6 +22,7 @@ final class YTPlaylistViewModel: ObservableObject {
     private let store: PlaylistStore
     let settingsStore: PluginSettingsStore
     let subscription: CloudMusicSubscription
+    let lxSources: LXSourceLibraryStore
     let player: PlayerViewModel
 
     @Published var urlText = ""
@@ -30,18 +31,22 @@ final class YTPlaylistViewModel: ObservableObject {
     @Published var playlists: [SavedPlaylist] = []
     @Published var refreshingPlaylistId: String?
 
-    init(context: GnoixModuleContext, settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription) {
+    init(context: GnoixModuleContext, settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore) {
         self.context = context
         self.settingsStore = settingsStore
         self.subscription = subscription
+        self.lxSources = lxSources
         self.store = PlaylistStore(directory: context.storage.dataDirectory)
-        self.player = PlayerViewModel(settingsStore: settingsStore, subscription: subscription) { message in
+        self.player = PlayerViewModel(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources) { message in
             context.logger.log(message, level: .info, tag: "YTPlaylistPlugin")
         }
         Task { await reload() }
         // Refresh the channel subscription in the background (the
         // bundled snapshot covers the offline case).
         Task { await subscription.refresh() }
+        // Warm the LX source sessions in the background, so imported
+        // sources can resolve from the first track.
+        Task { await lxSources.refresh() }
     }
 
     func reload() async {
@@ -224,9 +229,9 @@ struct YTPlaylistRootView: View {
     /// (e.g. tapping refresh) — the 1.0.1 bug.
     @ObservedObject private var player: PlayerViewModel
 
-    init(context: GnoixModuleContext, settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription) {
+    init(context: GnoixModuleContext, settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore) {
         self.context = context
-        let vm = YTPlaylistViewModel(context: context, settingsStore: settingsStore, subscription: subscription)
+        let vm = YTPlaylistViewModel(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources)
         _viewModel = StateObject(wrappedValue: vm)
         _player = ObservedObject(wrappedValue: vm.player)
     }

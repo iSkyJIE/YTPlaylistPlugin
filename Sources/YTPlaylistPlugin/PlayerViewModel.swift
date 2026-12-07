@@ -21,7 +21,9 @@ import UIKit
 // Kuwo / Migu, from search or a saved sourced playlist) resolve
 // through the music-source channel chain at play time
 // (`SourceResolver`), with the channel's upstream shown as the audio
-// source label. Sourced tracks have no video: `showsVideoAction` is
+// source label. The chain is the subscription channels first, then
+// the user's imported LX sources as the fallback (Phase 2).
+// Sourced tracks have no video: `showsVideoAction` is
 // false for them and the video player never opens.
 
 @MainActor
@@ -29,6 +31,10 @@ public final class PlayerViewModel: ObservableObject {
     private let client: InnerTubeClient
     private let settingsStore: PluginSettingsStore?
     private let subscription: CloudMusicSubscription?
+    /// Imported LX sources (Phase 2): their providers are appended
+    /// after the subscription channels in the resolver, as the
+    /// fallback. Nil when the module was created without them.
+    private let lxSources: LXSourceLibraryStore?
     private let log: (String) -> Void
 
     public let player = AVPlayer()
@@ -120,11 +126,13 @@ public final class PlayerViewModel: ObservableObject {
         client: InnerTubeClient = InnerTubeClient(),
         settingsStore: PluginSettingsStore? = nil,
         subscription: CloudMusicSubscription? = nil,
+        lxSources: LXSourceLibraryStore? = nil,
         log: @escaping (String) -> Void = { _ in }
     ) {
         self.client = client
         self.settingsStore = settingsStore
         self.subscription = subscription
+        self.lxSources = lxSources
         self.log = log
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
@@ -403,6 +411,7 @@ public final class PlayerViewModel: ObservableObject {
         }
         let stream = try await resolver.select(
             trackIDs: track.allSongIDs,
+            track: track,
             quality: settings.qualityTier,
             key: settings.hywKey,
             disabledProviders: settings.disabledChannels
@@ -413,17 +422,21 @@ public final class PlayerViewModel: ObservableObject {
 
     /// The channel-chain resolver for the current listing +
     /// settings, cached so the per-channel request budgets survive
-    /// across tracks. Rebuilt when the channel list or the relevant
-    /// settings change.
+    /// across tracks. Rebuilt when the channel list, the LX source
+    /// list, or the relevant settings change.
     private func resolver(for settings: PluginSettings) -> SourceResolver? {
         guard let subscription else { return nil }
+        let lx = lxSources?.providersAndRoutes() ?? ([], [])
         let fingerprint = [
             subscription.listing.channels.map(\.id).joined(separator: ","),
+            lx.0.map(\.id).joined(separator: ","),
+            lx.1.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
             settings.disabledChannels.sorted().joined(separator: ","),
             settings.hywKey.isEmpty ? "" : "key"
         ].joined(separator: "|")
         if cachedResolver == nil || cachedResolverFingerprint != fingerprint {
-            cachedResolver = subscription.makeResolver(settings: settings)
+            cachedResolver = subscription.makeResolver(
+                settings: settings, extraProviders: lx.0, extraOrder: lx.1)
             cachedResolverFingerprint = fingerprint
         }
         return cachedResolver

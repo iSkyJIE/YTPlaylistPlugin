@@ -1,8 +1,8 @@
 // MARK: - Full-screen Now Playing
 //
 // The mini player (PlayerBar) expands here. Design, after Yingxia
-// (jo32/tvbox-silicon, GPL-3.0 — structure studied, no code copied;
-// this plugin stays MIT, see VERIFICATION.md §12):
+// (jo32/tvbox-silicon, GPL-3.0 — structure studied and adapted;
+// this plugin is AGPL-3.0, see VERIFICATION.md §12):
 //   - MusicNowPlaying's panel structure: header row (artwork +
 //     title + "artist · 3/12" queue line), a drag-from-origin
 //     scrubber, a status/source row (audio quality label left,

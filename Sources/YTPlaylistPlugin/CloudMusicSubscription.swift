@@ -90,15 +90,23 @@ final class CloudMusicSubscription: ObservableObject {
     /// change; the player keeps the resolver it was given until
     /// then (cheap to rebuild, but rebuilding mid-track would
     /// reset the budget counters).
-    func makeResolver(settings: PluginSettings) -> SourceResolver {
-        let providers = ChannelProviders.build(listing: listing, session: session)
+    ///
+    /// `extraProviders` / `extraOrder` append fallback routes
+    /// after the subscription order — LX sources (Phase 2) are
+    /// asked only when the channels fail.
+    func makeResolver(
+        settings: PluginSettings,
+        extraProviders: [any MusicStreamProvider] = [],
+        extraOrder: [MusicRoutes.Route] = []
+    ) -> SourceResolver {
+        let providers = ChannelProviders.build(listing: listing, session: session) + extraProviders
         var budgets: [String: Int] = [:]
         for channel in listing.channels {
             if let budget = channel.budget { budgets[channel.id] = budget }
         }
         return SourceResolver(
             providers: providers,
-            order: listing.routes.order,
+            order: listing.routes.order + extraOrder,
             budgets: budgets
         )
     }

@@ -7,9 +7,9 @@ import GnoixPluginKit
 // Player Style, Sources (channels), Online Lyrics, LX Sources,
 // Extensions — but only with settings that work in this plugin:
 // quality, style, auto-sync interval, per-channel toggles, the
-// HYW key field, and the two subscription notes. Lyrics, LX
-// sources and extensions are Phase 2 / Phase 4 (see the roadmap
-// doc); they are not shown as dead switches.
+// HYW key field, the two subscription notes, and (1.0.6) the LX
+// source library. Lyrics and extensions are Phase 4 (see the
+// roadmap doc); they are not shown as dead switches.
 //
 // Changes apply immediately (the store persists on every change
 // and the player reads the live settings); no restart is needed.
@@ -17,8 +17,17 @@ import GnoixPluginKit
 struct SettingsView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
+    /// Imported LX sources (Phase 2). Nil when the module was
+    /// created without them — the section is then hidden.
+    let lxSources: LXSourceLibraryStore?
     @State private var isRefreshingSubscription = false
     @State private var subscriptionRefreshed: Date?
+
+    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil) {
+        self.settingsStore = settingsStore
+        self.subscription = subscription
+        self.lxSources = lxSources
+    }
 
     private var languageCode: String {
         LanguageManager.isCurrentlyEnglish() ? "en" : "zh-Hans"
@@ -69,6 +78,13 @@ struct SettingsView: View {
                     Text(L.string("settings.noteGD"))
                     Text(L.string("settings.noteXinghai"))
                 }
+            }
+
+            // LX sources (Phase 2): the user's own imported .js
+            // scripts, asked after the channels above when a track
+            // cannot be resolved.
+            if let lxSources {
+                LXSourcesSection(store: lxSources)
             }
 
             Section {

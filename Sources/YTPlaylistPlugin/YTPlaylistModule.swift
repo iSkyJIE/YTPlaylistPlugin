@@ -32,7 +32,7 @@ public final class YTPlaylistModule: GnoixModule {
         title: "阿罗哈音乐",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.5"
+        version: "1.0.6"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -47,33 +47,36 @@ public final class YTPlaylistModule: GnoixModule {
     /// the same settings and the same channel listing.
     private var sharedSettingsStore: PluginSettingsStore?
     private var sharedSubscription: CloudMusicSubscription?
+    private var sharedLXSources: LXSourceLibraryStore?
 
     public init() {}
 
-    private func sharedStores(context: GnoixModuleContext) -> (PluginSettingsStore, CloudMusicSubscription) {
-        if let settingsStore = sharedSettingsStore, let subscription = sharedSubscription {
-            return (settingsStore, subscription)
+    private func sharedStores(context: GnoixModuleContext) -> (PluginSettingsStore, CloudMusicSubscription, LXSourceLibraryStore) {
+        if let settingsStore = sharedSettingsStore, let subscription = sharedSubscription,
+           let lxSources = sharedLXSources {
+            return (settingsStore, subscription, lxSources)
         }
         let settingsStore = PluginSettingsStore(preferences: context.preferences)
         let subscription = CloudMusicSubscription(context: context)
+        let lxSources = LXSourceLibraryStore(dataDirectory: context.storage.dataDirectory)
         sharedSettingsStore = settingsStore
         sharedSubscription = subscription
-        return (settingsStore, subscription)
+        sharedLXSources = lxSources
+        return (settingsStore, subscription, lxSources)
     }
 
     public func makeRootView(context: GnoixModuleContext) -> AnyView {
         lastContext = context
-        let (settingsStore, subscription) = sharedStores(context: context)
-        return AnyView(YTPlaylistRootView(context: context, settingsStore: settingsStore, subscription: subscription))
+        let (settingsStore, subscription, lxSources) = sharedStores(context: context)
+        return AnyView(YTPlaylistRootView(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources))
     }
 
     /// Settings page: audio quality, player style, auto-sync
     /// interval, per-channel toggles, HYW key, subscription
-    /// refresh. Added in 1.0.5 (was nil before — there was nothing
-    /// to configure).
+    /// refresh, and the LX source library (1.0.6).
     public func makeSettingsView(context: GnoixModuleContext) -> AnyView? {
-        let (settingsStore, subscription) = sharedStores(context: context)
-        return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription))
+        let (settingsStore, subscription, lxSources) = sharedStores(context: context)
+        return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources))
     }
 
     public func moduleDidActivate() {
@@ -89,5 +92,6 @@ public final class YTPlaylistModule: GnoixModule {
         lastContext = nil
         sharedSettingsStore = nil
         sharedSubscription = nil
+        sharedLXSources = nil
     }
 }
