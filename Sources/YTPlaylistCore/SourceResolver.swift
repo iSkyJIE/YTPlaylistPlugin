@@ -33,15 +33,29 @@ public struct SourceBudget: Sendable {
     }
 }
 
-// MARK: - Source resolver (Yingxia `MusicResolver.select`, simplified)
+// MARK: - Source resolver (Yingxia `MusicResolver.select`, adapted)
 //
 // Walks the subscription's route order for a track's platform IDs
 // and returns the first playable stream. Skips disabled channels,
 // channels that don't cover the route's platform, and routes the
 // track has no ID for. A channel's failure never stops the chain —
 // the next route is tried until the list is exhausted or the overall
-// deadline (15 s, Yingxia's resolver budget) passes. Cross-platform
-// companion lookup, parallel waves, probing and prefetch are Phase 3.
+// deadline (15 s, Yingxia's resolver budget) passes.
+//
+// Phase 4 behaviour (Yingxia's resolver, adapted):
+//   - Parallel first wave: the first 4 routes (the subscription's
+//     primaries) are asked in parallel; the first answer wins and
+//     the rest are cancelled. The remaining routes run serially.
+//   - Stream verification: when a `verifier` is set (the Range
+//     prober), a resolved address is sniffed before it is returned;
+//     a positively-bad address counts as `.noResource` and the
+//     chain moves on.
+//   - Cross-platform companion: when every route for the track's
+//     own IDs fails, the catalogs are searched for the same
+//     recording on other platforms (`MusicMatching.sameRecording`)
+//     and those IDs are tried in turn — a QQ-only song can still
+//     play through a NetEase channel when its NetEase twin is
+//     found.
 //
 // The resolver is an actor because it owns the mutable budget; all
 // of its state is Sendable, so it can be used from any task.
@@ -49,22 +63,48 @@ public struct SourceBudget: Sendable {
 public actor SourceResolver {
     /// Overall budget for one selection, as in Yingxia.
     public static let selectionTimeout: TimeInterval = 15
+    /// Routes in the first parallel wave (Yingxia's primaries).
+    public static let firstWaveSize = 4
 
     private let providers: [String: any MusicStreamProvider]
     private let order: [MusicRoutes.Route]
     private let budgets: [String: Int]
     private var budget = SourceBudget()
+    /// Catalogs for the companion lookup (empty = no companion).
+    private let catalogs: [any MusicCatalogSource]
+    /// Optional stream verifier (the Range prober). Nil = trust
+    /// the provider's answer as-is.
+    private let verifier: (@Sendable (URL, [String: String]) async -> Bool)?
+    /// Health store the resolver records each route's outcome in
+    /// (nil = no recording). Only counting failures (see
+    /// `SourceError.countsAgainstChannel`) raise a channel's
+    /// failure streak - a song a channel simply lacks never does.
+    private let health: SourceHealthStore?
 
     public init(
         providers: [any MusicStreamProvider],
         order: [MusicRoutes.Route],
-        budgets: [String: Int] = [:]
+        budgets: [String: Int] = [:],
+        catalogs: [any MusicCatalogSource] = [],
+        verifier: (@Sendable (URL, [String: String]) async -> Bool)? = nil,
+        health: SourceHealthStore? = nil
     ) {
         var byID: [String: any MusicStreamProvider] = [:]
         for provider in providers { byID[provider.id] = provider }
         self.providers = byID
         self.order = order
         self.budgets = budgets
+        self.catalogs = catalogs
+        self.verifier = verifier
+        self.health = health
+    }
+
+    /// The health key for a provider id: channels are
+    /// "channel:<id>", LX sources and extensions keep their own
+    /// ids ("lx:<id>" / "ext:<id>").
+    private static func healthKey(for providerID: String) -> String {
+        if providerID.hasPrefix("lx:") || providerID.hasPrefix("ext:") { return providerID }
+        return "channel:\(providerID)"
     }
 
     /// Resolve a track to a playable stream.
@@ -75,7 +115,8 @@ public actor SourceResolver {
     ///   - track: the track itself, when known. Providers that
     ///     need more than an ID (LX sources need the title and
     ///     artist for `musicInfo`) receive it; the default
-    ///     `MusicStreamProvider` implementation ignores it.
+    ///     `MusicStreamProvider` implementation ignores it. The
+    ///     companion lookup also needs it.
     ///   - quality: the tier to ask for.
     ///   - key: the user-entered key for keyed channels (HYW).
     ///   - disabledProviders: channel ids the user switched off.
@@ -91,35 +132,181 @@ public actor SourceResolver {
         disabledProviders: Set<String> = []
     ) async throws -> ResolvedSourceStream {
         let deadline = Date().addingTimeInterval(Self.selectionTimeout)
-        var attempted = false
-        var lastError: SourceError = .noResource
+        // Usable routes, in subscription order: a provider that
+        // exists, covers the platform, has an ID for it, and is
+        // not disabled. A usable route counts as attempted even
+        // when the budget refuses it below (the error then is the
+        // rate limit, not "no channels").
+        var usable: [(route: MusicRoutes.Route, provider: any MusicStreamProvider, songID: String)] = []
         for route in order {
-            if Date() > deadline { throw SourceError.timeout }
-            guard !disabledProviders.contains(route.provider) else { continue }
-            guard let provider = providers[route.provider],
+            guard !disabledProviders.contains(route.provider),
+                  let provider = providers[route.provider],
                   provider.platforms.contains(route.platform),
                   let songID = trackIDs[route.platform] else { continue }
-            // The route is usable: it counts as attempted even when
-            // the budget refuses it below (the error then is the
-            // rate limit, not "no channels").
-            attempted = true
-            if let limit = budgets[route.provider] {
-                do {
-                    try budget.admit(service: route.provider, limit: limit)
-                } catch {
-                    lastError = .rateLimited(until: nil)
-                    continue
-                }
-            }
+            usable.append((route, provider, songID))
+        }
+        guard !usable.isEmpty else { throw SourceError.noChannels }
+        var lastError: SourceError = .noResource
+
+        // First wave: the first 4 routes in parallel, first
+        // answer wins. The rest are cancelled on success.
+        let firstWave = Array(usable.prefix(Self.firstWaveSize))
+        let rest = Array(usable.dropFirst(Self.firstWaveSize))
+        do {
+            return try await runParallelWave(firstWave, track: track, quality: quality, key: key, deadline: deadline)
+        } catch let error as SourceError {
+            // A cancelled selection stops here — it must not fall
+            // through to the serial wave.
+            if error == .cancelled || Task.isCancelled { throw SourceError.cancelled }
+            lastError = error
+        } catch {
+            if Task.isCancelled { throw SourceError.cancelled }
+            lastError = .network(error.localizedDescription)
+        }
+
+        // Serial wave: the remaining routes, one by one.
+        for item in rest {
+            if Date() > deadline { throw SourceError.timeout }
             do {
-                return try await provider.resolve(songID, platform: route.platform, track: track, quality: quality, key: key)
+                return try await resolveOne(item, track: track, quality: quality, key: key)
             } catch let error as SourceError {
                 lastError = error
             } catch {
                 lastError = .network(error.localizedDescription)
             }
         }
-        if !attempted { throw SourceError.noChannels }
+
+        // Companion: the same recording on another platform, then
+        // its routes. Only runs when the track itself is known.
+        if let track, Date() <= deadline,
+           let companionIDs = await companionIDs(for: track, deadline: deadline) {
+            var attemptedKeys = Set(usable.map { "\($0.route.provider)|\($0.route.platform.rawValue)" })
+            for route in order {
+                if Date() > deadline { throw SourceError.timeout }
+                guard !disabledProviders.contains(route.provider),
+                      let provider = providers[route.provider],
+                      provider.platforms.contains(route.platform),
+                      let songID = companionIDs[route.platform] else { continue }
+                let key = "\(route.provider)|\(route.platform.rawValue)"
+                guard !attemptedKeys.contains(key) else { continue }
+                attemptedKeys.insert(key)
+                do {
+                    return try await resolveOne((route, provider, songID), track: track, quality: quality, key: key)
+                } catch let error as SourceError {
+                    lastError = error
+                } catch {
+                    lastError = .network(error.localizedDescription)
+                }
+            }
+        }
+
         throw lastError
+    }
+
+    /// One route: budget, provider, verifier. Throws the
+    /// provider's error, `.rateLimited` when the budget refuses,
+    /// or `.noResource` when the verifier vetoes the address.
+    /// The track is passed through (LX providers need it for
+    /// `musicInfo`); the default provider overload ignores it.
+    private func resolveOne(
+        _ item: (route: MusicRoutes.Route, provider: any MusicStreamProvider, songID: String),
+        track: PlaylistTrack?, quality: MusicAudioQuality, key: String
+    ) async throws -> ResolvedSourceStream {
+        if let limit = budgets[item.route.provider] {
+            do {
+                try budget.admit(service: item.route.provider, limit: limit)
+            } catch {
+                throw SourceError.rateLimited(until: nil)
+            }
+        }
+        do {
+            let stream = try await item.provider.resolve(
+                item.songID, platform: item.route.platform, track: track, quality: quality, key: key)
+            if let verifier, !(await verifier(stream.url, stream.headers)) {
+                // The channel answered garbage: a real failure,
+                // recorded as such (the `.noResource` the caller
+                // sees does not count against the channel).
+                try? await health?.recordFailure(
+                    Self.healthKey(for: item.route.provider),
+                    error: .invalidResponse("probe veto"))
+                throw SourceError.noResource
+            }
+            try? await health?.recordSuccess(Self.healthKey(for: item.route.provider))
+            return stream
+        } catch let error as SourceError {
+            if error.countsAgainstChannel {
+                try? await health?.recordFailure(Self.healthKey(for: item.route.provider), error: error)
+            }
+            throw error
+        } catch {
+            throw SourceError.network(error.localizedDescription)
+        }
+    }
+
+    /// Run routes in parallel; the first success wins (the rest
+    /// are cancelled). When all fail, the error is the LAST route
+    /// in order's — not whichever happened to finish last — so the
+    /// reported error is deterministic, the way the serial
+    /// resolver's was. (The success case is deliberately
+    /// first-wins: subscription order decides wave membership and
+    /// the serial wave, not which parallel answer arrives first.)
+    private func runParallelWave(
+        _ items: [(route: MusicRoutes.Route, provider: any MusicStreamProvider, songID: String)],
+        track: PlaylistTrack?, quality: MusicAudioQuality, key: String, deadline: Date
+    ) async throws -> ResolvedSourceStream {
+        guard !items.isEmpty else { throw SourceError.noResource }
+        return try await withThrowingTaskGroup(of: (Int, Result<ResolvedSourceStream, SourceError>).self) { group in
+            for (index, item) in items.enumerated() {
+                group.addTask {
+                    do {
+                        return (index, .success(try await self.resolveOne(item, track: track, quality: quality, key: key)))
+                    } catch let error as SourceError {
+                        return (index, .failure(error))
+                    } catch {
+                        if Task.isCancelled { return (index, .failure(.cancelled)) }
+                        return (index, .failure(.network(error.localizedDescription)))
+                    }
+                }
+            }
+            var failures: [Int: SourceError] = [:]
+            for try await (index, result) in group {
+                switch result {
+                case .success(let stream):
+                    group.cancelAll()
+                    return stream
+                case .failure(let error):
+                    if error == .cancelled { throw SourceError.cancelled }
+                    failures[index] = error
+                }
+            }
+            throw failures[failures.keys.max() ?? 0] ?? .noResource
+        }
+    }
+
+    /// Find the same recording on another platform: search every
+    /// catalog for "<title> <artist>", take the first
+    /// `sameRecording` hit's IDs. The query is built from the
+    /// track itself — no hardcoded song IDs anywhere.
+    private func companionIDs(
+        for track: PlaylistTrack, deadline: Date
+    ) async -> [MusicPlatform: String]? {
+        guard !catalogs.isEmpty else { return nil }
+        let query = [track.title, track.artist].compactMap { $0 }.joined(separator: " ")
+        guard !query.isEmpty else { return nil }
+        let found = await withTaskGroup(of: [PlaylistTrack].self) { group in
+            for catalog in catalogs {
+                group.addTask { (try? await catalog.search(query, page: 1)) ?? [] }
+            }
+            var all: [[PlaylistTrack]] = []
+            for await list in group { all.append(list) }
+            return all
+        }
+        for list in found {
+            for candidate in list where MusicMatching.sameRecording(candidate, track) {
+                let ids = candidate.allSongIDs
+                if !ids.isEmpty { return ids }
+            }
+        }
+        return nil
     }
 }

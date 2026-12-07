@@ -36,6 +36,8 @@ public enum PlaylistSource: String, Codable, Sendable {
     case netease
     case kuwo
     case migu
+    /// Songs from user-imported music extensions (Phase 4).
+    case ext
 }
 
 /// One video inside a YouTube playlist: the unit of playback.

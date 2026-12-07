@@ -28,13 +28,22 @@ public struct PluginSettings: Codable, Equatable, Sendable {
     /// a per-user key for a third-party service, not a credential
     /// for the plugin itself, and is never logged.
     public var hywKey: String
+    /// Whether the Now Playing lyrics panel is available (Phase 4).
+    /// Default true; when off, no lyric is loaded and the panel
+    /// button is hidden.
+    public var lyricsEnabled: Bool
+    /// Whether a track with a saved position resumes from it
+    /// (Phase 4 history). Default true.
+    public var resumePlayback: Bool
 
     public static let `default` = PluginSettings(
         audioQuality: .auto,
         playerStyle: .standard,
         autoSyncMinutes: 30,
         disabledChannels: [],
-        hywKey: ""
+        hywKey: "",
+        lyricsEnabled: true,
+        resumePlayback: true
     )
 
     public init(
@@ -42,13 +51,17 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         playerStyle: PlayerStyle = .standard,
         autoSyncMinutes: Int? = 30,
         disabledChannels: Set<String> = [],
-        hywKey: String = ""
+        hywKey: String = "",
+        lyricsEnabled: Bool = true,
+        resumePlayback: Bool = true
     ) {
         self.audioQuality = audioQuality
         self.playerStyle = playerStyle
         self.autoSyncMinutes = autoSyncMinutes
         self.disabledChannels = disabledChannels
         self.hywKey = hywKey
+        self.lyricsEnabled = lyricsEnabled
+        self.resumePlayback = resumePlayback
     }
 
     /// The auto-sync interval in seconds, or nil when manual
@@ -98,5 +111,7 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         autoSyncMinutes = (try? container.decode(Int.self, forKey: .autoSyncMinutes)) ?? 30
         disabledChannels = (try? container.decode(Set<String>.self, forKey: .disabledChannels)) ?? []
         hywKey = (try? container.decode(String.self, forKey: .hywKey)) ?? ""
+        lyricsEnabled = (try? container.decode(Bool.self, forKey: .lyricsEnabled)) ?? true
+        resumePlayback = (try? container.decode(Bool.self, forKey: .resumePlayback)) ?? true
     }
 }

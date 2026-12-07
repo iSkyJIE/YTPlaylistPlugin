@@ -72,9 +72,13 @@ public enum AudioQualityPreference: String, Codable, Sendable, CaseIterable {
 
 /// How Now Playing looks. `standard` is the 1.0.4 look (blurred cover
 /// + dark gradient); `glass` is a heavier Liquid Glass treatment of
-/// the same layout. Yingxia has two more skins (studio, turntable);
-/// those are Phase 4.
+/// the same layout. `studio` is Yingxia's studio skin (console
+/// layout: large cover, transport, queue list); `turntable` is
+/// Yingxia's vinyl skin (spinning record + tonearm). Both are
+/// Phase 4.
 public enum PlayerStyle: String, Codable, Sendable, CaseIterable {
     case standard
     case glass
+    case studio
+    case turntable
 }

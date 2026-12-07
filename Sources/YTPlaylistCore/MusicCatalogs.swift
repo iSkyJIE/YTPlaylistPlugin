@@ -292,12 +292,14 @@ public struct NeteaseMusicCatalog: MusicCatalogSource {
     }
 }
 
-// MARK: - Search merge (simplified; full MusicMatching is Phase 3)
+// MARK: - Search merge (full MusicMatching, Phase 4)
 //
-// Phase 1 merge: platform order (QQ first — its entries carry
-// durations and covers the others join), then a title + first-artist
-// dedupe so the same recording found on both catalogs shows once.
-// Cross-platform ID merging and ranking are Phase 3.
+// The merge is `MusicMatching.merge`: same-recording entries from
+// several catalogs show once with the union of their platform IDs
+// (so the resolver can try every channel for the recording), and
+// an optional query ranks the merged list (direct hits first).
+// `normalize` stays for callers that only need the old
+// title+artist key (artist dedupe in search results).
 
 public enum SourcedSearch {
     /// Normalize for dedupe: lowercase, keep only letters/digits.
@@ -309,17 +311,9 @@ public enum SourcedSearch {
 
     /// Merge per-catalog result lists in platform order, dropping
     /// later duplicates of a recording already seen. Pure, tested.
-    public static func merge(_ lists: [[PlaylistTrack]]) -> [PlaylistTrack] {
-        var seen = Set<String>()
-        var out: [PlaylistTrack] = []
-        for list in lists {
-            for track in list {
-                let key = normalize(track.title) + "|" + normalize(track.artist ?? "")
-                if seen.contains(key) { continue }
-                seen.insert(key)
-                out.append(track)
-            }
-        }
-        return out
+    /// With a `query`, the merged list is ranked (direct hits
+    /// first); without one, platform order is kept.
+    public static func merge(_ lists: [[PlaylistTrack]], query: String? = nil) -> [PlaylistTrack] {
+        MusicMatching.merge(lists, query: query)
     }
 }
