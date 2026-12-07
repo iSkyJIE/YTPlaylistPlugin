@@ -40,12 +40,23 @@ public struct QQMusicCatalog: MusicCatalogSource {
     public init(session: URLSession = .shared) { self.session = session }
 
     public func search(_ query: String, page: Int) async throws -> [PlaylistTrack] {
+        let root = try await call(
+            module: "music.search.SearchCgiService", method: "DoSearchForQQMusicMobile",
+            param: ["query": query, "num_per_page": Self.pageSize, "page_num": page, "search_type": 0,
+                    // Without a search ID, back-to-back searches draw code 2001.
+                    "searchid": String(UInt64.random(in: 1_000_000_000...9_999_999_999))])
+        return try Self.parse(root)
+    }
+
+    /// One anonymous call to QQ's music gateway; a code other than
+    /// 0 is a failure. Shared by song search, collection search,
+    /// collection tracks and browse shelves (see
+    /// MusicCollectionCatalogs.swift) — same gateway, same module /
+    /// method / param shape, only the module changes.
+    public func call(module: String, method: String, param: [String: Any]) async throws -> [String: Any] {
         let body: [String: Any] = [
             "comm": ["ct": 11, "cv": "1003006", "uin": "0"],
-            "req": ["module": "music.search.SearchCgiService", "method": "DoSearchForQQMusicMobile",
-                    "param": ["query": query, "num_per_page": Self.pageSize, "page_num": page, "search_type": 0,
-                              // Without a search ID, back-to-back searches draw code 2001.
-                              "searchid": String(UInt64.random(in: 1_000_000_000...9_999_999_999))]],
+            "req": ["module": module, "method": method, "param": param],
         ]
         var request = URLRequest(url: Self.endpoint, timeoutInterval: Self.timeout)
         request.httpMethod = "POST"
@@ -54,9 +65,16 @@ public struct QQMusicCatalog: MusicCatalogSource {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await session.fetchData(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw SourceError.invalidResponse("QQ search HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)")
+            throw SourceError.invalidResponse("QQ \(method) HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)")
         }
-        return try Self.parse(data)
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw SourceError.invalidResponse("QQ \(method): not JSON")
+        }
+        let code = root.jsonDict("req")?.jsonInt("code") ?? root.jsonInt("code")
+        guard code == 0 else {
+            throw SourceError.invalidResponse("QQ \(method) code \(code.map(String.init) ?? "-")")
+        }
+        return root
     }
 
     /// Parse a search response body. Pure, covered by tests.
@@ -82,15 +100,21 @@ public struct QQMusicCatalog: MusicCatalogSource {
         return songs.compactMap(track)
     }
 
-    /// One song as QQ lists it in search results.
+    /// One song as QQ lists it in search results. Accepts both the
+    /// search listing's field names (`mid` / `title` / `album.mid`)
+    /// and the playlist/album listing's (`songmid` / `songname` /
+    /// `albummid`) — same song, different endpoints.
     static func track(_ song: [String: Any]) -> PlaylistTrack? {
-        guard let mid = song.jsonString("mid"), !mid.isEmpty,
-              let rawTitle = song.jsonString("title") ?? song.jsonString("name"),
+        guard let mid = song.jsonString("mid") ?? song.jsonString("songmid"), !mid.isEmpty,
+              let rawTitle = song.jsonString("title") ?? song.jsonString("songname") ?? song.jsonString("name"),
               !plainText(rawTitle).trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         let title = plainText(rawTitle)
         let artists = (song["singer"] as? [[String: Any]] ?? []).compactMap { $0.jsonString("name") }
         let album = song.jsonDict("album")
-        let albumMid = album?.jsonString("mid") ?? ""
+        let albumMid = album?.jsonString("mid") ?? album?.jsonString("albummid")
+            ?? song.jsonString("albummid") ?? ""
+        let albumName = (album?.jsonString("name") ?? album?.jsonString("albumname")
+            ?? song.jsonString("albumname")).map(plainText)
         let cover = albumMid.isEmpty ? nil : "https://y.gtimg.cn/music/photo_new/T002R300x300M000\(albumMid).jpg"
         return PlaylistTrack(
             videoId: mid,
@@ -99,7 +123,9 @@ public struct QQMusicCatalog: MusicCatalogSource {
             durationSeconds: song.jsonDouble("interval"),
             coverURLString: cover,
             source: .qq,
-            catalogIDs: [.qq: mid]
+            catalogIDs: [.qq: mid],
+            album: albumName,
+            albumIDs: albumMid.isEmpty ? nil : [.qq: albumMid]
         )
     }
 }
@@ -255,11 +281,14 @@ public struct NeteaseMusicCatalog: MusicCatalogSource {
         let cover = album?.jsonString("picUrl").map {
             $0.replacingOccurrences(of: "http://", with: "https://", options: .anchored) + "?param=300y300"
         }
+        let albumID = album?.jsonString("id")
         return PlaylistTrack(
             videoId: id, title: title, artist: artists.first,
             durationSeconds: milliseconds.map { $0 / 1000 },
             coverURLString: cover,
-            source: .netease, catalogIDs: [.netease: id])
+            source: .netease, catalogIDs: [.netease: id],
+            album: album?.jsonString("name"),
+            albumIDs: albumID.map { [.netease: $0] })
     }
 }
 

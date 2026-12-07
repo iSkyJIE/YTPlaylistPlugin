@@ -62,6 +62,15 @@ public struct PlaylistTrack: Identifiable, Hashable, Codable, Sendable {
     /// for pure YouTube tracks. `videoId` always holds the primary
     /// platform's song ID (see `songID(for:)`).
     public let catalogIDs: [MusicPlatform: String]?
+    /// The album the listing names, when it names one (sourced
+    /// tracks only). Used by "Go to Album": the album page opens
+    /// from `albumIDs` when the catalog gave one, else by searching
+    /// albums for this name + artist (see MusicAlbumLookup).
+    public let album: String?
+    /// The album's ID per platform, when the listing carries it
+    /// (QQ album mid, NetEase album id). Nil for old saves and for
+    /// listings without one (Kuwo / Migu name the album only).
+    public let albumIDs: [MusicPlatform: String]?
 
     /// Effective source (`.youtube` unless the track says otherwise).
     public var effectiveSource: PlaylistSource { source ?? .youtube }
@@ -97,7 +106,9 @@ public struct PlaylistTrack: Identifiable, Hashable, Codable, Sendable {
         durationSeconds: Double? = nil,
         coverURLString: String? = nil,
         source: PlaylistSource? = nil,
-        catalogIDs: [MusicPlatform: String]? = nil
+        catalogIDs: [MusicPlatform: String]? = nil,
+        album: String? = nil,
+        albumIDs: [MusicPlatform: String]? = nil
     ) {
         self.videoId = videoId
         self.title = title
@@ -106,6 +117,8 @@ public struct PlaylistTrack: Identifiable, Hashable, Codable, Sendable {
         self.coverURLString = coverURLString
         self.source = source
         self.catalogIDs = catalogIDs
+        self.album = album
+        self.albumIDs = albumIDs
     }
 }
 
