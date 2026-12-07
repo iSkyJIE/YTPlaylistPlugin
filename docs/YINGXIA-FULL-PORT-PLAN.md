@@ -5,7 +5,7 @@
 > 原 YouTube 歌单插件），再把我们原有的 YouTube 歌单直读直播功能作为一条音源
 > 加进去——不是替换，是并列。
 >
-> **许可证边界（硬性）：Yingxia 是 GPL-3.0，本插件是 MIT。只学设计、不抄代码。**
+> **许可证边界（硬性）：Yingxia 是 GPL-3.0，本插件是 AGPL-3.0。只学设计、不抄代码。**
 > 所有新代码均为原创实现；Yingxia 的脚本与 Swift 源码**不得复制**进本仓库。
 > 文档中出现的 Yingxia 文件名仅为“设计出处”标注。行数以 2026-12-07 克隆为准。
 >
@@ -17,7 +17,7 @@
 ## 0. 总览：两条线并成一个插件
 
 ```
-Aloha Music（Gnoix 插件，MIT）
+Aloha Music（Gnoix 插件，AGPL-3.0）
 ├── 原有：YouTube 歌单（直读公开列表 → InnerTube 直播音频，HLS 优先）
 │         + Spotify 列表（YouTube 匹配播）
 ├── 新增：音源（Yingxia 音乐系统，全量移植，见下）

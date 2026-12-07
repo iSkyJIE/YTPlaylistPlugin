@@ -1,11 +1,11 @@
 # Yingxia 音源（Music Sources）移植计划
 
 > 研究对象：Yingxia（https://github.com/jo32/tvbox-silicon ，GPL-3.0）
-> 目标：把 Yingxia 的音源能力搬进 YTPlaylistPlugin（MIT），让插件除了 YouTube 直播歌单、
+> 目标：把 Yingxia 的音源能力搬进 YTPlaylistPlugin（AGPL-3.0），让插件除了 YouTube 直播歌单、
 > Spotify 匹配播之外，也能搜 QQ / 网易云 / 酷我 / 咪咕的歌，并通过用户导入的 LX Music
 > 源脚本（.js）解析出音频地址直接播放。
 >
-> **许可证边界（硬性）：Yingxia 是 GPL-3.0，本插件是 MIT。只学设计、不抄代码。**
+> **许可证边界（硬性）：Yingxia 是 GPL-3.0，本插件是 AGPL-3.0。只学设计、不抄代码。**
 > 所有新代码均为原创实现；Yingxia 的 `lx.js` / `prelude.js` 等脚本文件**不得复制**进
 > 本仓库——须按公开的 LX Music 用户 API 文档（lyswhut/lx-music-desktop，见 §3.3）
 > 与本文描述的行为重新写。文档中出现的 Yingxia 文件名仅为“设计出处”标注。
