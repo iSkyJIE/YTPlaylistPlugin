@@ -499,3 +499,10 @@ behaviour.
 - plugin-ios：“Package plugin” 编译失败，PlayerViewModel.swift 里 enableVideo()（async 函数）中 player.seek(to:) 缺少 await——async 上下文里编译器选的是 async 版 seek，必须 await。已补 await；另两处 player.seek 分别在同步函数 seek(to:) 与 swapToAudioOnly() 里，走同步版，无需 await。本地无法编插件目标（Linux 无 MediaPlayer/UIKit），以 CI xcodebuild 为准。
 - core-linux：编译通过，Live InnerTube check 被 YouTube 在 runner 数据中心 IP 上 403 拦截（BOT_CHECK），测试自述 “not a code failure”，重跑观察。
 - docs/INNERTUBE-MAPPING.md 在三次浏览器环境里授权均被拒未传上，随本次修复一同在新任务里重传。
+
+## 1.0.3 — 三处修复（Jack 真机反馈，2026-12-07 01:00 HST）
+- 迷你播放器切页消失：PlayerBar 原来只在 YTPlaylistHomeView 的 NavigationStack 里，进歌单页就被顶掉。新增 YTPlaylistRootView（同文件），在模块根用 safeAreaInset(edge: .bottom) 把 PlayerBar 钉在 NavigationStack 之上，切任何页都在；Now Playing 的 fullScreenCover 跟着它一起上移。YTPlaylistHomeView 改为接 viewModel 参数，不再自建；Module.makeRootView 返回 RootView。
+- Now Playing 全形态错乱（截图证实外屏/内屏横竖屏全错，不只横屏）：1.0.2 布局按竖屏假设、封面按 container.width + 固定 360pt 顶栏算、且完全忽略安全区——Duo 侧栏/Dynamic Island 占掉的空间把整列往右顶出屏。重写：GeometryReader 按宽高比分支；竖屏竖排、封面盒子取 min(宽-边距, 高×0.45)；横屏 Apple Music 式两列，封面在左按高度取尺寸（宽×0.44、高×0.82），标题/进度/控制在右列；全部内容按 geo.safeAreaInsets + 基础边距留白，只有模糊背景 ignoresSafeArea；封面一律 aspectRatio(1, .fit) + frame(maxWidth:maxHeight:)，绝不可能溢出；横屏控制组收紧间距、播放键缩小。外观不变（模糊封面底 + 暗渐变、白字、播放暂停弹簧）。
+- 视频播不出来，两个实锤：(a) videoEnabled 默认关，打开 Now Playing 时没有任何地方开它——openNowPlaying() 现在自动开视频（videoWanted 标志；切歌后 playCurrent() 在解析完成时为新曲重开；关 Now Playing/手动关/停止时清除标志；合成中途关掉不会事后又弹开）。(b) PlayerLayerView 原来把 AVPlayerLayer 当普通 sublayer，只在 updateUIView 里设 frame，SwiftUI 转屏/折叠时不调它，层长期是旧（常为 0）尺寸，视频看不见——改成 layerClass = AVPlayerLayer 的 backing layer，UIKit 自己跟尺寸；videoGravity 改 .resizeAspect（方形封面区放 16:9 视频要留黑边，不能裁切）。合成失败仍只显示“视频暂不可用”，音频继续。
+- 版本 1.0.3：manifest.json、YTPlaylistModule.swift、GnoixPlugin-Info.plist 三处一致；无新增本地化字符串（复用 nowplaying 两个旧 key）；不改音频解析、歌单同步、Spotify 匹配、锁屏代码；无写死歌单/视频。
+- 本地验证（2026-12-07 11:06 HST）：swift build 干净；swift test 81 测 0 失败（2 个 live 跳过，无环境变量，与 1.0.2 相同）；python3 scripts/check-project.py 全过；swiftc -parse 四个改动插件文件无语法错（只剩 Linux 上无 SwiftUI/UIKit/GnoixPluginKit 的意料内报错）。诚实限度：SwiftUI 布局与 AVPlayerLayer 行为在 Linux 虚拟机上跑不了——代码审查 + 构建/测试而已，真正证明靠 CI xcodebuild + Jack 真机。

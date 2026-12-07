@@ -605,3 +605,28 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
   — verified by code review + unit tests; only CI xcodebuild +
   Jack's device prove the plugin target compiles and the fixes
   hold on device.
+
+## 11. 1.0.3 — 三处真机修复（Jack 2026-12-07 01:00 HST，四张截图）
+
+### 11a. 迷你播放器切页消失
+- 根因（代码核实）：PlayerBar 只渲染在 YTPlaylistHomeView 的 NavigationStack 内 ZStack 底部，push TrackListView 后即被替换，音乐继续播、条没了。
+- 修法：新增 `YTPlaylistRootView`（`YTPlaylistHomeView.swift`），持有 `@StateObject YTPlaylistViewModel`，在模块根用 `.safeAreaInset(edge: .bottom)` 把 PlayerBar 钉在 NavigationStack 之上；`YTPlaylistHomeView` 改为接 `viewModel` 参数；`YTPlaylistModule.makeRootView` 返回 RootView。Now Playing 的 fullScreenCover 挂在 PlayerBar 上，随之一同上移，切页也不掉。TrackListView 不动（已接 viewModel）。
+- 附带：safeAreaInset 让列表内容不再从播放器条下面滑过。
+
+### 11b. Now Playing 全形态错乱
+- 截图证实：外屏/内屏、横屏/竖屏全错——封面被推到右侧裁掉，标题/进度条/按钮跑出右边缘，剩余时间看不见。不只横屏。
+- 根因（代码核实）：`NowPlayingView` 按竖屏假设布局——封面尺寸取 `container.width` 配固定 360pt 顶栏常量；内容完全忽略 `safeAreaInsets`。Duo 侧栏（内屏横屏）与 Dynamic Island/状态药丸占掉的空间把整列往右顶出屏。
+- 修法：GeometryReader 按宽高比分支。竖屏竖排，封面盒子 `min(宽-边距, 高×0.45)`；横屏 Apple Music 式两列，封面在左、尺寸按高度取（宽×0.44、高×0.82），标题/进度/控制在右列左对齐，顶栏（返回 + 视频开关）横跨整宽。全部内容按 `geo.safeAreaInsets` + 基础边距留白，只有模糊背景 `ignoresSafeArea`。封面一律 `.aspectRatio(1, .fit)` + `.frame(maxWidth:maxHeight:)`，绝不可能溢出盒子。横屏控制组间距收紧、播放键缩小。外观不变（模糊封面底 + 暗渐变、白字、弹簧动画）。无固定宽度、无固定顶栏常量。
+
+### 11c. 视频播不出来
+- 两个实锤：(a) `videoEnabled` 默认关，打开 Now Playing 时没有任何地方开它——点播放器只看到静态封面；(b) `PlayerLayerView` 把 AVPlayerLayer 当普通 sublayer，只在 `updateUIView` 里设 frame，SwiftUI 转屏/折叠/容器变化时不保证调它，层长期是旧（常为 0）尺寸，视频看不见——合成其实在播。
+- 修法：`openNowPlaying()` 自动开视频（`videoWanted` 标志）；切歌后 `playCurrent()` 在解析完成时为新曲重开；关 Now Playing/手动关/停止时清除标志；解析未完成时不报错（`playCurrent` 随后补开）；合成中途关掉或关页面，合成完成后不偷偷换上视频。`PlayerLayerView` 改成 `layerClass = AVPlayerLayer` 的 backing layer，UIKit 自己跟尺寸；`videoGravity` 改 `.resizeAspect`（方形封面区放 16:9 视频留黑边，不裁切）。合成失败仍只显示“视频暂不可用”，音频继续。`resolveMedia` 不动（`progressiveAudioURL`/`videoURL` 本就随 HLS 一起返回）。
+- 无新增本地化字符串（复用 `nowplaying.loadingVideo` / `nowplaying.videoUnavailable` 两个旧 key）。
+
+### 11d. Verification summary (this VM, 2026-12-07)
+- `swift build` clean (YTPlaylistCore only — the plugin target needs Xcode/GnoixPluginKit; see Package.swift).
+- `swift test`: 81 tests, 0 failures, 2 skipped (the two live tests, no env vars) — same count as 1.0.2; no core code changed, so no new tests.
+- `python3 scripts/check-project.py`: all checks pass.
+- `swiftc -parse` on the four changed plugin files: no syntax errors (only the expected "no such module" for SwiftUI/UIKit/GnoixPluginKit on Linux).
+- Version 1.0.3 consistent in `manifest.json`, `YTPlaylistModule.swift`, `GnoixPlugin-Info.plist`.
+- **Honest limits:** SwiftUI layout (portrait/landscape branch, safe-area padding) and AVPlayerLayer backing-layer behaviour cannot run on this Linux VM — verified by code review + build/tests only; only CI xcodebuild + Jack's device prove the plugin target compiles and the fixes hold on device, in all six Duo morphologies.
