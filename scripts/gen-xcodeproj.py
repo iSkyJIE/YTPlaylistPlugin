@@ -35,6 +35,14 @@ CORE_FILES = [
     "SourceResolver.swift",
     "LXSourceInfo.swift",
     "LXSourceLibrary.swift",
+    "MD5.swift",
+    "MusicMiguKuwo.swift",
+    "MusicCollections.swift",
+    "MusicBrowse.swift",
+    "MusicCollectionCatalogs.swift",
+    "NeteaseCollections.swift",
+    "AppleMusicCatalog.swift",
+    "FavoritesStore.swift",
 ]
 PLUGIN_FILES = [
     "YTPlaylistPluginEntry.swift",
@@ -53,6 +61,11 @@ PLUGIN_FILES = [
     "LXMusicProvider.swift",
     "LXSourceLibraryStore.swift",
     "LXSourcesView.swift",
+    "MusicBrowseView.swift",
+    "MusicCollectionView.swift",
+    "MusicArtistView.swift",
+    "AppleMusicAlbumView.swift",
+    "FavoritesView.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
