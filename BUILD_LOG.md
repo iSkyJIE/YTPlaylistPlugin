@@ -494,3 +494,8 @@ or signed URL anywhere. The only playlist ids in the repo are the
 three CI live-check env vars in `build.yml` (the same pattern as
 the two YouTube ids already there) — test fixtures, not product
 behaviour.
+
+## Build #24 失败 → 修复（2026-12-07 00:29 HST）
+- plugin-ios：“Package plugin” 编译失败，PlayerViewModel.swift 里 enableVideo()（async 函数）中 player.seek(to:) 缺少 await——async 上下文里编译器选的是 async 版 seek，必须 await。已补 await；另两处 player.seek 分别在同步函数 seek(to:) 与 swapToAudioOnly() 里，走同步版，无需 await。本地无法编插件目标（Linux 无 MediaPlayer/UIKit），以 CI xcodebuild 为准。
+- core-linux：编译通过，Live InnerTube check 被 YouTube 在 runner 数据中心 IP 上 403 拦截（BOT_CHECK），测试自述 “not a code failure”，重跑观察。
+- docs/INNERTUBE-MAPPING.md 在三次浏览器环境里授权均被拒未传上，随本次修复一同在新任务里重传。
