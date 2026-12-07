@@ -95,3 +95,28 @@
 "source.error.cancelled" = "已取消。";
 "source.error.noChannels" = "没有可用的音源通道，请检查设置里的音源开关。";
 
+"lx.title" = "LX 音源";
+"lx.footer" = "LX 音源是社区写的 .js 脚本，插件自带 0 个，只运行你在这里明确导入的脚本。脚本只联网取音频地址，不访问手机文件；导入前请确认来源可信。";
+"lx.empty" = "还没有导入 LX 音源，添加一个试试。";
+"lx.addTitle" = "添加 LX 音源";
+"lx.addURLPlaceholder" = "粘贴 .js 源脚本地址";
+"lx.add" = "添加";
+"lx.addFromPaste" = "粘贴脚本内容…";
+"lx.addFromFile" = "从文件导入…";
+"lx.importing" = "正在导入…";
+"lx.moveToTop" = "置顶";
+"lx.update" = "更新";
+"lx.delete" = "删除";
+"lx.notLoaded" = "未加载";
+"lx.cancel" = "取消";
+"lx.pasteTitle" = "粘贴 LX 源脚本";
+"lx.import.added" = "已添加 %@。";
+"lx.import.invalidURL" = "地址不对：请粘贴 http(s) 的 .js 脚本地址。";
+"lx.import.downloadFailed" = "下载失败，请检查网络或地址后重试。";
+"lx.import.notText" = "这个文件不是文本脚本。";
+"lx.import.tooLarge" = "脚本太大了（超过 9 MB）。";
+"lx.import.loadFailed" = "这个脚本加载失败，没有保存。";
+"lx.import.noOrigin" = "这个源没有下载地址，不能更新。";
+"lx.update.done" = "%@ 已更新。";
+"lx.update.unchanged" = "%@ 已经是最新了。";
+
