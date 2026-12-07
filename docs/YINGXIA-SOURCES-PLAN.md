@@ -5,10 +5,14 @@
 > Spotify 匹配播之外，也能搜 QQ / 网易云 / 酷我 / 咪咕的歌，并通过用户导入的 LX Music
 > 源脚本（.js）解析出音频地址直接播放。
 >
-> **许可证边界（硬性）：Yingxia 是 GPL-3.0，本插件是 AGPL-3.0。只学设计、不抄代码。**
-> 所有新代码均为原创实现；Yingxia 的 `lx.js` / `prelude.js` 等脚本文件**不得复制**进
-> 本仓库——须按公开的 LX Music 用户 API 文档（lyswhut/lx-music-desktop，见 §3.3）
-> 与本文描述的行为重新写。文档中出现的 Yingxia 文件名仅为“设计出处”标注。
+> **许可证与复用规则（2026-12-07 更新）：Yingxia 是 GPL-3.0，本插件是 AGPL-3.0。**
+> GPL 代码可以复用进插件，合起来按 AGPL-3.0 走，来源必须注明（见 VERIFICATION.md
+> 与相关代码注释）。做法是“能抄就抄、改着用”：映匣的 `lx.js` / `prelude.js` 等
+> 脚本与 Swift 实现可以直接拿来，按 Gnoix 插件模块与本插件现有协议改写适配，不必
+> 从零重写；但整段粘贴仍然编不过——映匣是完整 App，它的代码绑着自己的 App 壳、
+> 模型和导航，复用是逐段拿、逐段改。文档中出现的 Yingxia 文件名是来源标注。
+> 本计划的 §3 契约仍是行为级描述，可作改写的对照（另见公开的 LX Music 用户 API
+> 文档 lyswhut/lx-music-desktop，§3.3）。
 >
 > 状态：研究文档，不含代码改动。本地验证记录见 §7。
 
@@ -280,7 +284,9 @@ protocol MusicCatalogSource: Sendable {
 
 > 出处：Yingxia `Sources/TVCore/ScriptAssets/lx/lx.js`（行为描述）+
 > LX Music 官方文档（lyswhut/lx-music-desktop “Write custom music source scripts”）。
-> 以下契约是**行为级**描述，实现时须按此重写宿主侧 prelude，不得复制 Yingxia 的脚本。
+> 以下契约是**行为级**描述：宿主侧 prelude 可以直接拿 Yingxia 的实现按 JSC 桥
+> 改写适配，也可以按此契约重写——1.0.6 的实现是按此契约新写的（见
+> `Sources/YTPlaylistPlugin/LXHostAPI.swift`），不是复制。
 
 ### 3.1 脚本头部注释（导入时解析）
 
