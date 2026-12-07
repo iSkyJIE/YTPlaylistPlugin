@@ -26,6 +26,13 @@ CORE_FILES = [
     "MediaResolution.swift",
     "PlaybackTimeline.swift",
     "SpotifyClient.swift",
+    "MusicPlatform.swift",
+    "MusicSourceErrors.swift",
+    "PluginSettings.swift",
+    "MusicCatalogs.swift",
+    "CloudMusicChannels.swift",
+    "ChannelProviders.swift",
+    "SourceResolver.swift",
 ]
 PLUGIN_FILES = [
     "YTPlaylistPluginEntry.swift",
@@ -35,15 +42,29 @@ PLUGIN_FILES = [
     "Localization.swift",
     "NowPlayingView.swift",
     "VideoPlayerView.swift",
+    "PluginSettingsStore.swift",
+    "CloudMusicSubscription.swift",
+    "SettingsView.swift",
+    "MusicSearchView.swift",
 ]
 
-# File-reference ids (3000... series) and build-file ids (2000... series),
-# assigned in file order. The 1000... ids are the template's fixed ids for
-# project / target / groups / phases / configurations.
-core_refs = {f: "3000000000000000000000%02X" % (i + 1) for i, f in enumerate(CORE_FILES)}
-plugin_refs = {f: "3000000000000000000000%02X" % (i + 11) for i, f in enumerate(PLUGIN_FILES)}
-core_builds = {f: "2000000000000000000000%02X" % (i + 1) for i, f in enumerate(CORE_FILES)}
-plugin_builds = {f: "2000000000000000000000%02X" % (i + 11) for i, f in enumerate(PLUGIN_FILES)}
+# File-reference ids (3000... series) and build-file ids (2000... series).
+# The original 9 core files keep ids 01..09 and the original 7 plugin
+# files keep 0B..11; files added later use the 30.. (core) and 40..
+# (plugin) ranges, because the core series would otherwise run into
+# the plugin series once core has more than 10 files. The 1000... ids
+# are the template's fixed ids for project / target / groups / phases
+# / configurations.
+def core_id(i):
+    return 0x30 + (i - 9) if i >= 9 else i + 1
+
+def plugin_id(i):
+    return 0x40 + (i - 7) if i >= 7 else i + 11
+
+core_refs = {f: "3000000000000000000000%02X" % core_id(i) for i, f in enumerate(CORE_FILES)}
+plugin_refs = {f: "3000000000000000000000%02X" % plugin_id(i) for i, f in enumerate(PLUGIN_FILES)}
+core_builds = {f: "2000000000000000000000%02X" % core_id(i) for i, f in enumerate(CORE_FILES)}
+plugin_builds = {f: "2000000000000000000000%02X" % plugin_id(i) for i, f in enumerate(PLUGIN_FILES)}
 KIT_REF = "300000000000000000000020"
 KIT_BUILD = "200000000000000000000020"
 STRINGS_VARIANT = "300000000000000000000021"
