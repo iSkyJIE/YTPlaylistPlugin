@@ -23,6 +23,9 @@ CORE_FILES = [
     "PlaylistStore.swift",
     "PlaybackQueue.swift",
     "URLSession+Compat.swift",
+    "MediaResolution.swift",
+    "PlaybackTimeline.swift",
+    "SpotifyClient.swift",
 ]
 PLUGIN_FILES = [
     "YTPlaylistPluginEntry.swift",
@@ -30,6 +33,7 @@ PLUGIN_FILES = [
     "YTPlaylistHomeView.swift",
     "PlayerViewModel.swift",
     "Localization.swift",
+    "NowPlayingView.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series),
