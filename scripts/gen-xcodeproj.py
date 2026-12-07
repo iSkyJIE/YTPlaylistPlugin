@@ -33,6 +33,8 @@ CORE_FILES = [
     "CloudMusicChannels.swift",
     "ChannelProviders.swift",
     "SourceResolver.swift",
+    "LXSourceInfo.swift",
+    "LXSourceLibrary.swift",
 ]
 PLUGIN_FILES = [
     "YTPlaylistPluginEntry.swift",
@@ -46,6 +48,11 @@ PLUGIN_FILES = [
     "CloudMusicSubscription.swift",
     "SettingsView.swift",
     "MusicSearchView.swift",
+    "LXHostAPI.swift",
+    "JSCSourceRuntime.swift",
+    "LXMusicProvider.swift",
+    "LXSourceLibraryStore.swift",
+    "LXSourcesView.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
