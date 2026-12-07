@@ -28,12 +28,12 @@ struct SettingsView: View {
         Form {
             Section {
                 Picker(L.string("settings.audioQuality"), selection: $settingsStore.settings.audioQuality) {
-                    ForEach(AudioQualityPreference.allCases) { quality in
+                    ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
                         Text(audioQualityLabel(quality)).tag(quality)
                     }
                 }
                 Picker(L.string("settings.playerStyle"), selection: $settingsStore.settings.playerStyle) {
-                    ForEach(PlayerStyle.allCases) { style in
+                    ForEach(PlayerStyle.allCases, id: \.self) { style in
                         Text(playerStyleLabel(style)).tag(style)
                     }
                 }

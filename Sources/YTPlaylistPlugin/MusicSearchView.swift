@@ -38,7 +38,7 @@ struct MusicSearchView: View {
                         debounceTask?.cancel()
                         Task { await runSearch() }
                     }
-                    .onChange(of: query) { _, newValue in
+                    .onChange(of: query) { newValue in
                         debounceTask?.cancel()
                         saveMessageKey = nil
                         let text = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
