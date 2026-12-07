@@ -8,6 +8,8 @@
 "home.adding" = "正在读取歌单…";
 "home.hint" = "支持任意公开播放列表：YouTube（youtube.com / music.youtube.com 的 playlist 链接、带 list 参数的 watch 链接，或直接粘贴歌单 ID）与 Spotify（open.spotify.com 的 playlist 链接、spotify:playlist: 链接，或直接粘贴歌单 ID）。只读公开列表；YouTube 直接播，Spotify 曲目通过 YouTube 匹配播放，不匹配其他音源。";
 "home.myPlaylists" = "我的歌单";
+"home.collectedPlaylists" = "收藏歌单";
+"home.delete" = "删除";
 "home.emptyPlaylists" = "还没有歌单，上面粘贴一个公开播放列表链接试试。";
 "home.tracksCount" = "%d 首";
 "home.declaredTotal" = "共 %d 首";
@@ -21,9 +23,14 @@
 
 "player.unknownArtist" = "未知频道";
 "player.resolving" = "正在取音频…";
+"player.stop" = "停止";
+"player.more" = "更多";
+"player.scrubber" = "播放位置";
 
-"nowplaying.loadingVideo" = "正在加载视频…";
+"nowplaying.playVideo" = "播放视频";
 "nowplaying.videoUnavailable" = "视频暂不可用，继续播放音频。";
+
+"videoplayer.done" = "完成";
 
 "playlist.error.invalidInput" = "链接不对：请粘贴 YouTube 或 Spotify 播放列表链接，或直接粘贴歌单 ID。";
 "playlist.error.network" = "网络出错，请检查网络后重试。";
