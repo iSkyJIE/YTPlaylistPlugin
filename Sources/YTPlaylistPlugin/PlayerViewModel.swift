@@ -33,27 +33,30 @@ public final class PlayerViewModel: ObservableObject {
     @Published public private(set) var duration: Double = 0
     /// Full-screen Now Playing (Apple Music style) presentation.
     /// Public setter: SwiftUI's fullScreenCover binding writes it
-    /// on interactive dismiss (the view then calls
-    /// `nowPlayingDismissed()` for cleanup).
+    /// on interactive dismiss.
     @Published public var nowPlayingPresented = false
-    /// Video in the Now Playing artwork area (itag 134 + itag 140
-    /// composition). Off by default; audio keeps playing either way.
-    @Published public private(set) var videoEnabled = false
-    @Published public private(set) var videoLoading = false
+    /// Full-screen video player presentation. The video player plays
+    /// one URL — the track's HLS master, which carries H.264 video
+    /// variants plus AAC audio — on the shared AVPlayer, then swaps
+    /// back to the audio-only item when it closes.
+    @Published public var videoPresented = false
+    /// Set when "Play Video" is tapped but the track has no HLS
+    /// master to play: the message shows in Now Playing and the
+    /// audio keeps playing.
     @Published public private(set) var videoErrorKey: String?
-    /// The user wants video while Now Playing is open (set when it
-    /// opens, cleared when video is toggled off or playback stops).
-    /// A track change drops the old composition; playCurrent()
-    /// re-enables for the new track when this is still set.
-    private var videoWanted = false
+    /// Guards the delayed video open (Now Playing must finish
+    /// closing first): a track change, a stop, or a close bumps it
+    /// and the pending open is discarded.
+    private var videoOpenGeneration = 0
 
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var consecutiveFailures = 0
     private static let maxConsecutiveFailures = 3
 
-    /// The media resolved for the current track (audio source, video
-    /// URL, true length), in memory only — never persisted.
+    /// The media resolved for the current track (audio source, HLS
+    /// master URL for the video player, true length), in memory
+    /// only — never persisted.
     private var resolvedMedia: ResolvedMedia?
     /// Known true length of the current track
     /// (`videoDetails.lengthSeconds`, else the listing duration).
@@ -258,10 +261,9 @@ public final class PlayerViewModel: ObservableObject {
         currentTrack = nil
         currentTime = 0
         duration = 0
-        videoEnabled = false
-        videoLoading = false
         videoErrorKey = nil
-        videoWanted = false
+        videoPresented = false
+        videoOpenGeneration += 1
         nowPlayingPresented = false
         detachedTrack = nil
         resolvedMedia = nil
@@ -282,10 +284,12 @@ public final class PlayerViewModel: ObservableObject {
         errorKey = nil
         isResolving = true
         hasSynthesizedEnd = false
-        // A new track means a video composition (if any) belongs to
-        // the old track: drop back to audio-only for the new one.
-        // Now Playing itself stays open.
-        if videoEnabled { videoEnabled = false }
+        // Video is per-track and explicit: a track change closes
+        // the video player (if open) and invalidates a pending
+        // video open, so an old track's master URL can never be
+        // swapped in under the new track.
+        videoOpenGeneration += 1
+        videoPresented = false
         defer { isResolving = false }
         do {
             let videoId = try await youTubeVideoID(for: track)
@@ -301,11 +305,6 @@ public final class PlayerViewModel: ObservableObject {
             isPlaying = true
             updateNowPlaying()
             fetchArtwork(for: track)
-            // Now Playing is open and video is wanted: the new
-            // track needs a fresh composition for its own URLs.
-            if nowPlayingPresented && videoWanted {
-                await enableVideo()
-            }
             log("Playing \(track.videoId) -> \(videoId) (\(media.audio.label), resolved at play time)")
         } catch let error as PlaylistError {
             consecutiveFailures += 1
@@ -439,66 +438,77 @@ public final class PlayerViewModel: ObservableObject {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
-    // MARK: - Now Playing presentation + video
+    // MARK: - Now Playing presentation + video player
+    //
+    // Video is an explicit action, not automatic: "Play Video" in
+    // Now Playing (button + menu item) opens a full-screen video
+    // player with ONE URL — the track's HLS master, which carries
+    // H.264 video variants plus AAC audio, so AVPlayer plays it
+    // directly with adaptive quality. No AVMutableComposition: the
+    // 1.0.2/1.0.3 composition of a video-only itag with itag-140
+    // audio was deleted in 1.0.4 after verifying live that the
+    // master carries video (see VERIFICATION.md §12).
+    //
+    // The open follows Yingxia's MusicVideoViews pattern: Now
+    // Playing closes first, then the video player opens after a
+    // short delay so the two presentations never overlap. Closing
+    // the video player swaps back to the audio-only item at the
+    // same position and keeps playing.
 
-    /// Open the full-screen Now Playing view. Video turns on with
-    /// it: tapping the player to expand means "show me the video"
-    /// (1.0.2 left video off by default and nothing ever turned it
-    /// on, so the artwork area stayed a still cover). The video
-    /// toggle in the top bar still turns it off.
-    public func openNowPlaying() {
-        nowPlayingPresented = true
-        videoWanted = true
-        setVideoEnabled(true)
+    /// "3/12" for the Now Playing subtitle (Yingxia's queue line);
+    /// nil for a one-track queue.
+    public var queuePositionText: String? {
+        guard let queue, queue.tracks.count > 1 else { return nil }
+        let position = queue.queuePosition
+        return "\(position.index)/\(position.total)"
     }
 
-    /// Close it from the chevron button. Video (if on) goes back to
-    /// audio-only at the current position; playback continues.
+    /// Audio quality label for the Now Playing status row
+    /// ("HLS" / "itag 140"); nil while nothing is resolved.
+    public var audioSourceLabel: String? {
+        resolvedMedia?.audio.label
+    }
+
+    /// Open the full-screen Now Playing view.
+    public func openNowPlaying() {
+        nowPlayingPresented = true
+    }
+
+    /// Close it from the chevron button.
     public func closeNowPlaying() {
-        if videoEnabled { disableVideo() }
         nowPlayingPresented = false
     }
 
-    /// Called when Now Playing dismisses any other way (interactive
-    /// swipe-down). Same cleanup as the chevron button.
-    public func nowPlayingDismissed() {
-        if videoEnabled { disableVideo() }
-    }
-
-    /// Turn the video in the Now Playing artwork area on or off.
-    public func setVideoEnabled(_ enabled: Bool) {
-        if enabled {
-            Task { await enableVideo() }
-        } else {
-            disableVideo()
-        }
-    }
-
-    /// Build the video item (itag 134 video + itag 140 audio in one
-    /// composition) and swap to it at the current position. A failure
-    /// only marks the video unavailable — the audio keeps playing.
-    private func enableVideo() async {
-        guard !videoEnabled, let track = currentTrack else { return }
-        // Not resolved yet (opened while the track is still
-        // resolving): stay silent — playCurrent() re-enables once
-        // the media is in. Only a resolved track with no video
-        // formats at all reports unavailable.
-        guard let media = resolvedMedia else { return }
-        guard let videoURL = media.videoURL,
-              let audioURL = media.progressiveAudioURL else {
+    /// Open the full-screen video player for the current track.
+    /// No HLS master (or nothing resolved yet while the track is
+    /// still resolving) -> the "video unavailable" message in Now
+    /// Playing and the audio keeps playing.
+    public func openVideoPlayer() {
+        guard let media = resolvedMedia, let masterURL = media.hlsMasterURL else {
+            // Still resolving: stay silent — there is nothing to
+            // report yet, and the media will be in shortly.
+            if resolvedMedia == nil { return }
             videoErrorKey = "nowplaying.videoUnavailable"
             return
         }
-        videoLoading = true
         videoErrorKey = nil
-        defer { videoLoading = false }
-        do {
-            let item = try await buildVideoItem(videoURL: videoURL, audioURL: audioURL)
-            // The user may have closed Now Playing, or toggled
-            // video off, while the composition was building: do
-            // not swap a video item in behind their back.
-            guard nowPlayingPresented, videoWanted else { return }
+        // Now Playing closes first; the video player opens after
+        // the dismissal finishes, so the presentations never
+        // overlap (Yingxia's playMusicVideo does the same 700 ms
+        // wait; 500 ms is enough for our cover animation).
+        nowPlayingPresented = false
+        videoOpenGeneration += 1
+        let generation = videoOpenGeneration
+        let track = currentTrack
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            // A track change, a stop, or a close while waiting
+            // invalidates this open — never swap an old track's
+            // master in under a new track.
+            guard generation == videoOpenGeneration,
+                  let track, currentTrack?.videoId == track.videoId else { return }
             let position = currentTime
+            let item = AVPlayerItem(url: masterURL)
             player.replaceCurrentItem(with: item)
             hasSynthesizedEnd = false
             if position > 0 {
@@ -506,30 +516,17 @@ public final class PlayerViewModel: ObservableObject {
             }
             player.play()
             isPlaying = true
-            videoEnabled = true
+            videoPresented = true
             updateNowPlaying()
-        } catch {
-            log("Video composition failed for \(track.videoId): \(error.localizedDescription)")
-            videoErrorKey = "nowplaying.videoUnavailable"
+            log("Video player opened for \(track.videoId) (HLS master, at \(Int(position))s)")
         }
     }
 
-    private func disableVideo() {
-        // Clear the want first: the toggle can fire while a
-        // composition is still building (videoEnabled is still
-        // false), and the pending enableVideo must not switch
-        // video back on after the user just turned it off.
-        videoWanted = false
-        guard videoEnabled else { return }
-        videoEnabled = false
-        swapToAudioOnly()
-    }
-
-    /// Swap back to the audio-only item at the current position
-    /// (used when video turns off and when Now Playing dismisses).
-    /// Background audio keeps working: the item is the same HLS /
-    /// progressive audio the player had before the video.
-    private func swapToAudioOnly() {
+    /// Close the video player and swap back to the audio-only item
+    /// at the same position. Playback continues.
+    public func closeVideoPlayer() {
+        videoOpenGeneration += 1
+        videoPresented = false
         guard let media = resolvedMedia else { return }
         let position = currentTime
         let item = AVPlayerItem(url: media.audio.url)
@@ -540,36 +537,6 @@ public final class PlayerViewModel: ObservableObject {
         }
         if isPlaying { player.play() }
         updateNowPlaying()
-    }
-
-    /// One composition from the video-only and audio-only files:
-    /// duration = min(video, audio), capped at the trusted length
-    /// (both files can misreport their duration — the same empty
-    /// `stts` quirk as the audio fallback — so the trusted length
-    /// is the cap, never the asset's own duration). Inserted at
-    /// zero, so the composition timeline IS the true timeline and
-    /// seeking stays 1:1.
-    private func buildVideoItem(videoURL: URL, audioURL: URL) async throws -> AVPlayerItem {
-        let videoAsset = AVURLAsset(url: videoURL)
-        let audioAsset = AVURLAsset(url: audioURL)
-        let videoDuration = try await videoAsset.load(.duration)
-        let audioDuration = try await audioAsset.load(.duration)
-        var length = min(videoDuration.seconds, audioDuration.seconds)
-        if let trusted = trustedDuration { length = min(length, trusted) }
-        guard length.isFinite, length > 0 else {
-            throw PlaylistError.playability("video composition: bad duration")
-        }
-        let range = CMTimeRange(start: .zero, duration: CMTime(seconds: length, preferredTimescale: 600))
-        let composition = AVMutableComposition()
-        guard let videoTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
-              let audioTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid),
-              let videoAssetTrack = try await videoAsset.loadTracks(withMediaType: .video).first,
-              let audioAssetTrack = try await audioAsset.loadTracks(withMediaType: .audio).first else {
-            throw PlaylistError.playability("video composition: missing track")
-        }
-        try videoTrack.insertTimeRange(range, of: videoAssetTrack, at: .zero)
-        try audioTrack.insertTimeRange(range, of: audioAssetTrack, at: .zero)
-        return AVPlayerItem(asset: composition)
     }
 
     /// Wire the lock screen / headset / Control Center commands to the

@@ -148,12 +148,10 @@ final class YTPlaylistViewModel: ObservableObject {
         }
     }
 
-    func delete(at offsets: IndexSet) {
-        for index in offsets {
-            let playlist = playlists[index]
-            Task {
-                playlists = try await store.remove(playlistId: playlist.playlistId)
-            }
+    /// Delete one playlist (the shelf card's context menu).
+    func delete(_ playlist: SavedPlaylist) {
+        Task {
+            playlists = try await store.remove(playlistId: playlist.playlistId)
         }
     }
 }
@@ -211,7 +209,11 @@ struct YTPlaylistHomeView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            // The container width drives the shelf card size (see
+            // below): ~42% of the width, capped, so the shelf fits
+            // every Duo morphology with no fixed widths anywhere.
+            GeometryReader { geo in
+                List {
                     Section {
                         HStack {
                             TextField(L.string("home.urlPlaceholder"), text: $viewModel.urlText)
@@ -245,69 +247,117 @@ struct YTPlaylistHomeView: View {
                         }
                     }
 
-                    Section(L.string("home.myPlaylists")) {
-                        if viewModel.playlists.isEmpty {
-                            Text(L.string("home.emptyPlaylists"))
-                                .foregroundStyle(.secondary)
-                        } else {
-                            ForEach(viewModel.playlists) { playlist in
-                                NavigationLink {
-                                    TrackListView(playlist: playlist, viewModel: viewModel)
-                                } label: {
-                                    playlistRow(playlist)
-                                }
-                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    Button {
-                                        Task { await viewModel.refresh(playlist) }
-                                    } label: {
-                                        Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
-                                    }
-                                    .tint(.blue)
-                                }
-                            }
-                            .onDelete { viewModel.delete(at: $0) }
-                        }
-                    }
+                    collectedPlaylistsSection(containerWidth: geo.size.width)
                 }
                 .navigationTitle(L.string("plugin.title"))
+            }
         }
     }
 
-    private func playlistRow(_ playlist: SavedPlaylist) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
+    /// "收藏歌单": a horizontal shelf of playlist cards (Yingxia
+    /// shelf style), one card per saved playlist — the only
+    /// playlist display; the vertical "我的歌单" list is gone.
+    /// Card width is relative (~42% of the container, capped at
+    /// 220 pt) and card height derives from it, so the shelf fits
+    /// all six Duo morphologies. Tapping a card opens the same
+    /// TrackListView the old list row opened; long-press offers
+    /// Refresh (manual sync) and Delete.
+    private func collectedPlaylistsSection(containerWidth: CGFloat) -> some View {
+        let cardWidth = min(containerWidth * 0.42, 220)
+        // Cover (16:10) + title + count/badge + date rows.
+        let cardHeight = cardWidth * 0.6 + 96
+        return Section {
+            if viewModel.playlists.isEmpty {
+                Text(L.string("home.emptyPlaylists"))
+                    .foregroundStyle(.secondary)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(viewModel.playlists) { playlist in
+                            NavigationLink {
+                                TrackListView(playlist: playlist, viewModel: viewModel)
+                            } label: {
+                                playlistCard(playlist, width: cardWidth, height: cardHeight)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button {
+                                    Task { await viewModel.refresh(playlist) }
+                                } label: {
+                                    Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
+                                }
+                                Button(role: .destructive) {
+                                    viewModel.delete(playlist)
+                                } label: {
+                                    Label(L.string("home.delete"), systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.vertical, 2)
+                }
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            }
+        } header: {
+            Text(L.string("home.collectedPlaylists"))
+        }
+    }
+
+    /// One shelf card: cover (the first track's cover, music.note
+    /// placeholder when the list has none), title (2 lines), track
+    /// count + source badge, last-sync date, and the refreshing
+    /// spinner on the card being synced.
+    private func playlistCard(_ playlist: SavedPlaylist, width: CGFloat, height: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let cover = playlist.tracks.first?.coverURL {
+                AsyncImage(url: cover) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.2)
+                }
+                .frame(width: width, height: width * 0.6)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            } else {
+                Image(systemName: "music.note")
+                    .font(.title)
+                    .foregroundStyle(.secondary)
+                    .frame(width: width, height: width * 0.6)
+                    .background(Color.secondary.opacity(0.2))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            VStack(alignment: .leading, spacing: 4) {
                 Text(playlist.title)
                     .font(.headline)
                     .lineLimit(2)
-                // Source badge: where the list comes from.
-                Text(playlist.effectiveSource == .spotify ? "Spotify" : "YouTube")
-                    .font(.caption2)
-                    .fontWeight(.semibold)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.secondary.opacity(0.15))
-                    .clipShape(Capsule())
-            }
-            HStack(spacing: 8) {
-                Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
-                if let total = playlist.declaredTotalCount, total > playlist.tracks.count {
-                    Text(String(format: L.string("home.declaredTotal"), total))
+                HStack(spacing: 6) {
+                    Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
+                    if let total = playlist.declaredTotalCount, total > playlist.tracks.count {
+                        Text(String(format: L.string("home.declaredTotal"), total))
+                    }
+                    // Source badge: where the list comes from.
+                    Text(playlist.effectiveSource == .spotify ? "Spotify" : "YouTube")
+                        .font(.caption2)
+                        .fontWeight(.semibold)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.secondary.opacity(0.15))
+                        .clipShape(Capsule())
+                    if viewModel.refreshingPlaylistId == playlist.playlistId {
+                        ProgressView()
+                    }
                 }
-                if !playlist.isComplete {
-                    Label(L.string("home.incomplete"), systemImage: "exclamationmark.circle")
-                }
-                if viewModel.refreshingPlaylistId == playlist.playlistId {
-                    ProgressView()
-                }
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            // Last sync (or the save date before any sync).
-            Text(playlist.effectiveLastSync.formatted(date: .abbreviated, time: .omitted))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                // Last sync (or the save date before any sync).
+                Text(playlist.effectiveLastSync.formatted(date: .abbreviated, time: .omitted))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 2)
         }
-        .padding(.vertical, 2)
+        .frame(width: width, height: height, alignment: .top)
     }
 }
 
@@ -440,13 +490,22 @@ struct TrackListView: View {
     }
 }
 
-// MARK: - Mini player (Apple Music style)
+// MARK: - Mini player
 //
-// Liquid Glass mini player: cover + title/artist + prev/play/next
-// + a thin progress line. Tapping the track info expands to the
-// full-screen Now Playing view; shuffle/repeat/stop live there.
+// Yingxia's MusicMiniPlayer pattern (design studied, code written
+// fresh): a strip — square cover that crossfades on track change,
+// title/artist, play/pause, next, stop. Tap opens Now Playing;
+// a sideways swipe changes the song (left: next, right: previous),
+// with the content following the finger and fading as it goes.
+// A context menu offers Stop. The thin progress line stays.
+// Root-level persistence is unchanged (1.0.3): the bar lives in
+// YTPlaylistRootView's safeAreaInset, above the NavigationStack,
+// so it survives every navigation push.
 struct PlayerBar: View {
     @ObservedObject var player: PlayerViewModel
+    /// How far the cover and title follow a sideways swipe, which
+    /// changes the song.
+    @State private var swipe: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -461,20 +520,24 @@ struct PlayerBar: View {
                         }
                         .frame(width: 44, height: 44)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
+                        // The next song's cover fades in over this
+                        // one, as in Music, rather than cutting to it.
+                        .id(cover)
+                        .transition(.opacity)
                     } else {
                         Image(systemName: "music.note")
                             .frame(width: 44, height: 44)
                             .background(Color.secondary.opacity(0.2))
                             .clipShape(RoundedRectangle(cornerRadius: 6))
                     }
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 1) {
                         Text(player.currentTrack?.title ?? "")
-                            .font(.subheadline)
+                            .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                         if let errorKey = player.errorKey {
                             Button(L.string(errorKey)) { player.clearError() }
                                 .font(.footnote)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(.orange)
                                 .lineLimit(1)
                         } else {
                             Text(player.currentTrack?.artist ?? L.string("player.unknownArtist"))
@@ -486,28 +549,52 @@ struct PlayerBar: View {
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { player.openNowPlaying() }
+                // Swipe: the cover and title follow the finger and
+                // fade; past the ends of the queue it only gives a
+                // little (resistance), as in Yingxia.
+                .offset(x: swipe)
+                .opacity(1 - min(abs(swipe) / 120, 0.7))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
+                .animation(.easeInOut(duration: 0.35), value: player.currentTrack?.coverURL)
 
                 Spacer()
 
-                if player.isResolving {
-                    ProgressView()
-                }
-                Button {
-                    player.previousTrack()
-                } label: {
-                    Image(systemName: "backward.fill")
-                }
-                Button {
-                    player.togglePlayPause()
-                } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                Group {
+                    if player.isResolving {
+                        ProgressView()
+                            .frame(width: 36, height: 36)
+                    } else {
+                        Button {
+                            player.togglePlayPause()
+                        } label: {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .frame(width: 36, height: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Button {
+                        player.nextTrack()
+                    } label: {
+                        Image(systemName: "forward.fill")
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    // Closes the strip without opening Now Playing
+                    // first; playback stops.
+                    Button {
+                        player.stop()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
                 }
                 .font(.title3)
-                Button {
-                    player.nextTrack()
-                } label: {
-                    Image(systemName: "forward.fill")
-                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
@@ -531,10 +618,38 @@ struct PlayerBar: View {
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .shadow(radius: 4)
-        .fullScreenCover(isPresented: $player.nowPlayingPresented, onDismiss: {
-            player.nowPlayingDismissed()
-        }) {
+        // A swipe across the strip changes the song: left for the
+        // next, right for the one before.
+        .simultaneousGesture(DragGesture(minimumDistance: 16)
+            .onChanged { drag in
+                let width = drag.translation.width
+                guard abs(width) > abs(drag.translation.height) else { return }
+                // Past the last song (or before the first) it only
+                // gives a little.
+                let canMove = width < 0 ? (player.queue?.hasNext == true) : (player.queue?.hasPrevious == true)
+                swipe = canMove ? width : width / 4
+            }
+            .onEnded { drag in
+                let width = drag.translation.width
+                if abs(width) > 60, abs(width) > abs(drag.translation.height) * 2 {
+                    if width < 0, player.queue?.hasNext == true {
+                        player.nextTrack()
+                    } else if width > 0, player.queue?.hasPrevious == true {
+                        player.previousTrack()
+                    }
+                }
+                withAnimation(.spring(duration: 0.3)) { swipe = 0 }
+            })
+        .contextMenu {
+            Button(role: .destructive) { player.stop() } label: {
+                Label(L.string("player.stop"), systemImage: "xmark")
+            }
+        }
+        .fullScreenCover(isPresented: $player.nowPlayingPresented) {
             NowPlayingView(player: player)
+        }
+        .fullScreenCover(isPresented: $player.videoPresented) {
+            VideoPlayerView(player: player)
         }
     }
 
