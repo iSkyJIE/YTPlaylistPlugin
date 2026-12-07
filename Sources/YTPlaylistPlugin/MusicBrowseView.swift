@@ -82,7 +82,7 @@ struct MusicBrowseShelves: View {
                     } label: {
                         HStack(spacing: 4) {
                             Text(shelfTitle(section.id))
-                                .font(.title3.bold)
+                                .font(.title3.bold())
                             Image(systemName: "chevron.right")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)

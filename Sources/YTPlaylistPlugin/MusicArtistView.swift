@@ -61,7 +61,7 @@ struct MusicArtistView: View {
                             .fontWeight(.semibold)
                             .foregroundStyle(.purple)
                         Text(name)
-                            .font(.title2.bold)
+                            .font(.title2.bold())
                             .lineLimit(2)
                         if let record {
                             HStack(spacing: 6) {

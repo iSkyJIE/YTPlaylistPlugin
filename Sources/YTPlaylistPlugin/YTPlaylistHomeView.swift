@@ -894,7 +894,7 @@ struct YTPlaylistHomeView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(L.string("history.title"))
-                    .font(.title3.bold)
+                    .font(.title3.bold())
                 Spacer()
                 Button(L.string("home.clear")) {
                     Task { await viewModel.clearHistory() }
@@ -983,7 +983,7 @@ struct YTPlaylistHomeView: View {
                 .font(.largeTitle)
                 .foregroundStyle(.secondary)
             Text(L.string("home.emptyTitle"))
-                .font(.title2.bold)
+                .font(.title2.bold())
             Text(L.string("home.emptyBody"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)

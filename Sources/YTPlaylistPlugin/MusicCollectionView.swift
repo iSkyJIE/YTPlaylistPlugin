@@ -68,7 +68,7 @@ struct MusicCollectionView: View {
                             .fontWeight(.semibold)
                             .foregroundStyle(.purple)
                         Text(collection.title)
-                            .font(.title2.bold)
+                            .font(.title2.bold())
                             .lineLimit(2)
                         Text(detailsText)
                             .font(.footnote)

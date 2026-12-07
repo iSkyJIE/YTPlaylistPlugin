@@ -1,4 +1,5 @@
 import SwiftUI
+import GnoixPluginKit
 
 // MARK: - Music search (1.0.9, Yingxia UI spec §5)
 //

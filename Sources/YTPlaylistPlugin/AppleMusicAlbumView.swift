@@ -64,7 +64,7 @@ struct AppleMusicAlbumView: View {
                             .fontWeight(.semibold)
                             .foregroundStyle(.purple)
                         Text(metadata.title)
-                            .font(.title2.bold)
+                            .font(.title2.bold())
                             .lineLimit(2)
                         if let artist = metadata.artist, !artist.isEmpty {
                             Button {
