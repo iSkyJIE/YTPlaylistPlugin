@@ -2,6 +2,10 @@
 """Verify the plugin tree is internally consistent (no Xcode needed).
 
 Checks:
+  0. project.pbxproj parses as a strict OpenStep (old-style ASCII)
+     plist — the format xcodebuild reads. A generator bug once emitted
+     `,,` between list items (CI run 47773729733: "project is corrupt"),
+     which regex checks cannot see, so the syntax is validated here.
   1. Every .swift file referenced in project.pbxproj exists on disk, and
      every .swift file on disk is referenced (Sources/ only).
   2. Every L.string("...") key used in Sources/YTPlaylistPlugin exists
@@ -28,6 +32,205 @@ def check(condition, message):
     print(("PASS " if condition else "FAIL ") + message)
     if not condition:
         failures.append(message)
+
+
+# 0. Strict OpenStep plist parser (stdlib only; no Xcode, no pip package).
+# The `pbxproj` pip package was tried and rejects even proven,
+# Xcode-generated project files (YTDLP/MagicDD), so it cannot tell a good
+# pbxproj from a corrupt one. This small parser is validated against
+# those same known-good files: it accepts them and rejects `,,`.
+class OpenStepError(Exception):
+    pass
+
+
+class _Tokenizer:
+    def __init__(self, text):
+        self.text = text
+        self.i = 0
+        self.n = len(text)
+
+    def line(self, pos):
+        return self.text.count("\n", 0, pos) + 1
+
+    def skip_ws_comments(self):
+        while self.i < self.n:
+            c = self.text[self.i]
+            if c in " \t\r\n":
+                self.i += 1
+            elif c == "/" and self.i + 1 < self.n and self.text[self.i + 1] == "/":
+                j = self.text.find("\n", self.i)
+                self.i = self.n if j == -1 else j + 1
+            elif c == "/" and self.i + 1 < self.n and self.text[self.i + 1] == "*":
+                j = self.text.find("*/", self.i + 2)
+                if j == -1:
+                    raise OpenStepError(f"line {self.line(self.i)}: unterminated /* comment")
+                self.i = j + 2
+            else:
+                break
+
+    def next_token(self):
+        """(kind, value, pos); kind in { } ( ) = ; , string data EOF."""
+        self.skip_ws_comments()
+        if self.i >= self.n:
+            return ("EOF", None, self.i)
+        pos = self.i
+        c = self.text[self.i]
+        if c in "{}()=;,":
+            self.i += 1
+            return (c, c, pos)
+        if c == '"':
+            return ("string", self._quoted(), pos)
+        if c == "<":
+            j = self.text.find(">", self.i)
+            if j == -1:
+                raise OpenStepError(f"line {self.line(pos)}: unterminated <data>")
+            val = self.text[self.i + 1:j]
+            if not re.fullmatch(r"[0-9A-Fa-f \t\r\n]*", val):
+                raise OpenStepError(f"line {self.line(pos)}: bad <data> contents")
+            self.i = j + 1
+            return ("data", val, pos)
+        j = self.i
+        while j < self.n:
+            ch = self.text[j]
+            if ch in " \t\r\n{}()=;,\"":
+                break
+            if ch == "/" and j + 1 < self.n and self.text[j + 1] in "/*":
+                break
+            j += 1
+        if j == self.i:
+            raise OpenStepError(f"line {self.line(pos)}: unexpected character {c!r}")
+        val = self.text[self.i:j]
+        self.i = j
+        return ("string", val, pos)
+
+    def _quoted(self):
+        out = []
+        i = self.i + 1
+        while i < self.n:
+            c = self.text[i]
+            if c == '"':
+                self.i = i + 1
+                return "".join(out)
+            if c == "\\" and i + 1 < self.n:
+                nxt = self.text[i + 1]
+                mapping = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\"}
+                if nxt in mapping:
+                    out.append(mapping[nxt])
+                    i += 2
+                    continue
+                if nxt in "Uu":
+                    digits = 8 if nxt == "U" else 4
+                    hexpart = self.text[i + 2:i + 2 + digits]
+                    if len(hexpart) == digits and re.fullmatch(r"[0-9A-Fa-f]+", hexpart):
+                        out.append(chr(int(hexpart, 16)))
+                        i += 2 + digits
+                        continue
+                out.append(nxt)
+                i += 2
+                continue
+            if c == "\n":
+                raise OpenStepError(f"line {self.line(i)}: newline inside quoted string")
+            out.append(c)
+            i += 1
+        raise OpenStepError(f"line {self.line(self.i)}: unterminated quoted string")
+
+
+class _OpenStepParser:
+    def __init__(self, text):
+        self.tok = _Tokenizer(text)
+        self.cur = self.tok.next_token()
+
+    def error(self, msg):
+        raise OpenStepError(f"line {self.tok.line(self.cur[2])}: {msg} (got {self.cur[0]} {self.cur[1]!r})")
+
+    def eat(self, kind):
+        if self.cur[0] != kind:
+            self.error(f"expected {kind!r}")
+        val = self.cur[1]
+        self.cur = self.tok.next_token()
+        return val
+
+    def parse(self):
+        value = self.parse_value()
+        if self.cur[0] != "EOF":
+            self.error("trailing data after top-level value")
+        return value
+
+    def parse_value(self):
+        if self.cur[0] == "{":
+            return self.parse_dict()
+        if self.cur[0] == "(":
+            return self.parse_array()
+        if self.cur[0] in ("string", "data"):
+            val = self.cur[1]
+            self.cur = self.tok.next_token()
+            return val
+        self.error("expected a value")
+
+    def parse_dict(self):
+        self.eat("{")
+        result = {}
+        while self.cur[0] != "}":
+            if self.cur[0] == "EOF":
+                self.error("unterminated dict")
+            if self.cur[0] != "string":
+                self.error("expected a dict key")
+            key = self.cur[1]
+            self.cur = self.tok.next_token()
+            self.eat("=")
+            result[key] = self.parse_value()
+            self.eat(";")
+        self.eat("}")
+        return result
+
+    def parse_array(self):
+        self.eat("(")
+        result = []
+        while self.cur[0] != ")":
+            if self.cur[0] == "EOF":
+                self.error("unterminated array")
+            result.append(self.parse_value())
+            if self.cur[0] == ",":
+                self.cur = self.tok.next_token()
+                continue
+            if self.cur[0] == ")":
+                break
+            self.error("expected ',' or ')' in array")
+        self.eat(")")
+        return result
+
+
+def parse_openstep(text):
+    return _OpenStepParser(text).parse()
+
+
+# 0. pbxproj is strict OpenStep plist (what xcodebuild reads).
+try:
+    _pbx = parse_openstep(open(os.path.join(ROOT, "YTPlaylistPlugin.xcodeproj", "project.pbxproj")).read())
+    _pbx_ok = True
+    _pbx_err = ""
+except OpenStepError as _e:
+    _pbx = None
+    _pbx_ok = False
+    _pbx_err = str(_e)
+check(_pbx_ok, "project.pbxproj parses as strict OpenStep plist" + ("" if _pbx_ok else f" ({_pbx_err})"))
+if _pbx is not None:
+    _objects = _pbx.get("objects", {})
+    _root = _objects.get(_pbx.get("rootObject", ""), {})
+    check(_root.get("isa") == "PBXProject", "pbxproj rootObject is the PBXProject")
+    _missing = set()
+    def _walk(v):
+        if isinstance(v, str) and len(v) == 24 and all(c in "0123456789ABCDEF" for c in v):
+            if v not in _objects:
+                _missing.add(v)
+        elif isinstance(v, dict):
+            for _x in v.values():
+                _walk(_x)
+        elif isinstance(v, list):
+            for _x in v:
+                _walk(_x)
+    _walk(_pbx)
+    check(not _missing, "all pbxproj object references resolve")
 
 
 # 1. pbxproj <-> disk

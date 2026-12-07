@@ -88,12 +88,16 @@ file_refs += (
     "\n\t\t%s /* GnoixPlugin-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = \"GnoixPlugin-Info.plist\"; sourceTree = \"<group>\"; };"
     % PLIST_REF)
 
+# NOTE: items carry NO trailing comma — ",\n".join() supplies the
+# separators. A trailing comma here produced `,,` between items, which
+# is an empty array element and makes xcodebuild reject the whole
+# project as corrupt ("cannot be parsed", CI run 47773729733).
 core_children = ",\n".join(
-    "\t\t\t\t%s /* %s */," % (ref(f), f) for f in CORE_FILES)
+    "\t\t\t\t%s /* %s */" % (ref(f), f) for f in CORE_FILES)
 plugin_children = ",\n".join(
-    "\t\t\t\t%s /* %s */," % (ref(f), f) for f in PLUGIN_FILES)
+    "\t\t\t\t%s /* %s */" % (ref(f), f) for f in PLUGIN_FILES)
 sources_files = ",\n".join(
-    "\t\t\t\t%s /* %s in Sources */," % (build(f), f) for f in ALL_SWIFT)
+    "\t\t\t\t%s /* %s in Sources */" % (build(f), f) for f in ALL_SWIFT)
 
 pbxproj = """// !$*UTF8*$!
 {
