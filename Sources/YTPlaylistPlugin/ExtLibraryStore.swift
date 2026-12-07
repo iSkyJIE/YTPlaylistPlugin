@@ -201,7 +201,8 @@ final class ExtLibraryStore: ObservableObject {
             throw ExtImportError.noOrigin
         }
         let text = try await downloadScript(from: origin)
-        if text == await library.scriptText(ext.id) {
+        let current = await library.scriptText(ext.id)
+        if text == current {
             return false
         }
         // Drop the old session first: the runtime reuses a live

@@ -1,4 +1,5 @@
 import SwiftUI
+import GnoixPluginKit
 
 // MARK: - Source health (Yingxia `MusicSourceHealth`, UI half)
 //

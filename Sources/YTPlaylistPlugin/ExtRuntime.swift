@@ -190,8 +190,10 @@ final class ExtRuntime {
         sessions[ext.id] = session
         evictExcess()
         do {
-            let platforms = try await withTimeout(seconds: Self.loadTimeout) { resume in
+            let platforms: [MusicPlatform] = try await withTimeout(seconds: Self.loadTimeout) { resume in
+                let box = WeakExtSessionBox(session)
                 session.queue.async {
+                    guard let session = box.session else { return }
                     session.evaluate(script)
                     let registered = session.evaluate("ext._registered()")?.toBool() ?? false
                     guard registered else {
@@ -222,7 +224,9 @@ final class ExtRuntime {
         }
         session.touch()
         let answer: String? = try await withTimeout(seconds: Self.callTimeout) { resume in
+            let box = WeakExtSessionBox(session)
             session.queue.async {
+                guard let session = box.session else { return }
                 session.context.setObject(keyword, forKeyedSubscript: "__extArg" as NSString)
                 let value = session.evaluate("ext._search(__extArg)")
                 resume(.success(value?.toString()))
@@ -244,7 +248,9 @@ final class ExtRuntime {
         }
         session.touch()
         let answer: String? = try await withTimeout(seconds: Self.callTimeout) { resume in
+            let box = WeakExtSessionBox(session)
             session.queue.async {
+                guard let session = box.session else { return }
                 session.context.setObject(id, forKeyedSubscript: "__extArg" as NSString)
                 let value = session.evaluate("ext._getUrl(__extArg, '\(quality.rawValue)')")
                 resume(.success(value?.toString()))
