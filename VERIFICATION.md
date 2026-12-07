@@ -635,7 +635,7 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 
 ### 12a. 设计来源与许可证界限
 - Jack 指定参考 https://github.com/jo32/tvbox-silicon（Yingxia，原生 SwiftUI TVBox 播放器）。研读的文件：`App/MusicMiniPlayer.swift`、`App/MusicPlayerViews.swift`（MusicNowPlaying、MusicScrubber）、`App/MusicPlayerSkins.swift`（仅扫结构）、`App/MusicVideoViews.swift`、`Sources/TVCore/MusicVideos.swift`、`App/MobilePlayer.swift` / `App/PlayerView.swift`（视频控制条与画中画，扫关键部分）。
-- **Yingxia 是 GPL-3.0，本插件是 AGPL-3.0：只学设计，不抄代码。** 本版所有代码均为新写；此处记录设计来源，不复制其代码。Yingxia 的关键模式：迷你播放器条（方形封面切歌时淡入淡出、标题/艺人、播放/下一首/停止、点开 Now Playing、左右滑动切歌、长按菜单停止）；MusicNowPlaying 面板结构（标题行 + “艺人 · 3/12”队列行、从起点拖拽的进度条、状态/来源行、控制组、更多菜单）；MusicVideoViews 的“播放视频”动作（一个按钮 + 一个菜单项，用单个 URL 打开全屏视频播放器）；MusicScrubber 的拖拽行为（从当前点按手指位移走、点按才跳点、填充用矩形裁进胶囊避免尖端）。
+- **许可证与复用（2026-12-07 更新）：Yingxia 是 GPL-3.0，本插件是 AGPL-3.0。** GPL 代码可以复用进插件，合起来按 AGPL-3.0 走，来源必须注明；做法是“能抄就抄、改着用”，逐段拿、逐段改。本版（1.0.4）所有代码仍是新写的，此处记录设计来源。Yingxia 的关键模式：迷你播放器条（方形封面切歌时淡入淡出、标题/艺人、播放/下一首/停止、点开 Now Playing、左右滑动切歌、长按菜单停止）；MusicNowPlaying 面板结构（标题行 + “艺人 · 3/12”队列行、从起点拖拽的进度条、状态/来源行、控制组、更多菜单）；MusicVideoViews 的“播放视频”动作（一个按钮 + 一个菜单项，用单个 URL 打开全屏视频播放器）；MusicScrubber 的拖拽行为（从当前点按手指位移走、点按才跳点、填充用矩形裁进胶囊避免尖端）。
 - 画中画未做：Yingxia 的 PiP 需 AVPictureInPictureController 代理 + 设置项 + 后台模式联动，在本插件里不 trivial，按任务要求跳过；音频本身已通过 playback 音频会话在后台继续。
 
 ### 12b. 视频：删合成，改播 HLS 主清单（单 URL）
@@ -671,7 +671,7 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 ## 13. 1.0.5 — 阿罗哈音乐：改名 + 设置页 + 6 通道音源 + QQ/网易云搜索（Jack 2026-12-07 01:51 HST：“把整个映匣的音乐搬出来，做成我们的插件；YouTube 歌单功能另外加进去”）
 
 ### 13a. 设计来源与许可证界限
-- 来源：Yingxia https://github.com/jo32/tvbox-silicon（GPL-3.0）音乐模块全清单与订阅机制，见 `docs/YINGXIA-FULL-PORT-PLAN.md`（74 个音乐文件逐一盘点 + 分阶段映射）。**Yingxia 是 GPL-3.0，本插件是 AGPL-3.0：只学设计，不抄代码。** 六通道全部是原生 Swift 重写：端点、请求形状、响应解析是公开 HTTP 行为的事实，代码全新。LX `.js` 源引擎、歌词、扩展、studio/turntable 皮肤、健康探测是 Phase 2–4，本版不做。
+- 来源：Yingxia https://github.com/jo32/tvbox-silicon（GPL-3.0）音乐模块全清单与订阅机制，见 `docs/YINGXIA-FULL-PORT-PLAN.md`（74 个音乐文件逐一盘点 + 分阶段映射）。**许可证与复用（2026-12-07 更新）：Yingxia 是 GPL-3.0，本插件是 AGPL-3.0。** GPL 代码可以复用进插件，合起来按 AGPL-3.0 走，来源必须注明；做法是“能抄就抄、改着用”，逐段拿、逐段改。本版（1.0.5）六通道仍是原生 Swift 重写：端点、请求形状、响应解析是公开 HTTP 行为的事实，代码全新。LX `.js` 源引擎、歌词、扩展、studio/turntable 皮肤、健康探测是 Phase 2–4，本版不做。
 - 订阅：通道列表 + 解析顺序来自 Yingxia 的公开订阅 `https://bright-harbor.pages.dev/v1/tvbox.json`（Jack 2026-12-07 01:28 HST 提供）。插件运行时在线拉取并缓存到 `dataDirectory/tvbox-music.json`，离线用缓存、再离线用内置快照（2026-12-07 抓取）。**依赖关系如实说明**：通道本身是第三方服务（vkeys / GD Studio / 念心 / 星海 / HYW / 咪咕），各自可能改接口、限流、下线；订阅文件若长期不可达，插件仍用内置快照播放，但新通道/顺序变更不再到来。
 - 不能搬的部分：Yingxia 自有的 Cloudflare Worker（AppleMusicCatalog，持有他们的 MusicKit key）不搬；映匣自有订阅频道不搬；HYW 需用户在设置里输入其公开脚本中的密钥才启用。
 
@@ -704,3 +704,30 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - `swiftc -parse` on the nine changed/new plugin files: no syntax errors (only the expected "no such module" for SwiftUI/UIKit/GnoixPluginKit on Linux).
 - 版本 1.0.5 一致于 `manifest.json`、`YTPlaylistModule.swift`、`GnoixPlugin-Info.plist`。
 - **Honest limits:** SwiftUI 布局（设置页、搜索页、玻璃样式）、AVPlayer 通道音频实际出声、HYW 密钥流程、QQ 搜索真机、Migu 解扰/档位重调的真实端点形状、GD/星海预算窗口在 Linux 虚拟机上跑不了——代码审查 + 构建/测试而已，真正证明靠 CI xcodebuild + Jack 真机（六形态 + 设置页 + 搜索 + 通道播放 + 来源歌单保存）。
+
+## 14. 1.0.6 — LX .js 源引擎 + 源管理 UI（Phase 2，2026-12-07，本地未推送）
+
+### 14a. 许可证与来源
+- 规则更新（2026-12-07）：本插件 **AGPL-3.0**，映匣（jo32/tvbox-silicon）**GPL-3.0**：GPL 代码可以复用进插件，合起来按 AGPL-3.0 走，来源必须注明；做法是“能抄就抄、改着用”，逐段拿、逐段改。整段粘贴仍然编不过——映匣是完整 App，代码绑着自己的 App 壳、模型和导航。
+- 本版的 LX 引擎与 prelude 是按公开 LX Music 契约（lx-music-desktop “Write custom music source scripts” + `docs/YINGXIA-SOURCES-PLAN.md` §3）**新写的**，不是复制映匣的 `lx.js` / `prelude.js`。来源标注：Yingxia（音乐功能、六通道、LX 源机制）、Gnoix（宿主与插件框架，AGPL-3.0）、MusicPlugin（界面与行为对照，闭源只看二进制行为）、YouTube.js / yt-dlp（InnerTube 接口映射）。计划文档与 README 的许可证边界行已同步改掉。
+- 仓库不内置任何第三方源脚本：LX 源只从用户明确导入的地址进（URL / 粘贴 / 文件）。
+
+### 14b. 做了什么
+- 核心（`Sources/YTPlaylistCore/`）：`LXSourceInfo.swift`（头部注释解析、LX 平台键 tx/wy/kw/mg、音质映射、musicInfo 拼装、FNV-1a 校验和）、`LXSourceLibrary.swift`（`lx-sources.json` 元数据 + `LXSources/<id>.js` 每源一文件，原子写入；空脚本与超 9MB 拒绝；损坏元数据读作空库）。
+- 插件（`Sources/YTPlaylistPlugin/`）：`LXHostAPI.swift`（新写 `lx` prelude：lx.on/send/request needle 语义、utils.crypto/buffer/zlib、定时器、console 静默、__lxMusicUrl 驱动三风格 handler）、`JSCSourceRuntime.swift`（JSContext 运行时：每源一个串行队列、__host 桥、3 会话 LRU、load 20s / musicUrl 7.5s 超时、prelude 自检）、`LXMusicProvider.swift`（每源一个 provider，`lx:<源 id>`）、`LXSourceLibraryStore.swift`（导入/开关/置顶/删除/更新，导入先加载验证失败回滚）、`LXSourcesView.swift`（设置页 LX 区）。
+- 接入：LX 路由追加在订阅通道顺序之后（通道先问、LX 后问）；`SourceResolver.select` 加 `track:` 参数（LX 要歌名/歌手拼 musicInfo）；`PlayerViewModel` resolver 指纹含 LX 源 id 与路由，源列表变化自动重建。
+- 版本 1.0.6 一致于 `manifest.json`、`YTPlaylistModule.swift`、`GnoixPlugin-Info.plist`。
+
+### 14c. 怎么验的（Linux 本机）
+- `swift build`：干净。
+- `swift test`：**161 测 0 失败，4 个 live 跳过**（无环境变量）。新增 `LXSourceTests`（头部解析、音质映射表、四平台 musicInfo、咪咕 ID 拆分、校验和稳定/敏感）、`LXSourceLibraryTests`（导入/开关/置顶/更新/删除/损坏元数据）、`SourceResolverTests.testResolverPassesTrackToProviders`（track 透传）。
+- prelude JS 实跑：从 `LXHostAPI.swift` 抽出的 JS（13,977 字节）在 Node v24 + 桩 `__host`（按 Swift 桥实现）下跑 `/tmp/lx-prelude-test/harness.js`：**20 项全过**（lx 对象、Buffer 编解码、md5、randomBytes、zlib 往返、aes-128-ecb 往返、非法事件与重复 inited 抛错、inited 载荷、musicUrl 三种 handler 风格、handler 抛错、setTimeout）。
+- `python3 scripts/check-project.py`：**205 PASS, 0 FAIL**（34 个文件在 pbxproj 中，全部新 `L.string` key 中英双语齐全）。
+- `swiftc -parse` on the ten changed/new plugin files: no syntax errors (only the expected "no such module" for SwiftUI/UIKit/GnoixPluginKit/JavaScriptCore/CommonCrypto/Compression/CryptoKit/Security/UniformTypeIdentifiers on Linux).
+- 文档改动后（许可证边界同步）又重跑了一次：`swift test` 161 测 0 失败 4 跳过；`check-project.py` 205 PASS；`swiftc -parse` 10 个文件干净；结果与上面一致。
+
+### 14d. Honest limits（只能 CI / 真机验）
+- 插件目标编译：JavaScriptCore、CommonCrypto、Compression、CryptoKit、Security、UniformTypeIdentifiers 只在 iOS 工具链下解析，Linux 编不了——靠 CI `plugin-ios`。
+- JSC 运行时真实行为：真机上导入一个公开社区 LX 源、搜一首 QQ/网易云歌、看通道失败后 LX 是否接上并出声；仓库不内置任何第三方源脚本。
+- 源管理 UI：设置页 LX 区的布局、文件导入（`.fileImporter` 在宿主内）、置顶/更新/删除、六形态。
+- LX 源兼容率：社区源质量参差，混淆脚本可能用到 prelude 未覆盖的 Node 语义——先保最常见路径（`lx.request` + crypto），个案按报错补。

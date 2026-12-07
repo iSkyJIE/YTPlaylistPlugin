@@ -4,7 +4,7 @@
 
 > Paste **any** public YouTube playlist link to read it and play its YouTube audio directly — or search QQ Music and NetEase Cloud Music and play results through the source channels. The YouTube playlist feature stays: **no matching to other music sources** for YouTube lists — the videos in the list are the tracks, Spotify tracks play by matching to YouTube.
 
-**状态 / Status：1.0.5，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.5 当作已验证可用的发布。
+**状态 / Status：1.0.6，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.6 当作已验证可用的发布。
 
 ---
 
@@ -14,6 +14,7 @@
 - **播放**：点一首就播，播完自动下一首（顺序/随机/循环，进度条可拖）。音频在播放时现取：InnerTube `/player`（VISIONOS 客户端 + visitorData）拿 itag 140（m4a AAC，AVPlayer 可播）的直链，交给 AVPlayer。直链约 6 小时过期且绑定 IP，所以**从不存进歌单**，每次播放都现取。1.0.1 起，播放时锁屏 / 控制中心 / 灵动岛显示当前曲目（标题、频道、歌单、进度），并支持锁屏和耳机线控的播放/暂停/上下首/快进。
 - **搜索（1.0.5）**：首页搜 QQ 音乐与网易云音乐，点结果通过音源通道播放（vkeys / GD Studio / 念心 / 星海 / HYW / 咪咕，按 Yingxia 公开订阅的顺序解析），可保存为来源歌单进收藏歌单。来源歌单永不同步——没有上游列表可重取。
 - **设置（1.0.5）**：音质（自动/高/标准）、播放器样式（标准/玻璃）、自动同步间隔、逐通道开关、HYW 密钥。设置页在宿主的插件设置里。
+- **LX 源（1.0.6）**：设置页可导入 LX Music 格式的 `.js` 源脚本（URL / 粘贴 / 文件），源列表支持开关、置顶、更新、删除；导入的源作为解析链的后备（六通道先问，LX 后问），搜索结果打不开时自动兜底。仓库不内置任何第三方源脚本，只跑用户明确导入的源。
 - **只存元数据**：歌单文件里只有 videoId、标题、频道、时长、封面，没有音频链接，没有账号，没有登录。
 
 ## 诚实说明 / Honest limits
@@ -22,19 +23,19 @@
 - **歌单里已死的视频播不了**：比如原列表标 1,051 首，实际能读到的只有 955 首——剩下的是已删除/私密/地区受限的视频，YouTube 的列表接口本身就不返回它们。播到这类视频会自动跳过（连续 3 首失败后停下并提示）。
 - **YouTube 内部接口**：用的是 YouTube 自己的 InnerTube 接口（和 YouTube.js / yt-dlp 用的同一套），不是官方 Data API。YouTube 改结构时可能失效；`docs/INNERTUBE-MAPPING.md` 列了需要跟随上游更新的常量，CI 每次构建都会跑一次真网检查，结构变了会直接报错而不是静默发坏包。
 - **音质固定**：只取 itag 140（约 130 kbps AAC）。YouTube 没有无损音频；Opus（itag 251）码率更高但 AVPlayer 播不了，所以不选。
-- **音源通道是第三方服务**：搜索结果的音频来自 vkeys / GD Studio / 念心 / 星海 / HYW / 咪咕等公开服务，按 Yingxia 公开订阅的顺序解析。它们可能改接口、限流、下线；订阅文件长期不可达时只剩内置快照。QQ 搜索从数据中心 IP 匿名调用会回 code 2001（手机 residential IP 可用）；HYW 需用户在设置里输入密钥才启用。
+- **音源通道是第三方服务**：搜索结果的音频来自 vkeys / GD Studio / 念心 / 星海 / HYW / 咪咕等公开服务，按 Yingxia 公开订阅的顺序解析。它们可能改接口、限流、下线；订阅文件长期不可达时只剩内置快照。QQ 搜索从数据中心 IP 匿名调用会回 code 2001（手机 residential IP 可用）；HYW 需用户在设置里输入密钥才启用。LX 源是第三方社区脚本，质量参差，仓库不内置任何源脚本，只跑用户明确导入的源。
 - **不支持**：登录/收藏同步、歌词、下载。
 
 ## 安装 / Install
 
-1. 用下面的构建步骤产出 `YTPlaylistPlugin-1.0.5.gnoixplugin.zip`，解压得到 `YTPlaylistPlugin.gnoixplugin` 目录。
+1. 用下面的构建步骤产出 `YTPlaylistPlugin-1.0.6.gnoixplugin.zip`，解压得到 `YTPlaylistPlugin.gnoixplugin` 目录。
 2. 把该目录放进 Gnoix 的插件目录：**文件 App → Gnoix → Plugins**（或用宿主的插件导入功能导入 zip）。
 3. **重启 Gnoix**。宿主启动时扫描 `Documents/Plugins`，用宿主证书递归重签后 `dlopen` 加载；入口类注册成功后模块出现在 Tab 栏。
 4. 插件管理页可单独启用 / 禁用本插件（改动需重启生效）。
 
-插件清单 `manifest.json`：id `ytplaylist`，apiVersion `1`，入口类 `YTPlaylistPluginEntry`，版本 `1.0.5`。
+插件清单 `manifest.json`：id `ytplaylist`，apiVersion `1`，入口类 `YTPlaylistPluginEntry`，版本 `1.0.6`。
 
-> 注意：1.0.5 的 manifest 里**没有 `updateURL`**（也没有对应的 Info.plist 键）。原因是这个插件还没有发布仓库，没有可指向的 Release。发布时再补上指向 Releases 的地址，宿主的 `PluginUpdateService` 才会检查更新。不要填一个不存在的地址。
+> 注意：1.0.6 的 manifest 里**没有 `updateURL`**（也没有对应的 Info.plist 键）。原因是这个插件还没有发布仓库，没有可指向的 Release。发布时再补上指向 Releases 的地址，宿主的 `PluginUpdateService` 才会检查更新。不要填一个不存在的地址。
 
 ## 测试方法 / How to test (proves it is generic)
 
@@ -88,7 +89,7 @@ xcodebuild -project ~/workspace/Gnoix/Gnoix.xcodeproj -target GnoixPluginKit \
 
 # 2. 把 GNOIX_PATH 指向包含 GnoixPluginKit.framework 的目录，打包插件
 GNOIX_PATH=<含 GnoixPluginKit.framework 的目录> bash scripts/package-plugin.sh
-# 产物：build/YTPlaylistPlugin.gnoixplugin/ 与 build/YTPlaylistPlugin-1.0.5.gnoixplugin.zip
+# 产物：build/YTPlaylistPlugin.gnoixplugin/ 与 build/YTPlaylistPlugin-1.0.6.gnoixplugin.zip
 ```
 
 构建产物**不签名**（`CODE_SIGNING_ALLOWED=NO`）；宿主加载外部插件时会用宿主证书重签，这是宿主 `ModulePluginLoader` 的既有行为。
@@ -170,7 +171,7 @@ YTPlaylist/
 ├── docs/
 │   ├── INNERTUBE-MAPPING.md       # InnerTube 概念映射表（已实现 / 未实现）
 │   ├── YINGXIA-SOURCES-PLAN.md    # 映匣音源调研（§1.3 已过时，见正文）
-│   └── YINGXIA-FULL-PORT-PLAN.md  # 映匣音乐全量移植路线图（1.0.5 实施记录 §6）
+│   └── YINGXIA-FULL-PORT-PLAN.md  # 映匣音乐全量移植路线图（1.0.5 实施记录 §6、1.0.6 实施记录 §7）
 ├── BUILD_LOG.md                   # 构建记录
 └── VERIFICATION.md                # 验证记录（已验证什么、还没验证什么）
 ```
@@ -181,4 +182,4 @@ YTPlaylist/
 
 ## 许可 / License
 
-本仓库原创 Swift 代码为 **AGPL-3.0**（见 [LICENSE](LICENSE)）。YouTube.js（MIT）与 yt-dlp（Unlicense）是参考实现：本插件不包含它们的源码，只是按同一套 InnerTube 接口重新实现；概念映射见 [docs/INNERTUBE-MAPPING.md](docs/INNERTUBE-MAPPING.md)。映匣（jo32/tvbox-silicon，GPL-3.0）是音乐功能的设计参考：只学设计、不抄代码，六通道均为原生 Swift 重写；移植范围与界限见 [docs/YINGXIA-FULL-PORT-PLAN.md](docs/YINGXIA-FULL-PORT-PLAN.md)。
+本仓库原创 Swift 代码为 **AGPL-3.0**（见 [LICENSE](LICENSE)）。YouTube.js（MIT）与 yt-dlp（Unlicense）是参考实现：本插件不包含它们的源码，只是按同一套 InnerTube 接口重新实现；概念映射见 [docs/INNERTUBE-MAPPING.md](docs/INNERTUBE-MAPPING.md)。映匣（jo32/tvbox-silicon，GPL-3.0）是音乐功能的来源：GPL 代码可以复用进插件，合起来按 AGPL-3.0 走，做法是“能抄就抄、改着用”，逐段拿、逐段改并注明来源；六通道是按公开 HTTP 行为原生 Swift 重写的；移植范围与界限见 [docs/YINGXIA-FULL-PORT-PLAN.md](docs/YINGXIA-FULL-PORT-PLAN.md)。宿主 Gnoix（iSkyJIE/Gnoix，AGPL-3.0）提供插件框架与宿主服务。MusicPlugin 是闭源插件，只对照其二进制行为，不碰源码。
