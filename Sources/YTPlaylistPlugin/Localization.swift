@@ -57,6 +57,20 @@ public enum L {
         }
         return key
     }
+
+    /// Localised display name for a music platform (QQ / NetEase /
+    /// Kuwo / Migu). The key is picked from the enum, never built
+    /// from a free string, so every possible key is a literal here
+    /// and `check-project.py` can verify it.
+    public static func platformName(_ platform: MusicPlatform) -> String {
+        switch platform {
+        case .qq: return string("music.platform.qq")
+        case .netease: return string("music.platform.netease")
+        case .kuwo: return string("music.platform.kuwo")
+        case .migu: return string("music.platform.migu")
+        case .ext: return "ext"
+        }
+    }
 }
 
 /// Observable language ticker: views subscribe to it and re-render when

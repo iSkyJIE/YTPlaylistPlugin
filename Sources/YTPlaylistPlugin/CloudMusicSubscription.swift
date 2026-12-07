@@ -1,0 +1,105 @@
+import Foundation
+import Combine
+import GnoixPluginKit
+
+// MARK: - CloudMusic subscription (Yingxia `MusicCloudChannels`, adapted)
+//
+// The channel list + resolution order come from Yingxia's public
+// subscription file. At runtime the plugin fetches it when the
+// network is up and caches the raw JSON in the plugin's data
+// directory; when offline (or when the fetch fails) it falls back
+// to the cached copy, then to the bundled snapshot in the core
+// (`CloudMusicListing.bundled`). The bundled snapshot is what
+// keeps playback working when the subscription file is ever
+// unreachable — it is a snapshot, not a live dependency.
+//
+// This is a dependency, stated honestly: if Yingxia's public
+// subscription file goes away, the plugin still plays from the
+// bundled snapshot, but new channels / order changes stop arriving
+// until the file is back. The channels themselves are third-party
+// services and can change or rate-limit independently of us.
+
+@MainActor
+final class CloudMusicSubscription: ObservableObject {
+    static let cacheFileName = "tvbox-music.json"
+
+    @Published private(set) var listing: CloudMusicListing = CloudMusicListing.bundled
+    @Published private(set) var lastRefresh: Date?
+
+    private let dataDirectory: URL
+    private let network: any GnoixNetworkMonitoring
+    private let session: URLSession
+
+    init(context: GnoixModuleContext) {
+        self.dataDirectory = context.storage.dataDirectory
+        self.network = context.network
+        self.session = URLSession(configuration: .ephemeral)
+        loadCache()
+    }
+
+    /// Test / preview entry point: no host context.
+    init(dataDirectory: URL) {
+        self.dataDirectory = dataDirectory
+        self.network = OfflineNetwork()
+        self.session = URLSession(configuration: .ephemeral)
+        loadCache()
+    }
+
+    private struct OfflineNetwork: GnoixNetworkMonitoring {
+        var isConnected: Bool { false }
+        var isWiFi: Bool { false }
+    }
+
+    // MARK: Cache
+
+    private var cacheURL: URL { dataDirectory.appendingPathComponent(Self.cacheFileName) }
+
+    private func loadCache() {
+        guard let data = try? Data(contentsOf: cacheURL),
+              let listing = try? CloudMusicListing.parse(data) else { return }
+        self.listing = listing
+    }
+
+    // MARK: Refresh
+
+    /// Fetch the subscription file when online. A successful fetch
+    /// replaces the listing and rewrites the cache; any failure
+    /// leaves the current listing (cached or bundled) in place.
+    func refresh() async {
+        guard network.isConnected else { return }
+        var request = URLRequest(url: CloudMusicListing.subscriptionURL)
+        request.timeoutInterval = 10
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let listing = try? CloudMusicListing.parse(data) else { return }
+            self.listing = listing
+            self.lastRefresh = Date()
+            try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+            try? data.write(to: cacheURL, options: .atomic)
+        } catch {
+            return
+        }
+    }
+
+    // MARK: Build
+
+    /// The resolver for the current listing + settings: providers
+    /// built from the listing, the subscription order, and the
+    /// per-channel budgets. Called when the listing or the settings
+    /// change; the player keeps the resolver it was given until
+    /// then (cheap to rebuild, but rebuilding mid-track would
+    /// reset the budget counters).
+    func makeResolver(settings: PluginSettings) -> SourceResolver {
+        let providers = ChannelProviders.build(listing: listing, session: session)
+        var budgets: [String: Int] = [:]
+        for channel in listing.channels {
+            if let budget = channel.budget { budgets[channel.id] = budget }
+        }
+        return SourceResolver(
+            providers: providers,
+            order: listing.routes.order,
+            budgets: budgets
+        )
+    }
+}

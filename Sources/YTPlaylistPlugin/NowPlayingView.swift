@@ -36,6 +36,12 @@ import AVFoundation
 struct NowPlayingView: View {
     @ObservedObject var player: PlayerViewModel
 
+    /// The glass style (settings): a heavier Liquid Glass
+    /// treatment of the same layout — a material layer over the
+    /// blurred cover, a lighter darkening gradient, and a glass
+    /// rim on the artwork. The standard style is unchanged.
+    private var isGlass: Bool { player.playerStyle == .glass }
+
     var body: some View {
         GeometryReader { geo in
             ZStack {
@@ -115,7 +121,7 @@ struct NowPlayingView: View {
                     titleBlock(alignment: .leading)
                     SeekBar(player: player)
                         .padding(.top, 16)
-                    controls(showVideoButton: true)
+                    controls(showVideoButton: player.showsVideoAction)
                         .padding(.top, 16)
                     statusSourceRow
                         .padding(.top, 14)
@@ -160,8 +166,13 @@ struct NowPlayingView: View {
             } else {
                 Color(.systemGray6)
             }
+            if isGlass {
+                Rectangle().fill(.ultraThinMaterial)
+            }
             LinearGradient(
-                colors: [.black.opacity(0.55), .black.opacity(0.25), .black.opacity(0.65)],
+                colors: isGlass
+                    ? [.black.opacity(0.35), .black.opacity(0.12), .black.opacity(0.45)]
+                    : [.black.opacity(0.55), .black.opacity(0.25), .black.opacity(0.65)],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -185,12 +196,14 @@ struct NowPlayingView: View {
             }
             Spacer()
             Menu {
-                Button {
-                    player.openVideoPlayer()
-                } label: {
-                    Label(L.string("nowplaying.playVideo"), systemImage: "music.note.tv")
+                if player.showsVideoAction {
+                    Button {
+                        player.openVideoPlayer()
+                    } label: {
+                        Label(L.string("nowplaying.playVideo"), systemImage: "music.note.tv")
+                    }
+                    .disabled(player.isResolving || player.currentTrack == nil)
                 }
-                .disabled(player.isResolving || player.currentTrack == nil)
                 Button(role: .destructive) {
                     player.stop()
                 } label: {
@@ -223,6 +236,12 @@ struct NowPlayingView: View {
                     Color.secondary.opacity(0.2)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay {
+                    if isGlass {
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(.white.opacity(0.35), lineWidth: 1)
+                    }
+                }
             } else {
                 Image(systemName: "music.note")
                     .font(.largeTitle)
@@ -308,11 +327,26 @@ struct NowPlayingView: View {
         .lineLimit(2)
     }
 
+    /// The source credit on the right: "YouTube" for YouTube /
+    /// Spotify tracks (Spotify plays by YouTube matching), the
+    /// platform name for sourced tracks (their channel upstream is
+    /// already the status label on the left).
     private var sourceText: some View {
-        Text("YouTube")
+        Text(sourceCredit)
             .font(.caption2)
             .foregroundStyle(.white.opacity(0.5))
             .lineLimit(1)
+    }
+
+    private var sourceCredit: String {
+        guard let track = player.currentTrack else { return "YouTube" }
+        switch track.effectiveSource {
+        case .youtube, .spotify: return "YouTube"
+        case .qq: return L.platformName(.qq)
+        case .netease: return L.platformName(.netease)
+        case .kuwo: return L.platformName(.kuwo)
+        case .migu: return L.platformName(.migu)
+        }
     }
 
     // MARK: - Controls

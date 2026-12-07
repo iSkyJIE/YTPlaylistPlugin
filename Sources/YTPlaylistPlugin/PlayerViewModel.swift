@@ -15,10 +15,20 @@ import UIKit
 // region-blocked video inside an otherwise public list): skip ahead
 // automatically, up to 3 tracks in a row, then stop and show the error
 // instead of silently marching through a dead list.
+//
+// Two playback paths (see `playCurrent`): YouTube / Spotify tracks
+// resolve through InnerTube as before; sourced tracks (QQ / NetEase /
+// Kuwo / Migu, from search or a saved sourced playlist) resolve
+// through the music-source channel chain at play time
+// (`SourceResolver`), with the channel's upstream shown as the audio
+// source label. Sourced tracks have no video: `showsVideoAction` is
+// false for them and the video player never opens.
 
 @MainActor
 public final class PlayerViewModel: ObservableObject {
     private let client: InnerTubeClient
+    private let settingsStore: PluginSettingsStore?
+    private let subscription: CloudMusicSubscription?
     private let log: (String) -> Void
 
     public let player = AVPlayer()
@@ -69,6 +79,17 @@ public final class PlayerViewModel: ObservableObject {
     /// Spotify tracks resolved to YouTube videoIds, in memory for
     /// the session only (track id -> YouTube videoId).
     private var resolvedVideoIDs: [String: String] = [:]
+    /// The channel upstream that resolved the current sourced track
+    /// ("vkeys · QQ"), shown as the audio source label; nil for
+    /// YouTube / Spotify tracks (their label comes from
+    /// `resolvedMedia`).
+    private var resolvedChannelLabel: String?
+    /// The channel-chain resolver for the current listing + settings.
+    /// Rebuilt when the listing or the relevant settings change
+    /// (rebuilding resets the in-memory request budgets — rare, and
+    /// documented in SourceResolver).
+    private var cachedResolver: SourceResolver?
+    private var cachedResolverFingerprint = ""
     /// The track currently playing after it was removed upstream by
     /// a background sync: it plays to its end, then the player
     /// continues with the fresh queue.
@@ -95,8 +116,15 @@ public final class PlayerViewModel: ObservableObject {
     private var lastNowPlayingUpdate = Date.distantPast
     private static let nowPlayingUpdateInterval: TimeInterval = 1.0
 
-    public init(client: InnerTubeClient = InnerTubeClient(), log: @escaping (String) -> Void = { _ in }) {
+    public init(
+        client: InnerTubeClient = InnerTubeClient(),
+        settingsStore: PluginSettingsStore? = nil,
+        subscription: CloudMusicSubscription? = nil,
+        log: @escaping (String) -> Void = { _ in }
+    ) {
         self.client = client
+        self.settingsStore = settingsStore
+        self.subscription = subscription
         self.log = log
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
@@ -267,6 +295,7 @@ public final class PlayerViewModel: ObservableObject {
         nowPlayingPresented = false
         detachedTrack = nil
         resolvedMedia = nil
+        resolvedChannelLabel = nil
         trustedDuration = nil
         clearNowPlaying()
     }
@@ -292,38 +321,132 @@ public final class PlayerViewModel: ObservableObject {
         videoPresented = false
         defer { isResolving = false }
         do {
-            let videoId = try await youTubeVideoID(for: track)
-            let media = try await client.resolveMedia(videoId: videoId)
-            consecutiveFailures = 0
-            resolvedMedia = media
-            trustedDuration = media.trueDurationSeconds ?? track.durationSeconds
-            let item = AVPlayerItem(url: media.audio.url)
-            player.replaceCurrentItem(with: item)
-            currentTime = 0
-            duration = trustedDuration ?? 0
-            player.play()
-            isPlaying = true
-            updateNowPlaying()
-            fetchArtwork(for: track)
-            log("Playing \(track.videoId) -> \(videoId) (\(media.audio.label), resolved at play time)")
-        } catch let error as PlaylistError {
-            consecutiveFailures += 1
-            log("Resolve failed for \(track.videoId): \(error.localizedDescription)")
-            if consecutiveFailures < Self.maxConsecutiveFailures {
-                nextTrack()
-            } else {
+            switch track.effectiveSource {
+            case .youtube, .spotify:
+                let videoId = try await youTubeVideoID(for: track)
+                let media = try await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality)
                 consecutiveFailures = 0
-                errorKey = error.localizationKey
-                player.pause()
-                isPlaying = false
+                resolvedMedia = media
+                resolvedChannelLabel = nil
+                trustedDuration = media.trueDurationSeconds ?? track.durationSeconds
+                let item = AVPlayerItem(url: media.audio.url)
+                player.replaceCurrentItem(with: item)
+                currentTime = 0
+                duration = trustedDuration ?? 0
+                player.play()
+                isPlaying = true
                 updateNowPlaying()
+                fetchArtwork(for: track)
+                log("Playing \(track.videoId) -> \(videoId) (\(media.audio.label), resolved at play time)")
+            case .qq, .netease, .kuwo, .migu:
+                let stream = try await resolveSourced(track)
+                consecutiveFailures = 0
+                resolvedMedia = nil
+                trustedDuration = track.durationSeconds
+                // Channel streams may need request headers (Migu's
+                // referer, Nianxin's user agent): AVURLAsset carries
+                // them, a bare AVPlayerItem(url:) cannot.
+                let asset: AVURLAsset
+                if !stream.headers.isEmpty {
+                    asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers])
+                } else {
+                    asset = AVURLAsset(url: stream.url)
+                }
+                let item = AVPlayerItem(asset: asset)
+                player.replaceCurrentItem(with: item)
+                currentTime = 0
+                duration = trustedDuration ?? 0
+                player.play()
+                isPlaying = true
+                updateNowPlaying()
+                fetchArtwork(for: track)
+                log("Playing \(track.videoId) via \(stream.provider) (\(stream.upstream ?? stream.provider), resolved at play time)")
             }
+        } catch let error as PlaylistError {
+            log("Resolve failed for \(track.videoId): \(error.localizedDescription)")
+            handleResolveFailure(key: error.localizationKey)
+        } catch let error as SourceError {
+            log("Source resolve failed for \(track.videoId): \(error.localizedDescription)")
+            handleResolveFailure(key: error.localizationKey)
         } catch {
             errorKey = "playlist.error.unplayable"
             player.pause()
             isPlaying = false
             updateNowPlaying()
         }
+    }
+
+    /// Shared skip-or-show-error rule for a track that cannot be
+    /// resolved (see the class comment): skip ahead up to 3 tracks
+    /// in a row, then stop and show the error.
+    private func handleResolveFailure(key: String) {
+        consecutiveFailures += 1
+        if consecutiveFailures < Self.maxConsecutiveFailures {
+            nextTrack()
+        } else {
+            consecutiveFailures = 0
+            errorKey = key
+            player.pause()
+            isPlaying = false
+            updateNowPlaying()
+        }
+    }
+
+    /// Resolve a sourced track through the channel chain, in
+    /// subscription order, skipping channels the user disabled.
+    /// Throws the last channel's `SourceError` (or `.noChannels`
+    /// when nothing could even be attempted).
+    private func resolveSourced(_ track: PlaylistTrack) async throws -> ResolvedSourceStream {
+        let settings = settingsStore?.settings ?? PluginSettings()
+        guard let resolver = resolver(for: settings) else {
+            throw SourceError.noChannels
+        }
+        let stream = try await resolver.select(
+            trackIDs: track.allSongIDs,
+            quality: settings.qualityTier,
+            key: settings.hywKey,
+            disabledProviders: settings.disabledChannels
+        )
+        resolvedChannelLabel = stream.upstream
+        return stream
+    }
+
+    /// The channel-chain resolver for the current listing +
+    /// settings, cached so the per-channel request budgets survive
+    /// across tracks. Rebuilt when the channel list or the relevant
+    /// settings change.
+    private func resolver(for settings: PluginSettings) -> SourceResolver? {
+        guard let subscription else { return nil }
+        let fingerprint = [
+            subscription.listing.channels.map(\.id).joined(separator: ","),
+            settings.disabledChannels.sorted().joined(separator: ","),
+            settings.hywKey.isEmpty ? "" : "key"
+        ].joined(separator: "|")
+        if cachedResolver == nil || cachedResolverFingerprint != fingerprint {
+            cachedResolver = subscription.makeResolver(settings: settings)
+            cachedResolverFingerprint = fingerprint
+        }
+        return cachedResolver
+    }
+
+    /// Whether the HLS rendition picker prefers the high (LC-AAC)
+    /// rendition — from settings (`auto` / `high` = yes).
+    private var preferHighQuality: Bool {
+        settingsStore?.preferHighQuality ?? true
+    }
+
+    /// The Now Playing style from settings (standard blurred-cover
+    /// / glass heavier Liquid Glass). Defaults to standard.
+    public var playerStyle: PlayerStyle {
+        settingsStore?.settings.playerStyle ?? .standard
+    }
+
+    /// Whether the "Play Video" action applies to the current
+    /// track: only YouTube / Spotify tracks have an HLS master to
+    /// play. Sourced tracks are audio-only.
+    public var showsVideoAction: Bool {
+        guard let track = currentTrack else { return false }
+        return track.effectiveSource == .youtube || track.effectiveSource == .spotify
     }
 
     /// The YouTube videoId to play for a track. YouTube tracks carry
@@ -464,9 +587,11 @@ public final class PlayerViewModel: ObservableObject {
     }
 
     /// Audio quality label for the Now Playing status row
-    /// ("HLS" / "itag 140"); nil while nothing is resolved.
+    /// ("HLS" / "itag 140" for YouTube tracks; the channel upstream
+    /// — e.g. "vkeys · QQ" — for sourced tracks); nil while nothing
+    /// is resolved.
     public var audioSourceLabel: String? {
-        resolvedMedia?.audio.label
+        resolvedChannelLabel ?? resolvedMedia?.audio.label
     }
 
     /// Open the full-screen Now Playing view.

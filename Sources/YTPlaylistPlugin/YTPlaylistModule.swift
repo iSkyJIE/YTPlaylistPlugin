@@ -1,7 +1,7 @@
 import SwiftUI
 import GnoixPluginKit
 
-// MARK: - YouTube Playlist module
+// MARK: - 阿罗哈音乐 module
 //
 // Implements the host `GnoixModule` contract and nothing else. All
 // services come from the injected `GnoixModuleContext` (preferences,
@@ -9,23 +9,30 @@ import GnoixPluginKit
 // directly and does not import any other module.
 //
 // The module is a native SwiftUI interface (no web view): paste any
-// public YouTube playlist link, see its tracks, save it into My
-// Playlists, and play the tracks one after another with AVPlayer.
-// Playback UI is hosted by the module itself — a Gnoix module CAN host
-// its own player UI: its root view is a SwiftUI view like any other
-// module (the YT-DLP template hosts its resolve/download UI the same
-// way), and AVPlayer is a plain iOS framework. No host player surface
-// is needed for audio-only playback.
+// public YouTube playlist link, see its tracks, save it into 收藏歌单,
+// and play the tracks one after another with AVPlayer — plus search
+// the QQ / NetEase catalogs and play results through the music-source
+// channels (see docs/YINGXIA-FULL-PORT-PLAN.md). Playback UI is hosted
+// by the module itself — a Gnoix module CAN host its own player UI:
+// its root view is a SwiftUI view like any other module (the YT-DLP
+// template hosts its resolve/download UI the same way), and AVPlayer
+// is a plain iOS framework. No host player surface is needed for
+// audio-only playback.
+//
+// The settings store and the channel subscription are created once
+// from the first context and shared by the root view and the
+// settings view, so a toggle flipped in settings reaches the player
+// without a restart.
 
 @MainActor
 public final class YTPlaylistModule: GnoixModule {
 
     public static let descriptor = GnoixModuleDescriptor(
         id: "ytplaylist",
-        title: "YouTube 歌单",
+        title: "阿罗哈音乐",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.4"
+        version: "1.0.5"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -35,31 +42,52 @@ public final class YTPlaylistModule: GnoixModule {
 
     /// Last context handed to a view, kept only for lifecycle logging.
     private var lastContext: GnoixModuleContext?
+    /// Shared stores, created once from the first context (see the
+    /// file comment): the root view and the settings view must see
+    /// the same settings and the same channel listing.
+    private var sharedSettingsStore: PluginSettingsStore?
+    private var sharedSubscription: CloudMusicSubscription?
 
     public init() {}
 
-    public func makeRootView(context: GnoixModuleContext) -> AnyView {
-        lastContext = context
-        return AnyView(YTPlaylistRootView(context: context))
+    private func sharedStores(context: GnoixModuleContext) -> (PluginSettingsStore, CloudMusicSubscription) {
+        if let settingsStore = sharedSettingsStore, let subscription = sharedSubscription {
+            return (settingsStore, subscription)
+        }
+        let settingsStore = PluginSettingsStore(preferences: context.preferences)
+        let subscription = CloudMusicSubscription(context: context)
+        sharedSettingsStore = settingsStore
+        sharedSubscription = subscription
+        return (settingsStore, subscription)
     }
 
-    /// No native settings view in 1.0.0: there is nothing to configure
-    /// (no quality picker — audio plays HLS-first, itag 140 only as
-    /// a fallback; no account, no matching source to pick).
+    public func makeRootView(context: GnoixModuleContext) -> AnyView {
+        lastContext = context
+        let (settingsStore, subscription) = sharedStores(context: context)
+        return AnyView(YTPlaylistRootView(context: context, settingsStore: settingsStore, subscription: subscription))
+    }
+
+    /// Settings page: audio quality, player style, auto-sync
+    /// interval, per-channel toggles, HYW key, subscription
+    /// refresh. Added in 1.0.5 (was nil before — there was nothing
+    /// to configure).
     public func makeSettingsView(context: GnoixModuleContext) -> AnyView? {
-        nil
+        let (settingsStore, subscription) = sharedStores(context: context)
+        return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription))
     }
 
     public func moduleDidActivate() {
-        lastContext?.logger.log("YouTube Playlist module activated", level: .info, tag: "YTPlaylistPlugin")
+        lastContext?.logger.log("阿罗哈音乐 module activated", level: .info, tag: "YTPlaylistPlugin")
     }
 
     public func moduleDidDeactivate() {
-        lastContext?.logger.log("YouTube Playlist module deactivated", level: .info, tag: "YTPlaylistPlugin")
+        lastContext?.logger.log("阿罗哈音乐 module deactivated", level: .info, tag: "YTPlaylistPlugin")
     }
 
     public func moduleWillUnload() {
-        lastContext?.logger.log("YouTube Playlist module unloading", level: .info, tag: "YTPlaylistPlugin")
+        lastContext?.logger.log("阿罗哈音乐 module unloading", level: .info, tag: "YTPlaylistPlugin")
         lastContext = nil
+        sharedSettingsStore = nil
+        sharedSubscription = nil
     }
 }

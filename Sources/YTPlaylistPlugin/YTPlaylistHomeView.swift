@@ -5,9 +5,12 @@ import GnoixPluginKit
 // MARK: - Home view
 //
 // Paste any public YouTube playlist link -> fetch its tracks -> save it
-// into My Playlists -> play the tracks one after another with AVPlayer.
-// No matching to other music sources anywhere: the tracks ARE the
-// YouTube videos, and the audio is resolved from YouTube at play time.
+// into 收藏歌单 -> play the tracks one after another with AVPlayer.
+// The tracks ARE the YouTube videos, and the audio is resolved from
+// YouTube at play time. Search (QQ / NetEase catalogs) is an additional
+// entry point: its results play through the music-source channels and
+// can be saved into the same shelf as sourced playlists, which never
+// auto-sync (there is no upstream list to re-fetch).
 // All user-visible strings go through `L.string(_:)` (plugin bundle,
 // zh-Hans + en); no hardcoded Chinese-only UI.
 
@@ -17,6 +20,8 @@ final class YTPlaylistViewModel: ObservableObject {
     private let client = InnerTubeClient()
     private let spotifyClient = SpotifyClient()
     private let store: PlaylistStore
+    let settingsStore: PluginSettingsStore
+    let subscription: CloudMusicSubscription
     let player: PlayerViewModel
 
     @Published var urlText = ""
@@ -25,13 +30,18 @@ final class YTPlaylistViewModel: ObservableObject {
     @Published var playlists: [SavedPlaylist] = []
     @Published var refreshingPlaylistId: String?
 
-    init(context: GnoixModuleContext) {
+    init(context: GnoixModuleContext, settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription) {
         self.context = context
+        self.settingsStore = settingsStore
+        self.subscription = subscription
         self.store = PlaylistStore(directory: context.storage.dataDirectory)
-        self.player = PlayerViewModel { message in
+        self.player = PlayerViewModel(settingsStore: settingsStore, subscription: subscription) { message in
             context.logger.log(message, level: .info, tag: "YTPlaylistPlugin")
         }
         Task { await reload() }
+        // Refresh the channel subscription in the background (the
+        // bundled snapshot covers the offline case).
+        Task { await subscription.refresh() }
     }
 
     func reload() async {
@@ -95,9 +105,13 @@ final class YTPlaylistViewModel: ObservableObject {
     }
 
     /// Background auto-sync: re-fetch a playlist when its last sync
-    /// is older than the 30-minute throttle. Silent on failure.
+    /// is older than the interval from settings (nil = manual only).
+    /// Sourced playlists (QQ / NetEase / Kuwo / Migu) never sync:
+    /// there is no upstream list to re-fetch. Silent on failure.
     func autoSyncIfNeeded(_ playlist: SavedPlaylist) async {
-        guard playlist.shouldAutoSync() else { return }
+        guard playlist.effectiveSource == .youtube || playlist.effectiveSource == .spotify else { return }
+        guard let interval = settingsStore.autoSyncInterval else { return }
+        guard playlist.shouldAutoSync(interval: interval) else { return }
         await syncPlaylist(playlist, manual: false)
     }
 
@@ -116,6 +130,8 @@ final class YTPlaylistViewModel: ObservableObject {
     /// Manual refresh shows errors as before; an automatic sync
     /// fails silently — it keeps the old list and only logs.
     private func syncPlaylist(_ playlist: SavedPlaylist, manual: Bool) async {
+        // Sourced playlists have no upstream list to re-fetch.
+        guard playlist.effectiveSource == .youtube || playlist.effectiveSource == .spotify else { return }
         guard context.network.isConnected else {
             if manual { errorKey = "playlist.error.network" }
             return
@@ -154,6 +170,33 @@ final class YTPlaylistViewModel: ObservableObject {
             playlists = try await store.remove(playlistId: playlist.playlistId)
         }
     }
+
+    /// Save search results as a sourced playlist in the 收藏歌单
+    /// shelf. The source is the first track's platform (mixed
+    /// results keep the first one as the list badge; each track
+    /// still carries its own platform). Returns false when the
+    /// save failed, so the search view can say so.
+    @discardableResult
+    func saveSourcedPlaylist(title: String, tracks: [PlaylistTrack]) async -> Bool {
+        let playlist = SavedPlaylist(
+            playlistId: "sourced-\(UUID().uuidString)",
+            title: title,
+            sourceInput: "",
+            isComplete: true,
+            tracks: tracks,
+            source: tracks.first?.source
+        )
+        do {
+            playlists = try await store.add(playlist)
+            context.logger.log(
+                "Saved sourced playlist \(playlist.playlistId): \(tracks.count) tracks",
+                level: .info, tag: "YTPlaylistPlugin")
+            return true
+        } catch {
+            context.logger.log("Save sourced playlist failed: \(error.localizedDescription)", level: .warn, tag: "YTPlaylistPlugin")
+            return false
+        }
+    }
 }
 
 // MARK: - Module root view
@@ -177,9 +220,9 @@ struct YTPlaylistRootView: View {
     /// (e.g. tapping refresh) — the 1.0.1 bug.
     @ObservedObject private var player: PlayerViewModel
 
-    init(context: GnoixModuleContext) {
+    init(context: GnoixModuleContext, settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription) {
         self.context = context
-        let vm = YTPlaylistViewModel(context: context)
+        let vm = YTPlaylistViewModel(context: context, settingsStore: settingsStore, subscription: subscription)
         _viewModel = StateObject(wrappedValue: vm)
         _player = ObservedObject(wrappedValue: vm.player)
     }
@@ -244,6 +287,17 @@ struct YTPlaylistHomeView: View {
                         Section {
                             Label(L.string(errorKey), systemImage: "exclamationmark.triangle")
                                 .foregroundStyle(.red)
+                        }
+                    }
+
+                    // Search (QQ / NetEase catalogs) is an additional
+                    // entry point next to pasting a playlist link —
+                    // not a replacement for the shelf below.
+                    Section {
+                        NavigationLink {
+                            MusicSearchView(viewModel: viewModel)
+                        } label: {
+                            Label(L.string("search.title"), systemImage: "magnifyingglass")
                         }
                     }
 
@@ -337,7 +391,7 @@ struct YTPlaylistHomeView: View {
                         Text(String(format: L.string("home.declaredTotal"), total))
                     }
                     // Source badge: where the list comes from.
-                    Text(playlist.effectiveSource == .spotify ? "Spotify" : "YouTube")
+                    Text(sourceBadge(playlist))
                         .font(.caption2)
                         .fontWeight(.semibold)
                         .padding(.horizontal, 6)
@@ -358,6 +412,19 @@ struct YTPlaylistHomeView: View {
             .padding(.horizontal, 2)
         }
         .frame(width: width, height: height, alignment: .top)
+    }
+
+    /// The shelf card's source badge: YouTube / Spotify by brand
+    /// name, sourced lists by their platform's localised name.
+    private func sourceBadge(_ playlist: SavedPlaylist) -> String {
+        switch playlist.effectiveSource {
+        case .youtube: return "YouTube"
+        case .spotify: return "Spotify"
+        case .qq: return L.platformName(.qq)
+        case .netease: return L.platformName(.netease)
+        case .kuwo: return L.platformName(.kuwo)
+        case .migu: return L.platformName(.migu)
+        }
     }
 }
 
@@ -399,6 +466,16 @@ struct TrackListView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+            }
+            switch currentPlaylist.effectiveSource {
+            case .qq, .netease, .kuwo, .migu:
+                Section {
+                    Label(L.string("tracklist.sourceNote"), systemImage: "info.circle")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            case .youtube, .spotify:
+                break
             }
             Section {
                 ForEach(Array(currentPlaylist.tracks.enumerated()), id: \.element.id) { index, track in
