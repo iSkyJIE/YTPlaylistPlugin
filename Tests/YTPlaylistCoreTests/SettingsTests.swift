@@ -71,7 +71,7 @@ final class SettingsTests: XCTestCase {
         let decoded = try JSONDecoder().decode(
             PluginSettings.self,
             from: """
-            {"audioQuality": "ultra", "playerStyle": "turntable",
+            {"audioQuality": "ultra", "playerStyle": "hologram",
              "autoSyncMinutes": 30, "disabledChannels": ["hyw"]}
             """.data(using: .utf8)!
         )

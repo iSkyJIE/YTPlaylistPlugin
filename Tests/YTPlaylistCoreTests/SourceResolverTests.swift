@@ -30,12 +30,17 @@ final class SourceResolverTests: XCTestCase {
         ]
     }
 
-    func testChainOrderFirstSuccessWins() async throws {
+    func testParallelWaveFirstSuccessWins() async throws {
+        // The first wave runs in parallel: the first answer wins,
+        // not the first route in order. GD is earlier in the order
+        // but answers slowly; Xinghai answers fast and wins.
+        // (The old serial test asserted order-wins; the parallel
+        // wave deliberately replaces that with arrival-wins.)
         let resolver = SourceResolver(
             providers: [
                 FakeProvider(id: "vkeys", platforms: [.qq], result: .failure(.noResource)),
-                FakeProvider(id: "gdstudio", platforms: [.netease], result: .success(Self.stream("https://example.com/gd.mp3", provider: "gdstudio"))),
-                FakeProvider(id: "xinghai", platforms: [.netease], result: .success(Self.stream("https://example.com/xh.mp3", provider: "xinghai"))),
+                DelayedProvider(id: "gdstudio", platforms: [.netease], delayNanoseconds: 300_000_000, result: .success(Self.stream("https://example.com/gd.mp3", provider: "gdstudio"))),
+                DelayedProvider(id: "xinghai", platforms: [.netease], delayNanoseconds: 50_000_000, result: .success(Self.stream("https://example.com/xh.mp3", provider: "xinghai"))),
             ],
             order: Self.order()
         )
@@ -43,8 +48,8 @@ final class SourceResolverTests: XCTestCase {
             trackIDs: [.qq: "001", .netease: "123"],
             quality: .high, key: ""
         )
-        XCTAssertEqual(stream.url.absoluteString, "https://example.com/gd.mp3")
-        XCTAssertEqual(stream.upstream, "gdstudio")
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/xh.mp3")
+        XCTAssertEqual(stream.upstream, "xinghai")
     }
 
     func testDisabledChannelSkipped() async {
@@ -189,5 +194,108 @@ final class SourceResolverTests: XCTestCase {
             if case .rateLimited = error as? SourceError { return }
             XCTFail("expected rateLimited, got \(error)")
         }
+    }
+
+    // MARK: - Phase 4: parallel wave, companion, verifier
+
+    struct DelayedProvider: MusicStreamProvider {
+        let id: String
+        let platforms: Set<MusicPlatform>
+        let delayNanoseconds: UInt64
+        let result: Result<ResolvedSourceStream, SourceError>
+
+        func resolve(_ songID: String, platform: MusicPlatform, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
+            try await Task.sleep(nanoseconds: delayNanoseconds)
+            return try result.get()
+        }
+    }
+
+    struct FakeCatalog: MusicCatalogSource {
+        let platform: MusicPlatform
+        let tracks: [PlaylistTrack]
+        var seenQuery: String?
+
+        func search(_ query: String, page: Int) async throws -> [PlaylistTrack] {
+            tracks
+        }
+    }
+
+    func testParallelFirstWaveFirstSuccessWinsFast() async throws {
+        // Slow failure (2 s) vs fast success (0.05 s): the wave
+        // returns the fast answer, it does not wait for the slow one.
+        let resolver = SourceResolver(
+            providers: [
+                DelayedProvider(id: "slow", platforms: [.qq], delayNanoseconds: 2_000_000_000, result: .failure(.noResource)),
+                DelayedProvider(id: "fast", platforms: [.qq], delayNanoseconds: 50_000_000, result: .success(Self.stream("https://example.com/fast.mp3", provider: "fast"))),
+            ],
+            order: [
+                MusicRoutes.Route(.qq, "slow"),
+                MusicRoutes.Route(.qq, "fast"),
+            ]
+        )
+        let start = Date()
+        let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/fast.mp3")
+        XCTAssertLessThan(elapsed, 1.0)
+    }
+
+    func testCompanionFindsOtherPlatformID() async throws {
+        // QQ fails for this song; the NetEase catalog has the same
+        // recording, so the NetEase channel resolves it.
+        let track = PlaylistTrack(
+            videoId: "t1", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .qq, catalogIDs: [.qq: "qq-1"])
+        let companion = PlaylistTrack(
+            videoId: "t1", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .qq,
+            catalogIDs: [.qq: "qq-1", .netease: "ne-2"])
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "vkeys", platforms: [.qq], result: .failure(.noResource)),
+                FakeProvider(id: "gdstudio", platforms: [.netease], result: .success(Self.stream("https://example.com/gd.mp3", provider: "gdstudio"))),
+            ],
+            order: [
+                MusicRoutes.Route(.qq, "vkeys"),
+                MusicRoutes.Route(.netease, "gdstudio"),
+            ],
+            catalogs: [FakeCatalog(platform: .netease, tracks: [companion])]
+        )
+        let stream = try await resolver.select(
+            trackIDs: track.allSongIDs, track: track, quality: .high, key: "")
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/gd.mp3")
+    }
+
+    func testVerifierVetoFailsTheRoute() async {
+        // The channel answers a URL, the prober vetoes it: the
+        // route fails with .noResource (the caller sees a missing
+        // song, the health record sees a probe veto).
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "vkeys", platforms: [.qq], result: .success(Self.stream("https://example.com/garbage", provider: "vkeys"))),
+            ],
+            order: [MusicRoutes.Route(.qq, "vkeys")],
+            verifier: { _, _ in false }
+        )
+        do {
+            _ = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
+            XCTFail("a vetoed stream must throw")
+        } catch let error as SourceError {
+            XCTAssertEqual(error, .noResource)
+        } catch {
+            XCTFail("wrong error type: \(error)")
+        }
+    }
+
+    func testVerifierPassLetsTheStreamThrough() async throws {
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "vkeys", platforms: [.qq], result: .success(Self.stream("https://example.com/ok.mp3", provider: "vkeys"))),
+            ],
+            order: [MusicRoutes.Route(.qq, "vkeys")],
+            verifier: { _, _ in true }
+        )
+        let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/ok.mp3")
     }
 }

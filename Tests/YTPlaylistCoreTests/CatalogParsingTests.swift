@@ -150,11 +150,13 @@ final class CatalogParsingTests: XCTestCase {
         XCTAssertEqual(merged[1].videoId, "002")
     }
 
-    func testMergeDedupesOnTitleAndArtistOnly() {
-        // Phase 1 merge keys on title + artist only: the same
-        // title + artist with a different length still dedupes
-        // (a live version may hide behind the studio one).
-        // Duration-aware matching is Phase 3 (MusicMatching).
+    func testMergeKeepsDifferentLengthsApart() {
+        // Duration-aware matching (MusicMatching, Phase 4): the
+        // same title + artist at 180 s vs 240 s is a different
+        // cut, not the same recording, so both entries stay. The
+        // Phase 1 merge keyed on title + artist only and deduped
+        // these; the Phase 3 test that asserted that is replaced
+        // by this one.
         let a = PlaylistTrack(
             videoId: "001", title: "Song", artist: "Artist",
             durationSeconds: 180, source: .qq, catalogIDs: [.qq: "001"])
@@ -162,7 +164,8 @@ final class CatalogParsingTests: XCTestCase {
             videoId: "123", title: "Song", artist: "Artist",
             durationSeconds: 240, source: .netease, catalogIDs: [.netease: "123"])
         let merged = SourcedSearch.merge([[a], [b]])
-        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged.count, 2)
         XCTAssertEqual(merged[0].videoId, "001")
+        XCTAssertEqual(merged[1].videoId, "123")
     }
 }
