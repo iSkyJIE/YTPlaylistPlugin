@@ -477,7 +477,7 @@ public final class PlayerViewModel: ObservableObject {
             player.replaceCurrentItem(with: item)
             hasSynthesizedEnd = false
             if position > 0 {
-                player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+                await player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
             }
             player.play()
             isPlaying = true
