@@ -112,7 +112,72 @@ public func parseDurationText(_ text: String?) -> Double? {
     return total
 }
 
+// MARK: - Now Playing metadata
+
+/// Keys of the dictionary handed to MPNowPlayingInfoCenter.
+///
+/// Kept here as plain strings (not a MediaPlayer import) so the
+/// builder below stays unit-testable on Linux, where MediaPlayer does
+/// not exist. The values are the documented NSString values of
+/// MediaPlayer's MPMediaItemPropertyTitle / MPMediaItemPropertyArtist /
+/// MPMediaItemPropertyAlbumTitle / MPMediaItemPropertyPlaybackDuration /
+/// MPNowPlayingInfoPropertyElapsedPlaybackTime /
+/// MPNowPlayingInfoPropertyPlaybackRate. The plugin passes the built
+/// dictionary straight to MPNowPlayingInfoCenter, which reads the same
+/// keys; artwork (MPMediaItemArtwork, needs UIKit) is attached by the
+/// plugin layer, not here.
+public enum NowPlayingInfoKey {
+    public static let title = "title"
+    public static let artist = "artist"
+    public static let albumTitle = "albumTitle"
+    public static let playbackDuration = "playbackDuration"
+    public static let elapsedPlaybackTime = "elapsedPlaybackTime"
+    public static let playbackRate = "playbackRate"
+    public static let artwork = "artwork"
+}
+
+/// Build the now-playing dictionary for a track (lock screen /
+/// Control Center / Dynamic Island).
+///
+/// - Parameters:
+///   - track: the track now playing.
+///   - albumTitle: the playlist title, shown as the "album".
+///   - elapsedSeconds: current playback position in seconds.
+///   - playbackRate: 1.0 while playing, 0.0 while paused.
+/// - Returns: a dictionary keyed by `NowPlayingInfoKey`. Keys whose
+///   value is unknown are omitted (no artist, no album, no duration
+///   for live / upcoming videos), so the system simply shows less
+///   instead of a placeholder.
+public func nowPlayingInfo(
+    for track: PlaylistTrack,
+    albumTitle: String?,
+    elapsedSeconds: Double,
+    playbackRate: Double
+) -> [String: Any] {
+    var info: [String: Any] = [:]
+    info[NowPlayingInfoKey.title] = track.title
+    if let artist = track.artist, !artist.isEmpty {
+        info[NowPlayingInfoKey.artist] = artist
+    }
+    if let albumTitle, !albumTitle.isEmpty {
+        info[NowPlayingInfoKey.albumTitle] = albumTitle
+    }
+    if let duration = track.durationSeconds,
+       duration.isFinite, duration > 0 {
+        info[NowPlayingInfoKey.playbackDuration] = duration
+    }
+    // Note the explicit 0.0: a bare `0` in the ternary below would be
+    // inferred as Int, and the stored value would fail an `as? Double`
+    // read (and confuse MPNowPlayingInfoCenter, which expects a number
+    // it can read as a double).
+    let elapsed = elapsedSeconds.isFinite ? max(0, elapsedSeconds) : 0.0
+    info[NowPlayingInfoKey.elapsedPlaybackTime] = elapsed
+    info[NowPlayingInfoKey.playbackRate] = playbackRate
+    return info
+}
+
 // MARK: - Errors
+
 
 /// Errors surfaced to the UI. Every case maps to a localized string in the
 /// plugin (see `playlist.error.*` keys); nothing is silently swallowed and
