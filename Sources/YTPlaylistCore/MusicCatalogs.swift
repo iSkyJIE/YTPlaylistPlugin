@@ -1,0 +1,296 @@
+import Foundation
+
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+// MARK: - Search catalogs (Yingxia `MusicCatalogSource`, design only)
+//
+// A catalog only FINDS songs: a song a catalog lists may still have
+// no audio — turning the ID into a playable address is the channels'
+// job (see ChannelProviders.swift). The protocol is the seam later
+// phases plug into: Kuwo / Migu catalogs (Phase 3) and extension
+// catalogs (Phase 4) implement the same single method.
+//
+// Request shapes are the public anonymous endpoints Yingxia's
+// catalogs use (QQ mobile search, NetEase cloudsearch + GD Studio
+// fallback); the code here is written fresh against those endpoints.
+// No login anywhere. QQ search is known to answer code 2001 to
+// anonymous callers from datacenter IPs (verified from this VM;
+// Yingxia's source says the same) — the error surfaces as a
+// per-platform failure, never as a failed search.
+
+/// A catalog's song search.
+public protocol MusicCatalogSource: Sendable {
+    var platform: MusicPlatform { get }
+    /// One page of results, 1-based, in the catalog's own order.
+    func search(_ query: String, page: Int) async throws -> [PlaylistTrack]
+}
+
+// MARK: - QQ Music
+
+/// QQ Music's keyword search, as its mobile app asks it.
+public struct QQMusicCatalog: MusicCatalogSource {
+    public let platform = MusicPlatform.qq
+    public let session: URLSession
+    public static let pageSize = 20
+    static let timeout: TimeInterval = 6
+    static let endpoint = URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!
+
+    public init(session: URLSession = .shared) { self.session = session }
+
+    public func search(_ query: String, page: Int) async throws -> [PlaylistTrack] {
+        let body: [String: Any] = [
+            "comm": ["ct": 11, "cv": "1003006", "uin": "0"],
+            "req": ["module": "music.search.SearchCgiService", "method": "DoSearchForQQMusicMobile",
+                    "param": ["query": query, "num_per_page": Self.pageSize, "page_num": page, "search_type": 0,
+                              // Without a search ID, back-to-back searches draw code 2001.
+                              "searchid": String(UInt64.random(in: 1_000_000_000...9_999_999_999))]],
+        ]
+        var request = URLRequest(url: Self.endpoint, timeoutInterval: Self.timeout)
+        request.httpMethod = "POST"
+        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await session.fetchData(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw SourceError.invalidResponse("QQ search HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)")
+        }
+        return try Self.parse(data)
+    }
+
+    /// Parse a search response body. Pure, covered by tests.
+    /// Throws `.invalidResponse("QQ search code N")` for any non-zero
+    /// code — including 2001, the anonymous-caller refusal.
+    public static func parse(_ data: Data) throws -> [PlaylistTrack] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw SourceError.invalidResponse("QQ search: not JSON")
+        }
+        return try parse(root)
+    }
+
+    static func parse(_ root: [String: Any]) throws -> [PlaylistTrack] {
+        let req = root.jsonDict("req") ?? [:]
+        let code = req.jsonInt("code") ?? root.jsonInt("code")
+        guard code == 0 else {
+            throw SourceError.invalidResponse("QQ search code \(code.map(String.init) ?? "-")")
+        }
+        let body = req.jsonDict("data")?.jsonDict("body") ?? [:]
+        let songs = body.jsonArray("item_song")
+            ?? body.jsonDict("song")?.jsonArray("list")
+            ?? []
+        return songs.compactMap(track)
+    }
+
+    /// One song as QQ lists it in search results.
+    static func track(_ song: [String: Any]) -> PlaylistTrack? {
+        guard let mid = song.jsonString("mid"), !mid.isEmpty,
+              let rawTitle = song.jsonString("title") ?? song.jsonString("name"),
+              !plainText(rawTitle).trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        let title = plainText(rawTitle)
+        let artists = (song["singer"] as? [[String: Any]] ?? []).compactMap { $0.jsonString("name") }
+        let album = song.jsonDict("album")
+        let albumMid = album?.jsonString("mid") ?? ""
+        let cover = albumMid.isEmpty ? nil : "https://y.gtimg.cn/music/photo_new/T002R300x300M000\(albumMid).jpg"
+        return PlaylistTrack(
+            videoId: mid,
+            title: title,
+            artist: artists.first,
+            durationSeconds: song.jsonDouble("interval"),
+            coverURLString: cover,
+            source: .qq,
+            catalogIDs: [.qq: mid]
+        )
+    }
+}
+
+// MARK: - NetEase Cloud Music
+
+/// NetEase Cloud Music, searched with NetEase's own search, or
+/// through GD Studio's API when that doesn't answer, with durations
+/// and covers from NetEase's own song details in one more request.
+public struct NeteaseMusicCatalog: MusicCatalogSource {
+    public let platform = MusicPlatform.netease
+    public let session: URLSession
+    public static let pageSize = 20
+    static let timeout: TimeInterval = 6
+    static let searchEndpoint = URL(string: "https://music.163.com/api/cloudsearch/pc")!
+    static let detailEndpoint = URL(string: "https://music.163.com/api/song/detail/")!
+    static let gdEndpoint = URL(string: "https://music-api.gdstudio.xyz/api.php")!
+
+    public init(session: URLSession = .shared) { self.session = session }
+
+    public func search(_ query: String, page: Int) async throws -> [PlaylistTrack] {
+        // NetEase's own search first: one request that brings
+        // durations and covers, outside GD Studio's budget.
+        do {
+            var components = URLComponents(url: Self.searchEndpoint, resolvingAgainstBaseURL: false)!
+            components.queryItems = [
+                URLQueryItem(name: "s", value: query),
+                URLQueryItem(name: "type", value: "1"),
+                URLQueryItem(name: "limit", value: String(Self.pageSize)),
+                URLQueryItem(name: "offset", value: String((page - 1) * Self.pageSize)),
+            ]
+            var request = URLRequest(url: components.url!, timeoutInterval: Self.timeout)
+            request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+            let (data, response) = try await session.fetchData(for: request)
+            if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let result = root.jsonDict("result") {
+                return (result.jsonArray("songs") ?? []).compactMap(Self.track)
+            }
+        } catch {
+            if Task.isCancelled { throw SourceError.cancelled }
+            // Fall through to GD Studio.
+        }
+        return try await searchThroughGD(query, page: page)
+    }
+
+    /// GD Studio's copy of the search, then NetEase song details for
+    /// durations and covers. GD requests count against its 50/5min
+    /// budget (see SourceResolver budgets).
+    public func searchThroughGD(_ query: String, page: Int) async throws -> [PlaylistTrack] {
+        var components = URLComponents(url: Self.gdEndpoint, resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            URLQueryItem(name: "types", value: "search"),
+            URLQueryItem(name: "source", value: "netease"),
+            URLQueryItem(name: "name", value: query),
+            URLQueryItem(name: "count", value: String(Self.pageSize)),
+            URLQueryItem(name: "pages", value: String(page)),
+        ]
+        let request = URLRequest(url: components.url!, timeoutInterval: Self.timeout)
+        let (data, response) = try await session.fetchData(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw SourceError.invalidResponse("GD search HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)")
+        }
+        var tracks = try Self.parseGD(data)
+        guard !tracks.isEmpty else { return [] }
+        // Without durations a NetEase song can't be told from a
+        // preview, nor merged with QQ's by length.
+        if let details = try? await details(tracks.compactMap { $0.catalogIDs?[.netease] }) {
+            tracks = tracks.map { track in
+                guard let id = track.catalogIDs?[.netease],
+                      let detail = details[id] else { return track }
+                return PlaylistTrack(
+                    videoId: track.videoId, title: track.title, artist: track.artist,
+                    durationSeconds: track.durationSeconds ?? detail.duration,
+                    coverURLString: track.coverURLString ?? detail.cover,
+                    source: track.source, catalogIDs: track.catalogIDs)
+            }
+        }
+        return tracks
+    }
+
+    /// Parse a NetEase cloudsearch response body. Pure, tested.
+    public static func parseCloudSearch(_ data: Data) throws -> [PlaylistTrack] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let result = root.jsonDict("result") else {
+            throw SourceError.invalidResponse("NetEase search: not JSON")
+        }
+        return (result.jsonArray("songs") ?? []).compactMap(track)
+    }
+
+    /// Parse a GD Studio search response body (a bare JSON array).
+    /// Pure, tested.
+    public static func parseGD(_ data: Data) throws -> [PlaylistTrack] {
+        guard let songs = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                throw SourceError.invalidResponse("GD search: \(root.jsonString("error") ?? root.jsonString("msg") ?? "not a list")")
+            }
+            throw SourceError.invalidResponse("GD search: not JSON")
+        }
+        return songs.compactMap { song in
+            guard let id = song.jsonString("id"), !id.isEmpty,
+                  let title = song.jsonString("name"), !title.isEmpty else { return nil }
+            let artists: [String]
+            if let list = song["artist"] as? [String] { artists = list }
+            else if let list = song["artist"] as? [[String: Any]] { artists = list.compactMap { $0.jsonString("name") } }
+            else if let single = song.jsonString("artist") { artists = [single] }
+            else { artists = [] }
+            return PlaylistTrack(
+                videoId: id, title: title, artist: artists.first,
+                durationSeconds: nil, coverURLString: nil,
+                source: .netease, catalogIDs: [.netease: id])
+        }
+    }
+
+    /// Song details for a batch of NetEase ids (<= 200 per call).
+    func details(_ ids: [String]) async throws -> [String: (duration: Double?, cover: String?)] {
+        var components = URLComponents(url: Self.detailEndpoint, resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "ids", value: "[" + ids.joined(separator: ",") + "]")]
+        var request = URLRequest(url: components.url!, timeoutInterval: Self.timeout)
+        request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        let (data, response) = try await session.fetchData(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw SourceError.invalidResponse("NetEase details: bad response")
+        }
+        return Self.parseDetails(root)
+    }
+
+    /// Parse a song/detail response object. Pure, tested.
+    static func parseDetails(_ root: [String: Any]) -> [String: (duration: Double?, cover: String?)] {
+        var out: [String: (duration: Double?, cover: String?)] = [:]
+        for song in root.jsonArray("songs") ?? [] {
+            guard let id = song.jsonString("id") else { continue }
+            let milliseconds = song.jsonDouble("duration") ?? song.jsonDouble("dt")
+            let album = song.jsonDict("album") ?? song.jsonDict("al")
+            let picture = album?.jsonString("picUrl")
+            out[id] = (
+                duration: milliseconds.map { $0 / 1000 },
+                cover: picture.map { $0 + "?param=300y300" }
+            )
+        }
+        return out
+    }
+
+    /// One song as NetEase lists it in cloudsearch results.
+    static func track(_ song: [String: Any]) -> PlaylistTrack? {
+        guard let id = song.jsonString("id"), !id.isEmpty,
+              let title = song.jsonString("name"), !title.isEmpty else { return nil }
+        let artists = (song.jsonArray("ar") ?? song.jsonArray("artists") ?? [])
+            .compactMap { $0.jsonString("name") }
+        let album = song.jsonDict("al") ?? song.jsonDict("album")
+        let milliseconds = song.jsonDouble("dt") ?? song.jsonDouble("duration")
+        let cover = album?.jsonString("picUrl").map {
+            $0.replacingOccurrences(of: "http://", with: "https://", options: .anchored) + "?param=300y300"
+        }
+        return PlaylistTrack(
+            videoId: id, title: title, artist: artists.first,
+            durationSeconds: milliseconds.map { $0 / 1000 },
+            coverURLString: cover,
+            source: .netease, catalogIDs: [.netease: id])
+    }
+}
+
+// MARK: - Search merge (simplified; full MusicMatching is Phase 3)
+//
+// Phase 1 merge: platform order (QQ first — its entries carry
+// durations and covers the others join), then a title + first-artist
+// dedupe so the same recording found on both catalogs shows once.
+// Cross-platform ID merging and ranking are Phase 3.
+
+public enum SourcedSearch {
+    /// Normalize for dedupe: lowercase, keep only letters/digits.
+    public static func normalize(_ text: String) -> String {
+        text.lowercased().unicodeScalars
+            .filter { CharacterSet.alphanumerics.contains($0) }
+            .map { String($0) }.joined()
+    }
+
+    /// Merge per-catalog result lists in platform order, dropping
+    /// later duplicates of a recording already seen. Pure, tested.
+    public static func merge(_ lists: [[PlaylistTrack]]) -> [PlaylistTrack] {
+        var seen = Set<String>()
+        var out: [PlaylistTrack] = []
+        for list in lists {
+            for track in list {
+                let key = normalize(track.title) + "|" + normalize(track.artist ?? "")
+                if seen.contains(key) { continue }
+                seen.insert(key)
+                out.append(track)
+            }
+        }
+        return out
+    }
+}

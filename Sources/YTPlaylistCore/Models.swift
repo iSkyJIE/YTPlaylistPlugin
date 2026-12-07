@@ -12,20 +12,30 @@ import Foundation
 // InnerTubeClient.resolveAudioURL) and held only in memory for the track
 // that is playing. Storing them would silently break playback later.
 //
-// No matching to other music sources exists in this plugin: tracks are
-// YouTube videos, played as YouTube audio. There is no NetEase / Kuwo /
-// QQ lookup, no title search, no `songid` translation.
+// No matching to other music sources exists in the YouTube path:
+// tracks are YouTube videos, played as YouTube audio. Sourced
+// tracks (see `PlaylistSource.qq` etc.) are a separate, explicit
+// playback path: they carry cross-platform song IDs in
+// `PlaylistTrack.catalogIDs` and resolve through the music-source
+// channels at play time (see ChannelProviders / SourceResolver).
+// Spotify tracks match to YouTube, never to a music source.
 
 // MARK: - Track
 
 /// Where a track comes from. YouTube tracks play their own video;
 /// Spotify tracks have no YouTube videoId and play by matching to
-/// YouTube at play time (see `InnerTubeClient.searchVideo`). The
-/// property is Optional so old saves (which predate it) decode as
-/// nil and default to `.youtube`.
+/// YouTube at play time (see `InnerTubeClient.searchVideo`); sourced
+/// tracks (`qq` / `netease` / `kuwo` / `migu`) carry a catalog song
+/// ID and play by resolving it through the music-source channels
+/// (see SourceResolver). The property is Optional so old saves
+/// (which predate it) decode as nil and default to `.youtube`.
 public enum PlaylistSource: String, Codable, Sendable {
     case youtube
     case spotify
+    case qq
+    case netease
+    case kuwo
+    case migu
 }
 
 /// One video inside a YouTube playlist: the unit of playback.
@@ -47,9 +57,33 @@ public struct PlaylistTrack: Identifiable, Hashable, Codable, Sendable {
     /// `.spotify` for tracks read from a Spotify playlist (they play
     /// by YouTube matching); nil decodes as `.youtube`.
     public let source: PlaylistSource?
+    /// Cross-platform song IDs for sourced tracks, keyed by platform
+    /// (`[.qq: mid]`, `[.netease: id]`, …). Nil for old saves and
+    /// for pure YouTube tracks. `videoId` always holds the primary
+    /// platform's song ID (see `songID(for:)`).
+    public let catalogIDs: [MusicPlatform: String]?
 
     /// Effective source (`.youtube` unless the track says otherwise).
     public var effectiveSource: PlaylistSource { source ?? .youtube }
+
+    /// The song ID for a platform: the catalog ID when present, else
+    /// `videoId` when it already is that platform's ID.
+    public func songID(for platform: MusicPlatform) -> String? {
+        if let id = catalogIDs?[platform] { return id }
+        if source?.rawValue == platform.rawValue { return videoId }
+        return nil
+    }
+
+    /// Every song ID the track carries, by platform: the catalog IDs
+    /// plus the primary platform ID from `videoId`. This is what the
+    /// source resolver walks its route order against.
+    public var allSongIDs: [MusicPlatform: String] {
+        var ids = catalogIDs ?? [:]
+        if let source, let platform = MusicPlatform(rawValue: source.rawValue) {
+            ids[platform] = ids[platform] ?? videoId
+        }
+        return ids
+    }
 
     public var coverURL: URL? {
         guard let coverURLString else { return nil }
@@ -62,7 +96,8 @@ public struct PlaylistTrack: Identifiable, Hashable, Codable, Sendable {
         artist: String? = nil,
         durationSeconds: Double? = nil,
         coverURLString: String? = nil,
-        source: PlaylistSource? = nil
+        source: PlaylistSource? = nil,
+        catalogIDs: [MusicPlatform: String]? = nil
     ) {
         self.videoId = videoId
         self.title = title
@@ -70,6 +105,7 @@ public struct PlaylistTrack: Identifiable, Hashable, Codable, Sendable {
         self.durationSeconds = durationSeconds
         self.coverURLString = coverURLString
         self.source = source
+        self.catalogIDs = catalogIDs
     }
 }
 
@@ -138,9 +174,11 @@ public struct SavedPlaylist: Identifiable, Hashable, Codable, Sendable {
     public static let autoSyncInterval: TimeInterval = 30 * 60
 
     /// True when a background auto-sync is due (last sync older than
-    /// the throttle). Pure, so tests can cover it without a clock.
-    public func shouldAutoSync(now: Date = Date()) -> Bool {
-        now.timeIntervalSince(effectiveLastSync) >= Self.autoSyncInterval
+    /// the interval). The interval comes from settings (15 / 30 /
+    /// 60 minutes; the default is the old 30-minute throttle).
+    /// Pure, so tests can cover it without a clock.
+    public func shouldAutoSync(now: Date = Date(), interval: TimeInterval = Self.autoSyncInterval) -> Bool {
+        now.timeIntervalSince(effectiveLastSync) >= interval
     }
 
     /// Merge a fresh upstream fetch into this saved list: the fresh

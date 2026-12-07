@@ -94,11 +94,14 @@ extension InnerTubeClient {
     ///
     /// YouTube's master lists two audio renditions (HE-AAC ~50 kbps
     /// and LC-AAC ~131 kbps, the itag-139 / itag-140 equivalents),
-    /// both marked DEFAULT=YES. Prefer the DEFAULT=YES rendition
-    /// with the highest itag number in its URI (the LC-AAC one);
-    /// then any DEFAULT=YES audio line; then the first audio line.
+    /// both marked DEFAULT=YES. With `preferHighQuality` (the
+    /// default, and the `auto` / `high` quality settings), prefer
+    /// the DEFAULT=YES rendition with the highest itag number in its
+    /// URI (the LC-AAC one); with the `standard` quality setting,
+    /// prefer the lowest itag (the HE-AAC one, lightest on data).
+    /// Then any DEFAULT=YES audio line; then the first audio line.
     /// Returns `nil` when the master has no audio rendition at all.
-    static func parseHLSMaster(_ text: String, baseURL: URL) -> URL? {
+    static func parseHLSMaster(_ text: String, baseURL: URL, preferHighQuality: Bool = true) -> URL? {
         var candidates: [(uri: String, isDefault: Bool, itag: Int)] = []
         for line in text.components(separatedBy: .newlines) {
             guard line.hasPrefix("#EXT-X-MEDIA:") else { continue }
@@ -107,7 +110,13 @@ extension InnerTubeClient {
                   let uri = attrs["URI"], !uri.isEmpty else { continue }
             candidates.append((uri, attrs["DEFAULT"] == "YES", itagNumber(in: uri) ?? 0))
         }
-        let pick = candidates.filter { $0.isDefault }.max(by: { $0.itag < $1.itag }) ?? candidates.first
+        let defaults = candidates.filter { $0.isDefault }
+        let pick: (uri: String, isDefault: Bool, itag: Int)?
+        if preferHighQuality {
+            pick = defaults.max(by: { $0.itag < $1.itag }) ?? candidates.first
+        } else {
+            pick = defaults.min(by: { $0.itag < $1.itag }) ?? candidates.first
+        }
         guard let uri = pick?.uri else { return nil }
         return URL(string: uri, relativeTo: baseURL)?.absoluteURL ?? URL(string: uri)
     }

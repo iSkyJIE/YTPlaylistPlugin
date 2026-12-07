@@ -151,7 +151,7 @@ public final class InnerTubeClient: Sendable {
     /// playlist cannot go into a composition), the video URL, and
     /// the true length. Never store the returned URLs: they expire
     /// in ~6 hours and are bound to the resolving IP.
-    public func resolveMedia(videoId: String) async throws -> ResolvedMedia {
+    public func resolveMedia(videoId: String, preferHighQuality: Bool = true) async throws -> ResolvedMedia {
         // VisitorData is required for the visionOS player call (without
         // it every video comes back LOGIN_REQUIRED), so fetch it before
         // the first attempt instead of wasting one attempt to learn that.
@@ -159,12 +159,12 @@ public final class InnerTubeClient: Sendable {
         if visitorData == nil {
             visitorData = try await visitorDataCache.refresh(session: session)
         }
-        if let media = try await resolveMediaAttempt(videoId: videoId, visitorData: visitorData, isRetry: false) {
+        if let media = try await resolveMediaAttempt(videoId: videoId, visitorData: visitorData, isRetry: false, preferHighQuality: preferHighQuality) {
             return media
         }
         // Stale visitorData: exactly one refresh and one retry.
         let fresh = try await visitorDataCache.refresh(session: session)
-        if let media = try await resolveMediaAttempt(videoId: videoId, visitorData: fresh, isRetry: true) {
+        if let media = try await resolveMediaAttempt(videoId: videoId, visitorData: fresh, isRetry: true, preferHighQuality: preferHighQuality) {
             return media
         }
         throw PlaylistError.noAudioFormat
@@ -173,8 +173,8 @@ public final class InnerTubeClient: Sendable {
     /// Resolve a fresh audio URL for one video (HLS playlist or
     /// progressive itag 140/139). Thin wrapper over `resolveMedia`
     /// for callers that only need the audio URL.
-    public func resolveAudioURL(videoId: String) async throws -> URL {
-        try await resolveMedia(videoId: videoId).audio.url
+    public func resolveAudioURL(videoId: String, preferHighQuality: Bool = true) async throws -> URL {
+        try await resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality).audio.url
     }
 
     /// One player attempt. Returns `nil` (instead of throwing) when
@@ -183,7 +183,7 @@ public final class InnerTubeClient: Sendable {
     /// real login gate and throws. Also returns `nil` when the
     /// response has no playable audio at all — the caller retries
     /// once, then throws `.noAudioFormat`.
-    private func resolveMediaAttempt(videoId: String, visitorData: String?, isRetry: Bool) async throws -> ResolvedMedia? {
+    private func resolveMediaAttempt(videoId: String, visitorData: String?, isRetry: Bool, preferHighQuality: Bool = true) async throws -> ResolvedMedia? {
         guard let root = try await playerResponse(videoId: videoId, visitorData: visitorData, isRetry: isRetry) else {
             return nil
         }
@@ -205,7 +205,7 @@ public final class InnerTubeClient: Sendable {
         // falls through to the progressive file — never a throw here.
         var audio: AudioSource?
         if let manifestURL = hlsMasterURL,
-           let playlistURL = await hlsAudioURL(from: manifestURL) {
+           let playlistURL = await hlsAudioURL(from: manifestURL, preferHighQuality: preferHighQuality) {
             audio = .hls(playlistURL)
         }
         if audio == nil, let prog = progressive {
@@ -224,7 +224,7 @@ public final class InnerTubeClient: Sendable {
     /// playlist. Returns `nil` on any failure (network, non-2xx, no
     /// audio rendition) — the caller falls back to the progressive
     /// file instead of failing the track.
-    private func hlsAudioURL(from manifestURL: URL) async -> URL? {
+    private func hlsAudioURL(from manifestURL: URL, preferHighQuality: Bool = true) async -> URL? {
         var request = URLRequest(url: manifestURL)
         request.setValue(Self.visionOSUserAgent, forHTTPHeaderField: "User-Agent")
         do {
@@ -232,7 +232,7 @@ public final class InnerTubeClient: Sendable {
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 return nil
             }
-            return Self.parseHLSMaster(String(decoding: data, as: UTF8.self), baseURL: manifestURL)
+            return Self.parseHLSMaster(String(decoding: data, as: UTF8.self), baseURL: manifestURL, preferHighQuality: preferHighQuality)
         } catch {
             return nil
         }
