@@ -23,10 +23,15 @@ import FoundationNetworking
 // answers LRC, and LRC is what the loader stores. Word timing
 // comes from enhanced-LRC `<mm:ss.xx>` tags when a source
 // provides them (NetEase's `yrc` field); plain LRC lines simply
-// have no word timings. TTML (Yingxia's online-TTML path) is
-// NOT implemented — no endpoint in this plugin answers TTML,
-// and writing a TTML reader for a format nothing returns would
-// be dead code.
+// have no word timings. TTML (Yingxia's online-TTML path,
+// `MusicOnlineTTML` / `MusicTimedLyrics`) is fetched separately
+// by `TTMLLyricsSource` below (AMLL TTML DB, official service
+// `https://api.amll.dev/v1/lyrics` or a `%s`/`%p` mirror) and
+// parsed by `LyricParser.parseTTML`, which handles `<p begin/end>`
+// and `<span begin/dur>` word timings plus `<br/>` line breaks.
+// The loader tries TTML first only when the user enabled it, and
+// any TTML failure silently falls back to the LRC path — TTML
+// never takes away a lyric LRC could show.
 //
 // A user-pasted or corrected lyric ("mirror", Yingxia's
 // `MusicLyricsChoice` imported-lyrics store) always wins over
@@ -180,6 +185,299 @@ public enum LyricParser {
         }
         return (plain.trimmingCharacters(in: .whitespaces), words)
     }
+
+    // MARK: TTML parsing (Yingxia `MusicTimedLyrics`, adapted)
+
+    /// Parse TTML text (AMLL TTML DB) into timed lines. Each `<p>`
+    /// becomes one line: its `begin` (or its first timed span's
+    /// begin) is the line time; each `<span begin/dur>` (or
+    /// `begin/end`) inside it becomes a word timing; `<br/>`
+    /// becomes a newline inside the line's text. Times accept the
+    /// TTML clock forms (`SS.s`, `MM:SS.ms`, `HH:MM:SS.ms`) and
+    /// the suffixed forms (`500ms`, `12.5s`, `1m`, `1h`).
+    /// Untimed paragraphs keep time 0. Paragraphs whose sung text
+    /// is partly untimed keep their text but no word timings.
+    /// Documents with a DOCTYPE/ENTITY declaration are rejected
+    /// outright (XXE safety, as in Yingxia). Pure, covered by tests.
+    public static func parseTTML(_ text: String) -> [LyricLine] {
+        parseTTMLDetailed(text).map { $0.line }
+    }
+
+    /// The detailed form: each line plus whether it is timed (its
+    /// `<p>` has a `begin`, or it has at least one timed word).
+    /// The TTML fetcher requires every line timed and at least one
+    /// line with words before it accepts a document.
+    static func parseTTMLDetailed(_ text: String) -> [(line: LyricLine, timed: Bool)] {
+        guard text.utf8.count <= 1_048_576,
+              !text.localizedCaseInsensitiveContains("<!DOCTYPE"),
+              !text.localizedCaseInsensitiveContains("<!ENTITY") else { return [] }
+        var lines: [(line: LyricLine, timed: Bool)] = []
+        var stack: [TTMLFrame] = []
+        var paragraph: TTMLParagraph?
+        var index = text.startIndex
+        var sawRootClose = false
+        var malformed = false
+
+        /// A text fragment's word time comes from its innermost
+        /// timed `<span>` only — never from the enclosing `<p>`:
+        /// a `<p begin>` times the line, not its words (Yingxia
+        /// passes span times down, paragraph times stay at the
+        /// line level). A fragment with no timed span ancestor is
+        /// untimed text.
+        func effectiveBegin() -> Double? {
+            for frame in stack.reversed() where frame.name == "span" {
+                if let begin = frame.begin { return begin }
+            }
+            return nil
+        }
+
+        func suppressed() -> Bool {
+            stack.contains { $0.suppressText }
+        }
+
+        func handleText(_ raw: String) {
+            guard paragraph != nil, !suppressed() else { return }
+            let decoded = decodeEntities(raw)
+            if decoded.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if decoded.contains("\n") { return } // Indentation between tags.
+                paragraph?.appendFragment(" ", begin: effectiveBegin())
+                return
+            }
+            let collapsed = decoded.replacingOccurrences(of: "[\\t\\r\\n ]+", with: " ", options: .regularExpression)
+            paragraph?.appendFragment(collapsed, begin: effectiveBegin())
+        }
+
+        while index < text.endIndex {
+            if text[index] == "<" {
+                guard let after = text.index(index, offsetBy: 1, limitedBy: text.endIndex), after < text.endIndex else { malformed = true; break }
+                if text[after] == "!" {
+                    if text[index...].hasPrefix("<!--") {
+                        if let end = text[index...].range(of: "-->") {
+                            index = end.upperBound
+                            continue
+                        }
+                        malformed = true
+                        break
+                    }
+                    malformed = true
+                    break // Any other <!...>: not a lyric document.
+                }
+                if text[after] == "?" {
+                    if let end = text[index...].range(of: "?>") {
+                        index = end.upperBound
+                        continue
+                    }
+                    malformed = true
+                    break
+                }
+                guard let close = text[index...].firstIndex(of: ">") else { malformed = true; break }
+                let inner = String(text[text.index(after: index)..<close])
+                index = text.index(after: close)
+                if inner.hasPrefix("/") {
+                    let name = localName(String(inner.dropFirst()).trimmingCharacters(in: .whitespaces))
+                    if name == "tt" { sawRootClose = true }
+                    if name == "p", let done = paragraph?.finish() {
+                        lines.append(done)
+                        paragraph = nil
+                    }
+                    if stack.last?.name == name { stack.removeLast() }
+                    continue
+                }
+                var body = inner
+                let selfClosing = body.hasSuffix("/")
+                if selfClosing { body = String(body.dropLast()) }
+                let token = body.prefix(while: { !$0.isWhitespace }).description
+                let name = localName(token)
+                let attributes = parseTTMLAttributes(String(body.dropFirst(token.count)))
+                if name == "br" {
+                    paragraph?.appendFragment("\n", begin: effectiveBegin())
+                    continue
+                }
+                let begin = attributes["begin"].flatMap(ttmlSeconds)
+                var end = attributes["end"].flatMap(ttmlSeconds)
+                if end == nil, let begin, let duration = attributes["dur"].flatMap(ttmlSeconds) {
+                    end = begin + duration
+                }
+                let role = attributes["role"] ?? ""
+                let suppress = name == "head" || name == "metadata"
+                    || role == "x-translation" || role == "x-roman" || role == "x-romanization"
+                if name == "p", paragraph == nil {
+                    paragraph = TTMLParagraph(begin: begin)
+                }
+                if !selfClosing {
+                    stack.append(TTMLFrame(name: name, begin: begin, end: end, suppressText: suppress))
+                }
+            } else {
+                let next = text[index...].firstIndex(of: "<") ?? text.endIndex
+                handleText(String(text[index..<next]))
+                index = next
+            }
+        }
+        // A document cut off mid-tag, or never closed at the
+        // root, is rejected whole (Yingxia's XMLParser fails the
+        // same way) — a truncated download must not surface as a
+        // half lyric.
+        guard !malformed, sawRootClose else { return [] }
+        if let done = paragraph?.finish() {
+            lines.append(done)
+        }
+        return lines.sorted { $0.line.time < $1.line.time }
+    }
+
+    /// A TTML time expression → seconds, or nil. Mirrors Yingxia's
+    /// `MusicTTMLNode.seconds`: `HH:MM:SS.ms` / `MM:SS.ms`
+    /// (minutes/seconds < 60, hours whole), or a plain number of
+    /// seconds, or a suffixed `ms` / `h` / `m` / `s` value
+    /// (`ms` is checked first — `500ms` ends in `s` too).
+    public static func ttmlSeconds(_ raw: String) -> Double? {
+        let text = raw.trimmingCharacters(in: .whitespaces)
+        let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+        if parts.count == 2 || parts.count == 3 {
+            let values = parts.compactMap { Double($0) }
+            guard values.count == parts.count,
+                  values.allSatisfy({ $0.isFinite && $0 >= 0 }),
+                  values.dropFirst().allSatisfy({ $0 < 60 }),
+                  values.dropLast().allSatisfy({ $0.rounded() == $0 }) else { return nil }
+            return values.reduce(0) { $0 * 60 + $1 }
+        }
+        for (unit, multiplier) in [("ms", 0.001), ("h", 3600.0), ("m", 60.0), ("s", 1.0)] where text.hasSuffix(unit) {
+            guard let value = Double(text.dropLast(unit.count)), value.isFinite, value >= 0 else { return nil }
+            return value * multiplier
+        }
+        guard let value = Double(text), value.isFinite, value >= 0 else { return nil }
+        return value
+    }
+
+    /// Strip a namespace prefix (`tt:p` → `p`).
+    static func localName(_ raw: String) -> String {
+        raw.split(separator: ":").last.map(String.init) ?? raw
+    }
+
+    /// Parse `name="value"` / `name='value'` pairs out of a tag's
+    /// remainder. Attribute names are namespace-stripped; values
+    /// are entity-decoded.
+    static func parseTTMLAttributes(_ raw: String) -> [String: String] {
+        var result: [String: String] = [:]
+        var index = raw.startIndex
+        while index < raw.endIndex {
+            while index < raw.endIndex, raw[index].isWhitespace { index = raw.index(after: index) }
+            guard index < raw.endIndex else { break }
+            let nameStart = index
+            while index < raw.endIndex, raw[index] != "=", raw[index] != "/" , !raw[index].isWhitespace {
+                index = raw.index(after: index)
+            }
+            let name = String(raw[nameStart..<index])
+            guard !name.isEmpty else { break }
+            while index < raw.endIndex, raw[index].isWhitespace { index = raw.index(after: index) }
+            guard index < raw.endIndex, raw[index] == "=" else { continue }
+            index = raw.index(after: index)
+            while index < raw.endIndex, raw[index].isWhitespace { index = raw.index(after: index) }
+            guard index < raw.endIndex, raw[index] == "\"" || raw[index] == "'" else { continue }
+            let quote = raw[index]
+            index = raw.index(after: index)
+            let valueStart = index
+            while index < raw.endIndex, raw[index] != quote { index = raw.index(after: index) }
+            let value = String(raw[valueStart..<index])
+            if index < raw.endIndex { index = raw.index(after: index) }
+            result[localName(name)] = decodeEntities(value)
+        }
+        return result
+    }
+
+    /// Decode XML entities (`&amp;` etc., plus `&#NN;` / `&#xHH;`).
+    /// Unknown entities are left as-is.
+    static func decodeEntities(_ raw: String) -> String {
+        guard raw.contains("&") else { return raw }
+        var out = ""
+        var index = raw.startIndex
+        while index < raw.endIndex {
+            if raw[index] == "&" {
+                let limit = raw.index(index, offsetBy: 10, limitedBy: raw.endIndex) ?? raw.endIndex
+                if let semi = raw[index...].firstIndex(of: ";"), semi <= limit {
+                    let entity = String(raw[raw.index(after: index)..<semi])
+                    switch entity {
+                    case "amp": out += "&"
+                    case "lt": out += "<"
+                    case "gt": out += ">"
+                    case "quot": out += "\""
+                    case "apos": out += "'"
+                    default:
+                        if entity.hasPrefix("#x") || entity.hasPrefix("#X"),
+                           let code = UInt32(entity.dropFirst(2), radix: 16),
+                           let scalar = UnicodeScalar(code) {
+                            out.append(Character(scalar))
+                        } else if entity.hasPrefix("#"),
+                                  let code = UInt32(entity.dropFirst()),
+                                  let scalar = UnicodeScalar(code) {
+                            out.append(Character(scalar))
+                        } else {
+                            out += "&" + entity + ";"
+                        }
+                    }
+                    index = raw.index(after: semi)
+                    continue
+                }
+            }
+            out.append(raw[index])
+            index = raw.index(after: index)
+        }
+        return out
+    }
+}
+
+// MARK: - TTML scanner state (private to this file)
+
+/// One open TTML element on the scanner's stack.
+private struct TTMLFrame {
+    var name: String
+    var begin: Double?
+    var end: Double?
+    /// True for `<head>` / `<metadata>` and for translation /
+    /// romanization spans: their text is never sung text.
+    var suppressText: Bool
+}
+
+/// One `<p>` being accumulated: its text, its word timings, and
+/// whether any sung text in it had no timing.
+private struct TTMLParagraph {
+    var text = ""
+    var words: [LyricWord] = []
+    var hasUntimedText = false
+    var begin: Double?
+
+    mutating func appendFragment(_ fragment: String, begin: Double?) {
+        text += fragment
+        guard !fragment.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard let begin else {
+            hasUntimedText = true
+            return
+        }
+        if let last = words.last, last.time == begin {
+            words[words.count - 1].text += fragment
+        } else {
+            words.append(LyricWord(time: begin, text: fragment))
+        }
+    }
+
+    func finish() -> (line: LyricLine, timed: Bool)? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var words = hasUntimedText ? [] : self.words
+        if !words.isEmpty {
+            // Each word is one sung token: edge whitespace in it
+            // is only the separator to the next word, kept in the
+            // line text, not in the word.
+            words = words.map { word in
+                var trimmed = word
+                trimmed.text = word.text.trimmingCharacters(in: .whitespaces)
+                return trimmed
+            }
+            words.removeAll { $0.text.isEmpty }
+        }
+        let time = begin ?? words.first?.time ?? 0
+        let timed = begin != nil || !words.isEmpty
+        return (LyricLine(time: time, text: trimmed, words: words), timed)
+    }
 }
 
 // MARK: - Online lyric fetchers
@@ -283,25 +581,383 @@ public enum OnlineLyrics {
     }
 }
 
+// MARK: - Online TTML lyrics (Yingxia `MusicOnlineTTML`, adapted)
+//
+// Word-timed lyrics from AMLL TTML DB
+// (https://github.com/amll-dev/amll-ttml-db). Template source:
+// Yingxia's `MusicOnlineTTML.swift` (read from upstream
+// 2026-12-07) + `App/MusicOnlineLyricsSettings.swift`:
+//   - Official service: `https://api.amll.dev/v1/lyrics`.
+//     ID lookup is `GET /get?ncmMusicId=<id>` (NetEase) or
+//     `GET /get?qqMusicId=<id>` (QQ); the answer is a JSON
+//     envelope `{status, data: {lyrics: "<ttml…>"}}`. Title
+//     search is `GET /search?musicName=<title>&pageSize=50`
+//     (official service only, never a mirror — a mirror must
+//     not silently receive metadata it was not given).
+//   - Mirror: an HTTPS template containing `%s` for the song ID
+//     and optional `%p` for `ncm-lyrics` / `qq-lyrics`.
+//     A mirror answers raw TTML (no JSON envelope) and is only
+//     ever asked by song ID.
+//   - Order: QQ first when the track's own platform is QQ, else
+//     NetEase first (Yingxia's rule); only QQ/NetEase IDs are
+//     tried — AMLL knows no other platform's IDs.
+//   - A document only counts when every line is timed and at
+//     least one line has word timings (Yingxia's gate); anything
+//     else is "missing" and the loader falls back to LRC.
+//   - `enabled` is the settings switch (`onlineTTMLLyrics`):
+//     when off, nothing is fetched and no ID/title is sent.
+//
+// Deviations from Yingxia, noted honestly: Yingxia's title search
+// also requires the album to match; this plugin's tracks often
+// carry no album, so the album check applies only when the track
+// has one. The in-memory cache (128 entries / 8 MB) is not
+// reproduced — the loader's caller can re-request, and a miss is
+// cheap. The QQ-MID → numeric-ID resolution step is not
+// reproduced: this plugin's QQ IDs are already the IDs the
+// catalogs return.
+
+public struct TTMLLyricsSource: Sendable {
+    /// The official AMLL service base (no trailing slash).
+    public static let officialServiceBase = "https://api.amll.dev/v1/lyrics"
+    private static let jsonLimit = 2 * 1_024 * 1_024
+    private static let ttmlLimit = 1 * 1_024 * 1_024
+    private static let timeout: TimeInterval = 8
+
+    /// The settings switch. Off = never fetch.
+    public let enabled: Bool
+    /// The mirror template (`%s` / `%p`), or nil for the official
+    /// service. An empty/whitespace-only value is treated as nil.
+    public let mirrorTemplate: String?
+    public let session: URLSession
+
+    public init(enabled: Bool, mirrorTemplate: String? = nil, session: URLSession = .shared) {
+        self.enabled = enabled
+        if let template = mirrorTemplate?.trimmingCharacters(in: .whitespacesAndNewlines), !template.isEmpty {
+            self.mirrorTemplate = template
+        } else {
+            self.mirrorTemplate = nil
+        }
+        self.session = session
+    }
+
+    /// The TTML lyric for a track, or nil on any failure (no
+    /// network, no match, bad parse — the caller falls back to
+    /// LRC). Never throws, never returns a partial lyric.
+    public func lyrics(for track: PlaylistTrack) async -> Lyrics? {
+        guard enabled else { return nil }
+        if let template = mirrorTemplate {
+            guard Self.isValidMirrorTemplate(template) else { return nil }
+            for (platform, songID) in Self.orderedIDs(for: track) {
+                guard let url = Self.mirrorURL(songID: songID, platform: platform, template: template) else { continue }
+                switch await fetchTTML(url: url) {
+                case .found(let lyrics): return lyrics
+                case .missing: continue
+                case .unavailable: return nil
+                }
+            }
+            return nil
+        }
+        for (platform, songID) in Self.orderedIDs(for: track) {
+            let url = Self.officialGetURL(songID: songID, platform: platform)
+            switch await fetchEnvelope(url: url) {
+            case .found(let lyrics): return lyrics
+            case .missing: continue
+            case .unavailable: continue
+            }
+        }
+        guard Self.canSearch(track) else { return nil }
+        switch await search(track: track) {
+        case .found(let lyrics): return lyrics
+        case .missing, .unavailable: return nil
+        }
+    }
+
+    // MARK: URL templates (pure)
+
+    /// A mirror template is valid when empty (official service) or
+    /// an HTTPS URL containing `%s`, ≤ 2048 bytes, with no user,
+    /// password or fragment (Yingxia's rule, verbatim).
+    public static func isValidMirrorTemplate(_ value: String) -> Bool {
+        let template = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if template.isEmpty { return true }
+        guard template.utf8.count <= 2_048, template.contains("%s") else { return false }
+        let sample = template.replacingOccurrences(of: "%s", with: "123")
+            .replacingOccurrences(of: "%p", with: "ncm-lyrics")
+        guard sample.removingPercentEncoding != nil,
+              let url = URLComponents(string: sample), url.scheme?.lowercased() == "https",
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              url.fragment == nil, url.url != nil else { return false }
+        return true
+    }
+
+    /// Fill a mirror template: `%s` is the song ID (encoded as one
+    /// URL component, so a malformed catalog ID cannot smuggle in
+    /// a `/` or `?`), `%p` is `ncm-lyrics` or `qq-lyrics`.
+    public static func mirrorURL(songID: String, platform: MusicPlatform, template: String) -> URL? {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        guard let id = songID.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+        let filled = template.replacingOccurrences(of: "%s", with: id)
+            .replacingOccurrences(of: "%p", with: platform == .netease ? "ncm-lyrics" : "qq-lyrics")
+        return URL(string: filled)
+    }
+
+    /// Official ID lookup: `/get?ncmMusicId=` or `/get?qqMusicId=`.
+    public static func officialGetURL(songID: String, platform: MusicPlatform) -> URL {
+        var components = URLComponents(string: officialServiceBase + "/get")!
+        components.queryItems = [
+            URLQueryItem(name: platform == .netease ? "ncmMusicId" : "qqMusicId", value: songID),
+        ]
+        return components.url!
+    }
+
+    /// Official ID lookup by the AMLL record id: `/get?id=`.
+    public static func officialGetByRecordID(_ recordID: String) -> URL {
+        var components = URLComponents(string: officialServiceBase + "/get")!
+        components.queryItems = [URLQueryItem(name: "id", value: recordID)]
+        return components.url!
+    }
+
+    /// Official title search: `/search?musicName=&pageSize=50`.
+    public static func officialSearchURL(title: String) -> URL {
+        var components = URLComponents(string: officialServiceBase + "/search")!
+        components.queryItems = [
+            URLQueryItem(name: "musicName", value: title),
+            URLQueryItem(name: "pageSize", value: "50"),
+        ]
+        return components.url!
+    }
+
+    /// The track's QQ/NetEase IDs in lookup order: QQ first when
+    /// the track's own platform is QQ, else NetEase first.
+    public static func orderedIDs(for track: PlaylistTrack) -> [(platform: MusicPlatform, songID: String)] {
+        let order: [MusicPlatform] = track.source == .qq ? [.qq, .netease] : [.netease, .qq]
+        var ids: [(platform: MusicPlatform, songID: String)] = []
+        for platform in order {
+            if let songID = track.songID(for: platform), !songID.isEmpty {
+                ids.append((platform, songID))
+            }
+        }
+        return ids
+    }
+
+    /// Whether a title search is possible: a title and an artist
+    /// (both normalizing to something). The album check in
+    /// `searchMatchID` applies only when the track has an album.
+    public static func canSearch(_ track: PlaylistTrack) -> Bool {
+        !MusicMatching.normalize(track.title).isEmpty
+            && !(track.artist.map(MusicMatching.normalize) ?? "").isEmpty
+    }
+
+    // MARK: Envelope parsing (pure)
+
+    private enum EnvelopeOutcome {
+        case lyrics(String)
+        case missing
+        case unavailable
+    }
+
+    /// Parse the official service's JSON envelope
+    /// `{status, data: {lyrics}}`: `status` 404/400 or an empty
+    /// lyric is "missing"; any other non-200 status or unparsable
+    /// JSON is "unavailable".
+    private static func parseEnvelope(_ data: Data) -> EnvelopeOutcome {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return .unavailable
+        }
+        let status = root.jsonInt("status")
+        if status == 404 || status == 400 { return .missing }
+        if let status, status != 200 { return .unavailable }
+        guard let text = root.jsonDict("data")?.jsonString("lyrics"), !text.isEmpty else {
+            return .missing
+        }
+        return .lyrics(text)
+    }
+
+    /// The TTML text inside an envelope, or nil (missing or
+    /// unavailable alike — use `parseEnvelope` when the
+    /// distinction matters).
+    public static func envelopeLyrics(from data: Data) -> String? {
+        if case .lyrics(let text) = parseEnvelope(data) { return text }
+        return nil
+    }
+
+    /// Parse a TTML document into a lyric, applying Yingxia's
+    /// acceptance gate: every line timed and at least one line
+    /// with word timings. Returns nil for a document that fails
+    /// the gate — the caller treats that as "no match".
+    public static func lyricsFromTTML(_ text: String) -> Lyrics? {
+        let detailed = LyricParser.parseTTMLDetailed(text)
+        guard !detailed.isEmpty,
+              detailed.allSatisfy({ $0.timed }),
+              detailed.contains(where: { !$0.line.words.isEmpty }) else { return nil }
+        return Lyrics(lines: detailed.map { $0.line }, sourceLabel: "AMLL TTML DB")
+    }
+
+    /// The AMLL record id matching a track in a `/search` answer,
+    /// or nil. A match needs the normalized title to equal, the
+    /// normalized artist to be among the record's artists, and —
+    /// when the track names an album — the normalized album to be
+    /// among the record's albums. The page must be complete
+    /// (fewer than 50 items, or the pagination says there is no
+    /// next page) and the matches must all share one record id;
+    /// two different records fitting the same metadata need a
+    /// catalog ID to disambiguate, which a title search has not
+    /// got. Pure, covered by tests.
+    public static func searchMatchID(from data: Data, track: PlaylistTrack) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let payload = root.jsonDict("data"),
+              let items = payload.jsonArray("items") else { return nil }
+        guard isCompletePage(items: items, pagination: payload.jsonDict("pagination")) else { return nil }
+        let title = MusicMatching.normalize(track.title)
+        let artist = track.artist.map(MusicMatching.normalize) ?? ""
+        let album = track.album.map(MusicMatching.normalize) ?? ""
+        var matched: Set<String> = []
+        for item in items {
+            guard let id = identifier(item["id"]), !id.isEmpty else { continue }
+            let names = (item["musicNames"] as? [Any] ?? []).compactMap { $0 as? String }
+            let artists = (item["artistNames"] as? [Any] ?? []).compactMap { $0 as? String }
+            let albums = (item["albumNames"] as? [Any] ?? []).compactMap { $0 as? String }
+            guard names.contains(where: { MusicMatching.normalize($0) == title }),
+                  artists.contains(where: { MusicMatching.normalize($0) == artist }),
+                  album.isEmpty || albums.contains(where: { MusicMatching.normalize($0) == album }) else { continue }
+            matched.insert(id)
+        }
+        guard matched.count == 1, let id = matched.first else { return nil }
+        return id
+    }
+
+    /// A search page is complete when it holds fewer than 50 items
+    /// or its pagination says there is no next page (Yingxia's
+    /// rule). An id that is a JSON number decodes to its digits.
+    static func identifier(_ value: Any?) -> String? {
+        switch value {
+        case let text as String: return text
+        case let number as NSNumber: return number.stringValue
+        default: return nil
+        }
+    }
+
+    private static func isCompletePage(items: [[String: Any]], pagination: [String: Any]?) -> Bool {
+        guard items.count <= 50 else { return false }
+        if let pagination {
+            if pagination["hasMore"] as? Bool == true
+                || pagination["hasNext"] as? Bool == true
+                || pagination["hasNextPage"] as? Bool == true { return false }
+            if let total = pagination.jsonInt("total"), total != items.count { return false }
+            if let page = pagination.jsonInt("page"), page != 1 { return false }
+            if let pages = pagination.jsonInt("totalPages"), pages > 1 { return false }
+            if pagination["hasMore"] as? Bool == false
+                || pagination["hasNext"] as? Bool == false
+                || pagination["hasNextPage"] as? Bool == false
+                || pagination.jsonInt("total") == items.count { return true }
+        }
+        return items.count < 50
+    }
+
+    // MARK: Fetching (private)
+
+    private enum FetchResult {
+        case found(Lyrics)
+        case missing
+        case unavailable
+    }
+
+    /// Fetch a mirror URL: raw TTML, no JSON envelope.
+    private func fetchTTML(url: URL) async -> FetchResult {
+        let request = URLRequest(url: url, timeoutInterval: Self.timeout)
+        let data: Data
+        let response: URLResponse
+        do {
+            let fetched = try await session.fetchData(for: request)
+            data = fetched.0
+            response = fetched.1
+        } catch {
+            return .unavailable
+        }
+        guard let http = response as? HTTPURLResponse else { return .unavailable }
+        if http.statusCode == 404 || http.statusCode == 400 || http.statusCode == 204 { return .missing }
+        guard (200..<300).contains(http.statusCode), data.count <= Self.ttmlLimit,
+              let text = String(data: data, encoding: .utf8),
+              let lyrics = Self.lyricsFromTTML(text) else { return .unavailable }
+        return .found(lyrics)
+    }
+
+    /// Fetch an official `/get` URL: JSON envelope, then TTML.
+    private func fetchEnvelope(url: URL) async -> FetchResult {
+        let request = URLRequest(url: url, timeoutInterval: Self.timeout)
+        let data: Data
+        let response: URLResponse
+        do {
+            let fetched = try await session.fetchData(for: request)
+            data = fetched.0
+            response = fetched.1
+        } catch {
+            return .unavailable
+        }
+        guard let http = response as? HTTPURLResponse else { return .unavailable }
+        if http.statusCode == 404 || http.statusCode == 400 || http.statusCode == 204 { return .missing }
+        guard (200..<300).contains(http.statusCode), data.count <= Self.jsonLimit else { return .unavailable }
+        switch Self.parseEnvelope(data) {
+        case .lyrics(let text):
+            guard let lyrics = Self.lyricsFromTTML(text) else { return .missing }
+            return .found(lyrics)
+        case .missing: return .missing
+        case .unavailable: return .unavailable
+        }
+    }
+
+    /// Official title search, then one `/get?id=` for the single
+    /// matching record. Mirrors only ever get IDs, never this.
+    private func search(track: PlaylistTrack) async -> FetchResult {
+        let request = URLRequest(url: Self.officialSearchURL(title: track.title), timeoutInterval: Self.timeout)
+        let data: Data
+        let response: URLResponse
+        do {
+            let fetched = try await session.fetchData(for: request)
+            data = fetched.0
+            response = fetched.1
+        } catch {
+            return .unavailable
+        }
+        guard let http = response as? HTTPURLResponse else { return .unavailable }
+        if http.statusCode == 404 { return .missing }
+        guard (200..<300).contains(http.statusCode), data.count <= Self.jsonLimit else { return .unavailable }
+        guard let recordID = Self.searchMatchID(from: data, track: track) else { return .missing }
+        return await fetchEnvelope(url: Self.officialGetByRecordID(recordID))
+    }
+}
+
 // MARK: - Lyric loader
 
 /// Loads a track's lyric: the user's mirrored (pasted/corrected)
-/// lyric first, then the online lyric for each platform ID the
-/// track carries, in platform order. Returns nil when no source
-/// has one — a track without lyrics simply shows no lyric panel,
-/// never an error.
+/// lyric first, then the online TTML lyric when a TTML source is
+/// configured (see `TTMLLyricsSource` — only when the user enabled
+/// online TTML lyrics; any TTML failure silently falls through),
+/// then the online LRC lyric for each platform ID the track
+/// carries, in platform order. Returns nil when no source has one
+/// — a track without lyrics simply shows no lyric panel, never an
+/// error.
 public struct LyricsLoader {
     public let mirror: LyricsMirrorStore
     public let session: URLSession
+    /// The TTML source, or nil when online TTML lyrics are off.
+    /// The plugin layer builds it from settings
+    /// (`onlineTTMLLyrics` + `ttmlMirrorURL`); a nil source means
+    /// the LRC path runs exactly as before.
+    public let ttml: TTMLLyricsSource?
 
-    public init(mirror: LyricsMirrorStore, session: URLSession = .shared) {
+    public init(mirror: LyricsMirrorStore, session: URLSession = .shared, ttml: TTMLLyricsSource? = nil) {
         self.mirror = mirror
         self.session = session
+        self.ttml = ttml
     }
 
     public func load(track: PlaylistTrack) async -> Lyrics? {
         if let mirrored = await mirror.lyrics(for: track) {
             return mirrored
+        }
+        if let ttml, let lyrics = await ttml.lyrics(for: track) {
+            return lyrics
         }
         // The track's own platform first, then its other IDs.
         var platforms: [MusicPlatform] = []

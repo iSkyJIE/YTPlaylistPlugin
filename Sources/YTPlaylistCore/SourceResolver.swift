@@ -120,6 +120,11 @@ public actor SourceResolver {
     ///   - quality: the tier to ask for.
     ///   - key: the user-entered key for keyed channels (HYW).
     ///   - disabledProviders: channel ids the user switched off.
+    ///   - requiresLossless: when true (the `losslessOnly` tier),
+    ///     a channel that answers with lossy audio counts as
+    ///     failed (`.noResource`) and the chain moves on; when
+    ///     every route answers lossy, the last such error is
+    ///     thrown. See `isLossless(_:)`.
     /// - Returns: the first stream a channel answers with.
     /// - Throws: the last channel's error, `.noChannels` when no
     ///   route could even be attempted, or `.timeout` past the
@@ -129,7 +134,8 @@ public actor SourceResolver {
         track: PlaylistTrack? = nil,
         quality: MusicAudioQuality,
         key: String,
-        disabledProviders: Set<String> = []
+        disabledProviders: Set<String> = [],
+        requiresLossless: Bool = false
     ) async throws -> ResolvedSourceStream {
         let deadline = Date().addingTimeInterval(Self.selectionTimeout)
         // Usable routes, in subscription order: a provider that
@@ -153,7 +159,7 @@ public actor SourceResolver {
         let firstWave = Array(usable.prefix(Self.firstWaveSize))
         let rest = Array(usable.dropFirst(Self.firstWaveSize))
         do {
-            return try await runParallelWave(firstWave, track: track, quality: quality, key: key, deadline: deadline)
+            return try await runParallelWave(firstWave, track: track, quality: quality, key: key, deadline: deadline, requiresLossless: requiresLossless)
         } catch let error as SourceError {
             // A cancelled selection stops here — it must not fall
             // through to the serial wave.
@@ -168,7 +174,7 @@ public actor SourceResolver {
         for item in rest {
             if Date() > deadline { throw SourceError.timeout }
             do {
-                return try await resolveOne(item, track: track, quality: quality, key: key)
+                return try await resolveOne(item, track: track, quality: quality, key: key, requiresLossless: requiresLossless)
             } catch let error as SourceError {
                 lastError = error
             } catch {
@@ -191,7 +197,7 @@ public actor SourceResolver {
                 guard !attemptedKeys.contains(key) else { continue }
                 attemptedKeys.insert(key)
                 do {
-                    return try await resolveOne((route, provider, songID), track: track, quality: quality, key: key)
+                    return try await resolveOne((route, provider, songID), track: track, quality: quality, key: key, requiresLossless: requiresLossless)
                 } catch let error as SourceError {
                     lastError = error
                 } catch {
@@ -203,14 +209,50 @@ public actor SourceResolver {
         throw lastError
     }
 
-    /// One route: budget, provider, verifier. Throws the
-    /// provider's error, `.rateLimited` when the budget refuses,
-    /// or `.noResource` when the verifier vetoes the address.
+    /// Whether a resolved stream is actually lossless, from what
+    /// the provider claimed. The providers do not share one claim
+    /// vocabulary — each names its tier its own way — so this
+    /// recognises every lossless claim the six channels, LX
+    /// sources and extensions produce:
+    ///   - vkeys `kbps`: `"999"` (lossless) vs `"320"` / `"128"`;
+    ///   - gdstudio `br`: `"br 999"` vs `"br 320"` / `"br 128"`;
+    ///   - hyw / xinghai / nianxin / LX: `"flac"`, `"flac24bit"`,
+    ///     `"lossless"` vs `"320k"`, `"128k"`, `"exhigh"`,
+    ///     `"standard"`;
+    ///   - migu tiers: `"SQ"` (lossless) vs `"HQ"` / `"PQ"`;
+    ///   - extensions: the `MusicAudioQuality` raw value.
+    /// A claim of `nil` or an unrecognised claim falls back to the
+    /// URL's extension (`.flac` / `.wav` / `.alac` / `.aiff` count
+    /// as lossless); anything else is not lossless. The check is
+    /// deliberately strict: under `losslessOnly`, an answer whose
+    /// quality cannot be established as lossless must not play.
+    /// Pure, covered by tests.
+    public static func isLossless(_ stream: ResolvedSourceStream) -> Bool {
+        if let claimed = stream.claimedQuality {
+            let text = claimed.lowercased().replacingOccurrences(of: " ", with: "")
+            if text == "sq" { return true }
+            let losslessMarkers = ["flac", "lossless", "999", "1411", "24bit", "hires", "hi-res", "alac"]
+            if losslessMarkers.contains(where: { text.contains($0) }) { return true }
+            let lossyMarkers = ["320", "128", "exhigh", "standard", "hq", "pq", "mp3", "aac", "ogg"]
+            if lossyMarkers.contains(where: { text.contains($0) }) { return false }
+            // A recognised shape with no marker above (e.g. an
+            // extension's raw tier name) — fall through to the URL.
+        }
+        switch stream.url.pathExtension.lowercased() {
+        case "flac", "wav", "alac", "aiff": return true
+        default: return false
+        }
+    }
+
+    /// One route: budget, provider, lossless gate, verifier.
+    /// Throws the provider's error, `.rateLimited` when the budget
+    /// refuses, `.noResource` when the verifier vetoes the address
+    /// or (under `requiresLossless`) when the answer is lossy.
     /// The track is passed through (LX providers need it for
     /// `musicInfo`); the default provider overload ignores it.
     private func resolveOne(
         _ item: (route: MusicRoutes.Route, provider: any MusicStreamProvider, songID: String),
-        track: PlaylistTrack?, quality: MusicAudioQuality, key: String
+        track: PlaylistTrack?, quality: MusicAudioQuality, key: String, requiresLossless: Bool = false
     ) async throws -> ResolvedSourceStream {
         if let limit = budgets[item.route.provider] {
             do {
@@ -222,6 +264,13 @@ public actor SourceResolver {
         do {
             let stream = try await item.provider.resolve(
                 item.songID, platform: item.route.platform, track: track, quality: quality, key: key)
+            if requiresLossless && !Self.isLossless(stream) {
+                // The channel only had lossy audio: that route
+                // fails, like a missing song. It is not the
+                // channel's fault, so nothing is recorded against
+                // its health — the next route is simply tried.
+                throw SourceError.noResource
+            }
             if let verifier, !(await verifier(stream.url, stream.headers)) {
                 // The channel answered garbage: a real failure,
                 // recorded as such (the `.noResource` the caller
@@ -252,14 +301,14 @@ public actor SourceResolver {
     /// the serial wave, not which parallel answer arrives first.)
     private func runParallelWave(
         _ items: [(route: MusicRoutes.Route, provider: any MusicStreamProvider, songID: String)],
-        track: PlaylistTrack?, quality: MusicAudioQuality, key: String, deadline: Date
+        track: PlaylistTrack?, quality: MusicAudioQuality, key: String, deadline: Date, requiresLossless: Bool = false
     ) async throws -> ResolvedSourceStream {
         guard !items.isEmpty else { throw SourceError.noResource }
         return try await withThrowingTaskGroup(of: (Int, Result<ResolvedSourceStream, SourceError>).self) { group in
             for (index, item) in items.enumerated() {
                 group.addTask {
                     do {
-                        return (index, .success(try await self.resolveOne(item, track: track, quality: quality, key: key)))
+                        return (index, .success(try await self.resolveOne(item, track: track, quality: quality, key: key, requiresLossless: requiresLossless)))
                     } catch let error as SourceError {
                         return (index, .failure(error))
                     } catch {

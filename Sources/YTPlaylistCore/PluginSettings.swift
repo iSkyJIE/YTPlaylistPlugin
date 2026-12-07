@@ -11,7 +11,7 @@ import Foundation
 
 public struct PluginSettings: Codable, Equatable, Sendable {
     /// Audio quality (channels + YouTube HLS rendition). Default
-    /// `auto`: lossless-first for channels, best HLS rendition.
+    /// `losslessFirst`: lossless-first for channels, best HLS rendition.
     public var audioQuality: AudioQualityPreference
     /// Now Playing look. Default `standard` (the 1.0.4 look).
     public var playerStyle: PlayerStyle
@@ -35,25 +35,50 @@ public struct PluginSettings: Codable, Equatable, Sendable {
     /// Whether a track with a saved position resumes from it
     /// (Phase 4 history). Default true.
     public var resumePlayback: Bool
+    /// Glass skin tint (0...1, 0 = light, 1 = dark). Shown as a
+    /// 0–100% slider when the glass player style is picked.
+    /// Default 0.5.
+    public var glassTint: Double
+    /// Whether online TTML (word-timed) lyrics are fetched from
+    /// AMLL TTML DB. Default false; when off, no song ID or title
+    /// is ever sent to the lyric provider.
+    public var onlineTTMLLyrics: Bool
+    /// Custom AMLL TTML DB mirror address (a template with `%s`
+    /// for the song ID and optional `%p` for `ncm-lyrics` /
+    /// `qq-lyrics`), or nil to use the official AMLL service.
+    /// Default nil.
+    public var ttmlMirrorURL: String?
+    /// Free trial uses spent per Pro player style, keyed by
+    /// `PlayerStyle` raw value (see `MusicSkinAccess`). Empty by
+    /// default; free styles are never counted here.
+    public var skinFreeTriesUsed: [String: Int]
 
     public static let `default` = PluginSettings(
-        audioQuality: .auto,
+        audioQuality: .losslessFirst,
         playerStyle: .standard,
         autoSyncMinutes: 30,
         disabledChannels: [],
         hywKey: "",
         lyricsEnabled: true,
-        resumePlayback: true
+        resumePlayback: true,
+        glassTint: 0.5,
+        onlineTTMLLyrics: false,
+        ttmlMirrorURL: nil,
+        skinFreeTriesUsed: [:]
     )
 
     public init(
-        audioQuality: AudioQualityPreference = .auto,
+        audioQuality: AudioQualityPreference = .losslessFirst,
         playerStyle: PlayerStyle = .standard,
         autoSyncMinutes: Int? = 30,
         disabledChannels: Set<String> = [],
         hywKey: String = "",
         lyricsEnabled: Bool = true,
-        resumePlayback: Bool = true
+        resumePlayback: Bool = true,
+        glassTint: Double = 0.5,
+        onlineTTMLLyrics: Bool = false,
+        ttmlMirrorURL: String? = nil,
+        skinFreeTriesUsed: [String: Int] = [:]
     ) {
         self.audioQuality = audioQuality
         self.playerStyle = playerStyle
@@ -62,6 +87,14 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         self.hywKey = hywKey
         self.lyricsEnabled = lyricsEnabled
         self.resumePlayback = resumePlayback
+        self.glassTint = min(1, max(0, glassTint))
+        self.onlineTTMLLyrics = onlineTTMLLyrics
+        if let url = ttmlMirrorURL?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty {
+            self.ttmlMirrorURL = url
+        } else {
+            self.ttmlMirrorURL = nil
+        }
+        self.skinFreeTriesUsed = skinFreeTriesUsed
     }
 
     /// The auto-sync interval in seconds, or nil when manual
@@ -71,9 +104,18 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         return TimeInterval(minutes * 60)
     }
 
-    /// The tier channels are asked for (`auto` asks lossless first).
+    /// The tier channels are asked for (`losslessFirst` asks
+    /// lossless first).
     public var qualityTier: MusicAudioQuality {
         audioQuality.channelQuality
+    }
+
+    /// Whether a channel answer counts only when it is actually
+    /// lossless (only the `losslessOnly` tier). The resolver
+    /// enforces this; the plugin passes it through
+    /// `SourceResolver.select(requiresLossless:)`.
+    public var requiresLossless: Bool {
+        audioQuality.requiresLossless
     }
 
     /// Whether the YouTube HLS master should give its best (LC-AAC)
@@ -94,13 +136,16 @@ public struct PluginSettings: Codable, Equatable, Sendable {
     /// falls back to its default instead of failing the whole
     /// settings file. (Plain `decodeIfPresent` throws on an unknown
     /// enum raw value, so the enums are decoded as strings first.)
+    /// The old `"auto"` audio-quality raw value no longer exists as
+    /// a case; it falls back to the default, which is the same tier
+    /// (`losslessFirst`).
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         if let raw = try? container.decode(String.self, forKey: .audioQuality),
            let quality = AudioQualityPreference(rawValue: raw) {
             audioQuality = quality
         } else {
-            audioQuality = .auto
+            audioQuality = .losslessFirst
         }
         if let raw = try? container.decode(String.self, forKey: .playerStyle),
            let style = PlayerStyle(rawValue: raw) {
@@ -113,5 +158,18 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         hywKey = (try? container.decode(String.self, forKey: .hywKey)) ?? ""
         lyricsEnabled = (try? container.decode(Bool.self, forKey: .lyricsEnabled)) ?? true
         resumePlayback = (try? container.decode(Bool.self, forKey: .resumePlayback)) ?? true
+        if let tint = try? container.decode(Double.self, forKey: .glassTint) {
+            glassTint = min(1, max(0, tint))
+        } else {
+            glassTint = 0.5
+        }
+        onlineTTMLLyrics = (try? container.decode(Bool.self, forKey: .onlineTTMLLyrics)) ?? false
+        let rawMirror: String? = (try? container.decodeIfPresent(String.self, forKey: .ttmlMirrorURL)) ?? nil
+        if let url = rawMirror?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty {
+            ttmlMirrorURL = url
+        } else {
+            ttmlMirrorURL = nil
+        }
+        skinFreeTriesUsed = (try? container.decode([String: Int].self, forKey: .skinFreeTriesUsed)) ?? [:]
     }
 }

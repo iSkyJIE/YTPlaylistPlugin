@@ -42,25 +42,47 @@ public enum MusicAudioQuality: String, Codable, Sendable, Equatable {
     case standard
 }
 
-/// The audio-quality setting in the settings page. `auto` asks
+/// The audio-quality setting in the settings page (Yingxia
+/// `MusicSettingsView` §4, four tiers). `losslessFirst` asks
 /// channels for lossless first (each channel falls back to its own
-/// best lossy tier when it has no lossless), and picks the best HLS
-/// audio rendition; `high` / `standard` pin both. There is no
-/// lossless claim for YouTube HLS audio: its renditions are only
-/// HE-AAC (~50 kbps) and LC-AAC (~131 kbps), so the setting never
-/// promises lossless there.
+/// best lossy tier when it has no lossless — see `requiresLossless`
+/// for the tier that refuses that fallback); `losslessOnly` asks
+/// for lossless and refuses any lossy answer; `high` / `standard`
+/// pin both channels and HLS to 320 / 128 kbps. The default is
+/// `losslessFirst`. There is no lossless claim for YouTube HLS
+/// audio: its renditions are only HE-AAC (~50 kbps) and LC-AAC
+/// (~131 kbps), so the setting never promises lossless there.
 public enum AudioQualityPreference: String, Codable, Sendable, CaseIterable {
-    case auto
+    case losslessFirst
+    case losslessOnly
     case high
     case standard
+
+    /// Source compatibility: the old `auto` case was renamed to
+    /// `losslessFirst` (same behaviour). This is a computed
+    /// property, not a case, so `allCases` has the four real tiers
+    /// and an old stored `"auto"` raw value no longer decodes —
+    /// lenient settings decode maps it to the default, which is
+    /// this same tier.
+    public static var auto: AudioQualityPreference { .losslessFirst }
 
     /// The tier channels are asked for.
     public var channelQuality: MusicAudioQuality {
         switch self {
-        case .auto: return .lossless
+        case .losslessFirst, .losslessOnly: return .lossless
         case .high: return .high
         case .standard: return .standard
         }
+    }
+
+    /// Whether a channel answer counts only when it is actually
+    /// lossless. Only `losslessOnly` sets this: the resolver then
+    /// treats a lossy answer as that channel failing and moves on
+    /// to the next route. `losslessFirst` accepts a channel's best
+    /// lossy fallback (and the player labels it, per the spec
+    /// footnote).
+    public var requiresLossless: Bool {
+        self == .losslessOnly
     }
 
     /// Whether the YouTube HLS master should give its best (LC-AAC)
