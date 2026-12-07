@@ -13,11 +13,15 @@
 		200000000000000000000004 /* PlaylistStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000004 /* PlaylistStore.swift */; };
 		200000000000000000000005 /* PlaybackQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000005 /* PlaybackQueue.swift */; };
 		200000000000000000000006 /* URLSession+Compat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000006 /* URLSession+Compat.swift */; };
+		200000000000000000000007 /* MediaResolution.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000007 /* MediaResolution.swift */; };
+		200000000000000000000008 /* PlaybackTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000008 /* PlaybackTimeline.swift */; };
+		200000000000000000000009 /* SpotifyClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000009 /* SpotifyClient.swift */; };
 		20000000000000000000000B /* YTPlaylistPluginEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000B /* YTPlaylistPluginEntry.swift */; };
 		20000000000000000000000C /* YTPlaylistModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000C /* YTPlaylistModule.swift */; };
 		20000000000000000000000D /* YTPlaylistHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000D /* YTPlaylistHomeView.swift */; };
 		20000000000000000000000E /* PlayerViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000E /* PlayerViewModel.swift */; };
 		20000000000000000000000F /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000F /* Localization.swift */; };
+		200000000000000000000010 /* NowPlayingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000010 /* NowPlayingView.swift */; };
 		200000000000000000000020 /* GnoixPluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 300000000000000000000020 /* GnoixPluginKit.framework */; };
 		200000000000000000000021 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 /* End PBXBuildFile section */
@@ -30,11 +34,15 @@
 		300000000000000000000004 /* PlaylistStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistStore.swift; sourceTree = "<group>"; };
 		300000000000000000000005 /* PlaybackQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackQueue.swift; sourceTree = "<group>"; };
 		300000000000000000000006 /* URLSession+Compat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "URLSession+Compat.swift"; sourceTree = "<group>"; };
+		300000000000000000000007 /* MediaResolution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaResolution.swift; sourceTree = "<group>"; };
+		300000000000000000000008 /* PlaybackTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackTimeline.swift; sourceTree = "<group>"; };
+		300000000000000000000009 /* SpotifyClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyClient.swift; sourceTree = "<group>"; };
 		30000000000000000000000B /* YTPlaylistPluginEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YTPlaylistPluginEntry.swift; sourceTree = "<group>"; };
 		30000000000000000000000C /* YTPlaylistModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YTPlaylistModule.swift; sourceTree = "<group>"; };
 		30000000000000000000000D /* YTPlaylistHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YTPlaylistHomeView.swift; sourceTree = "<group>"; };
 		30000000000000000000000E /* PlayerViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerViewModel.swift; sourceTree = "<group>"; };
 		30000000000000000000000F /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Localization.swift; sourceTree = "<group>"; };
+		300000000000000000000010 /* NowPlayingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingView.swift; sourceTree = "<group>"; };
 		300000000000000000000022 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000023 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000020 /* GnoixPluginKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GnoixPluginKit.framework; path = "$(GNOIX_PATH)/GnoixPluginKit.framework"; sourceTree = SOURCE_ROOT; };
@@ -81,7 +89,10 @@
 				300000000000000000000003 /* InnerTubeClient.swift */,
 				300000000000000000000004 /* PlaylistStore.swift */,
 				300000000000000000000005 /* PlaybackQueue.swift */,
-				300000000000000000000006 /* URLSession+Compat.swift */
+				300000000000000000000006 /* URLSession+Compat.swift */,
+				300000000000000000000007 /* MediaResolution.swift */,
+				300000000000000000000008 /* PlaybackTimeline.swift */,
+				300000000000000000000009 /* SpotifyClient.swift */
 			);
 			path = YTPlaylistCore;
 			sourceTree = "<group>";
@@ -93,7 +104,8 @@
 				30000000000000000000000C /* YTPlaylistModule.swift */,
 				30000000000000000000000D /* YTPlaylistHomeView.swift */,
 				30000000000000000000000E /* PlayerViewModel.swift */,
-				30000000000000000000000F /* Localization.swift */
+				30000000000000000000000F /* Localization.swift */,
+				300000000000000000000010 /* NowPlayingView.swift */
 			);
 			path = YTPlaylistPlugin;
 			sourceTree = "<group>";
@@ -197,11 +209,15 @@
 				200000000000000000000004 /* PlaylistStore.swift in Sources */,
 				200000000000000000000005 /* PlaybackQueue.swift in Sources */,
 				200000000000000000000006 /* URLSession+Compat.swift in Sources */,
+				200000000000000000000007 /* MediaResolution.swift in Sources */,
+				200000000000000000000008 /* PlaybackTimeline.swift in Sources */,
+				200000000000000000000009 /* SpotifyClient.swift in Sources */,
 				20000000000000000000000B /* YTPlaylistPluginEntry.swift in Sources */,
 				20000000000000000000000C /* YTPlaylistModule.swift in Sources */,
 				20000000000000000000000D /* YTPlaylistHomeView.swift in Sources */,
 				20000000000000000000000E /* PlayerViewModel.swift in Sources */,
-				20000000000000000000000F /* Localization.swift in Sources */
+				20000000000000000000000F /* Localization.swift in Sources */,
+				200000000000000000000010 /* NowPlayingView.swift in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
