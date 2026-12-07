@@ -41,6 +41,11 @@ public final class PlayerViewModel: ObservableObject {
     @Published public private(set) var videoEnabled = false
     @Published public private(set) var videoLoading = false
     @Published public private(set) var videoErrorKey: String?
+    /// The user wants video while Now Playing is open (set when it
+    /// opens, cleared when video is toggled off or playback stops).
+    /// A track change drops the old composition; playCurrent()
+    /// re-enables for the new track when this is still set.
+    private var videoWanted = false
 
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
@@ -256,6 +261,7 @@ public final class PlayerViewModel: ObservableObject {
         videoEnabled = false
         videoLoading = false
         videoErrorKey = nil
+        videoWanted = false
         nowPlayingPresented = false
         detachedTrack = nil
         resolvedMedia = nil
@@ -295,6 +301,11 @@ public final class PlayerViewModel: ObservableObject {
             isPlaying = true
             updateNowPlaying()
             fetchArtwork(for: track)
+            // Now Playing is open and video is wanted: the new
+            // track needs a fresh composition for its own URLs.
+            if nowPlayingPresented && videoWanted {
+                await enableVideo()
+            }
             log("Playing \(track.videoId) -> \(videoId) (\(media.audio.label), resolved at play time)")
         } catch let error as PlaylistError {
             consecutiveFailures += 1
@@ -430,9 +441,15 @@ public final class PlayerViewModel: ObservableObject {
 
     // MARK: - Now Playing presentation + video
 
-    /// Open the full-screen Now Playing view.
+    /// Open the full-screen Now Playing view. Video turns on with
+    /// it: tapping the player to expand means "show me the video"
+    /// (1.0.2 left video off by default and nothing ever turned it
+    /// on, so the artwork area stayed a still cover). The video
+    /// toggle in the top bar still turns it off.
     public func openNowPlaying() {
         nowPlayingPresented = true
+        videoWanted = true
+        setVideoEnabled(true)
     }
 
     /// Close it from the chevron button. Video (if on) goes back to
@@ -462,8 +479,12 @@ public final class PlayerViewModel: ObservableObject {
     /// only marks the video unavailable — the audio keeps playing.
     private func enableVideo() async {
         guard !videoEnabled, let track = currentTrack else { return }
-        guard let media = resolvedMedia,
-              let videoURL = media.videoURL,
+        // Not resolved yet (opened while the track is still
+        // resolving): stay silent — playCurrent() re-enables once
+        // the media is in. Only a resolved track with no video
+        // formats at all reports unavailable.
+        guard let media = resolvedMedia else { return }
+        guard let videoURL = media.videoURL,
               let audioURL = media.progressiveAudioURL else {
             videoErrorKey = "nowplaying.videoUnavailable"
             return
@@ -473,6 +494,10 @@ public final class PlayerViewModel: ObservableObject {
         defer { videoLoading = false }
         do {
             let item = try await buildVideoItem(videoURL: videoURL, audioURL: audioURL)
+            // The user may have closed Now Playing, or toggled
+            // video off, while the composition was building: do
+            // not swap a video item in behind their back.
+            guard nowPlayingPresented, videoWanted else { return }
             let position = currentTime
             player.replaceCurrentItem(with: item)
             hasSynthesizedEnd = false
@@ -490,6 +515,11 @@ public final class PlayerViewModel: ObservableObject {
     }
 
     private func disableVideo() {
+        // Clear the want first: the toggle can fire while a
+        // composition is still building (videoEnabled is still
+        // false), and the pending enableVideo must not switch
+        // video back on after the user just turned it off.
+        videoWanted = false
         guard videoEnabled else { return }
         videoEnabled = false
         swapToAudioOnly()

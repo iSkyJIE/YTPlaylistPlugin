@@ -158,7 +158,18 @@ final class YTPlaylistViewModel: ObservableObject {
     }
 }
 
-struct YTPlaylistHomeView: View {
+// MARK: - Module root view
+//
+// Owns the view model (and therefore the PlayerViewModel) for the
+// whole module and pins the mini player (PlayerBar) to the bottom
+// of the module with safeAreaInset — ABOVE the NavigationStack,
+// not inside it. The 1.0.2 bug: the bar lived inside
+// YTPlaylistHomeView's NavigationStack ZStack, so pushing any page
+// (e.g. a track list) replaced it and the bar vanished while the
+// music kept playing. Here it survives every navigation push, and
+// the Now Playing fullScreenCover attached to it does too. The
+// inset also keeps list content from scrolling underneath the bar.
+struct YTPlaylistRootView: View {
     let context: GnoixModuleContext
     @StateObject private var viewModel: YTPlaylistViewModel
     @StateObject private var language = LanguageRefresh()
@@ -176,9 +187,31 @@ struct YTPlaylistHomeView: View {
     }
 
     var body: some View {
+        YTPlaylistHomeView(viewModel: viewModel)
+            .safeAreaInset(edge: .bottom) {
+                if player.currentTrack != nil {
+                    PlayerBar(player: player)
+                }
+            }
+            // Re-render when the host language changes (see Localization.swift).
+            .id(language.tick)
+            .onAppear {
+                Task { await viewModel.autoSyncAllIfNeeded() }
+            }
+    }
+}
+
+struct YTPlaylistHomeView: View {
+    /// Owned by YTPlaylistRootView; this view only reads it.
+    @ObservedObject var viewModel: YTPlaylistViewModel
+
+    init(viewModel: YTPlaylistViewModel) {
+        self.viewModel = viewModel
+    }
+
+    var body: some View {
         NavigationStack {
-            ZStack(alignment: .bottom) {
-                List {
+            List {
                     Section {
                         HStack {
                             TextField(L.string("home.urlPlaceholder"), text: $viewModel.urlText)
@@ -237,16 +270,6 @@ struct YTPlaylistHomeView: View {
                     }
                 }
                 .navigationTitle(L.string("plugin.title"))
-
-                if player.currentTrack != nil {
-                    PlayerBar(player: player)
-                }
-            }
-        }
-        // Re-render when the host language changes (see Localization.swift).
-        .id(language.tick)
-        .onAppear {
-            Task { await viewModel.autoSyncAllIfNeeded() }
         }
     }
 

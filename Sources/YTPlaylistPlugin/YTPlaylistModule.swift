@@ -25,7 +25,7 @@ public final class YTPlaylistModule: GnoixModule {
         title: "YouTube 歌单",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.2"
+        version: "1.0.3"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -40,7 +40,7 @@ public final class YTPlaylistModule: GnoixModule {
 
     public func makeRootView(context: GnoixModuleContext) -> AnyView {
         lastContext = context
-        return AnyView(YTPlaylistHomeView(context: context))
+        return AnyView(YTPlaylistRootView(context: context))
     }
 
     /// No native settings view in 1.0.0: there is nothing to configure

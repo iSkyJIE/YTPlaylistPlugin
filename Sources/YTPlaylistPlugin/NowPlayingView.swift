@@ -44,31 +44,100 @@ struct NowPlayingView: View {
         GeometryReader { geo in
             ZStack {
                 background
-                VStack(spacing: 0) {
-                    topBar
-                    Spacer(minLength: 8)
-                    artwork(size: artworkSide(container: geo.size))
-                    if let errorKey = player.videoErrorKey {
-                        Text(L.string(errorKey))
-                            .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.8))
-                            .multilineTextAlignment(.center)
-                            .padding(.top, 10)
-                    }
-                    Spacer(minLength: 12)
-                    titleBlock
-                    scrubber
-                        .padding(.top, 18)
-                    controls
-                        .padding(.top, 18)
-                    stopButton
-                        .padding(.top, 18)
-                    Spacer(minLength: 8)
-                }
-                .padding(.horizontal, 24)
-                .padding(.top, 16)
-                .padding(.bottom, 24)
+                // The content — never the background — respects the
+                // safe area: on the Duo the side bar (inner
+                // landscape) and the Dynamic Island / status pill
+                // eat real space on the leading/trailing/top edges.
+                // 1.0.2 ignored them, so the whole column was pushed
+                // right and ran off the trailing edge in every
+                // morphology, not just landscape.
+                content(geo: geo)
             }
+        }
+    }
+
+    /// Portrait / landscape branch. Both use relative sizing only:
+    /// artwork is a square fitted into a box derived from the
+    /// container — never a fixed width, never a fixed chrome
+    /// constant — so nothing can overflow the visible area.
+    @ViewBuilder
+    private func content(geo: GeometryProxy) -> some View {
+        let insets = geo.safeAreaInsets
+        let pad = EdgeInsets(
+            top: insets.top + 12,
+            leading: insets.leading + 20,
+            bottom: insets.bottom + 12,
+            trailing: insets.trailing + 20
+        )
+        if geo.size.width > geo.size.height {
+            landscapeContent(geo: geo, pad: pad)
+        } else {
+            portraitContent(geo: geo, pad: pad)
+        }
+    }
+
+    private func portraitContent(geo: GeometryProxy, pad: EdgeInsets) -> some View {
+        VStack(spacing: 0) {
+            topBar
+            Spacer(minLength: 8)
+            artwork(
+                maxWidth: geo.size.width - pad.leading - pad.trailing,
+                maxHeight: geo.size.height * 0.45
+            )
+            videoErrorText
+            Spacer(minLength: 12)
+            titleBlock(alignment: .center)
+            scrubber
+                .padding(.top, 18)
+            controls(compact: false)
+                .padding(.top, 18)
+            stopButton
+                .padding(.top, 18)
+            Spacer(minLength: 8)
+        }
+        .padding(pad)
+    }
+
+    /// Apple Music landscape: artwork on the left sized from the
+    /// HEIGHT, title/scrubber/controls in a column on the right.
+    /// The top bar (chevron + video toggle) spans the full width.
+    private func landscapeContent(geo: GeometryProxy, pad: EdgeInsets) -> some View {
+        VStack(spacing: 0) {
+            topBar
+            HStack(alignment: .center, spacing: 24) {
+                VStack(spacing: 0) {
+                    artwork(
+                        maxWidth: (geo.size.width - pad.leading - pad.trailing) * 0.44,
+                        maxHeight: (geo.size.height - pad.top - pad.bottom) * 0.82
+                    )
+                    videoErrorText
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Spacer(minLength: 0)
+                    titleBlock(alignment: .leading)
+                    scrubber
+                        .padding(.top, 16)
+                    controls(compact: true)
+                        .padding(.top, 16)
+                    stopButton
+                        .padding(.top, 16)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .padding(.top, 12)
+        }
+        .padding(pad)
+    }
+
+    @ViewBuilder
+    private var videoErrorText: some View {
+        if let errorKey = player.videoErrorKey {
+            Text(L.string(errorKey))
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.8))
+                .multilineTextAlignment(.center)
+                .padding(.top, 10)
         }
     }
 
@@ -123,16 +192,14 @@ struct NowPlayingView: View {
 
     // MARK: - Artwork / video
 
-    /// Artwork side from the container: as large as fits without
-    /// crowding the title, scrubber and controls. Never a fixed
-    /// width; the floor keeps tiny containers readable.
-    private func artworkSide(container: CGSize) -> CGFloat {
-        let chromeHeight: CGFloat = 360  // top bar + title + scrubber + controls + stop + paddings
-        return max(160, min(container.width - 48, container.height - chromeHeight))
-    }
-
+    /// Artwork fitted into a box: a square of side
+    /// min(maxWidth, maxHeight, whatever the parent offers). The
+    /// box is derived from the container, so the artwork can never
+    /// overflow it — the 1.0.2 version sized from container.width
+    /// with a fixed 360pt chrome allowance, which is wrong in
+    /// landscape and under Duo safe-area insets.
     @ViewBuilder
-    private func artwork(size: CGFloat) -> some View {
+    private func artwork(maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
         ZStack {
             if player.videoEnabled {
                 PlayerLayerView(player: player.player)
@@ -160,7 +227,8 @@ struct NowPlayingView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
             }
         }
-        .frame(width: size, height: size)
+        .aspectRatio(1, contentMode: .fit)
+        .frame(maxWidth: maxWidth, maxHeight: maxHeight)
         .scaleEffect(player.isPlaying ? 1 : 0.93)
         .animation(.spring(response: 0.35, dampingFraction: 0.75), value: player.isPlaying)
         .shadow(radius: 12)
@@ -168,20 +236,21 @@ struct NowPlayingView: View {
 
     // MARK: - Title
 
-    private var titleBlock: some View {
-        VStack(spacing: 4) {
+    private func titleBlock(alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 4) {
             Text(player.currentTrack?.title ?? "")
                 .font(.title2)
                 .fontWeight(.semibold)
                 .foregroundStyle(.white)
                 .lineLimit(2)
-                .multilineTextAlignment(.center)
+                .multilineTextAlignment(alignment == .leading ? .leading : .center)
             Text(player.currentTrack?.artist ?? L.string("player.unknownArtist"))
                 .font(.subheadline)
                 .foregroundStyle(.white.opacity(0.7))
                 .lineLimit(1)
-                .multilineTextAlignment(.center)
+                .multilineTextAlignment(alignment == .leading ? .leading : .center)
         }
+        .frame(maxWidth: .infinity, alignment: alignment == .leading ? .leading : .center)
     }
 
     // MARK: - Scrubber
@@ -222,8 +291,11 @@ struct NowPlayingView: View {
 
     // MARK: - Controls
 
-    private var controls: some View {
-        HStack(spacing: 36) {
+    /// Playback controls. Compact in landscape (narrower right
+    /// column): tighter spacing and a smaller play button so the
+    /// row can never run off the trailing edge.
+    private func controls(compact: Bool) -> some View {
+        HStack(spacing: compact ? 28 : 36) {
             Button {
                 player.toggleShuffle()
             } label: {
@@ -241,7 +313,7 @@ struct NowPlayingView: View {
                 player.togglePlayPause()
             } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 56))
+                    .font(.system(size: compact ? 48 : 56))
                     .foregroundStyle(.white)
             }
             Button {
@@ -258,6 +330,7 @@ struct NowPlayingView: View {
                     .foregroundStyle(player.queue?.repeatMode == .off ? .white.opacity(0.7) : Color.accentColor)
             }
         }
+        .frame(maxWidth: .infinity)
     }
 
     private var repeatIcon: String {
@@ -297,29 +370,34 @@ struct NowPlayingView: View {
 
 /// A bare video layer (no transport controls) for the Now Playing
 /// artwork area. It renders the shared AVPlayer; the Now Playing
-/// view owns the scrubber and controls. The layer's frame tracks
-/// the view's bounds on every SwiftUI update.
+/// view owns the scrubber and controls.
+///
+/// The view's backing layer IS the AVPlayerLayer, so UIKit resizes
+/// the video layer automatically on every bounds change (rotation,
+/// Duo fold/unfold, container resize). 1.0.2 added the layer as a
+/// plain sublayer and only set its frame in updateUIView, which
+/// SwiftUI does not reliably call on resize — the layer kept a
+/// stale (often zero) frame and the video was invisible even
+/// though the composition was playing.
 struct PlayerLayerView: UIViewRepresentable {
     let player: AVPlayer
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+    func makeUIView(context: Context) -> PlayerVideoView {
+        let view = PlayerVideoView()
         view.backgroundColor = .black
-        let layer = AVPlayerLayer(player: player)
-        layer.videoGravity = .resizeAspectFill
-        view.layer.addSublayer(layer)
-        context.coordinator.layer = layer
+        view.playerLayer.player = player
+        // Letterbox: the artwork area is square and the video is
+        // 16:9 — .resizeAspectFill would crop the sides off.
+        view.playerLayer.videoGravity = .resizeAspect
         return view
     }
 
-    func updateUIView(_ uiView: UIView, context: Context) {
-        context.coordinator.layer?.player = player
-        context.coordinator.layer?.frame = uiView.bounds
+    func updateUIView(_ uiView: PlayerVideoView, context: Context) {
+        uiView.playerLayer.player = player
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    final class Coordinator {
-        var layer: AVPlayerLayer?
+    final class PlayerVideoView: UIView {
+        override static var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     }
 }
