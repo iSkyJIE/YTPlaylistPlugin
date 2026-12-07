@@ -197,7 +197,8 @@ public enum PlaylistError: Error, LocalizedError, Equatable, Sendable {
     case noAudioFormat
     case playability(String)
     /// YouTube answered with its bot-check ("Sign in to confirm you're
-    /// not a bot"), usually because the resolving IP is a datacenter IP
+    /// not a bot") or with an HTTP 403 and no body at all (CI Build
+    /// #11), usually because the resolving IP is a datacenter IP
     /// (e.g. a CI runner). This is NOT a code failure and NOT a login
     /// prompt: the plugin never logs in to YouTube. The CI live check
     /// treats this as BOT_CHECK, retries once with fresh visitorData,
@@ -215,7 +216,7 @@ public enum PlaylistError: Error, LocalizedError, Equatable, Sendable {
         case .noTracks: return "No playable tracks found in this playlist"
         case .noAudioFormat: return "No playable audio format for this video"
         case .playability(let reason): return "Video not playable: \(reason)"
-        case .botCheck: return "BOT_CHECK: YouTube returned 'Sign in to confirm you're not a bot' from this IP (datacenter bot-check, not a code failure — try again later)"
+        case .botCheck: return "BOT_CHECK: YouTube blocked this IP with its bot-check ('Sign in to confirm you're not a bot' page, or HTTP 403 with no body) — datacenter IP, not a code failure, try again later"
         }
     }
 

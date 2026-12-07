@@ -245,6 +245,21 @@ public final class InnerTubeClient: Sendable {
             .contains("Sign in to confirm you're not a bot")
     }
 
+    /// Classify an HTTP response from YouTube as a bot-check or not.
+    /// Pure function so tests can cover it without network.
+    /// - HTTP 403: YouTube's bot-check on datacenter IPs — the
+    ///   player/browse endpoints answer 403 with no JSON body at all
+    ///   (CI Build #11), so there is no playability body to inspect;
+    ///   the status alone is the signal.
+    /// - 2xx body containing the bot-check phrase — BOT_CHECK.
+    /// - Anything else: nil; the caller applies its normal handling
+    ///   (a non-2xx becomes `.httpStatus`, a 2xx gets JSON-parsed).
+    static func botCheckError(statusCode: Int, data: Data) -> PlaylistError? {
+        if statusCode == 403 { return .botCheck }
+        if (200..<300).contains(statusCode) && isBotCheckResponse(data: data) { return .botCheck }
+        return nil
+    }
+
     // MARK: - visitorData
 
     /// Per-session random value (~452 chars) from the youtube.com
@@ -297,15 +312,17 @@ public final class InnerTubeClient: Sendable {
         guard let http = response as? HTTPURLResponse else {
             throw PlaylistError.networkFailure("No HTTP response")
         }
+        // Bot-checks surface two ways: an HTTP 200 interstitial whose
+        // HTML body carries the bot-check phrase, and (CI Build #11)
+        // an HTTP 403 with no JSON body at all. Catch both here —
+        // before the status guard / JSON parsing turn them into a
+        // misleading "HTTP 403" or "parsing failed" — so the caller
+        // (and CI) sees BOT_CHECK, the true cause, and retries once.
+        if let botError = Self.botCheckError(statusCode: http.statusCode, data: data) {
+            throw botError
+        }
         guard (200..<300).contains(http.statusCode) else {
             throw PlaylistError.httpStatus(http.statusCode)
-        }
-        // A bot-check interstitial comes back HTTP 200 with an HTML
-        // body, not JSON. Catch it here — before JSON parsing turns it
-        // into a misleading "parsing failed" — so the caller (and CI)
-        // sees BOT_CHECK, the true cause.
-        if Self.isBotCheckResponse(data: data) {
-            throw PlaylistError.botCheck
         }
         do {
             return try JSONSerialization.jsonObject(with: data)
@@ -567,11 +584,18 @@ private actor VisitorDataCache {
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
             forHTTPHeaderField: "User-Agent")
         let (data, response) = try await session.fetchData(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+        guard let http = response as? HTTPURLResponse else {
             throw PlaylistError.networkFailure("homepage fetch failed")
         }
-        if InnerTubeClient.isBotCheckResponse(data: data) {
-            throw PlaylistError.botCheck
+        // Same 403 bot-check shape as the InnerTube calls (CI Build
+        // #11): a 403 here is YouTube challenging this IP, not a
+        // broken homepage URL — classify it so the caller retries
+        // instead of failing with a misleading network error.
+        if let botError = InnerTubeClient.botCheckError(statusCode: http.statusCode, data: data) {
+            throw botError
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw PlaylistError.networkFailure("homepage fetch failed")
         }
         let html = String(decoding: data, as: UTF8.self)
         guard let value = InnerTubeClient.extractVisitorData(from: html) else {
