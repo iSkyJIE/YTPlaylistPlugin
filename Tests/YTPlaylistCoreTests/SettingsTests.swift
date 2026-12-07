@@ -9,28 +9,55 @@ final class SettingsTests: XCTestCase {
 
     func testDefaults() {
         let settings = PluginSettings()
-        XCTAssertEqual(settings.audioQuality, .auto)
+        XCTAssertEqual(settings.audioQuality, .losslessFirst)
         XCTAssertEqual(settings.playerStyle, .standard)
         XCTAssertEqual(settings.autoSyncMinutes, 30)
         XCTAssertEqual(settings.autoSyncInterval, 30 * 60)
         XCTAssertTrue(settings.disabledChannels.isEmpty)
         XCTAssertEqual(settings.hywKey, "")
-        // Auto means the best the channels offer, and the high HLS
-        // rendition for YouTube.
+        // Lossless-first means the best the channels offer, and
+        // the high HLS rendition for YouTube.
         XCTAssertEqual(settings.qualityTier, .lossless)
+        XCTAssertFalse(settings.requiresLossless)
         XCTAssertTrue(settings.preferHighQuality)
+        XCTAssertEqual(settings.glassTint, 0.5)
+        XCTAssertFalse(settings.onlineTTMLLyrics)
+        XCTAssertNil(settings.ttmlMirrorURL)
+        XCTAssertTrue(settings.skinFreeTriesUsed.isEmpty)
         XCTAssertTrue(settings.shouldAutoSync(lastSync: Date().addingTimeInterval(-31 * 60)))
         XCTAssertFalse(settings.shouldAutoSync(lastSync: Date().addingTimeInterval(-10 * 60)))
     }
 
     func testQualityMapping() {
         var settings = PluginSettings()
+        settings.audioQuality = .losslessFirst
+        XCTAssertEqual(settings.qualityTier, .lossless)
+        XCTAssertFalse(settings.requiresLossless)
+        XCTAssertTrue(settings.preferHighQuality)
+        settings.audioQuality = .losslessOnly
+        XCTAssertEqual(settings.qualityTier, .lossless)
+        XCTAssertTrue(settings.requiresLossless)
+        XCTAssertTrue(settings.preferHighQuality)
         settings.audioQuality = .high
         XCTAssertEqual(settings.qualityTier, .high)
+        XCTAssertFalse(settings.requiresLossless)
         XCTAssertTrue(settings.preferHighQuality)
         settings.audioQuality = .standard
         XCTAssertEqual(settings.qualityTier, .standard)
+        XCTAssertFalse(settings.requiresLossless)
         XCTAssertFalse(settings.preferHighQuality)
+    }
+
+    func testGlassTintClamped() {
+        XCTAssertEqual(PluginSettings(glassTint: 1.5).glassTint, 1.0)
+        XCTAssertEqual(PluginSettings(glassTint: -0.2).glassTint, 0.0)
+        XCTAssertEqual(PluginSettings(glassTint: 0.25).glassTint, 0.25)
+    }
+
+    func testMirrorURLEmptyBecomesNil() {
+        XCTAssertNil(PluginSettings(ttmlMirrorURL: "").ttmlMirrorURL)
+        XCTAssertNil(PluginSettings(ttmlMirrorURL: "   ").ttmlMirrorURL)
+        XCTAssertEqual(PluginSettings(ttmlMirrorURL: "https://example.com/%s").ttmlMirrorURL, "https://example.com/%s")
     }
 
     func testManualSyncNeverAutoSyncs() {
@@ -42,18 +69,27 @@ final class SettingsTests: XCTestCase {
 
     func testCodableRoundTrip() throws {
         var settings = PluginSettings()
-        settings.audioQuality = .standard
+        settings.audioQuality = .losslessOnly
         settings.playerStyle = .glass
         settings.autoSyncMinutes = 15
         settings.disabledChannels = ["xinghai", "hyw"]
         settings.hywKey = "test-key"
+        settings.glassTint = 0.75
+        settings.onlineTTMLLyrics = true
+        settings.ttmlMirrorURL = "https://mirror.example.com/%s?platform=%p"
+        settings.skinFreeTriesUsed = ["glass": 2, "studio": 1]
         let data = try JSONEncoder().encode(settings)
         let decoded = try JSONDecoder().decode(PluginSettings.self, from: data)
-        XCTAssertEqual(decoded.audioQuality, .standard)
+        XCTAssertEqual(decoded.audioQuality, .losslessOnly)
         XCTAssertEqual(decoded.playerStyle, .glass)
         XCTAssertEqual(decoded.autoSyncMinutes, 15)
         XCTAssertEqual(decoded.disabledChannels, ["xinghai", "hyw"])
         XCTAssertEqual(decoded.hywKey, "test-key")
+        XCTAssertEqual(decoded.glassTint, 0.75)
+        XCTAssertTrue(decoded.onlineTTMLLyrics)
+        XCTAssertEqual(decoded.ttmlMirrorURL, "https://mirror.example.com/%s?platform=%p")
+        XCTAssertEqual(decoded.skinFreeTriesUsed, ["glass": 2, "studio": 1])
+        XCTAssertTrue(decoded.requiresLossless)
     }
 
     func testLenientDecodeMissingKeys() throws {
@@ -75,10 +111,29 @@ final class SettingsTests: XCTestCase {
              "autoSyncMinutes": 30, "disabledChannels": ["hyw"]}
             """.data(using: .utf8)!
         )
-        XCTAssertEqual(decoded.audioQuality, .auto)
+        XCTAssertEqual(decoded.audioQuality, .losslessFirst)
         XCTAssertEqual(decoded.playerStyle, .standard)
         XCTAssertEqual(decoded.autoSyncMinutes, 30)
         XCTAssertEqual(decoded.disabledChannels, ["hyw"])
+    }
+
+    func testLenientDecodeLegacyAutoAndNewFields() throws {
+        // The old "auto" raw value decodes to the same tier
+        // (losslessFirst) instead of failing; the new fields are
+        // lenient too (wrong types / out-of-range tint → defaults).
+        let decoded = try JSONDecoder().decode(
+            PluginSettings.self,
+            from: """
+            {"audioQuality": "auto", "glassTint": 2.5,
+             "onlineTTMLLyrics": "yes", "ttmlMirrorURL": 42,
+             "skinFreeTriesUsed": {"glass": "two"}}
+            """.data(using: .utf8)!
+        )
+        XCTAssertEqual(decoded.audioQuality, .losslessFirst)
+        XCTAssertEqual(decoded.glassTint, 1.0) // Out-of-range clamps, it does not reset.
+        XCTAssertFalse(decoded.onlineTTMLLyrics)
+        XCTAssertNil(decoded.ttmlMirrorURL)
+        XCTAssertTrue(decoded.skinFreeTriesUsed.isEmpty)
     }
 
     func testPlaylistTrackCatalogIDs() {
