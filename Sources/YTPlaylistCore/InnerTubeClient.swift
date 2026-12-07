@@ -191,15 +191,20 @@ public final class InnerTubeClient: Sendable {
         let formats = (streaming["adaptiveFormats"] as? [[String: Any]] ?? [])
             + (streaming["formats"] as? [[String: Any]] ?? [])
         let progressive = Self.selectProgressiveAudioURL(from: formats)
-        let videoURL = Self.selectVideoFormatURL(from: formats)
         let trueDuration = Self.lengthSeconds(in: root)
+        // The HLS master itself, kept for the video player: it
+        // carries H.264 video variants plus AAC audio, so AVPlayer
+        // plays it directly (verified live 2026-12-07). Captured
+        // independently of the audio-rendition fetch below — the
+        // master stays usable for video even when the audio
+        // playlist fetch fails and audio falls back to progressive.
+        let hlsMasterURL = (streaming["hlsManifestUrl"] as? String).flatMap(URL.init(string:))
 
         // HLS first: the master playlist's default audio rendition.
         // The master fetch failing (or no HLS URL in the response)
         // falls through to the progressive file — never a throw here.
         var audio: AudioSource?
-        if let manifestString = streaming["hlsManifestUrl"] as? String,
-           let manifestURL = URL(string: manifestString),
+        if let manifestURL = hlsMasterURL,
            let playlistURL = await hlsAudioURL(from: manifestURL) {
             audio = .hls(playlistURL)
         }
@@ -210,7 +215,7 @@ public final class InnerTubeClient: Sendable {
         return ResolvedMedia(
             audio: audio,
             progressiveAudioURL: progressive?.url,
-            videoURL: videoURL,
+            hlsMasterURL: hlsMasterURL,
             trueDurationSeconds: trueDuration
         )
     }

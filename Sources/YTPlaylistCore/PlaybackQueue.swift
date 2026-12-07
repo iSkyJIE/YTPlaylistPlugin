@@ -43,6 +43,12 @@ public struct PlaybackQueue: Sendable {
         order.firstIndex(of: currentIndex) ?? 0
     }
 
+    /// 1-based position of the current track in play order, and the
+    /// queue length — the "3/12" line in Now Playing.
+    public var queuePosition: (index: Int, total: Int) {
+        (orderPosition + 1, order.count)
+    }
+
     public var currentTrack: PlaylistTrack? {
         guard tracks.indices.contains(currentIndex) else { return nil }
         return tracks[currentIndex]

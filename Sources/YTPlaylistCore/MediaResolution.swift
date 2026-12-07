@@ -7,8 +7,9 @@ import FoundationNetworking
 // MARK: - Media resolution (HLS-first audio + video)
 //
 // One player call returns everything a track needs: the audio source,
-// a progressive audio URL for the video composition, a video URL, and
-// the true length. The audio source is HLS-first by design:
+// the HLS master URL for the video player, a progressive audio URL
+// (audio fallback), and the true length. The audio source is HLS-first
+// by design:
 //
 //   * The player response carries an HLS master playlist URL
 //     (`streamingData.hlsManifestUrl`). Its default audio media
@@ -21,11 +22,13 @@ import FoundationNetworking
 //     for fragmented MP4 on AVPlayer). When the fallback wins, the
 //     player layer clamps the timeline to the known true duration
 //     (see PlaybackTimeline) instead of trusting the item.
-//   * Video is a separate adaptive format (itag 134/135/136, video
-//     only). There is no muxed progressive format in these responses
-//     (the `formats` array is empty), so video + audio are combined
-//     in an AVMutableComposition at expand time, never by picking a
-//     single URL.
+//   * Video is the SAME HLS master: it carries H.264 video variants
+//     (144p-1080p) plus AAC audio, so AVPlayer plays the master URL
+//     directly with adaptive quality — one URL, no muxing. 1.0.2/1.0.3
+//     combined a video-only itag (134/135/136) with itag-140 audio in
+//     an AVMutableComposition; 1.0.4 deleted that path (see
+//     VERIFICATION.md §12) after verifying live that the master
+//     carries video.
 //
 // The HLS / progressive URLs are signed and expire in ~6 hours and
 // are bound to the resolving IP: they are resolved fresh at play time
@@ -64,19 +67,20 @@ public enum AudioSource: Sendable {
 }
 
 /// Everything one player call resolves for a video: audio source,
-/// progressive audio URL (for the video composition — an HLS playlist
-/// cannot go into a composition), video URL, and the true length from
-/// `videoDetails.lengthSeconds`.
+/// HLS master URL (the video player plays it directly — it carries
+/// H.264 video variants plus AAC audio), progressive audio URL (the
+/// audio fallback when the HLS master is missing or unreadable), and
+/// the true length from `videoDetails.lengthSeconds`.
 public struct ResolvedMedia: Sendable {
     public let audio: AudioSource
     public let progressiveAudioURL: URL?
-    public let videoURL: URL?
+    public let hlsMasterURL: URL?
     public let trueDurationSeconds: Double?
 
-    public init(audio: AudioSource, progressiveAudioURL: URL?, videoURL: URL?, trueDurationSeconds: Double?) {
+    public init(audio: AudioSource, progressiveAudioURL: URL?, hlsMasterURL: URL?, trueDurationSeconds: Double?) {
         self.audio = audio
         self.progressiveAudioURL = progressiveAudioURL
-        self.videoURL = videoURL
+        self.hlsMasterURL = hlsMasterURL
         self.trueDurationSeconds = trueDurationSeconds
     }
 }
@@ -158,21 +162,6 @@ extension InnerTubeClient {
                 if let urlString = format["url"] as? String,
                    let url = URL(string: urlString) {
                     return (url, wanted)
-                }
-            }
-        }
-        return nil
-    }
-
-    /// Video-only adaptive format for the expanded player: itag 134
-    /// (360p H.264) first, then 135 (480p), then 136 (720p). Direct
-    /// `url` only; signature-ciphered entries are skipped.
-    static func selectVideoFormatURL(from formats: [[String: Any]]) -> URL? {
-        for wanted in [134, 135, 136] {
-            for format in formats where (format["itag"] as? Int) == wanted {
-                if let urlString = format["url"] as? String,
-                   let url = URL(string: urlString) {
-                    return url
                 }
             }
         }
