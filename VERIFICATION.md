@@ -635,7 +635,7 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 
 ### 12a. 设计来源与许可证界限
 - Jack 指定参考 https://github.com/jo32/tvbox-silicon（Yingxia，原生 SwiftUI TVBox 播放器）。研读的文件：`App/MusicMiniPlayer.swift`、`App/MusicPlayerViews.swift`（MusicNowPlaying、MusicScrubber）、`App/MusicPlayerSkins.swift`（仅扫结构）、`App/MusicVideoViews.swift`、`Sources/TVCore/MusicVideos.swift`、`App/MobilePlayer.swift` / `App/PlayerView.swift`（视频控制条与画中画，扫关键部分）。
-- **Yingxia 是 GPL-3.0，本插件是 MIT：只学设计，不抄代码。** 本版所有代码均为新写；此处记录设计来源，不复制其代码。Yingxia 的关键模式：迷你播放器条（方形封面切歌时淡入淡出、标题/艺人、播放/下一首/停止、点开 Now Playing、左右滑动切歌、长按菜单停止）；MusicNowPlaying 面板结构（标题行 + “艺人 · 3/12”队列行、从起点拖拽的进度条、状态/来源行、控制组、更多菜单）；MusicVideoViews 的“播放视频”动作（一个按钮 + 一个菜单项，用单个 URL 打开全屏视频播放器）；MusicScrubber 的拖拽行为（从当前点按手指位移走、点按才跳点、填充用矩形裁进胶囊避免尖端）。
+- **Yingxia 是 GPL-3.0，本插件是 AGPL-3.0：只学设计，不抄代码。** 本版所有代码均为新写；此处记录设计来源，不复制其代码。Yingxia 的关键模式：迷你播放器条（方形封面切歌时淡入淡出、标题/艺人、播放/下一首/停止、点开 Now Playing、左右滑动切歌、长按菜单停止）；MusicNowPlaying 面板结构（标题行 + “艺人 · 3/12”队列行、从起点拖拽的进度条、状态/来源行、控制组、更多菜单）；MusicVideoViews 的“播放视频”动作（一个按钮 + 一个菜单项，用单个 URL 打开全屏视频播放器）；MusicScrubber 的拖拽行为（从当前点按手指位移走、点按才跳点、填充用矩形裁进胶囊避免尖端）。
 - 画中画未做：Yingxia 的 PiP 需 AVPictureInPictureController 代理 + 设置项 + 后台模式联动，在本插件里不 trivial，按任务要求跳过；音频本身已通过 playback 音频会话在后台继续。
 
 ### 12b. 视频：删合成，改播 HLS 主清单（单 URL）
@@ -671,7 +671,7 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 ## 13. 1.0.5 — 阿罗哈音乐：改名 + 设置页 + 6 通道音源 + QQ/网易云搜索（Jack 2026-12-07 01:51 HST：“把整个映匣的音乐搬出来，做成我们的插件；YouTube 歌单功能另外加进去”）
 
 ### 13a. 设计来源与许可证界限
-- 来源：Yingxia https://github.com/jo32/tvbox-silicon（GPL-3.0）音乐模块全清单与订阅机制，见 `docs/YINGXIA-FULL-PORT-PLAN.md`（74 个音乐文件逐一盘点 + 分阶段映射）。**Yingxia 是 GPL-3.0，本插件是 MIT：只学设计，不抄代码。** 六通道全部是原生 Swift 重写：端点、请求形状、响应解析是公开 HTTP 行为的事实，代码全新。LX `.js` 源引擎、歌词、扩展、studio/turntable 皮肤、健康探测是 Phase 2–4，本版不做。
+- 来源：Yingxia https://github.com/jo32/tvbox-silicon（GPL-3.0）音乐模块全清单与订阅机制，见 `docs/YINGXIA-FULL-PORT-PLAN.md`（74 个音乐文件逐一盘点 + 分阶段映射）。**Yingxia 是 GPL-3.0，本插件是 AGPL-3.0：只学设计，不抄代码。** 六通道全部是原生 Swift 重写：端点、请求形状、响应解析是公开 HTTP 行为的事实，代码全新。LX `.js` 源引擎、歌词、扩展、studio/turntable 皮肤、健康探测是 Phase 2–4，本版不做。
 - 订阅：通道列表 + 解析顺序来自 Yingxia 的公开订阅 `https://bright-harbor.pages.dev/v1/tvbox.json`（Jack 2026-12-07 01:28 HST 提供）。插件运行时在线拉取并缓存到 `dataDirectory/tvbox-music.json`，离线用缓存、再离线用内置快照（2026-12-07 抓取）。**依赖关系如实说明**：通道本身是第三方服务（vkeys / GD Studio / 念心 / 星海 / HYW / 咪咕），各自可能改接口、限流、下线；订阅文件若长期不可达，插件仍用内置快照播放，但新通道/顺序变更不再到来。
 - 不能搬的部分：Yingxia 自有的 Cloudflare Worker（AppleMusicCatalog，持有他们的 MusicKit key）不搬；映匣自有订阅频道不搬；HYW 需用户在设置里输入其公开脚本中的密钥才启用。
 

@@ -181,4 +181,4 @@ YTPlaylist/
 
 ## 许可 / License
 
-本仓库原创 Swift 代码为 **MIT**（见 [LICENSE](LICENSE)）。YouTube.js（MIT）与 yt-dlp（Unlicense）是参考实现：本插件不包含它们的源码，只是按同一套 InnerTube 接口重新实现；概念映射见 [docs/INNERTUBE-MAPPING.md](docs/INNERTUBE-MAPPING.md)。映匣（jo32/tvbox-silicon，GPL-3.0）是音乐功能的设计参考：只学设计、不抄代码，六通道均为原生 Swift 重写；移植范围与界限见 [docs/YINGXIA-FULL-PORT-PLAN.md](docs/YINGXIA-FULL-PORT-PLAN.md)。
+本仓库原创 Swift 代码为 **AGPL-3.0**（见 [LICENSE](LICENSE)）。YouTube.js（MIT）与 yt-dlp（Unlicense）是参考实现：本插件不包含它们的源码，只是按同一套 InnerTube 接口重新实现；概念映射见 [docs/INNERTUBE-MAPPING.md](docs/INNERTUBE-MAPPING.md)。映匣（jo32/tvbox-silicon，GPL-3.0）是音乐功能的设计参考：只学设计、不抄代码，六通道均为原生 Swift 重写；移植范围与界限见 [docs/YINGXIA-FULL-PORT-PLAN.md](docs/YINGXIA-FULL-PORT-PLAN.md)。
