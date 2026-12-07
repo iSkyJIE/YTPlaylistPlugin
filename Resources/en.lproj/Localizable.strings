@@ -8,6 +8,8 @@
 "home.adding" = "Reading playlist…";
 "home.hint" = "Any public playlist works: YouTube (youtube.com / music.youtube.com playlist links, watch links with a list parameter, or a bare playlist ID) and Spotify (open.spotify.com playlist links, spotify:playlist: links, or a bare playlist ID). Public lists only; YouTube plays directly, Spotify tracks play by matching to YouTube — no matching to other sources.";
 "home.myPlaylists" = "My Playlists";
+"home.collectedPlaylists" = "Collected Playlists";
+"home.delete" = "Delete";
 "home.emptyPlaylists" = "No playlists yet — paste a public playlist link above.";
 "home.tracksCount" = "%d tracks";
 "home.declaredTotal" = "%d total";
@@ -21,9 +23,14 @@
 
 "player.unknownArtist" = "Unknown channel";
 "player.resolving" = "Resolving audio…";
+"player.stop" = "Stop";
+"player.more" = "More";
+"player.scrubber" = "Playback Position";
 
-"nowplaying.loadingVideo" = "Loading video…";
+"nowplaying.playVideo" = "Play Video";
 "nowplaying.videoUnavailable" = "Video is unavailable right now — audio keeps playing.";
+
+"videoplayer.done" = "Done";
 
 "playlist.error.invalidInput" = "That link is not a playlist — paste a YouTube or Spotify playlist link, or a playlist ID.";
 "playlist.error.network" = "Network error. Check your connection and try again.";
