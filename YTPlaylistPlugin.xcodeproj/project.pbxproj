@@ -22,6 +22,7 @@
 		20000000000000000000000E /* PlayerViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000E /* PlayerViewModel.swift */; };
 		20000000000000000000000F /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000F /* Localization.swift */; };
 		200000000000000000000010 /* NowPlayingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000010 /* NowPlayingView.swift */; };
+		200000000000000000000011 /* VideoPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000011 /* VideoPlayerView.swift */; };
 		200000000000000000000020 /* GnoixPluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 300000000000000000000020 /* GnoixPluginKit.framework */; };
 		200000000000000000000021 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 /* End PBXBuildFile section */
@@ -43,6 +44,7 @@
 		30000000000000000000000E /* PlayerViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerViewModel.swift; sourceTree = "<group>"; };
 		30000000000000000000000F /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Localization.swift; sourceTree = "<group>"; };
 		300000000000000000000010 /* NowPlayingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingView.swift; sourceTree = "<group>"; };
+		300000000000000000000011 /* VideoPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoPlayerView.swift; sourceTree = "<group>"; };
 		300000000000000000000022 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000023 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000020 /* GnoixPluginKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GnoixPluginKit.framework; path = "$(GNOIX_PATH)/GnoixPluginKit.framework"; sourceTree = SOURCE_ROOT; };
@@ -105,7 +107,8 @@
 				30000000000000000000000D /* YTPlaylistHomeView.swift */,
 				30000000000000000000000E /* PlayerViewModel.swift */,
 				30000000000000000000000F /* Localization.swift */,
-				300000000000000000000010 /* NowPlayingView.swift */
+				300000000000000000000010 /* NowPlayingView.swift */,
+				300000000000000000000011 /* VideoPlayerView.swift */
 			);
 			path = YTPlaylistPlugin;
 			sourceTree = "<group>";
@@ -217,7 +220,8 @@
 				20000000000000000000000D /* YTPlaylistHomeView.swift in Sources */,
 				20000000000000000000000E /* PlayerViewModel.swift in Sources */,
 				20000000000000000000000F /* Localization.swift in Sources */,
-				200000000000000000000010 /* NowPlayingView.swift in Sources */
+				200000000000000000000010 /* NowPlayingView.swift in Sources */,
+				200000000000000000000011 /* VideoPlayerView.swift in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
