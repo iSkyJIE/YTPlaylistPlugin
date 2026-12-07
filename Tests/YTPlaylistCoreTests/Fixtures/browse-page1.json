@@ -1,0 +1,462 @@
+{
+ "header": {
+  "pageHeaderRenderer": {
+   "pageTitle": "音乐"
+  }
+ },
+ "sidebar": {
+  "playlistSidebarRenderer": {
+   "items": [
+    {
+     "playlistSidebarPrimaryInfoRenderer": {
+      "title": {
+       "runs": [
+        {
+         "text": "音乐"
+        }
+       ]
+      },
+      "stats": [
+       {
+        "runs": [
+         {
+          "text": "1,051"
+         },
+         {
+          "text": " videos"
+         }
+        ]
+       },
+       {
+        "simpleText": "7,144 views"
+       },
+       {
+        "runs": [
+         {
+          "text": "Last updated on "
+         },
+         {
+          "text": "Nov 26, 2026"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ "contents": {
+  "twoColumnBrowseResultsRenderer": {
+   "tabs": [
+    {
+     "tabRenderer": {
+      "content": {
+       "sectionListRenderer": {
+        "contents": [
+         {
+          "itemSectionRenderer": {
+           "contents": [
+            {
+             "lockupViewModel": {
+              "contentId": "W4aNfRf-80M",
+              "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+              "contentImage": {
+               "thumbnailViewModel": {
+                "image": {
+                 "sources": [
+                  {
+                   "url": "https://i.ytimg.com/vi/W4aNfRf-80M/hqdefault.jpg?sqp=-oaymwEiCKgBEF5IWvKriqkDFQgBFQAAAAAYASUAAMhCPQCAokN4AaLzl_8DDgiprLzWBhjg6gQg4KgB&rs=AOn4CLA5C3jdcLzlZhvpUUCn14sEowLpRw&usqp=CBU",
+                   "width": 168,
+                   "height": 94
+                  },
+                  {
+                   "url": "https://i.ytimg.com/vi/W4aNfRf-80M/hqdefault.jpg?sqp=-oaymwEiCMQBEG5IWvKriqkDFQgBFQAAAAAYASUAAMhCPQCAokN4AaLzl_8DDgiprLzWBhjg6gQg4KgB&rs=AOn4CLBX4aBM8Daulq9G4s1ruh3wAaLjSw&usqp=CBU",
+                   "width": 196,
+                   "height": 110
+                  },
+                  {
+                   "url": "https://i.ytimg.com/vi/W4aNfRf-80M/hqdefault.jpg?sqp=-oaymwEjCPYBEIoBSFryq4qpAxUIARUAAAAAGAElAADIQj0AgKJDeAGi85f_Aw4Iqay81gYY4OoEIOCoAQ==&rs=AOn4CLCJA_t3jna6FgYG3b4b2U_a8_oboA&usqp=CBU",
+                   "width": 246,
+                   "height": 138
+                  },
+                  {
+                   "url": "https://i.ytimg.com/vi/W4aNfRf-80M/hqdefault.jpg?sqp=-oaymwEjCNACELwBSFryq4qpAxUIARUAAAAAGAElAADIQj0AgKJDeAGi85f_Aw4Iqay81gYY4OoEIOCoAQ==&rs=AOn4CLBWm426scDRjEYoeIvScUYuSvPEhA&usqp=CBU",
+                   "width": 336,
+                   "height": 188
+                  }
+                 ]
+                },
+                "overlays": [
+                 {
+                  "thumbnailBottomOverlayViewModel": {
+                   "badges": [
+                    {
+                     "thumbnailBadgeViewModel": {
+                      "text": "3:36"
+                     }
+                    }
+                   ]
+                  }
+                 }
+                ]
+               }
+              },
+              "metadata": {
+               "lockupMetadataViewModel": {
+                "title": {
+                 "content": "《不能成情人》 - 深情粤语女声翻唱｜和你竟不能绵绵情深，不能成情人｜(High-Quality Audio / Lyrics) #music #粤语歌曲"
+                },
+                "metadata": {
+                 "contentMetadataViewModel": {
+                  "metadataRows": [
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "ZEROCHORD",
+                       "commandRuns": [
+                        {
+                         "startIndex": 0,
+                         "length": 9,
+                         "onTap": {
+                          "innertubeCommand": {
+                           "clickTrackingParams": "CKYHENTEDBgAIhMIzJWD5-DAmAMV3F1MCB29uz00ygEEW1p9oQ==",
+                           "commandMetadata": {
+                            "webCommandMetadata": {
+                             "url": "/@ZeroChordMusic",
+                             "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+                             "rootVe": 3611,
+                             "apiUrl": "/youtubei/v1/browse"
+                            }
+                           },
+                           "browseEndpoint": {
+                            "browseId": "UCTpOr6vZLLRMwSPixybfgAQ",
+                            "canonicalBaseUrl": "/@ZeroChordMusic"
+                           }
+                          }
+                         }
+                        }
+                       ],
+                       "styleRuns": [
+                        {
+                         "startIndex": 0,
+                         "length": 9,
+                         "weightLabel": "FONT_WEIGHT_NORMAL"
+                        }
+                       ]
+                      }
+                     }
+                    ]
+                   },
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "31K views"
+                      }
+                     },
+                     {
+                      "text": {
+                       "content": "1 month ago"
+                      },
+                      "accessibilityLabel": "1 month ago"
+                     }
+                    ]
+                   }
+                  ],
+                  "delimiter": " • "
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "lockupViewModel": {
+              "contentId": "WFtU6UIY0hw",
+              "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+              "contentImage": {
+               "thumbnailViewModel": {
+                "image": {
+                 "sources": [
+                  {
+                   "url": "https://i.ytimg.com/vi/WFtU6UIY0hw/hqdefault.jpg?sqp=-oaymwEiCKgBEF5IWvKriqkDFQgBFQAAAAAYASUAAMhCPQCAokN4AaLzl_8DDgjKw7TVBhjg6gQg4KgB&rs=AOn4CLDV30qktB7EbHjErFBbANTUjZmz5w&usqp=CBU",
+                   "width": 168,
+                   "height": 94
+                  },
+                  {
+                   "url": "https://i.ytimg.com/vi/WFtU6UIY0hw/hqdefault.jpg?sqp=-oaymwEiCMQBEG5IWvKriqkDFQgBFQAAAAAYASUAAMhCPQCAokN4AaLzl_8DDgjKw7TVBhjg6gQg4KgB&rs=AOn4CLCDQfd3zJIq2MEqn-w1u7pxCqCVgA&usqp=CBU",
+                   "width": 196,
+                   "height": 110
+                  },
+                  {
+                   "url": "https://i.ytimg.com/vi/WFtU6UIY0hw/hqdefault.jpg?sqp=-oaymwEjCPYBEIoBSFryq4qpAxUIARUAAAAAGAElAADIQj0AgKJDeAGi85f_Aw4IysO01QYY4OoEIOCoAQ==&rs=AOn4CLDXw38GlfCbVTrQdu57BKK984opMg&usqp=CBU",
+                   "width": 246,
+                   "height": 138
+                  },
+                  {
+                   "url": "https://i.ytimg.com/vi/WFtU6UIY0hw/hqdefault.jpg?sqp=-oaymwEjCNACELwBSFryq4qpAxUIARUAAAAAGAElAADIQj0AgKJDeAGi85f_Aw4IysO01QYY4OoEIOCoAQ==&rs=AOn4CLDbVmqAYfrMtb0wA_Prx-ueO3XC0A&usqp=CBU",
+                   "width": 336,
+                   "height": 188
+                  }
+                 ]
+                },
+                "overlays": [
+                 {
+                  "thumbnailBottomOverlayViewModel": {
+                   "badges": [
+                    {
+                     "thumbnailBadgeViewModel": {
+                      "text": "3:29"
+                     }
+                    }
+                   ]
+                  }
+                 }
+                ]
+               }
+              },
+              "metadata": {
+               "lockupMetadataViewModel": {
+                "title": {
+                 "content": "舍不得又没资格"
+                },
+                "metadata": {
+                 "contentMetadataViewModel": {
+                  "metadataRows": [
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "老板 - Topic",
+                       "commandRuns": [
+                        {
+                         "startIndex": 0,
+                         "length": 10,
+                         "onTap": {
+                          "innertubeCommand": {
+                           "clickTrackingParams": "CJ0HENTEDBgBIhMIzJWD5-DAmAMV3F1MCB29uz00ygEEW1p9oQ==",
+                           "commandMetadata": {
+                            "webCommandMetadata": {
+                             "url": "/channel/UCgKyXBfzqi2tJHM4mohwqGw",
+                             "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+                             "rootVe": 3611,
+                             "apiUrl": "/youtubei/v1/browse"
+                            }
+                           },
+                           "browseEndpoint": {
+                            "browseId": "UCgKyXBfzqi2tJHM4mohwqGw",
+                            "canonicalBaseUrl": "/channel/UCgKyXBfzqi2tJHM4mohwqGw"
+                           }
+                          }
+                         }
+                        }
+                       ],
+                       "styleRuns": [
+                        {
+                         "startIndex": 0,
+                         "length": 10,
+                         "weightLabel": "FONT_WEIGHT_NORMAL"
+                        }
+                       ]
+                      }
+                     }
+                    ]
+                   },
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "385K views"
+                      }
+                     },
+                     {
+                      "text": {
+                       "content": "2 months ago"
+                      },
+                      "accessibilityLabel": "2 months ago"
+                     }
+                    ]
+                   }
+                  ],
+                  "delimiter": " • "
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "lockupViewModel": {
+              "contentId": "4llGXrICmDY",
+              "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+              "contentImage": {
+               "thumbnailViewModel": {
+                "image": {
+                 "sources": [
+                  {
+                   "url": "https://i.ytimg.com/vi/4llGXrICmDY/hqdefault.jpg?sqp=-oaymwEiCKgBEF5IWvKriqkDFQgBFQAAAAAYASUAAMhCPQCAokN4AaLzl_8DDgjO0NTVBhjg6gQg4KgB&rs=AOn4CLCN_Tfxw-dqUpH98y7tR2_UBXJjHQ&usqp=CBU",
+                   "width": 168,
+                   "height": 94
+                  },
+                  {
+                   "url": "https://i.ytimg.com/vi/4llGXrICmDY/hqdefault.jpg?sqp=-oaymwEiCMQBEG5IWvKriqkDFQgBFQAAAAAYASUAAMhCPQCAokN4AaLzl_8DDgjO0NTVBhjg6gQg4KgB&rs=AOn4CLDcbgcEx2cBraeO8YMwAMr5FoWBmg&usqp=CBU",
+                   "width": 196,
+                   "height": 110
+                  },
+                  {
+                   "url": "https://i.ytimg.com/vi/4llGXrICmDY/hqdefault.jpg?sqp=-oaymwEjCPYBEIoBSFryq4qpAxUIARUAAAAAGAElAADIQj0AgKJDeAGi85f_Aw4IztDU1QYY4OoEIOCoAQ==&rs=AOn4CLAYq9jhJUiktZ_Uy2JvST0n1TsPfw&usqp=CBU",
+                   "width": 246,
+                   "height": 138
+                  },
+                  {
+                   "url": "https://i.ytimg.com/vi/4llGXrICmDY/hqdefault.jpg?sqp=-oaymwEjCNACELwBSFryq4qpAxUIARUAAAAAGAElAADIQj0AgKJDeAGi85f_Aw4IztDU1QYY4OoEIOCoAQ==&rs=AOn4CLCuthaKlgTaljOb-wR4OnMv5M-nMA&usqp=CBU",
+                   "width": 336,
+                   "height": 188
+                  }
+                 ]
+                },
+                "overlays": [
+                 {
+                  "thumbnailBottomOverlayViewModel": {
+                   "badges": [
+                    {
+                     "thumbnailBadgeViewModel": {
+                      "text": "4:19"
+                     }
+                    }
+                   ]
+                  }
+                 }
+                ]
+               }
+              },
+              "metadata": {
+               "lockupMetadataViewModel": {
+                "title": {
+                 "content": "总会有人 (现场大合唱live版)"
+                },
+                "metadata": {
+                 "contentMetadataViewModel": {
+                  "metadataRows": [
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "7paste - Topic",
+                       "commandRuns": [
+                        {
+                         "startIndex": 0,
+                         "length": 14,
+                         "onTap": {
+                          "innertubeCommand": {
+                           "clickTrackingParams": "CJQHENTEDBgCIhMIzJWD5-DAmAMV3F1MCB29uz00ygEEW1p9oQ==",
+                           "commandMetadata": {
+                            "webCommandMetadata": {
+                             "url": "/channel/UCZfT6t1jb-ivyjeQxFVSyIQ",
+                             "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+                             "rootVe": 3611,
+                             "apiUrl": "/youtubei/v1/browse"
+                            }
+                           },
+                           "browseEndpoint": {
+                            "browseId": "UCZfT6t1jb-ivyjeQxFVSyIQ",
+                            "canonicalBaseUrl": "/channel/UCZfT6t1jb-ivyjeQxFVSyIQ"
+                           }
+                          }
+                         }
+                        }
+                       ],
+                       "styleRuns": [
+                        {
+                         "startIndex": 0,
+                         "length": 14,
+                         "weightLabel": "FONT_WEIGHT_NORMAL"
+                        }
+                       ]
+                      }
+                     }
+                    ]
+                   },
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "81K views"
+                      }
+                     },
+                     {
+                      "text": {
+                       "content": "2 months ago"
+                      },
+                      "accessibilityLabel": "2 months ago"
+                     }
+                    ]
+                   }
+                  ],
+                  "delimiter": " • "
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "lockupViewModel": {
+              "contentId": "PLFAKEPLAYLIST00000000000001",
+              "contentType": "LOCKUP_CONTENT_TYPE_PLAYLIST",
+              "contentImage": {
+               "thumbnailViewModel": {
+                "image": {
+                 "sources": []
+                },
+                "overlays": []
+               }
+              },
+              "metadata": {
+               "lockupMetadataViewModel": {
+                "title": {
+                 "content": "Some other playlist"
+                },
+                "metadata": {}
+               }
+              }
+             }
+            },
+            {
+             "continuationItemViewModel": {
+              "continuationCommand": {
+               "innertubeCommand": {
+                "continuationCommand": {
+                 "token": "TEST_CONTINUATION_TOKEN",
+                 "request": "CONTINUATION_REQUEST_TYPE_BROWSE"
+                }
+               }
+              }
+             }
+            }
+           ]
+          }
+         },
+         {
+          "continuationItemViewModel": {
+           "continuationCommand": {
+            "innertubeCommand": {
+             "continuationCommand": {
+              "token": "WRONG_SECTION_TOKEN",
+              "request": "CONTINUATION_REQUEST_TYPE_BROWSE"
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   ]
+  }
+ }
+}
