@@ -20,6 +20,15 @@ import XCTest
 //   3. That URL serves bytes: a Range fetch returns HTTP 206 audio/mp4.
 // The test never prints the audio URL (it expires in ~6h and is
 // IP-bound); it only asserts scheme/host shape and the 206 response.
+//
+// Bot-check resilience (CI run 47773729733): GitHub runner IPs are
+// datacenter IPs, and YouTube sometimes answers them with its bot-check
+// ("Sign in to confirm you're not a bot") instead of data. That is not
+// a code failure, so the test retries the whole check ONCE with a fresh
+// client (fresh visitorData from the homepage) and, if the bot-check
+// persists, fails with an explicit BOT_CHECK message instead of a
+// generic failure. The live check still runs on every build — it is
+// never skipped or weakened, only classified.
 final class LiveVerificationTests: XCTestCase {
 
     func testLiveFetchAndResolve() async throws {
@@ -28,6 +37,29 @@ final class LiveVerificationTests: XCTestCase {
               !id1.isEmpty, !id2.isEmpty, id1 != id2 else {
             throw XCTSkip("Set YTPLAYLIST_LIVE_ID_1 and YTPLAYLIST_LIVE_ID_2 (two different public playlist ids) to run the live check.")
         }
+        do {
+            try await runLiveCheck(id1: id1, id2: id2)
+        } catch {
+            guard Self.isBotCheck(error) else { throw error }
+            // One retry, 10 s later, with a brand-new client so the
+            // visitorData is fetched fresh from the homepage.
+            print("Live check hit a YouTube bot-check; retrying once with fresh visitorData…")
+            try await Task.sleep(nanoseconds: 10_000_000_000)
+            do {
+                try await runLiveCheck(id1: id1, id2: id2)
+            } catch {
+                if Self.isBotCheck(error) {
+                    XCTFail("BOT_CHECK: YouTube still returns 'Sign in to confirm you're not a bot' after a retry with fresh visitorData. This is a bot-check on the runner's datacenter IP, not a code failure — re-run the job later or from a non-datacenter IP.")
+                    return
+                }
+                throw error
+            }
+        }
+    }
+
+    /// One full live pass. Creates its own client so every attempt
+    /// (including a retry) starts with a fresh visitorData fetch.
+    private func runLiveCheck(id1: String, id2: String) async throws {
         let client = InnerTubeClient()
 
         // 1. Full fetch of list 1, across pagination.
@@ -53,5 +85,13 @@ final class LiveVerificationTests: XCTestCase {
         XCTAssertEqual(http.statusCode, 206)
         XCTAssertEqual(http.value(forHTTPHeaderField: "Content-Type"), "audio/mp4")
         XCTAssertEqual(data.count, 1024)
+    }
+
+    /// True when the error is YouTube's bot-check, however it surfaced:
+    /// the dedicated `.botCheck` case, or any error whose message
+    /// carries YouTube's bot-check phrase.
+    static func isBotCheck(_ error: Error) -> Bool {
+        if case PlaylistError.botCheck = error { return true }
+        return error.localizedDescription.contains("not a bot")
     }
 }
