@@ -455,11 +455,21 @@ struct YTPlaylistHomeView: View {
                 // list: any pushed page (track list, search,
                 // collection page) can set them through the shared
                 // view model and the stack pushes the page.
-                .navigationDestination(item: $viewModel.albumDestination) { collection in
-                    MusicCollectionView(collection: collection, viewModel: viewModel)
+                .navigationDestination(isPresented: Binding(
+                    get: { viewModel.albumDestination != nil },
+                    set: { if !$0 { viewModel.albumDestination = nil } }
+                )) {
+                    if let collection = viewModel.albumDestination {
+                        MusicCollectionView(collection: collection, viewModel: viewModel)
+                    }
                 }
-                .navigationDestination(item: $viewModel.artistDestination) { name in
-                    MusicArtistView(name: name, viewModel: viewModel)
+                .navigationDestination(isPresented: Binding(
+                    get: { viewModel.artistDestination != nil },
+                    set: { if !$0 { viewModel.artistDestination = nil } }
+                )) {
+                    if let name = viewModel.artistDestination {
+                        MusicArtistView(name: name, viewModel: viewModel)
+                    }
                 }
             }
         }

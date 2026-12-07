@@ -109,12 +109,14 @@ final class CloudMusicSubscription: ObservableObject {
         for channel in listing.channels {
             if let budget = channel.budget { budgets[channel.id] = budget }
         }
+        let verifier: (@Sendable (URL, [String: String]) async -> Bool)? =
+            verifyStreams ? { url, headers in await MusicProber.verify(url, headers: headers) } : nil
         return SourceResolver(
             providers: providers,
             order: listing.routes.order + extraOrder,
             budgets: budgets,
             catalogs: catalogs,
-            verifier: verifyStreams ? { url, headers in await MusicProber.verify(url, headers: headers) } : nil,
+            verifier: verifier,
             health: health
         )
     }

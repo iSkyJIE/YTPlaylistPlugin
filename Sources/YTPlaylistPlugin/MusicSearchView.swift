@@ -254,8 +254,13 @@ struct MusicSearchView: View {
         }
         .navigationTitle(L.string("search.title"))
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $appleAlbumDestination) { album in
-            AppleMusicAlbumView(metadata: album, viewModel: viewModel)
+        .navigationDestination(isPresented: Binding(
+            get: { appleAlbumDestination != nil },
+            set: { if !$0 { appleAlbumDestination = nil } }
+        )) {
+            if let album = appleAlbumDestination {
+                AppleMusicAlbumView(metadata: album, viewModel: viewModel)
+            }
         }
     }
 
@@ -357,11 +362,11 @@ struct MusicSearchView: View {
         // Artists: NetEase first (photo, counts), then Apple;
         // the same name from both shows once.
         var seenNames: Set<String> = []
-        artists = Array((neteaseArtists + appleArtists).filter { artist in
+        artists = Array((await neteaseArtists + await appleArtists).filter { artist in
             seenNames.insert(SourcedSearch.normalize(artist.name)).inserted
         }.prefix(10))
-        self.appleSongs = Array(appleSongs.prefix(10))
-        self.appleAlbums = Array(appleAlbums.prefix(10))
+        self.appleSongs = Array((await appleSongs).prefix(10))
+        self.appleAlbums = Array((await appleAlbums).prefix(10))
     }
 
     /// An Apple song row opens its album page (metadata only):
@@ -374,7 +379,7 @@ struct MusicSearchView: View {
             collectionID: collectionID,
             title: song.album ?? song.title,
             artist: song.artist,
-            artworkURL: song.artworkURL,
+            artworkURLString: song.artworkURLString,
             releaseDate: nil,
             genre: nil,
             trackCount: nil,
