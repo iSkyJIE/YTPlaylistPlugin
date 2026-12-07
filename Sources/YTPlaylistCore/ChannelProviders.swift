@@ -4,7 +4,7 @@ import Foundation
 import FoundationNetworking
 #endif
 
-// MARK: - Channel providers (Yingxia `MusicStreamProvider` + resolver script, design only)
+// MARK: - Channel providers (Yingxia `MusicStreamProvider` + resolver script)
 //
 // Turns a catalog song ID into a temporary audio address. A
 // provider's answer is only a claim: the resolver asks in the
@@ -14,8 +14,9 @@ import FoundationNetworking
 // channel's PUBLIC HTTP behaviour — the same endpoint, the same
 // request shape, the same response parsing as the public resolver
 // script the subscription serves (read for endpoint shapes only;
-// no code copied — Yingxia is GPL-3.0, this plugin is MIT). The
-// endpoints are facts; the code is fresh.
+// Yingxia is GPL-3.0, this plugin is AGPL-3.0, so reuse with
+// attribution is allowed — these providers happen to be written
+// fresh). The endpoints are facts; the code is fresh.
 //
 // A provider that can't ask for the requested tier plays its best
 // instead (nianxin tries its levels in order; migu retunes its

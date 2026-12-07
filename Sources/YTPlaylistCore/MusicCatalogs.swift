@@ -4,7 +4,7 @@ import Foundation
 import FoundationNetworking
 #endif
 
-// MARK: - Search catalogs (Yingxia `MusicCatalogSource`, design only)
+// MARK: - Search catalogs (Yingxia `MusicCatalogSource`)
 //
 // A catalog only FINDS songs: a song a catalog lists may still have
 // no audio — turning the ID into a playable address is the channels'

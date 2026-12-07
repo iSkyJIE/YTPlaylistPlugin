@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Source budgets (Yingxia `MusicHealth.budgets`, design only)
+// MARK: - Source budgets (Yingxia `MusicHealth.budgets`)
 //
 // Per-service request budgets inside a rolling window, counted
 // before sending so a burst cannot overshoot. GD Studio allows 50
@@ -72,6 +72,10 @@ public actor SourceResolver {
     /// - Parameters:
     ///   - trackIDs: the track's song IDs by platform (its
     ///     `catalogIDs` plus its primary platform ID).
+    ///   - track: the track itself, when known. Providers that
+    ///     need more than an ID (LX sources need the title and
+    ///     artist for `musicInfo`) receive it; the default
+    ///     `MusicStreamProvider` implementation ignores it.
     ///   - quality: the tier to ask for.
     ///   - key: the user-entered key for keyed channels (HYW).
     ///   - disabledProviders: channel ids the user switched off.
@@ -81,6 +85,7 @@ public actor SourceResolver {
     ///   deadline.
     public func select(
         trackIDs: [MusicPlatform: String],
+        track: PlaylistTrack? = nil,
         quality: MusicAudioQuality,
         key: String,
         disabledProviders: Set<String> = []
@@ -107,7 +112,7 @@ public actor SourceResolver {
                 }
             }
             do {
-                return try await provider.resolve(songID, platform: route.platform, quality: quality, key: key)
+                return try await provider.resolve(songID, platform: route.platform, track: track, quality: quality, key: key)
             } catch let error as SourceError {
                 lastError = error
             } catch {

@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Source errors (Yingxia `MusicProviderError`, design only)
+// MARK: - Source errors (Yingxia `MusicProviderError`)
 //
 // What can go wrong resolving a sourced track (search catalog or
 // audio channel). The cases and their meaning follow Yingxia's

@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Music platforms (Yingxia `MusicPlatform`, design only)
+// MARK: - Music platforms (Yingxia `MusicPlatform`)
 //
 // The catalogs this plugin can search and the channels can resolve.
 // `ext` (music extensions) is reserved for Phase 4; no catalog or

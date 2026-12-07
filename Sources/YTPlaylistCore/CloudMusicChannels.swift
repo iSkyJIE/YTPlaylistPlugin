@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - CloudMusic subscription channels (Yingxia `CloudMusic`, design only)
+// MARK: - CloudMusic subscription channels (Yingxia `CloudMusic`)
 //
 // The music channels: the services that turn a catalog song ID into
 // a temporary audio address. None of them is part of the app. The

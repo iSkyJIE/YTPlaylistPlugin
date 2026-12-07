@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Plugin settings (Yingxia `MusicSettingsView`, design only)
+// MARK: - Plugin settings (Yingxia `MusicSettingsView`)
 //
 // Everything the settings page edits, in one Codable value. The
 // plugin layer persists it (host preferences) and reads it at play
