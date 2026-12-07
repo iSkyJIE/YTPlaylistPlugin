@@ -553,7 +553,7 @@ struct PlayerBar: View {
                 // fade; past the ends of the queue it only gives a
                 // little (resistance), as in Yingxia.
                 .offset(x: swipe)
-                .opacity(1 - min(abs(swipe) / 120, 0.7))
+                .opacity(1 - min(Double(abs(swipe)) / 120, 0.7))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .clipped()
                 .animation(.easeInOut(duration: 0.35), value: player.currentTrack?.coverURL)
