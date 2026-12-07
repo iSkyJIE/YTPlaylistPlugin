@@ -1,0 +1,420 @@
+#!/usr/bin/env python3
+"""Generate YTPlaylistPlugin.xcodeproj/project.pbxproj.
+
+The structure mirrors the proven YTDLPPlugin.xcodeproj from the Gnoix
+template (same object layout, same build settings, same 24-hex id
+scheme) with only names, file lists and the bundle id changed. Run
+after adding/removing a source file:
+
+    python3 scripts/gen-xcodeproj.py
+
+and verify with:
+
+    python3 scripts/check-project.py
+"""
+import os
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+CORE_FILES = [
+    "Models.swift",
+    "PlaylistURLParser.swift",
+    "InnerTubeClient.swift",
+    "PlaylistStore.swift",
+    "PlaybackQueue.swift",
+    "URLSession+Compat.swift",
+]
+PLUGIN_FILES = [
+    "YTPlaylistPluginEntry.swift",
+    "YTPlaylistModule.swift",
+    "YTPlaylistHomeView.swift",
+    "PlayerViewModel.swift",
+    "Localization.swift",
+]
+
+# File-reference ids (3000... series) and build-file ids (2000... series),
+# assigned in file order. The 1000... ids are the template's fixed ids for
+# project / target / groups / phases / configurations.
+core_refs = {f: "3000000000000000000000%02X" % (i + 1) for i, f in enumerate(CORE_FILES)}
+plugin_refs = {f: "3000000000000000000000%02X" % (i + 11) for i, f in enumerate(PLUGIN_FILES)}
+core_builds = {f: "2000000000000000000000%02X" % (i + 1) for i, f in enumerate(CORE_FILES)}
+plugin_builds = {f: "2000000000000000000000%02X" % (i + 11) for i, f in enumerate(PLUGIN_FILES)}
+KIT_REF = "300000000000000000000020"
+KIT_BUILD = "200000000000000000000020"
+STRINGS_VARIANT = "300000000000000000000021"
+STRINGS_ZH = "300000000000000000000022"
+STRINGS_EN = "300000000000000000000023"
+PLIST_REF = "300000000000000000000024"
+FRAMEWORK_PRODUCT = "10000000000000000000000D"
+
+ALL_SWIFT = CORE_FILES + PLUGIN_FILES
+
+
+def ref(f):
+    return core_refs.get(f) or plugin_refs[f]
+
+
+def build(f):
+    return core_builds.get(f) or plugin_builds[f]
+
+
+def path_of(f):
+    return '"URLSession+Compat.swift"' if f == "URLSession+Compat.swift" else f
+
+
+build_files = "\n".join(
+    "\t\t%s /* %s in Sources */ = {isa = PBXBuildFile; fileRef = %s /* %s */; };"
+    % (build(f), f, ref(f), f) for f in ALL_SWIFT)
+build_files += (
+    "\n\t\t%s /* GnoixPluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = %s /* GnoixPluginKit.framework */; };"
+    % (KIT_BUILD, KIT_REF))
+build_files += (
+    "\n\t\t%s /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = %s /* Localizable.strings */; };"
+    % ("200000000000000000000021", STRINGS_VARIANT))
+
+file_refs = "\n".join(
+    "\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = %s; sourceTree = \"<group>\"; };"
+    % (ref(f), f, path_of(f)) for f in ALL_SWIFT)
+file_refs += (
+    "\n\t\t%s /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = \"zh-Hans\"; path = \"zh-Hans.lproj/Localizable.strings\"; sourceTree = \"<group>\"; };"
+    % STRINGS_ZH)
+file_refs += (
+    "\n\t\t%s /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = \"en.lproj/Localizable.strings\"; sourceTree = \"<group>\"; };"
+    % STRINGS_EN)
+file_refs += (
+    "\n\t\t%s /* GnoixPluginKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GnoixPluginKit.framework; path = \"$(GNOIX_PATH)/GnoixPluginKit.framework\"; sourceTree = SOURCE_ROOT; };"
+    % KIT_REF)
+file_refs += (
+    "\n\t\t%s /* GnoixPlugin-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = \"GnoixPlugin-Info.plist\"; sourceTree = \"<group>\"; };"
+    % PLIST_REF)
+
+core_children = ",\n".join(
+    "\t\t\t\t%s /* %s */," % (ref(f), f) for f in CORE_FILES)
+plugin_children = ",\n".join(
+    "\t\t\t\t%s /* %s */," % (ref(f), f) for f in PLUGIN_FILES)
+sources_files = ",\n".join(
+    "\t\t\t\t%s /* %s in Sources */," % (build(f), f) for f in ALL_SWIFT)
+
+pbxproj = """// !$*UTF8*$!
+{
+\tarchiveVersion = 1;
+\tclasses = {
+\t};
+\tobjectVersion = 56;
+\tobjects = {
+
+/* Begin PBXBuildFile section */
+%s
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+\t\t%s /* YTPlaylistPlugin.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = YTPlaylistPlugin.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+%s
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+\t\t100000000000000000000004 /* Frameworks */ = {
+\t\t\tisa = PBXFrameworksBuildPhase;
+\t\t\tbuildActionMask = 2147483647;
+\t\t\tfiles = (
+\t\t\t\t%s /* GnoixPluginKit.framework in Frameworks */,
+\t\t\t);
+\t\t\trunOnlyForDeploymentPostprocessing = 0;
+\t\t};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+\t\t100000000000000000000006 = {
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+\t\t\t\t100000000000000000000007 /* Sources */,
+\t\t\t\t10000000000000000000000A /* Resources */,
+\t\t\t\t10000000000000000000000B /* Frameworks */,
+\t\t\t\t10000000000000000000000C /* Products */,
+\t\t\t\t%s /* GnoixPlugin-Info.plist */,
+\t\t\t);
+\t\t\tsourceTree = "<group>";
+\t\t};
+\t\t100000000000000000000007 /* Sources */ = {
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+\t\t\t\t100000000000000000000008 /* YTPlaylistCore */,
+\t\t\t\t100000000000000000000009 /* YTPlaylistPlugin */,
+\t\t\t);
+\t\t\tpath = Sources;
+\t\t\tsourceTree = "<group>";
+\t\t};
+\t\t100000000000000000000008 /* YTPlaylistCore */ = {
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+%s
+\t\t\t);
+\t\t\tpath = YTPlaylistCore;
+\t\t\tsourceTree = "<group>";
+\t\t};
+\t\t100000000000000000000009 /* YTPlaylistPlugin */ = {
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+%s
+\t\t\t);
+\t\t\tpath = YTPlaylistPlugin;
+\t\t\tsourceTree = "<group>";
+\t\t};
+\t\t10000000000000000000000A /* Resources */ = {
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+\t\t\t\t%s /* Localizable.strings */,
+\t\t\t);
+\t\t\tpath = Resources;
+\t\t\tsourceTree = "<group>";
+\t\t};
+\t\t10000000000000000000000B /* Frameworks */ = {
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+\t\t\t\t%s /* GnoixPluginKit.framework */,
+\t\t\t);
+\t\t\tname = Frameworks;
+\t\t\tsourceTree = "<group>";
+\t\t};
+\t\t10000000000000000000000C /* Products */ = {
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+\t\t\t\t%s /* YTPlaylistPlugin.framework */,
+\t\t\t);
+\t\t\tname = Products;
+\t\t\tsourceTree = "<group>";
+\t\t};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+\t\t100000000000000000000002 /* YTPlaylistPlugin */ = {
+\t\t\tisa = PBXNativeTarget;
+\t\t\tbuildConfigurationList = 100000000000000000000011 /* Build configuration list for PBXNativeTarget "YTPlaylistPlugin" */;
+\t\t\tbuildPhases = (
+\t\t\t\t100000000000000000000003 /* Sources */,
+\t\t\t\t100000000000000000000004 /* Frameworks */,
+\t\t\t\t100000000000000000000005 /* Resources */,
+\t\t\t);
+\t\t\tbuildRules = (
+\t\t\t);
+\t\t\tdependencies = (
+\t\t\t);
+\t\t\tname = YTPlaylistPlugin;
+\t\t\tproductName = YTPlaylistPlugin;
+\t\t\tproductReference = %s /* YTPlaylistPlugin.framework */;
+\t\t\tproductType = "com.apple.product-type.framework";
+\t\t};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+\t\t100000000000000000000001 /* Project object */ = {
+\t\t\tisa = PBXProject;
+\t\t\tattributes = {
+\t\t\t\tBuildIndependentTargetsInParallel = 1;
+\t\t\t\tLastUpgradeCheck = 1500;
+\t\t\t\tTargetAttributes = {
+\t\t\t\t\t100000000000000000000002 /* YTPlaylistPlugin */ = {
+\t\t\t\t\t\tCreatedOnToolsVersion = 15.0;
+\t\t\t\t\t};
+\t\t\t\t};
+\t\t\t};
+\t\t\tbuildConfigurationList = 100000000000000000000010 /* Build configuration list for PBXProject "YTPlaylistPlugin" */;
+\t\t\tcompatibilityVersion = "Xcode 14.0";
+\t\t\tdevelopmentRegion = zh-Hans;
+\t\t\thasScannedForEncodings = 0;
+\t\t\tknownRegions = (
+\t\t\t\ten,
+\t\t\t\tzh-Hans,
+\t\t\t\tBase,
+\t\t\t);
+\t\t\tmainGroup = 100000000000000000000006;
+\t\t\tproductRefGroup = 10000000000000000000000C /* Products */;
+\t\t\tprojectDirPath = "";
+\t\t\tprojectRoot = "";
+\t\t\ttargets = (
+\t\t\t\t100000000000000000000002 /* YTPlaylistPlugin */,
+\t\t\t);
+\t\t};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+\t\t100000000000000000000005 /* Resources */ = {
+\t\t\tisa = PBXResourcesBuildPhase;
+\t\t\tbuildActionMask = 2147483647;
+\t\t\tfiles = (
+\t\t\t\t200000000000000000000021 /* Localizable.strings in Resources */,
+\t\t\t);
+\t\t\trunOnlyForDeploymentPostprocessing = 0;
+\t\t};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+\t\t100000000000000000000003 /* Sources */ = {
+\t\t\tisa = PBXSourcesBuildPhase;
+\t\t\tbuildActionMask = 2147483647;
+\t\t\tfiles = (
+%s
+\t\t\t);
+\t\t\trunOnlyForDeploymentPostprocessing = 0;
+\t\t};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+\t\t%s /* Localizable.strings */ = {
+\t\t\tisa = PBXVariantGroup;
+\t\t\tchildren = (
+\t\t\t\t%s /* zh-Hans */,
+\t\t\t\t%s /* en */,
+\t\t\t);
+\t\t\tname = Localizable.strings;
+\t\t\tsourceTree = "<group>";
+\t\t};
+/* End PBXVariantGroup section */
+
+/* Begin XCBuildConfiguration section */
+\t\t100000000000000000000012 /* Debug */ = {
+\t\t\tisa = XCBuildConfiguration;
+\t\t\tbuildSettings = {
+\t\t\t\tALWAYS_SEARCH_USER_PATHS = NO;
+\t\t\t\tCLANG_ENABLE_MODULES = YES;
+\t\t\t\tCODE_SIGN_STYLE = Automatic;
+\t\t\t\tCURRENT_PROJECT_VERSION = 1;
+\t\t\t\tDEVELOPMENT_TEAM = "";
+\t\t\t\t// Directory containing a built GnoixPluginKit.framework.
+\t\t\t\t// Override on the command line: GNOIX_PATH=/path/to/dir
+\t\t\t\tGNOIX_PATH = "$(SRCROOT)/../Gnoix";
+\t\t\t\tMARKETING_VERSION = 1.0.0;
+\t\t\t\tSWIFT_VERSION = 5.0;
+\t\t\t};
+\t\t\tname = Debug;
+\t\t};
+\t\t100000000000000000000013 /* Release */ = {
+\t\t\tisa = XCBuildConfiguration;
+\t\t\tbuildSettings = {
+\t\t\t\tALWAYS_SEARCH_USER_PATHS = NO;
+\t\t\t\tCLANG_ENABLE_MODULES = YES;
+\t\t\t\tCODE_SIGN_STYLE = Automatic;
+\t\t\t\tCURRENT_PROJECT_VERSION = 1;
+\t\t\t\tDEVELOPMENT_TEAM = "";
+\t\t\t\t// Directory containing a built GnoixPluginKit.framework.
+\t\t\t\t// Override on the command line: GNOIX_PATH=/path/to/dir
+\t\t\t\tGNOIX_PATH = "$(SRCROOT)/../Gnoix";
+\t\t\t\tMARKETING_VERSION = 1.0.0;
+\t\t\t\tSWIFT_VERSION = 5.0;
+\t\t\t};
+\t\t\tname = Release;
+\t\t};
+\t\t100000000000000000000014 /* Debug */ = {
+\t\t\tisa = XCBuildConfiguration;
+\t\t\tbuildSettings = {
+\t\t\t\tCODE_SIGN_IDENTITY = "";
+\t\t\t\tCODE_SIGN_STYLE = Automatic;
+\t\t\t\tDEBUG_INFORMATION_FORMAT = dwarf;
+\t\t\t\tDEFINES_MODULE = YES;
+\t\t\t\tDYLIB_COMPATIBILITY_VERSION = 1;
+\t\t\t\tDYLIB_CURRENT_VERSION = 1;
+\t\t\t\tDYLIB_INSTALL_NAME_BASE = "@rpath";
+\t\t\t\tFRAMEWORK_SEARCH_PATHS = (
+\t\t\t\t\t"$(inherited)",
+\t\t\t\t\t"$(GNOIX_PATH)",
+\t\t\t\t);
+\t\t\t\tINFOPLIST_FILE = "GnoixPlugin-Info.plist";
+\t\t\t\tINSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 16.0;
+\t\t\t\tLD_RUNPATH_SEARCH_PATHS = (
+\t\t\t\t\t"$(inherited)",
+\t\t\t\t\t"@executable_path/Frameworks",
+\t\t\t\t\t"@loader_path/Frameworks",
+\t\t\t\t);
+\t\t\t\tMACH_O_TYPE = mh_dylib;
+\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.gnoix.plugin.ytplaylist;
+\t\t\t\tPRODUCT_NAME = "$(TARGET_NAME)";
+\t\t\t\tSDKROOT = iphoneos;
+\t\t\t\tSKIP_INSTALL = YES;
+\t\t\t\tSUPPORTS_MACCATALYST = NO;
+\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Onone";
+\t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";
+\t\t\t};
+\t\t\tname = Debug;
+\t\t};
+\t\t100000000000000000000015 /* Release */ = {
+\t\t\tisa = XCBuildConfiguration;
+\t\t\tbuildSettings = {
+\t\t\t\tCODE_SIGN_IDENTITY = "";
+\t\t\t\tCODE_SIGN_STYLE = Automatic;
+\t\t\t\tDEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+\t\t\t\tDEFINES_MODULE = YES;
+\t\t\t\tDYLIB_COMPATIBILITY_VERSION = 1;
+\t\t\t\tDYLIB_CURRENT_VERSION = 1;
+\t\t\t\tDYLIB_INSTALL_NAME_BASE = "@rpath";
+\t\t\t\tFRAMEWORK_SEARCH_PATHS = (
+\t\t\t\t\t"$(inherited)",
+\t\t\t\t\t"$(GNOIX_PATH)",
+\t\t\t\t);
+\t\t\t\tINFOPLIST_FILE = "GnoixPlugin-Info.plist";
+\t\t\t\tINFOPLIST_KEY_NSHumanReadableCopyright = "";
+\t\t\t\tINSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 16.0;
+\t\t\t\tLD_RUNPATH_SEARCH_PATHS = (
+\t\t\t\t\t"$(inherited)",
+\t\t\t\t\t"@executable_path/Frameworks",
+\t\t\t\t\t"@loader_path/Frameworks",
+\t\t\t\t);
+\t\t\t\tMACH_O_TYPE = mh_dylib;
+\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.gnoix.plugin.ytplaylist;
+\t\t\t\tPRODUCT_NAME = "$(TARGET_NAME)";
+\t\t\t\tSDKROOT = iphoneos;
+\t\t\t\tSKIP_INSTALL = YES;
+\t\t\t\tSUPPORTS_MACCATALYST = NO;
+\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-O";
+\t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";
+\t\t\t};
+\t\t\tname = Release;
+\t\t};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+\t\t100000000000000000000010 /* Build configuration list for PBXProject "YTPlaylistPlugin" */ = {
+\t\t\tisa = XCConfigurationList;
+\t\t\tbuildConfigurations = (
+\t\t\t\t100000000000000000000012 /* Debug */,
+\t\t\t\t100000000000000000000013 /* Release */,
+\t\t\t);
+\t\t\tdefaultConfigurationIsVisible = 0;
+\t\t\tdefaultConfigurationName = Release;
+\t\t};
+\t\t100000000000000000000011 /* Build configuration list for PBXNativeTarget "YTPlaylistPlugin" */ = {
+\t\t\tisa = XCConfigurationList;
+\t\t\tbuildConfigurations = (
+\t\t\t\t100000000000000000000014 /* Debug */,
+\t\t\t\t100000000000000000000015 /* Release */,
+\t\t\t);
+\t\t\tdefaultConfigurationIsVisible = 0;
+\t\t\tdefaultConfigurationName = Release;
+\t\t};
+/* End XCConfigurationList section */
+\t};
+\trootObject = 100000000000000000000001 /* Project object */;
+}
+""" % (
+    build_files,
+    FRAMEWORK_PRODUCT,
+    file_refs,
+    KIT_BUILD,
+    PLIST_REF,
+    core_children,
+    plugin_children,
+    STRINGS_VARIANT,
+    KIT_REF,
+    FRAMEWORK_PRODUCT,
+    FRAMEWORK_PRODUCT,
+    sources_files,
+    STRINGS_VARIANT,
+    STRINGS_ZH,
+    STRINGS_EN,
+)
+
+out = os.path.join(ROOT, "YTPlaylistPlugin.xcodeproj", "project.pbxproj")
+with open(out, "w") as f:
+    f.write(pbxproj)
+print("wrote", out, len(pbxproj), "bytes")
