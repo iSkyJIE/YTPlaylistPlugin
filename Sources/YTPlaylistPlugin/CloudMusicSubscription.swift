@@ -45,7 +45,7 @@ final class CloudMusicSubscription: ObservableObject {
         loadCache()
     }
 
-    private struct OfflineNetwork: GnoixNetworkMonitoring {
+    private final class OfflineNetwork: GnoixNetworkMonitoring {
         var isConnected: Bool { false }
         var isWiFi: Bool { false }
     }

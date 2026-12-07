@@ -116,7 +116,7 @@ public final class PlayerViewModel: ObservableObject {
     private var lastNowPlayingUpdate = Date.distantPast
     private static let nowPlayingUpdateInterval: TimeInterval = 1.0
 
-    public init(
+    init(
         client: InnerTubeClient = InnerTubeClient(),
         settingsStore: PluginSettingsStore? = nil,
         subscription: CloudMusicSubscription? = nil,
