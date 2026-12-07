@@ -36,6 +36,7 @@ jobs:
           YTPLAYLIST_LIVE_ID_1: PLBDG_SqWeA_ukMhs6frqIh-yXMdhlVC3h
           YTPLAYLIST_LIVE_ID_2: PL6NdkXsPL07KN01gH2vucrHCEyyNmVEx4
           YTPLAYLIST_SPOTIFY_LIVE_ID: 37i9dQZF1DXcBWIGoYBM5M
+          YTPLAYLIST_LIVE_SEARCH: 1
         run: swift test --filter LiveVerificationTests
 
   # Full plugin framework: needs macOS + Xcode + the Gnoix host checkout
