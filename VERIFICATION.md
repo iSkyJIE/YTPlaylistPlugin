@@ -731,3 +731,29 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - JSC 运行时真实行为：真机上导入一个公开社区 LX 源、搜一首 QQ/网易云歌、看通道失败后 LX 是否接上并出声；仓库不内置任何第三方源脚本。
 - 源管理 UI：设置页 LX 区的布局、文件导入（`.fileImporter` 在宿主内）、置顶/更新/删除、六形态。
 - LX 源兼容率：社区源质量参差，混淆脚本可能用到 prelude 未覆盖的 Node 语义——先保最常见路径（`lx.request` + crypto），个案按报错补。
+
+## 15. 1.0.7 — 酷我/咪咕目录 + 收藏/发现 + 喜好 + Apple 元数据（Phase 3，2026-12-07，本地未推送）
+
+### 15a. 许可证与来源
+- 本插件 **AGPL-3.0**，映匣（jo32/tvbox-silicon）**GPL-3.0**：GPL 代码可以复用进插件，合起来按 AGPL-3.0 走，来源必须注明；做法是“能抄就抄、改着用”，逐段拿、逐段改。整段粘贴仍然编不过——映匣是完整 App，代码绑着自己的 App 壳、模型和导航。
+- 本轮改写复用（来源写进相关代码注释）：映匣 `MusicMiguKuwo.swift`（咪咕 MD5 签名搜索、酷我搜索）、`MusicCollectionCatalogs.swift`（QQ 集合）、`MusicNeteaseCollections.swift`（网易集合）、`MusicCollections.swift`（集合模型/排名/专辑查找）、`MusicBrowse.swift`（发现架子/栏目合并）、`MusicSearchModel.swift`（艺人页 = 歌曲搜索按艺人过滤）。Apple Music 元数据走公开 iTunes Search API（匿名、无密钥）——不是映匣的 Cloudflare Worker / MusicKit，那个后端搬不了；元数据只做元数据，绝不接播放。
+
+### 15b. 做了什么
+- 核心新增 8 文件：`MD5.swift`（纯 Swift MD5，Linux 无 CryptoKit）、`MusicMiguKuwo.swift`（咪咕签名搜索 + 酷我搜索）、`MusicCollections.swift`（集合模型/排名/专辑查找/艺人模型）、`MusicBrowse.swift`（发现栏目合并）、`MusicCollectionCatalogs.swift`（QQ 集合/发现/排行榜）、`NeteaseCollections.swift`（网易集合/发现/艺人搜索）、`AppleMusicCatalog.swift`（iTunes 元数据，店面 TW → US）、`FavoritesStore.swift`（`favorites.json`，与 `PlaylistStore` 同模式）。
+- 插件新增 5 文件：`MusicBrowseView.swift`（发现页 + `CollectionCard`）、`MusicCollectionView.swift`（集合页）、`MusicArtistView.swift`（艺人页）、`AppleMusicAlbumView.swift`（Apple 专辑页，仅元数据）、`FavoritesView.swift`（喜欢页）。
+- 改动：`MusicSearchView.swift`（四平台并行搜索，固定合并顺序；专辑/歌单、艺人、Apple 元数据三区；行长按菜单）、`YTPlaylistHomeView.swift`（`FavoritesStore` + 已发布喜欢列表 + 喜欢切换/查看专辑/艺人导航 + 首页发现/喜欢入口 + 曲目行长按菜单）、`PlayerViewModel.swift`（Now Playing 喜欢当前曲目）、`NowPlayingView.swift`（更多菜单加喜欢项）、`Models.swift`（`PlaylistTrack` 加 `album`/`albumIDs`）、`MusicCatalogs.swift`（QQ 搜索改用共用网关助手；QQ/网易 `track()` 补专辑信息）、版本 1.0.7 三处同步、字符串键中英双语 140 个、`gen-xcodeproj.py` +13 文件并重生成 pbxproj（47 个文件）。
+- 有意偏离（记录在 `NeteaseCollections.swift`）：映匣集合搜索走 `/api/search/get/web`，该端点对本机数据中心 IP 回 AES 加密 `{"result": "<8576 hex 字符>"}`（标准 weapi 密钥 `0CoJUm6Qyw8W8jud` 的 ECB/CBC 都解不开，2026-12-07 实测）；本插件改走 `/api/cloudsearch/pc`（type 10 专辑 / 1000 歌单），解析形状相同、已实测明文。
+
+### 15c. 怎么验的（Linux 本机）
+- `swift build`：干净。
+- `swift test`：**200 测 0 失败，10 个 live 跳过**（无环境变量）。新增 5 个测试文件（MD5 向量 + 固定签名、咪咕/酷我解析、QQ/网易集合解析、发现合并、iTunes 解析、喜欢持久化）+ 6 个门控 live 测试。三个夹具失败在测试中发现并修掉：QQ 歌单集合 `dissid: "0"` 不过滤、QQ 歌单曲目顶层 `albummid`/`albumname`、QQ 发现 `song_ids` 是 `[Int]` 不是 `[[String: Any]]`。
+- Live 实测（`YTPLAYLIST_LIVE_SEARCH=1`，2026-12-07）：Kuwo 20 首（首首 晴天）、Migu 25 首（首首 晴天）、网易艺人 20（首位 周杰伦）、Apple Music 25 首（首首 晴天 — 周杰倫；艺人专辑 49 张，首张 哎呦, 不錯哦）、QQ 集合 20 张专辑（首张 太阳之子——QQ 集合搜索在本机能通，歌曲搜索仍 2001）、网易集合 20 张专辑（首张 Partners 拍档 13 首）+ 20 个歌单（首个 周杰伦-Jay 『网易云精选』143 首）。
+- 网易集合 live 测试前两次报 NSURLError -1001（60 秒超时，67.4s 与 62.1s），第三次 4.0 秒通过。已排除代码问题：curl 同参数 2 秒内回 200（专辑 20 张、歌单 20 个）；Swift 探针用测试同款 `fetchData` 回调包装器跑测试的 4 个步骤（专辑搜索 → 专辑曲目 → 歌单搜索 → 歌单详情 `n=1000`）全程 3 秒内、全部 200。结论是数据中心 IP 的间歇性限流/抖动，不是代码缺陷；测试里不重试，真机 residential IP 不受影响。
+- `python3 scripts/check-project.py`：**275 PASS, 0 FAIL**（47 个文件在 pbxproj 中；全部新 `L.string` 键中英双语齐全；无 `import YTPlaylistCore`；manifest/plist/module 版本一致）。
+- `swiftc -parse`：9 个新增/改动插件文件无语法错（只剩 Linux 上无 SwiftUI/UIKit/GnoixPluginKit 的意料内报错）。
+
+### 15d. Honest limits（只能 CI / 真机验）
+- 插件目标编译：SwiftUI/MediaPlayer/UIKit/GnoixPluginKit 只在 iOS 工具链下解析，Linux 编不了——靠 CI `plugin-ios`。
+- 新视图的布局与六形态、长按菜单、“查看专辑/艺人”导航（目的地挂在根列表上，从已推页面触发）、Now Playing 喜欢按钮与首页列表的同步、收藏持久化跨 Gnoix 重启。
+- QQ 搜索在真机 residential IP 上是否正常（本机歌曲搜索仍 2001，集合搜索却能通，两者行为不一致，以真机为准）；酷我/咪咕搜索在真机上；Apple 元数据店面回退（TW → US）在真机上。
+- 本轮没做的仍在后面：`MusicMatching` 全量（合并/排名/directHit）、跨平台补位、探头、解析器并行波次、预取、健康持久化、搜索过滤器、历史/续播点。

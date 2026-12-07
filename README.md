@@ -1,10 +1,10 @@
 # 阿罗哈音乐 — Gnoix 插件
 
-> 粘贴**任意**公开 YouTube 播放列表链接，直接读列表、直接播 YouTube 音频；也可以直接搜 QQ 音乐与网易云音乐，搜索结果通过音源通道播放。YouTube 歌单功能保留：**不匹配其他音源**——YouTube 歌单里的视频就是播放的曲目，Spotify 曲目通过 YouTube 匹配播放。
+> 粘贴**任意**公开 YouTube 播放列表链接，直接读列表、直接播 YouTube 音频；也可以直接搜 QQ 音乐、网易云音乐、酷我与咪咕，搜索结果通过音源通道播放。YouTube 歌单功能保留：**不匹配其他音源**——YouTube 歌单里的视频就是播放的曲目，Spotify 曲目通过 YouTube 匹配播放。
 
-> Paste **any** public YouTube playlist link to read it and play its YouTube audio directly — or search QQ Music and NetEase Cloud Music and play results through the source channels. The YouTube playlist feature stays: **no matching to other music sources** for YouTube lists — the videos in the list are the tracks, Spotify tracks play by matching to YouTube.
+> Paste **any** public YouTube playlist link to read it and play its YouTube audio directly — or search QQ Music, NetEase Cloud Music, Kuwo and Migu and play results through the source channels. The YouTube playlist feature stays: **no matching to other music sources** for YouTube lists — the videos in the list are the tracks, Spotify tracks play by matching to YouTube.
 
-**状态 / Status：1.0.6，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.6 当作已验证可用的发布。
+**状态 / Status：1.0.7，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.7 当作已验证可用的发布。
 
 ---
 
@@ -12,7 +12,8 @@
 
 - **加歌单**：粘贴链接 → 插件用 InnerTube `/browse` 直接读公开歌单（100 首一页，自动翻页），存进“收藏歌单”。支持 `youtube.com` / `music.youtube.com` 的 playlist 链接、带 `list=` 的 watch 链接、或直接粘贴歌单 ID。
 - **播放**：点一首就播，播完自动下一首（顺序/随机/循环，进度条可拖）。音频在播放时现取：InnerTube `/player`（VISIONOS 客户端 + visitorData）拿 itag 140（m4a AAC，AVPlayer 可播）的直链，交给 AVPlayer。直链约 6 小时过期且绑定 IP，所以**从不存进歌单**，每次播放都现取。1.0.1 起，播放时锁屏 / 控制中心 / 灵动岛显示当前曲目（标题、频道、歌单、进度），并支持锁屏和耳机线控的播放/暂停/上下首/快进。
-- **搜索（1.0.5）**：首页搜 QQ 音乐与网易云音乐，点结果通过音源通道播放（vkeys / GD Studio / 念心 / 星海 / HYW / 咪咕，按 Yingxia 公开订阅的顺序解析），可保存为来源歌单进收藏歌单。来源歌单永不同步——没有上游列表可重取。
+- **搜索（1.0.5，1.0.7 扩到四平台）**：首页搜 QQ 音乐、网易云音乐、酷我与咪咕，点结果通过音源通道播放（vkeys / GD Studio / 念心 / 星海 / HYW / 咪咕，按 Yingxia 公开订阅的顺序解析），可保存为来源歌单进收藏歌单。来源歌单永不同步——没有上游列表可重取。搜索页还给专辑/歌单、艺人、Apple Music 元数据（仅显示曲目信息，不能播放）各一区。
+- **发现与收藏（1.0.7）**：发现页（排行榜、推荐歌单、新专辑，QQ + 网易）；专辑页与艺人页（点专辑/艺人行或曲目长按菜单进）；喜欢页（收藏的歌曲与专辑/歌单，存在 `favorites.json`，与歌单文件同目录）。
 - **设置（1.0.5）**：音质（自动/高/标准）、播放器样式（标准/玻璃）、自动同步间隔、逐通道开关、HYW 密钥。设置页在宿主的插件设置里。
 - **LX 源（1.0.6）**：设置页可导入 LX Music 格式的 `.js` 源脚本（URL / 粘贴 / 文件），源列表支持开关、置顶、更新、删除；导入的源作为解析链的后备（六通道先问，LX 后问），搜索结果打不开时自动兜底。仓库不内置任何第三方源脚本，只跑用户明确导入的源。
 - **只存元数据**：歌单文件里只有 videoId、标题、频道、时长、封面，没有音频链接，没有账号，没有登录。
@@ -28,14 +29,14 @@
 
 ## 安装 / Install
 
-1. 用下面的构建步骤产出 `YTPlaylistPlugin-1.0.6.gnoixplugin.zip`，解压得到 `YTPlaylistPlugin.gnoixplugin` 目录。
+1. 用下面的构建步骤产出 `YTPlaylistPlugin-1.0.7.gnoixplugin.zip`，解压得到 `YTPlaylistPlugin.gnoixplugin` 目录。
 2. 把该目录放进 Gnoix 的插件目录：**文件 App → Gnoix → Plugins**（或用宿主的插件导入功能导入 zip）。
 3. **重启 Gnoix**。宿主启动时扫描 `Documents/Plugins`，用宿主证书递归重签后 `dlopen` 加载；入口类注册成功后模块出现在 Tab 栏。
 4. 插件管理页可单独启用 / 禁用本插件（改动需重启生效）。
 
-插件清单 `manifest.json`：id `ytplaylist`，apiVersion `1`，入口类 `YTPlaylistPluginEntry`，版本 `1.0.6`。
+插件清单 `manifest.json`：id `ytplaylist`，apiVersion `1`，入口类 `YTPlaylistPluginEntry`，版本 `1.0.7`。
 
-> 注意：1.0.6 的 manifest 里**没有 `updateURL`**（也没有对应的 Info.plist 键）。原因是这个插件还没有发布仓库，没有可指向的 Release。发布时再补上指向 Releases 的地址，宿主的 `PluginUpdateService` 才会检查更新。不要填一个不存在的地址。
+> 注意：1.0.7 的 manifest 里**没有 `updateURL`**（也没有对应的 Info.plist 键）。原因是这个插件还没有发布仓库，没有可指向的 Release。发布时再补上指向 Releases 的地址，宿主的 `PluginUpdateService` 才会检查更新。不要填一个不存在的地址。
 
 ## 测试方法 / How to test (proves it is generic)
 
@@ -89,7 +90,7 @@ xcodebuild -project ~/workspace/Gnoix/Gnoix.xcodeproj -target GnoixPluginKit \
 
 # 2. 把 GNOIX_PATH 指向包含 GnoixPluginKit.framework 的目录，打包插件
 GNOIX_PATH=<含 GnoixPluginKit.framework 的目录> bash scripts/package-plugin.sh
-# 产物：build/YTPlaylistPlugin.gnoixplugin/ 与 build/YTPlaylistPlugin-1.0.6.gnoixplugin.zip
+# 产物：build/YTPlaylistPlugin.gnoixplugin/ 与 build/YTPlaylistPlugin-1.0.7.gnoixplugin.zip
 ```
 
 构建产物**不签名**（`CODE_SIGNING_ALLOWED=NO`）；宿主加载外部插件时会用宿主证书重签，这是宿主 `ModulePluginLoader` 的既有行为。
@@ -171,7 +172,7 @@ YTPlaylist/
 ├── docs/
 │   ├── INNERTUBE-MAPPING.md       # InnerTube 概念映射表（已实现 / 未实现）
 │   ├── YINGXIA-SOURCES-PLAN.md    # 映匣音源调研（§1.3 已过时，见正文）
-│   └── YINGXIA-FULL-PORT-PLAN.md  # 映匣音乐全量移植路线图（1.0.5 实施记录 §6、1.0.6 实施记录 §7）
+│   └── YINGXIA-FULL-PORT-PLAN.md  # 映匣音乐全量移植路线图（1.0.5 实施记录 §6、1.0.6 实施记录 §7、1.0.7 实施记录 §8）
 ├── BUILD_LOG.md                   # 构建记录
 └── VERIFICATION.md                # 验证记录（已验证什么、还没验证什么）
 ```
