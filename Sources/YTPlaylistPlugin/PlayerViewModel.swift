@@ -360,7 +360,7 @@ public final class PlayerViewModel: ObservableObject {
                 isPlaying = true
                 updateNowPlaying()
                 fetchArtwork(for: track)
-                log("Playing \(track.videoId) via \(stream.provider) (\(stream.upstream ?? stream.provider), resolved at play time)")
+                log("Playing \(track.videoId) via \(stream.upstream ?? "unknown") (resolved at play time)")
             }
         } catch let error as PlaylistError {
             log("Resolve failed for \(track.videoId): \(error.localizedDescription)")
