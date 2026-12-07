@@ -1,0 +1,235 @@
+import Foundation
+
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+#if canImport(Combine)
+import Combine
+#endif
+
+// MARK: - Downloads (Yingxia `MusicDownloads`, adapted —
+// storage only, no playback)
+//
+// NOTE (1.0.9 rework): the full-port plan §3 says "downloads are
+// NOT ported — the plugin only streams". The 1.0.9 rework reverses
+// that for the model layer only: this store saves already-resolved
+// audio to the plugin data directory's `Downloads` folder so the
+// home page can offer a downloads entry and the player can play
+// offline copies. It does not add any new download UI by itself,
+// and it never guesses a sandbox path — the caller passes the
+// directory in (the plugin layer passes its data directory).
+//
+// One downloaded track is one audio file plus one entry in the
+// `downloads.json` index in the same directory. The index is the
+// source of titles/artists/dates; files on disk without an index
+// entry are still listed (title = file name, artist empty) so a
+// hand-placed or orphaned file is not silently hidden. A missing
+// file drops its index entry on `refresh()`.
+
+/// One saved audio file.
+public struct DownloadedTrack: Identifiable, Codable, Equatable, Sendable {
+    /// The track id (`PlaylistTrack.videoId` / song id).
+    public var id: String
+    public var title: String
+    public var artist: String
+    public var fileName: String
+    public var size: Int64
+    public var date: Date
+    public var duration: Double?
+
+    public init(
+        id: String,
+        title: String,
+        artist: String,
+        fileName: String,
+        size: Int64,
+        date: Date,
+        duration: Double? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.artist = artist
+        self.fileName = fileName
+        self.size = size
+        self.date = date
+        self.duration = duration
+    }
+}
+
+/// The downloads index file (`downloads.json` in the directory).
+private struct DownloadsIndex: Codable {
+    var tracks: [DownloadedTrack]
+
+    init(tracks: [DownloadedTrack] = []) {
+        self.tracks = tracks
+    }
+}
+
+/// The downloaded-track store. On Apple platforms it is an
+/// `ObservableObject` with a `@Published` track list (the plugin UI
+/// observes it); on Linux (no Combine) it is a plain class with a
+/// plain stored list, so `swift build` / `swift test` still pass.
+/// Callers on Apple platforms should touch it from the main actor.
+public final class DownloadsStore {
+    /// Audio extensions recognised for orphan files on disk.
+    public static let audioExtensions: Set<String> = [
+        "m4a", "mp3", "flac", "wav", "aac", "ogg", "opus", "aiff",
+    ]
+
+    private static let indexFileName = "downloads.json"
+
+    /// The directory holding the audio files and the index.
+    public let directory: URL
+    private var indexURL: URL { directory.appendingPathComponent(Self.indexFileName) }
+
+#if canImport(Combine)
+    @Published public private(set) var tracks: [DownloadedTrack] = []
+#else
+    public private(set) var tracks: [DownloadedTrack] = []
+#endif
+
+    public var hasDownloads: Bool { !tracks.isEmpty }
+
+    /// Create the directory (and the index, when missing) and read
+    /// whatever is already there.
+    public init(directory: URL) {
+        self.directory = directory
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        refresh()
+    }
+
+    /// Re-read the directory: index entries whose file is gone are
+    /// dropped (and the index rewritten); audio files with no index
+    /// entry are listed as orphans. Newest first.
+    public func refresh() {
+        let indexed = loadIndex().tracks
+        let onDisk = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey])) ?? []
+        let onDiskNames = Set(onDisk.map { $0.lastPathComponent })
+        var kept: [DownloadedTrack] = []
+        for var entry in indexed where onDiskNames.contains(entry.fileName) {
+            if let size = fileSize(of: directory.appendingPathComponent(entry.fileName)) {
+                entry.size = size
+            }
+            kept.append(entry)
+        }
+        let keptNames = Set(kept.map { $0.fileName })
+        for url in onDisk where !keptNames.contains(url.lastPathComponent) {
+            let ext = url.pathExtension.lowercased()
+            guard Self.audioExtensions.contains(ext), url.lastPathComponent != Self.indexFileName else { continue }
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            kept.append(DownloadedTrack(
+                id: url.deletingPathExtension().lastPathComponent,
+                title: url.deletingPathExtension().lastPathComponent,
+                artist: "",
+                fileName: url.lastPathComponent,
+                size: Int64(values?.fileSize ?? 0),
+                date: values?.contentModificationDate ?? Date(),
+                duration: nil
+            ))
+        }
+        kept.sort { $0.date > $1.date }
+        let keptNamesOnly = Set(kept.map { $0.fileName })
+        if keptNamesOnly != Set(indexed.map { $0.fileName }) {
+            // An index entry lost its file: rewrite the index
+            // without it (orphans are listed, never indexed).
+            try? saveIndex(DownloadsIndex(tracks: kept.filter { indexed.map({ $0.fileName }).contains($0.fileName) }))
+        }
+        tracks = kept
+    }
+
+    /// Download `url`'s data and save it as this track's file.
+    /// The file name is the sanitized track id plus the extension
+    /// taken from the URL, or `.m4a` when the URL has none. The
+    /// list is refreshed before returning.
+    public func save(track: PlaylistTrack, from url: URL) async throws -> DownloadedTrack {
+        let data: Data
+        if url.isFileURL {
+            data = try Data(contentsOf: url)
+        } else {
+            let (fetched, _) = try await URLSession.shared.fetchData(for: URLRequest(url: url))
+            data = fetched
+        }
+        let fileName = Self.fileName(for: track.videoId, sourceURL: url)
+        let fileURL = directory.appendingPathComponent(fileName)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: fileURL, options: .atomic)
+        let saved = DownloadedTrack(
+            id: track.videoId,
+            title: track.title,
+            artist: track.artist ?? "",
+            fileName: fileName,
+            size: Int64(data.count),
+            date: Date(),
+            duration: track.durationSeconds
+        )
+        var index = loadIndex()
+        index.tracks.removeAll { $0.fileName == fileName || $0.id == saved.id }
+        index.tracks.append(saved)
+        try saveIndex(index)
+        refresh()
+        return saved
+    }
+
+    /// Delete a downloaded track's file and its index entry.
+    /// A file that is already gone is not an error.
+    public func delete(_ track: DownloadedTrack) throws {
+        let fileURL = fileURL(for: track)
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            try FileManager.default.removeItem(at: fileURL)
+        }
+        var index = loadIndex()
+        index.tracks.removeAll { $0.fileName == track.fileName || $0.id == track.id }
+        try saveIndex(index)
+        refresh()
+    }
+
+    /// The audio file for a downloaded track.
+    public func fileURL(for track: DownloadedTrack) -> URL {
+        directory.appendingPathComponent(track.fileName)
+    }
+
+    /// The file name a track id + source URL maps to: the id with
+    /// every non-filename character replaced by `_`, plus the URL's
+    /// extension (or `.m4a`). Pure, covered by tests.
+    public static func fileName(for trackID: String, sourceURL: URL) -> String {
+        let safe = trackID.map { ch -> Character in
+            if ch.isLetter || ch.isNumber || ch == "-" || ch == "_" || ch == "." { return ch }
+            return "_"
+        }
+        let base = String(safe)
+        let stemmed = base.trimmingCharacters(in: CharacterSet(charactersIn: "._"))
+        let stem = stemmed.isEmpty ? "track" : stemmed
+        let ext = sourceURL.pathExtension.lowercased()
+        return stem + "." + (ext.isEmpty ? "m4a" : ext)
+    }
+
+    private func fileSize(of url: URL) -> Int64? {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+              let size = values.fileSize else { return nil }
+        return Int64(size)
+    }
+
+    private func loadIndex() -> DownloadsIndex {
+        guard let data = try? Data(contentsOf: indexURL) else { return DownloadsIndex() }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let index = try? decoder.decode(DownloadsIndex.self, from: data) else {
+            return DownloadsIndex()
+        }
+        return index
+    }
+
+    private func saveIndex(_ index: DownloadsIndex) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(index)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: indexURL, options: .atomic)
+    }
+}
+
+#if canImport(Combine)
+extension DownloadsStore: ObservableObject {}
+#endif
