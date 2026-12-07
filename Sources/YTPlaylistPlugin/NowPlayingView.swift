@@ -1,161 +1,175 @@
-// MARK: - Full-screen Now Playing
+// MARK: - Full-screen Now Playing (1.0.9 rewrite, Yingxia §3)
 //
-// The mini player (PlayerBar) expands here. Design, after Yingxia
-// (jo32/tvbox-silicon, GPL-3.0 — structure studied and adapted;
-// this plugin is AGPL-3.0, see VERIFICATION.md §12):
-//   - MusicNowPlaying's panel structure: header row (artwork +
-//     title + "artist · 3/12" queue line), a drag-from-origin
-//     scrubber, a status/source row (audio quality label left,
-//     "YouTube" credit right, ViewThatFits falling back to two
-//     lines), controls with a prominent play button, and a "more"
-//     menu holding the extra actions.
-//   - MusicVideoViews' "Play Music Video" action: one button
-//     (play.rectangle in the controls row) plus one menu item
-//     (music.note.tv), opening a full-screen video player with a
-//     single URL.
-//   - MusicScrubber's seek behaviour: a drag moves from where the
-//     song is by the finger's travel (a touch away from the thumb
-//     does not jump there); only a tap goes to its point.
+// Standard page after Yingxia `MusicNowPlayingScreen` (GPL-3.0 —
+// structure studied and adapted; this plugin is AGPL-3.0):
+//   - Full-screen presentation via `fullScreenCover` (no iOS 26
+//     zoom transition — deployment target is iOS 16).
+//   - Portrait, 28pt side margins, top to bottom: chevron-down
+//     close (40pt circle) + centre grabber; square cover (spring
+//     to 0.84x on pause, `matchedGeometryEffect` to 64pt beside
+//     the title while a panel is open); title row (title .title3
+//     bold + artist .title3 grey, heart + "..." menu right);
+//     thin scrubber (7pt, 12pt while dragging); fixed 26pt
+//     status row (failure amber / "finding best channel" / sleep
+//     badge + repeat button, Off = two hand-drawn right arrows);
+//     84pt transport row; 40pt volume row (hidden 1x1
+//     MPVolumeView really changes the system volume); 50pt bottom
+//     bar (lyrics / AirPlay / Up Next, three equal parts).
+//   - Background: blurred cover, slow breathing, average-cover
+//     colour gradient (black mix 0.2 top → 0.62 bottom). The whole
+//     page is forced dark with white foreground.
+//   - Lyrics / Up Next panels replace the cover position; the
+//     cover shrinks to the title row. Landscape
+//     (`verticalSizeClass == .compact`) is two columns: cover
+//     full height left, title + controls right, panels in the
+//     right column.
+//   - Skins (glass / studio / turntable) live in
+//     MusicPlayerSkins.swift; this file keeps the standard page
+//     plus the shared subviews the skins reuse (SeekBar,
+//     VolumeBar, AirPlayButton, UpNextPanelView).
 //
-// The Apple Music look Jack approved stays: blurred-cover
-// background with a darkening gradient, white text in light AND
-// dark mode (a media surface, not a document surface), large
-// poster artwork that springs on play/pause. Video is NOT in the
-// artwork area any more (1.0.4): the poster is always the cover,
-// and "Play Video" opens the separate full-screen video player.
-//
-// Sizing is relative (GeometryReader, container proportions) — no
-// fixed widths, so it fits all six iPhone Duo morphologies.
-// Keep PlayerViewModel the single source of truth; this view only
-// reads and sends commands.
+// Sizing is relative — no fixed widths — so it fits all six
+// iPhone Duo morphologies. PlayerViewModel stays the single
+// source of truth; this view only reads and sends commands.
 
 import SwiftUI
 import UIKit
 import AVFoundation
+import AVKit
+import MediaPlayer
 
 struct NowPlayingView: View {
     @ObservedObject var player: PlayerViewModel
 
-    /// Whether the artwork area shows the lyrics panel instead
-    /// (Phase 4). Per-view state: closing Now Playing resets it.
-    @State private var showingLyrics = false
-    /// Turntable rotation in degrees (Phase 4): advanced by a
-    /// timer while playing, so the disc spins at a steady rate
-    /// and stops where it is on pause.
-    @State private var discAngle = 0.0
+    /// Which panel replaces the cover position (none = cover).
+    private enum Panel {
+        case none
+        case lyrics
+        case upNext
+    }
 
-    /// The glass style (settings): a heavier Liquid Glass
-    /// treatment of the same layout — a material layer over the
-    /// blurred cover, a lighter darkening gradient, and a glass
-    /// rim on the artwork. The standard style is unchanged.
-    private var isGlass: Bool { player.playerStyle == .glass }
+    @State private var panel: Panel = .none
+    @State private var showingLyricsEditor = false
+    @State private var showingLyricsTiming = false
+    @State private var showingSongInfo = false
+    @State private var breathing = false
+    @StateObject private var averageColor = CoverAverageColor()
+    @Namespace private var coverNamespace
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                background
-                // The content — never the background — respects the
-                // safe area: on the Duo the side bar (inner
-                // landscape) and the Dynamic Island / status pill
-                // eat real space on the leading/trailing/top edges.
-                // 1.0.2 ignored them, so the whole column was pushed
-                // right and ran off the trailing edge in every
-                // morphology, not just landscape.
+                standardBackground
                 content(geo: geo)
             }
         }
-    }
-
-    /// Portrait / landscape branch. Both use relative sizing only:
-    /// artwork is a square fitted into a box derived from the
-    /// container — never a fixed width, never a fixed chrome
-    /// constant — so nothing can overflow the visible area.
-    @ViewBuilder
-    private func content(geo: GeometryProxy) -> some View {
-        let insets = geo.safeAreaInsets
-        let pad = EdgeInsets(
-            top: insets.top + 12,
-            leading: insets.leading + 20,
-            bottom: insets.bottom + 12,
-            trailing: insets.trailing + 20
-        )
-        switch player.playerStyle {
-        case .studio:
-            studioContent(geo: geo, pad: pad)
-        case .turntable:
-            turntableContent(geo: geo, pad: pad)
-        case .standard, .glass:
-            if geo.size.width > geo.size.height {
-                landscapeContent(geo: geo, pad: pad)
-            } else {
-                portraitContent(geo: geo, pad: pad)
+        .preferredColorScheme(.dark)
+        .foregroundStyle(.white)
+        .interactiveDismissDisabled(player.presentedStyle == .turntable)
+        .overlay(alignment: .top) {
+            refusalToast
+        }
+        .sheet(isPresented: $showingLyricsEditor) {
+            if let track = player.currentTrack, let store = player.lyricsStore {
+                LyricsEditorView(store: store, track: track)
             }
         }
-    }
-
-    /// The lyrics panel in place of the artwork, when the lyrics
-    /// toggle is on and a track is playing. Nil otherwise.
-    @ViewBuilder
-    private func lyricsOrArtwork(geo: GeometryProxy, pad: EdgeInsets, maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
-        if showingLyrics, let lyricsStore = player.lyricsStore, player.currentTrack != nil {
-            LyricsPanelView(store: lyricsStore, player: player)
-                .frame(maxWidth: maxWidth, maxHeight: maxHeight)
-        } else {
-            artwork(maxWidth: maxWidth, maxHeight: maxHeight)
+        .sheet(isPresented: $showingLyricsTiming) {
+            if let store = player.lyricsStore {
+                LyricsTimeAdjustView(store: store)
+            }
+        }
+        .sheet(isPresented: $showingSongInfo) {
+            SongInfoSheet(player: player)
+        }
+        .onAppear {
+            averageColor.load(url: player.currentTrack?.coverURL)
+            withAnimation(.easeInOut(duration: 6).repeatForever(autoreverses: true)) {
+                breathing = true
+            }
+        }
+        .onChange(of: player.currentTrack?.videoId) { _ in
+            averageColor.load(url: player.currentTrack?.coverURL)
         }
     }
 
-    private func portraitContent(geo: GeometryProxy, pad: EdgeInsets) -> some View {
-        VStack(spacing: 0) {
+    // MARK: - Skin dispatch
+
+    @ViewBuilder
+    private func content(geo: GeometryProxy) -> some View {
+        switch player.presentedStyle {
+        case .standard:
+            if geo.size.height < geo.size.width {
+                landscapeContent(geo: geo)
+            } else {
+                portraitContent(geo: geo)
+            }
+        case .glass:
+            GlassSkinView(player: player)
+        case .studio:
+            StudioSkinView(player: player)
+        case .turntable:
+            TurntableSkinView(player: player)
+        }
+    }
+
+    // MARK: - Standard portrait
+
+    private func portraitContent(geo: GeometryProxy) -> some View {
+        let pad = EdgeInsets(
+            top: geo.safeAreaInsets.top + 8,
+            leading: geo.safeAreaInsets.leading + 28,
+            bottom: geo.safeAreaInsets.bottom + 8,
+            trailing: geo.safeAreaInsets.trailing + 28
+        )
+        let coverBox = min(
+            geo.size.width - pad.leading - pad.trailing,
+            geo.size.height * 0.42
+        )
+        return VStack(spacing: 0) {
             topBar
             Spacer(minLength: 8)
-            lyricsOrArtwork(
-                geo: geo, pad: pad,
-                maxWidth: geo.size.width - pad.leading - pad.trailing,
-                maxHeight: geo.size.height * 0.45
-            )
-            videoErrorText
+            panelOrCover(maxWidth: geo.size.width - pad.leading - pad.trailing, maxHeight: coverBox)
             Spacer(minLength: 12)
-            titleBlock(alignment: .center)
+            titleRow
             SeekBar(player: player)
-                .padding(.top, 18)
-            controls(showVideoButton: false)
-                .padding(.top, 18)
-            statusSourceRow
                 .padding(.top, 16)
-            stopButton
-                .padding(.top, 18)
-            Spacer(minLength: 8)
+            statusRow
+                .padding(.top, 6)
+            transportRow
+            VolumeBar()
+            bottomBar
         }
         .padding(pad)
     }
 
-    /// Apple Music landscape: artwork on the left sized from the
-    /// HEIGHT, title/scrubber/controls in a column on the right.
-    /// The top bar (chevron + more menu) spans the full width.
-    private func landscapeContent(geo: GeometryProxy, pad: EdgeInsets) -> some View {
-        VStack(spacing: 0) {
+    // MARK: - Standard landscape
+
+    /// Two columns: cover full height left, title + controls
+    /// right; lyrics / Up Next panels occupy the right column.
+    private func landscapeContent(geo: GeometryProxy) -> some View {
+        let pad = EdgeInsets(
+            top: geo.safeAreaInsets.top + 8,
+            leading: geo.safeAreaInsets.leading + 28,
+            bottom: geo.safeAreaInsets.bottom + 8,
+            trailing: geo.safeAreaInsets.trailing + 28
+        )
+        let columnWidth = (geo.size.width - pad.leading - pad.trailing) * 0.44
+        let columnHeight = geo.size.height - pad.top - pad.bottom - 44
+        return VStack(spacing: 0) {
             topBar
             HStack(alignment: .center, spacing: 24) {
-                VStack(spacing: 0) {
-                    lyricsOrArtwork(
-                        geo: geo, pad: pad,
-                        maxWidth: (geo.size.width - pad.leading - pad.trailing) * 0.44,
-                        maxHeight: (geo.size.height - pad.top - pad.bottom) * 0.82
-                    )
-                    videoErrorText
-                }
+                panelOrCover(maxWidth: columnWidth, maxHeight: columnHeight)
                 VStack(alignment: .leading, spacing: 0) {
                     Spacer(minLength: 0)
-                    titleBlock(alignment: .leading)
+                    titleRow
                     SeekBar(player: player)
-                        .padding(.top, 16)
-                    controls(showVideoButton: player.showsVideoAction)
-                        .padding(.top, 16)
-                    statusSourceRow
                         .padding(.top, 14)
-                    stopButton
-                        .padding(.top, 16)
+                    statusRow
+                        .padding(.top, 6)
+                    transportRow
+                    VolumeBar()
+                    bottomBar
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity)
@@ -165,181 +179,71 @@ struct NowPlayingView: View {
         .padding(pad)
     }
 
-    // MARK: - Studio skin (Phase 4)
+    // MARK: - Cover / panels
 
-    /// Yingxia's studio skin: a console layout — big artwork,
-    /// transport, then the queue as a tappable list, so the next
-    /// tracks are visible without leaving Now Playing. Portrait
-    /// only; the Duo's inner landscape still gets the studio
-    /// column (the queue scrolls), which fits because nothing
-    /// here sizes from a fixed width.
-    private func studioContent(geo: GeometryProxy, pad: EdgeInsets) -> some View {
-        VStack(spacing: 0) {
-            topBar
-            lyricsOrArtwork(
-                geo: geo, pad: pad,
-                maxWidth: geo.size.width - pad.leading - pad.trailing,
-                maxHeight: geo.size.height * 0.3
-            )
-            videoErrorText
-            titleBlock(alignment: .center)
-                .padding(.top, 12)
-            SeekBar(player: player)
-                .padding(.top, 14)
-            controls(showVideoButton: false)
-                .padding(.top, 14)
-            statusSourceRow
-                .padding(.top, 12)
-            queueList
-                .padding(.top, 12)
-            stopButton
-                .padding(.top, 12)
-            Spacer(minLength: 8)
-        }
-        .padding(pad)
-    }
-
-    /// The queue in play order (shuffled order when shuffling),
-    /// with the current track highlighted. Tapping a row jumps
-    /// to it. Hidden for a one-track queue.
-    private var queueList: some View {
-        Group {
-            if let queue = player.queue, queue.tracks.count > 1 {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(queue.order.enumerated()), id: \.offset) { position, trackIndex in
-                            let track = queue.tracks[trackIndex]
-                            Button {
-                                player.playTrack(at: trackIndex)
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Text("\(position + 1)")
-                                        .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.5))
-                                        .frame(width: 24, alignment: .trailing)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(track.title)
-                                            .font(.subheadline)
-                                            .foregroundStyle(trackIndex == queue.currentIndex ? .white : .white.opacity(0.8))
-                                            .lineLimit(1)
-                                        if let artist = track.artist {
-                                            Text(artist)
-                                                .font(.caption)
-                                                .foregroundStyle(.white.opacity(0.5))
-                                                .lineLimit(1)
-                                        }
-                                    }
-                                    Spacer()
-                                    if trackIndex == queue.currentIndex {
-                                        Image(systemName: player.isPlaying ? "waveform" : "pause")
-                                            .foregroundStyle(.white.opacity(0.8))
-                                    }
-                                }
-                                .padding(.vertical, 6)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Turntable skin (Phase 4)
-
-    /// Yingxia's turntable skin: the cover on a spinning vinyl
-    /// disc with a label and spindle hole, transport below. The
-    /// disc angle advances on a timer while playing and holds on
-    /// pause — a real record does not spin back to zero.
-    private func turntableContent(geo: GeometryProxy, pad: EdgeInsets) -> some View {
-        VStack(spacing: 0) {
-            topBar
-            if showingLyrics, let lyricsStore = player.lyricsStore, player.currentTrack != nil {
-                LyricsPanelView(store: lyricsStore, player: player)
-                    .frame(
-                        maxWidth: geo.size.width - pad.leading - pad.trailing,
-                        maxHeight: geo.size.height * 0.42
-                    )
+    /// The cover, or the lyrics / Up Next panel in its place.
+    /// The cover is the page's only cover view: it moves between
+    /// full size and 64pt beside the title with
+    /// `matchedGeometryEffect`.
+    @ViewBuilder
+    private func panelOrCover(maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
+        switch panel {
+        case .none:
+            coverImage(cornerRadius: 12, isSource: true)
+                .aspectRatio(1, contentMode: .fit)
+                .frame(maxWidth: maxWidth, maxHeight: maxHeight)
+                .shadow(color: .black.opacity(0.35), radius: 16, y: 14)
+        case .lyrics:
+            if let store = player.lyricsStore, player.currentTrack != nil {
+                LyricsPanelView(store: store, player: player, fontSize: 28)
+                    .frame(maxWidth: maxWidth, maxHeight: maxHeight)
             } else {
-                turntableDisc(maxSize: min(
-                    geo.size.width - pad.leading - pad.trailing,
-                    geo.size.height * 0.42
-                ))
+                noLyricsEmptyState
+                    .frame(maxWidth: maxWidth, maxHeight: maxHeight)
             }
-            videoErrorText
-            titleBlock(alignment: .center)
-                .padding(.top, 16)
-            SeekBar(player: player)
-                .padding(.top, 18)
-            controls(showVideoButton: false)
-                .padding(.top, 18)
-            statusSourceRow
-                .padding(.top, 16)
-            stopButton
-                .padding(.top, 18)
-            Spacer(minLength: 8)
-        }
-        .padding(pad)
-        .onReceive(Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()) { _ in
-            if player.isPlaying { discAngle += 1.5 }
+        case .upNext:
+            UpNextPanelView(player: player)
+                .frame(maxWidth: maxWidth, maxHeight: maxHeight)
         }
     }
 
-    /// A vinyl disc: black with groove rings, the cover as the
-    /// label, a spindle hole in the middle. Rotates with the
-    /// timer-driven angle.
-    private func turntableDisc(maxSize: CGFloat) -> some View {
+    private var noLyricsEmptyState: some View {
+        Text(L.string("lyrics.none"))
+            .font(.subheadline)
+            .foregroundStyle(.white.opacity(0.6))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The cover poster. Pauses shrink it to 0.84x on a spring.
+    @ViewBuilder
+    private func coverImage(cornerRadius: CGFloat, isSource: Bool) -> some View {
         ZStack {
-            Circle()
-                .fill(Color.black)
-                .overlay {
-                    ZStack {
-                        ForEach([0.62, 0.72, 0.82, 0.92], id: \.self) { fraction in
-                            Circle()
-                                .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                                .scaleEffect(fraction)
-                        }
-                    }
-                }
             if let cover = player.currentTrack?.coverURL {
                 AsyncImage(url: cover) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.secondary.opacity(0.2)
                 }
-                .clipShape(Circle())
-                .frame(width: maxSize * 0.36, height: maxSize * 0.36)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
             } else {
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: maxSize * 0.36, height: maxSize * 0.36)
+                Image(systemName: "music.note")
+                    .font(.largeTitle)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .background(Color.secondary.opacity(0.2))
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
             }
-            Circle()
-                .fill(Color.white)
-                .frame(width: 8, height: 8)
         }
-        .frame(width: maxSize, height: maxSize)
-        .rotationEffect(.degrees(discAngle))
-        .shadow(radius: 16)
-    }
-
-    @ViewBuilder
-    private var videoErrorText: some View {
-        if let errorKey = player.videoErrorKey {
-            Text(L.string(errorKey))
-                .font(.footnote)
-                .foregroundStyle(.white.opacity(0.8))
-                .multilineTextAlignment(.center)
-                .padding(.top, 10)
-        }
+        .matchedGeometryEffect(id: "cover", in: coverNamespace, properties: .frame, isSource: isSource)
+        .scaleEffect(player.isPlaying ? 1 : 0.84)
+        .animation(.spring(response: 0.35, dampingFraction: 0.75), value: player.isPlaying)
     }
 
     // MARK: - Background
 
-    /// The cover, blurred heavily and darkened so white text reads
-    /// in light and dark mode. Falls back to a dark neutral
-    /// gradient when there is no cover (Spotify embed tracks have
-    /// no per-track cover art).
-    private var background: some View {
+    /// Blurred cover, slowly breathing, under an average-cover
+    /// colour gradient (black mix 0.2 top → 0.62 bottom). Falls
+    /// back to a dark neutral gradient with no cover.
+    private var standardBackground: some View {
         ZStack {
             if let cover = player.currentTrack?.coverURL {
                 AsyncImage(url: cover) { image in
@@ -348,17 +252,15 @@ struct NowPlayingView: View {
                     Color(.systemGray6)
                 }
                 .blur(radius: 60)
-                .scaleEffect(1.4)
+                .scaleEffect(breathing ? 1.46 : 1.4)
             } else {
                 Color(.systemGray6)
             }
-            if isGlass {
-                Rectangle().fill(.ultraThinMaterial)
-            }
             LinearGradient(
-                colors: isGlass
-                    ? [.black.opacity(0.35), .black.opacity(0.12), .black.opacity(0.45)]
-                    : [.black.opacity(0.55), .black.opacity(0.25), .black.opacity(0.65)],
+                colors: [
+                    averageColor.color.darkened(by: 0.2),
+                    averageColor.color.darkened(by: 0.62),
+                ],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -368,287 +270,545 @@ struct NowPlayingView: View {
 
     // MARK: - Top bar
 
-    /// Chevron-down close on the left; Yingxia's "more" menu on
-    /// the right: Play Video + Stop. The video.toggle is gone in
-    /// 1.0.4 — video is an explicit action, not a mode.
+    /// Chevron-down close (40pt circle, white 0.14) top-left;
+    /// grabber capsule (36x5, white 0.35) centred at the top.
     private var topBar: some View {
-        HStack {
-            Button {
-                player.closeNowPlaying()
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.title3)
-                    .foregroundStyle(.white)
-            }
-            Spacer()
-            if player.lyricsEnabled {
+        ZStack {
+            Capsule()
+                .fill(.white.opacity(0.35))
+                .frame(width: 36, height: 5)
+            HStack {
                 Button {
-                    showingLyrics.toggle()
+                    player.closeNowPlaying()
                 } label: {
-                    Image(systemName: showingLyrics ? "text.quote" : "quote.bubble")
+                    Image(systemName: "chevron.down")
                         .font(.title3)
                         .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(.white.opacity(0.14), in: Circle())
                 }
-                .accessibilityLabel(L.string("lyrics.title"))
+                .accessibilityLabel(L.string("player.close"))
+                Spacer()
             }
+        }
+    }
+
+    // MARK: - Title row
+
+    /// Title .title3 bold + artist .title3 grey, both single
+    /// line; the cover sits at 64pt beside them while a panel is
+    /// open. Heart (22–24pt) + "..." menu (40pt circle, white
+    /// 0.16) on the right.
+    private var titleRow: some View {
+        HStack(spacing: 12) {
+            if panel != .none {
+                coverImage(cornerRadius: 8, isSource: false)
+                    .frame(width: 64, height: 64)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(player.currentTrack?.title ?? "")
+                    .font(.title3.bold())
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(player.currentTrack?.artist ?? L.string("player.unknownArtist"))
+                    .font(.title3)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button {
+                player.toggleLikeCurrentTrack()
+            } label: {
+                Image(systemName: player.isCurrentTrackLiked ? "heart.fill" : "heart")
+                    .font(.system(size: 23))
+                    .foregroundStyle(player.isCurrentTrackLiked ? .red : .white)
+            }
+            .disabled(player.currentTrack == nil)
+            .accessibilityLabel(L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"))
             Menu {
-                if player.currentTrack != nil {
-                    Button {
-                        player.toggleLikeCurrentTrack()
-                    } label: {
-                        Label(
-                            L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"),
-                            systemImage: player.isCurrentTrackLiked ? "heart.fill" : "heart")
-                    }
-                }
-                if player.showsVideoAction {
-                    Button {
-                        player.openVideoPlayer()
-                    } label: {
-                        Label(L.string("nowplaying.playVideo"), systemImage: "music.note.tv")
-                    }
-                    .disabled(player.isResolving || player.currentTrack == nil)
-                }
-                if player.showsMVAction {
-                    Button {
-                        player.openMusicVideo()
-                    } label: {
-                        Label(L.string("nowplaying.playMV"), systemImage: "music.note.tv")
-                    }
-                    .disabled(player.isResolving || player.currentTrack == nil)
-                }
-                Button(role: .destructive) {
-                    player.stop()
-                } label: {
-                    Label(L.string("player.stop"), systemImage: "xmark")
-                }
+                moreMenuContent
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.title3)
                     .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(.white.opacity(0.16), in: Circle())
             }
             .accessibilityLabel(L.string("player.more"))
         }
     }
 
-    // MARK: - Artwork
-
-    /// The cover poster, fitted into a box: a square of side
-    /// min(maxWidth, maxHeight, whatever the parent offers). The
-    /// box is derived from the container, so the artwork can never
-    /// overflow it — the 1.0.2 version sized from container.width
-    /// with a fixed 360pt chrome allowance, which is wrong in
-    /// landscape and under Duo safe-area insets.
+    /// The "..." menu: like, song info, add to playlist, view
+    /// artist / album, play MV, choose lyrics, lyric timing
+    /// (synced lyrics only), simplified/traditional (Chinese
+    /// lyrics only), open in video player, download, repeat
+    /// picker, style picker, sleep timer, stop (red).
     @ViewBuilder
-    private func artwork(maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
-        ZStack {
-            if let cover = player.currentTrack?.coverURL {
-                AsyncImage(url: cover) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Color.secondary.opacity(0.2)
+    private var moreMenuContent: some View {
+        if let track = player.currentTrack {
+            Button {
+                player.toggleLikeCurrentTrack()
+            } label: {
+                Label(
+                    L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"),
+                    systemImage: player.isCurrentTrackLiked ? "heart.fill" : "heart")
+            }
+            Button {
+                showingSongInfo = true
+            } label: {
+                Label(L.string("nowplaying.menu.songInfo"), systemImage: "info.circle")
+            }
+            if let addToPlaylist = player.onAddToPlaylist {
+                Button {
+                    addToPlaylist(track)
+                } label: {
+                    Label(L.string("nowplaying.menu.addToPlaylist"), systemImage: "plus")
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay {
-                    if isGlass {
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(.white.opacity(0.35), lineWidth: 1)
+            }
+            if let viewArtist = player.onViewArtist {
+                Button {
+                    viewArtist(track)
+                } label: {
+                    Label(L.string("nowplaying.menu.viewArtist"), systemImage: "person")
+                }
+            }
+            if let viewAlbum = player.onViewAlbum {
+                Button {
+                    viewAlbum(track)
+                } label: {
+                    Label(L.string("nowplaying.menu.viewAlbum"), systemImage: "square.stack")
+                }
+            }
+            if player.showsMVAction {
+                Button {
+                    player.openMusicVideo()
+                } label: {
+                    Label(L.string("nowplaying.playMV"), systemImage: "music.note.tv")
+                }
+                .disabled(player.isResolving)
+            }
+            if player.lyricsStore != nil {
+                Button {
+                    showingLyricsEditor = true
+                } label: {
+                    Label(L.string("nowplaying.chooseLyrics"), systemImage: "text.quote")
+                }
+                if player.lyricsStore?.hasSyncedLyrics == true {
+                    Button {
+                        showingLyricsTiming = true
+                    } label: {
+                        Label(L.string("nowplaying.lyricsTime"), systemImage: "timer")
                     }
                 }
-            } else {
-                Image(systemName: "music.note")
-                    .font(.largeTitle)
-                    .foregroundStyle(.white.opacity(0.7))
-                    .background(Color.secondary.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                if player.lyricsStore?.lyricsContainChinese == true {
+                    Button {
+                        player.lyricsStore?.useSimplifiedChinese.toggle()
+                    } label: {
+                        Label(L.string("nowplaying.convertScript"), systemImage: "character.book.closed")
+                    }
+                }
+            }
+            if player.showsVideoAction {
+                Button {
+                    player.openVideoPlayer()
+                } label: {
+                    Label(L.string("nowplaying.menu.openInVideoPlayer"), systemImage: "play.rectangle")
+                }
+                .disabled(player.isResolving)
+            }
+            Button {
+                Task { await player.download(track: track) }
+            } label: {
+                Label(L.string("nowplaying.menu.download"), systemImage: "arrow.down.circle")
+            }
+            .disabled(player.isDownloading)
+            Picker(L.string("nowplaying.menu.repeat"), selection: Binding(
+                get: { player.queue?.repeatMode ?? .off },
+                set: { player.setRepeatMode($0) }
+            )) {
+                Text(L.string("nowplaying.repeat.off")).tag(RepeatMode.off)
+                Text(L.string("nowplaying.repeat.all")).tag(RepeatMode.all)
+                Text(L.string("nowplaying.repeat.one")).tag(RepeatMode.one)
+            }
+            Picker(L.string("nowplaying.menu.playerStyle"), selection: Binding(
+                get: { player.presentedStyle },
+                set: { player.setPlayerStyle($0) }
+            )) {
+                ForEach(PlayerStyle.allCases, id: \.self) { style in
+                    Text(playerStyleName(style)).tag(style)
+                }
+            }
+            Menu(L.string("nowplaying.menu.sleepTimer")) {
+                Button(L.string("nowplaying.sleep.15")) { player.setSleepTimer(minutes: 15) }
+                Button(L.string("nowplaying.sleep.30")) { player.setSleepTimer(minutes: 30) }
+                Button(L.string("nowplaying.sleep.60")) { player.setSleepTimer(minutes: 60) }
+                Button(L.string("nowplaying.sleep.off")) { player.setSleepTimer(minutes: nil) }
+            }
+            Button(role: .destructive) {
+                player.stop()
+            } label: {
+                Label(L.string("player.stop"), systemImage: "xmark")
             }
         }
-        .aspectRatio(1, contentMode: .fit)
-        .frame(maxWidth: maxWidth, maxHeight: maxHeight)
-        .scaleEffect(player.isPlaying ? 1 : 0.93)
-        .animation(.spring(response: 0.35, dampingFraction: 0.75), value: player.isPlaying)
-        .shadow(radius: 12)
     }
 
-    // MARK: - Title
+    private func playerStyleName(_ style: PlayerStyle) -> String {
+        switch style {
+        case .standard: return L.string("settings.playerStyle.standard")
+        case .glass: return L.string("settings.playerStyle.glass")
+        case .studio: return L.string("settings.playerStyle.studio")
+        case .turntable: return L.string("settings.playerStyle.turntable")
+        }
+    }
 
-    /// Title + "artist · 3/12" queue line (Yingxia's header row:
-    /// title, then artist and queue position joined with " · ").
-    private func titleBlock(alignment: HorizontalAlignment) -> some View {
-        VStack(alignment: alignment, spacing: 4) {
-            Text(player.currentTrack?.title ?? "")
-                .font(.title2)
-                .fontWeight(.semibold)
-                .foregroundStyle(.white)
-                .lineLimit(2)
-                .multilineTextAlignment(alignment == .leading ? .leading : .center)
-            Text(subtitle)
-                .font(.subheadline)
+    // MARK: - Status row
+
+    /// Fixed 26pt: failure text (amber) / "finding the best
+    /// channel…" / sleep timer badge; repeat button on the right
+    /// (Off = two hand-drawn right arrows, All / One = system
+    /// symbols), tapping cycles Off → All → One.
+    private var statusRow: some View {
+        HStack {
+            statusText
+            Spacer()
+            Button {
+                player.cycleRepeatMode()
+            } label: {
+                repeatButtonLabel
+            }
+            .accessibilityLabel(L.string("nowplaying.menu.repeat"))
+        }
+        .frame(height: 26)
+    }
+
+    @ViewBuilder
+    private var statusText: some View {
+        if let errorKey = player.errorKey {
+            Text(L.string(errorKey))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.orange)
+                .lineLimit(1)
+        } else if player.isResolving {
+            Text(L.string("nowplaying.resolving"))
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.7))
                 .lineLimit(1)
-                .multilineTextAlignment(alignment == .leading ? .leading : .center)
-        }
-        .frame(maxWidth: .infinity, alignment: alignment == .leading ? .leading : .center)
-    }
-
-    private var subtitle: String {
-        var parts: [String] = []
-        if let artist = player.currentTrack?.artist {
-            parts.append(artist)
+        } else if let remaining = player.sleepTimerRemaining {
+            Label(formatSleep(remaining), systemImage: "moon.zzz.fill")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(.white.opacity(0.16), in: Capsule())
+                .monospacedDigit()
         } else {
-            parts.append(L.string("player.unknownArtist"))
-        }
-        if let position = player.queuePositionText {
-            parts.append(position)
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    // MARK: - Status / source row
-
-    /// Yingxia's status/source row: audio quality label on the
-    /// left ("HLS" / "itag 140", "resolving" while the track is
-    /// still resolving), the "YouTube" credit on the right. One
-    /// line when it fits, two lines when it does not.
-    private var statusSourceRow: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                statusText
-                Spacer(minLength: 0)
-                sourceText
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                statusText
-                sourceText
-            }
+            Text("")
         }
     }
 
-    private var statusText: some View {
-        Group {
-            if player.isResolving {
-                Text(L.string("player.resolving"))
-            } else if let label = player.audioSourceLabel {
-                Text(label)
-            } else {
-                Text("")
-            }
-        }
-        .font(.caption.weight(.medium))
-        .monospacedDigit()
-        .foregroundStyle(.white.opacity(0.7))
-        .lineLimit(2)
-    }
-
-    /// The source credit on the right: "YouTube" for YouTube /
-    /// Spotify tracks (Spotify plays by YouTube matching), the
-    /// platform name for sourced tracks (their channel upstream is
-    /// already the status label on the left).
-    private var sourceText: some View {
-        Text(sourceCredit)
-            .font(.caption2)
-            .foregroundStyle(.white.opacity(0.5))
-            .lineLimit(1)
-    }
-
-    private var sourceCredit: String {
-        guard let track = player.currentTrack else { return "YouTube" }
-        switch track.effectiveSource {
-        case .youtube, .spotify: return "YouTube"
-        case .qq: return L.platformName(.qq)
-        case .netease: return L.platformName(.netease)
-        case .kuwo: return L.platformName(.kuwo)
-        case .migu: return L.platformName(.migu)
-        case .ext: return L.platformName(.ext)
+    @ViewBuilder
+    private var repeatButtonLabel: some View {
+        switch player.queue?.repeatMode ?? .off {
+        case .off:
+            RepeatOffIcon()
+                .foregroundStyle(.white.opacity(0.7))
+        case .all:
+            Image(systemName: "repeat")
+                .foregroundStyle(Color.accentColor)
+        case .one:
+            Image(systemName: "repeat.1")
+                .foregroundStyle(Color.accentColor)
         }
     }
 
-    // MARK: - Controls
+    private func formatSleep(_ seconds: Int) -> String {
+        String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
 
-    /// Playback controls. In the narrow landscape column the row
-    /// also carries the Play Video button (Yingxia's
-    /// openInVideoPlayer control); in portrait the menu in the top
-    /// bar holds it. Tighter spacing and a smaller play button in
-    /// landscape so the row can never run off the trailing edge.
-    private func controls(showVideoButton: Bool) -> some View {
-        HStack(spacing: showVideoButton ? 28 : 36) {
-            Button {
-                player.toggleShuffle()
-            } label: {
-                Image(systemName: "shuffle")
-                    .foregroundStyle(player.queue?.isShuffling == true ? Color.accentColor : .white.opacity(0.7))
-            }
+    // MARK: - Transport row
+
+    /// 84pt: previous 30pt / play-pause 44pt in a 72pt frame /
+    /// next 30pt. On failure the middle becomes retry; while
+    /// resolving it becomes a large spinner.
+    private var transportRow: some View {
+        HStack {
             Button {
                 player.previousTrack()
             } label: {
                 Image(systemName: "backward.fill")
-                    .font(.title2)
+                    .font(.system(size: 30))
                     .foregroundStyle(.white)
             }
+            .disabled(player.currentTrack == nil)
+            Spacer()
             Button {
-                player.togglePlayPause()
+                if player.errorKey != nil {
+                    player.retryCurrentTrack()
+                } else {
+                    player.togglePlayPause()
+                }
             } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: showVideoButton ? 48 : 56))
-                    .foregroundStyle(.white)
+                if player.errorKey != nil {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 40))
+                        .foregroundStyle(.white)
+                } else if player.isResolving {
+                    ProgressView()
+                        .scaleEffect(1.6)
+                        .tint(.white)
+                } else {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 44))
+                        .foregroundStyle(.white)
+                }
             }
+            .frame(width: 72, height: 72)
+            .disabled(player.currentTrack == nil)
+            Spacer()
             Button {
                 player.nextTrack()
             } label: {
                 Image(systemName: "forward.fill")
-                    .font(.title2)
+                    .font(.system(size: 30))
                     .foregroundStyle(.white)
             }
-            Button {
-                player.cycleRepeatMode()
-            } label: {
-                Image(systemName: repeatIcon)
-                    .foregroundStyle(player.queue?.repeatMode == .off ? .white.opacity(0.7) : Color.accentColor)
-            }
-            if showVideoButton {
-                Button {
-                    player.openVideoPlayer()
-                } label: {
-                    Image(systemName: "play.rectangle")
-                        .foregroundStyle(.white.opacity(0.7))
+            .disabled(player.currentTrack == nil)
+        }
+        .frame(height: 84)
+    }
+
+    // MARK: - Bottom bar
+
+    /// 50pt, three equal parts: lyrics / AirPlay / Up Next.
+    /// Selected: white 0.9 circle + coloured icon.
+    private var bottomBar: some View {
+        HStack(spacing: 0) {
+            bottomBarButton(
+                systemName: "quote.bubble",
+                isSelected: panel == .lyrics,
+                label: L.string("lyrics.title")
+            ) {
+                if panel == .lyrics {
+                    panel = .none
+                } else {
+                    panel = .lyrics
                 }
-                .disabled(player.isResolving || player.currentTrack == nil)
+            }
+            AirPlayButton()
+                .frame(width: 40, height: 40)
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel(L.string("nowplaying.airPlay"))
+            bottomBarButton(
+                systemName: "list.bullet",
+                isSelected: panel == .upNext,
+                label: L.string("nowplaying.upNext")
+            ) {
+                if panel == .upNext {
+                    panel = .none
+                } else {
+                    panel = .upNext
+                }
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(height: 50)
     }
 
-    private var repeatIcon: String {
-        switch player.queue?.repeatMode {
-        case .one: return "repeat.1"
-        case .all: return "repeat"
-        default: return "repeat"
+    private func bottomBarButton(systemName: String, isSelected: Bool, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ZStack {
+                if isSelected {
+                    Circle()
+                        .fill(.white.opacity(0.9))
+                        .frame(width: 40, height: 40)
+                }
+                Image(systemName: systemName)
+                    .font(.title3)
+                    .foregroundStyle(isSelected ? Color.accentColor : .white.opacity(0.6))
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .accessibilityLabel(label)
+    }
+
+    // MARK: - Refusal toast
+
+    /// Top toast (lock icon + purple rounded background) when a
+    /// Pro style's free tries ran out: "Glass and Studio styles
+    /// are for Pro members only." + "Your %@ free tries are used
+    /// up." Clears itself after 3.5 s (see PlayerViewModel).
+    @ViewBuilder
+    private var refusalToast: some View {
+        if let style = player.skinRefusalStyle {
+            HStack(spacing: 10) {
+                Image(systemName: "lock.fill")
+                    .foregroundStyle(.white)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L.string("skin.refusal.title"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                    Text(String(format: L.string("skin.refusal.usedUp"), playerStyleName(style)))
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+                Spacer()
+            }
+            .padding(12)
+            .background(Color.purple, in: RoundedRectangle(cornerRadius: 14))
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+        }
+    }
+}
+
+// MARK: - Repeat Off icon
+
+/// Two small hand-drawn right arrows (Yingxia's repeat-off
+/// glyph): two ">" strokes drawn with paths, not a system
+/// symbol.
+struct RepeatOffIcon: View {
+    var body: some View {
+        HStack(spacing: 2) {
+            chevron
+            chevron
         }
     }
 
-    // MARK: - Stop
+    private var chevron: some View {
+        Path { path in
+            path.move(to: CGPoint(x: 1, y: 1))
+            path.addLine(to: CGPoint(x: 6, y: 6))
+            path.addLine(to: CGPoint(x: 1, y: 11))
+        }
+        .stroke(.white.opacity(0.7), lineWidth: 2)
+        .frame(width: 7, height: 12)
+    }
+}
 
-    private var stopButton: some View {
-        Button {
-            player.stop()
-        } label: {
-            Image(systemName: "xmark")
-                .font(.title3)
-                .foregroundStyle(.white.opacity(0.7))
+// MARK: - AirPlay
+
+/// The system route picker (white 0.6 when idle).
+struct AirPlayButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.activeTintColor = .white
+        picker.tintColor = UIColor.white.withAlphaComponent(0.6)
+        return picker
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+// MARK: - Volume
+
+/// Bridge to the hidden MPVolumeView's slider: the visible
+/// custom bar drives the real system volume through it.
+final class VolumeBridge: ObservableObject {
+    weak var systemSlider: UISlider?
+    @Published var volume: Float = AVAudioSession.sharedInstance().outputVolume
+
+    func setVolume(_ value: Float) {
+        volume = min(1, max(0, value))
+        guard let slider = systemSlider else { return }
+        slider.setValue(volume, animated: false)
+        slider.sendActions(for: .valueChanged)
+    }
+}
+
+/// A 1x1 MPVolumeView, hidden: its internal slider is what
+/// really changes the system volume.
+struct HiddenVolumeView: UIViewRepresentable {
+    let bridge: VolumeBridge
+
+    func makeUIView(context: Context) -> VolumeHostView {
+        VolumeHostView(bridge: bridge)
+    }
+
+    func updateUIView(_ uiView: VolumeHostView, context: Context) {}
+
+    final class VolumeHostView: UIView {
+        let bridge: VolumeBridge
+        private let volumeView = MPVolumeView()
+
+        init(bridge: VolumeBridge) {
+            self.bridge = bridge
+            super.init(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            volumeView.showsRouteButton = false
+            volumeView.frame = bounds
+            addSubview(volumeView)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if bridge.systemSlider == nil {
+                bridge.systemSlider = volumeView.subviews.compactMap { $0 as? UISlider }.first
+            }
+        }
+    }
+}
+
+/// Volume row, 40pt: speaker.fill + thin bar (7pt, 12pt while
+/// dragging) + speaker.wave.3.fill. Dragging sets the volume
+/// through the hidden MPVolumeView; tapping jumps to the point.
+struct VolumeBar: View {
+    @StateObject private var bridge = VolumeBridge()
+    @State private var dragging: Double?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "speaker.fill")
+                .foregroundStyle(.white.opacity(0.8))
+            GeometryReader { proxy in
+                let fraction = dragging ?? Double(bridge.volume)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.22))
+                    Rectangle().fill(.white.opacity(dragging == nil ? 0.78 : 1))
+                        .frame(width: max(0, proxy.size.width * fraction))
+                }
+                .frame(height: dragging == nil ? 7 : 12)
+                .clipShape(Capsule())
+                .frame(maxHeight: .infinity)
+                .contentShape(.rect)
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let width = proxy.size.width
+                        guard width > 0 else { return }
+                        let fraction = min(1, max(0, Double(value.location.x / width)))
+                        dragging = fraction
+                        bridge.setVolume(Float(fraction))
+                    }
+                    .onEnded { _ in dragging = nil })
+                .animation(.easeOut(duration: 0.15), value: dragging == nil)
+            }
+            .frame(height: 22)
+            Image(systemName: "speaker.wave.3.fill")
+                .foregroundStyle(.white.opacity(0.8))
+            HiddenVolumeView(bridge: bridge)
+                .frame(width: 1, height: 1)
+                .opacity(0)
+        }
+        .frame(height: 40)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L.string("player.volume"))
+        .accessibilityValue("\(Int(bridge.volume * 100))%")
+        .accessibilityAdjustableAction { direction in
+            bridge.setVolume(bridge.volume + (direction == .increment ? 0.1 : -0.1))
         }
     }
 }
 
 // MARK: - Seek bar
 
-/// Drag-from-origin seek bar, after Yingxia's MusicScrubber (design
-/// studied, code written fresh): a drag moves from where the song
-/// is by the finger's travel — a touch away from the thumb does not
-/// jump there; only a tap goes to its point. The fill is a rectangle
-/// clipped to the track's capsule, not a capsule of its own: a
-/// capsule narrower than the bar's height draws as a lens, so the
-/// fill's left end would come out pointed. Elapsed on the left,
-/// -remaining on the right; VoiceOver adjusts ±10 s.
+/// Drag-from-origin seek bar, after Yingxia's MusicScrubber
+/// (design studied, code written fresh): a drag moves from where
+/// the song is by the finger's travel — a touch away from the
+/// thumb does not jump there; only a tap goes to its point. The
+/// fill is a rectangle clipped to the track's capsule, not a
+/// capsule of its own: a capsule narrower than the bar's height
+/// draws as a lens, so the fill's left end would come out
+/// pointed. Elapsed on the left, -remaining on the right;
+/// VoiceOver adjusts ±10 s.
 struct SeekBar: View {
     @ObservedObject var player: PlayerViewModel
     @State private var dragging: Double?
@@ -690,12 +850,12 @@ struct SeekBar: View {
             .frame(height: 22)
             HStack {
                 Text(formatTime(position))
-                    .font(.caption)
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.7))
                     .monospacedDigit()
                 Spacer()
                 Text(total > 0 ? "-" + formatTime(total - position) : "--:--")
-                    .font(.caption)
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.7))
                     .monospacedDigit()
             }
@@ -722,6 +882,261 @@ func formatTime(_ seconds: Double) -> String {
         return String(format: "%d:%02d:%02d", hours, minutes % 60, secs)
     }
     return String(format: "%d:%02d", minutes, secs)
+}
+
+// MARK: - Up Next panel
+
+/// The queue ahead, in play order: title "待播清单" + remaining
+/// count + shuffle / repeat capsule toggles; each row is a 44pt
+/// cover + title / artist + duration. Long-press removes a track
+/// from the queue. Empty state: "没有待播歌曲".
+struct UpNextPanelView: View {
+    @ObservedObject var player: PlayerViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(L.string("nowplaying.upNext"))
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                Text(String(format: L.string("nowplaying.upNext.remaining"), player.upNextTracks.count))
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.6))
+                Spacer()
+                capsuleToggle(
+                    label: L.string("nowplaying.shuffle"),
+                    systemName: "shuffle",
+                    isOn: player.queue?.isShuffling == true
+                ) {
+                    player.toggleShuffle()
+                }
+                capsuleToggle(
+                    label: repeatLabel,
+                    systemName: repeatIcon,
+                    isOn: player.queue?.repeatMode != .off
+                ) {
+                    player.cycleRepeatMode()
+                }
+            }
+            .padding(.bottom, 10)
+            if player.upNextTracks.isEmpty {
+                Text(L.string("nowplaying.upNext.empty"))
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(player.upNextTracks, id: \.index) { entry in
+                            upNextRow(entry.track, index: entry.index)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var repeatIcon: String {
+        switch player.queue?.repeatMode ?? .off {
+        case .off: return "repeat"
+        case .all: return "repeat"
+        case .one: return "repeat.1"
+        }
+    }
+
+    private var repeatLabel: String {
+        switch player.queue?.repeatMode ?? .off {
+        case .off: return L.string("nowplaying.repeat.off")
+        case .all: return L.string("nowplaying.repeat.all")
+        case .one: return L.string("nowplaying.repeat.one")
+        }
+    }
+
+    private func capsuleToggle(label: String, systemName: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(label, systemImage: systemName)
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(isOn ? .white.opacity(0.9) : .white.opacity(0.16), in: Capsule())
+                .foregroundStyle(isOn ? .black : .white)
+        }
+    }
+
+    private func upNextRow(_ track: PlaylistTrack, index: Int) -> some View {
+        Button {
+            player.playTrack(at: index)
+        } label: {
+            HStack(spacing: 10) {
+                if let cover = track.coverURL {
+                    AsyncImage(url: cover) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.secondary.opacity(0.2)
+                    }
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                } else {
+                    Image(systemName: "music.note")
+                        .frame(width: 44, height: 44)
+                        .background(Color.secondary.opacity(0.2), in: RoundedRectangle(cornerRadius: 8))
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(track.title)
+                        .font(.subheadline)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    if let artist = track.artist {
+                        Text(artist)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.5))
+                            .lineLimit(1)
+                    }
+                }
+                Spacer()
+                if let duration = track.durationSeconds {
+                    Text(formatTime(duration))
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.5))
+                        .monospacedDigit()
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .contextMenu {
+            Button(role: .destructive) {
+                player.removeFromQueue(trackIndex: index)
+            } label: {
+                Label(L.string("nowplaying.upNext.remove"), systemImage: "trash")
+            }
+        }
+    }
+}
+
+// MARK: - Song info sheet
+
+/// The "歌曲信息" sheet from the "..." menu: title / artist /
+/// album / duration / source / audio quality, read-only.
+struct SongInfoSheet: View {
+    @ObservedObject var player: PlayerViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let track = player.currentTrack {
+                    infoRow(L.string("nowplaying.info.title"), value: track.title)
+                    if let artist = track.artist {
+                        infoRow(L.string("nowplaying.info.artist"), value: artist)
+                    }
+                    if let album = track.album {
+                        infoRow(L.string("nowplaying.info.album"), value: album)
+                    }
+                    if let duration = track.durationSeconds {
+                        infoRow(L.string("nowplaying.info.duration"), value: formatTime(duration))
+                    }
+                    infoRow(L.string("nowplaying.info.source"), value: sourceCredit)
+                    if let quality = player.audioSourceLabel {
+                        infoRow(L.string("nowplaying.info.quality"), value: quality)
+                    }
+                }
+            }
+            .navigationTitle(L.string("nowplaying.menu.songInfo"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L.string("lyrics.cancel")) { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func infoRow(_ label: String, value: String) -> some View {
+        HStack {
+            Text(label)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    private var sourceCredit: String {
+        guard let track = player.currentTrack else { return "YouTube" }
+        switch track.effectiveSource {
+        case .youtube, .spotify: return "YouTube"
+        case .qq: return L.platformName(.qq)
+        case .netease: return L.platformName(.netease)
+        case .kuwo: return L.platformName(.kuwo)
+        case .migu: return L.platformName(.migu)
+        case .ext: return L.platformName(.ext)
+        }
+    }
+}
+
+// MARK: - Cover average colour
+
+/// The cover's average colour (1x1 draw), for the standard
+/// background gradient. Falls back to dark grey with no cover.
+@MainActor
+final class CoverAverageColor: ObservableObject {
+    @Published var color: Color = Color(white: 0.12)
+    private var task: Task<Void, Never>?
+
+    func load(url: URL?) {
+        task?.cancel()
+        guard let url else {
+            color = Color(white: 0.12)
+            return
+        }
+        task = Task {
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = UIImage(data: data),
+                  let cgImage = image.cgImage else { return }
+            let uiColor = CoverAverageColor.averageColor(of: cgImage)
+            guard !Task.isCancelled else { return }
+            color = Color(uiColor)
+        }
+    }
+
+    private static func averageColor(of cgImage: CGImage) -> UIColor {
+        let width = 1
+        let height = 1
+        let bytesPerPixel = 4
+        let bytesPerRow = bytesPerPixel * width
+        var pixel = [UInt8](repeating: 0, count: bytesPerPixel)
+        guard let context = CGContext(
+            data: &pixel,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return UIColor(white: 0.12, alpha: 1) }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return UIColor(
+            red: CGFloat(pixel[0]) / 255,
+            green: CGFloat(pixel[1]) / 255,
+            blue: CGFloat(pixel[2]) / 255,
+            alpha: 1
+        )
+    }
+}
+
+extension Color {
+    /// Mix this colour toward black by `amount` (0 = unchanged,
+    /// 1 = black): the standard background gradient.
+    func darkened(by amount: CGFloat) -> Color {
+        let uiColor = UIColor(self)
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        guard uiColor.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return self }
+        let factor = 1 - min(1, max(0, amount))
+        return Color(red: Double(red * factor), green: Double(green * factor), blue: Double(blue * factor))
+    }
 }
 
 // MARK: - Bare video layer

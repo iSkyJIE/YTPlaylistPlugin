@@ -20,6 +20,13 @@ final class PluginSettingsStore: ObservableObject {
     static let autoSyncMinutesKey = "aloha.autoSyncMinutes"
     static let disabledChannelsKey = "aloha.disabledChannels"
     static let hywKeyKey = "aloha.hywKey"
+    /// 1.0.9: glass tint (0...1), online TTML switch, TTML
+    /// mirror template, per-skin free-trial counts. Persisted
+    /// like the rest so a restart never resets trials.
+    static let glassTintKey = "aloha.glassTint"
+    static let onlineTTMLLyricsKey = "aloha.onlineTTMLLyrics"
+    static let ttmlMirrorURLKey = "aloha.ttmlMirrorURL"
+    static let skinFreeTriesUsedKey = "aloha.skinFreeTriesUsed"
 
     @Published var settings: PluginSettings {
         didSet { persist() }
@@ -53,6 +60,18 @@ final class PluginSettingsStore: ObservableObject {
         if let key = preferences.string(forKey: hywKeyKey), !key.isEmpty {
             settings.hywKey = key
         }
+        if let tint = preferences.object(forKey: glassTintKey) as? NSNumber {
+            settings.glassTint = min(1, max(0, tint.doubleValue))
+        }
+        if let ttml = preferences.object(forKey: onlineTTMLLyricsKey) as? NSNumber {
+            settings.onlineTTMLLyrics = ttml.boolValue
+        }
+        if let mirror = preferences.string(forKey: ttmlMirrorURLKey), !mirror.isEmpty {
+            settings.ttmlMirrorURL = mirror
+        }
+        if let tries = preferences.object(forKey: skinFreeTriesUsedKey) as? [String: NSNumber] {
+            settings.skinFreeTriesUsed = tries.mapValues { $0.intValue }
+        }
         return settings
     }
 
@@ -70,6 +89,14 @@ final class PluginSettingsStore: ObservableObject {
         } else {
             preferences.removeObject(forKey: Self.hywKeyKey)
         }
+        preferences.set(NSNumber(value: settings.glassTint), forKey: Self.glassTintKey)
+        preferences.set(NSNumber(value: settings.onlineTTMLLyrics), forKey: Self.onlineTTMLLyricsKey)
+        if let mirror = settings.ttmlMirrorURL, !mirror.isEmpty {
+            preferences.set(mirror, forKey: Self.ttmlMirrorURLKey)
+        } else {
+            preferences.removeObject(forKey: Self.ttmlMirrorURLKey)
+        }
+        preferences.set(settings.skinFreeTriesUsed.mapValues { NSNumber(value: $0) }, forKey: Self.skinFreeTriesUsedKey)
     }
 
     // MARK: Convenience

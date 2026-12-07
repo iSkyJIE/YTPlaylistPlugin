@@ -58,10 +58,40 @@ public final class PlayerViewModel: ObservableObject {
     /// Internal: LyricsStore is a plugin-internal type, and every
     /// reader (Now Playing panel) is in this module.
     let lyricsStore: LyricsStore?
+    /// Downloads library (1.0.9): where `download(track:)` stores
+    /// finished files. Nil when the module was created without one
+    /// — download / local playback then report "not ready".
+    /// Internal: DownloadsStore is a plugin-internal type.
+    let downloadsStore: DownloadsStore?
     /// Called after the player records a history entry, so the
     /// home view model can reload its published recent list. Set
     /// by the view model that owns the player.
     public var onHistoryChanged: (() -> Void)?
+    /// Navigation hooks the home view model may set (1.0.9): Now
+    /// Playing's "more" menu shows "View Artist" / "View Album" /
+    /// "Add to Playlist" only when the corresponding hook is set —
+    /// the player itself owns no navigation.
+    public var onViewArtist: ((PlaylistTrack) -> Void)?
+    public var onViewAlbum: ((PlaylistTrack) -> Void)?
+    public var onAddToPlaylist: ((PlaylistTrack) -> Void)?
+    /// The style actually shown this presentation (1.0.9): the
+    /// settings style, unless a Pro style's free tries ran out and
+    /// it fell back to standard (see `applyPlayerStyle`).
+    @Published public private(set) var presentedStyle: PlayerStyle = .standard
+    /// The Pro style that was just refused (1.0.9): Now Playing
+    /// shows the refusal toast while this is non-nil; it clears
+    /// itself after 3.5 s.
+    @Published public private(set) var skinRefusalStyle: PlayerStyle?
+    /// Sleep timer countdown in seconds (1.0.9); nil = no timer.
+    /// Hits zero → `stop()` and back to nil.
+    @Published public private(set) var sleepTimerRemaining: Int?
+    /// A download is in progress (1.0.9).
+    @Published public private(set) var isDownloading = false
+    /// Pro styles already counted in this Now Playing presentation
+    /// (1.0.9): switching back to one of them does not count again.
+    private var countedSkinStyles: Set<PlayerStyle> = []
+    private var refusalDismissTask: Task<Void, Never>?
+    private var sleepTimerTask: Task<Void, Never>?
     /// Prefetched resolution for the next track (Phase 4): the
     /// audio is resolved while the current track plays, so the
     /// next track starts without a resolve pause. Keyed by track
@@ -177,6 +207,7 @@ public final class PlayerViewModel: ObservableObject {
         historyStore: PlaybackHistoryStore? = nil,
         healthStore: SourceHealthStore? = nil,
         lyricsStore: LyricsStore? = nil,
+        downloadsStore: DownloadsStore? = nil,
         log: @escaping (String) -> Void = { _ in }
     ) {
         self.client = client
@@ -188,6 +219,10 @@ public final class PlayerViewModel: ObservableObject {
         self.historyStore = historyStore
         self.healthStore = healthStore
         self.lyricsStore = lyricsStore
+        self.downloadsStore = downloadsStore
+        // The lyrics store reads the online-TTML switch + mirror
+        // URL from the same settings (1.0.9).
+        self.lyricsStore?.settingsStore = settingsStore
         self.log = log
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
@@ -340,6 +375,84 @@ public final class PlayerViewModel: ObservableObject {
         self.queue = queue
     }
 
+    /// Set the repeat mode directly (1.0.9): PlaybackQueue only
+    /// exposes cycling, so cycle until it matches (at most two
+    /// steps) instead of touching the core type.
+    public func setRepeatMode(_ mode: RepeatMode) {
+        guard var queue else { return }
+        while queue.repeatMode != mode { queue.cycleRepeatMode() }
+        self.queue = queue
+    }
+
+    /// Tracks still to play, in play order, with their playlist
+    /// index (1.0.9): the Up Next panel and the turntable rack.
+    public var upNextTracks: [(index: Int, track: PlaylistTrack)] {
+        guard let queue else { return [] }
+        let position = queue.order.firstIndex(of: queue.currentIndex) ?? 0
+        return queue.order.dropFirst(position + 1).map { (index: $0, track: queue.tracks[$0]) }
+    }
+
+    /// Remove a track from the queue (1.0.9, Up Next long-press).
+    /// Removing the current track advances first; the queue is
+    /// rebuilt through `replaceTracks` (the core type has no
+    /// remove), keeping shuffle / repeat settings. Removing the
+    /// last track stops playback.
+    public func removeFromQueue(trackIndex: Int) {
+        guard let queue, queue.tracks.indices.contains(trackIndex) else { return }
+        let removedVideoId = queue.tracks[trackIndex].videoId
+        if trackIndex == queue.currentIndex { nextTrack() }
+        guard var updated = self.queue else { return }
+        var tracks = updated.tracks
+        guard let idx = tracks.firstIndex(where: { $0.videoId == removedVideoId }) else { return }
+        tracks.remove(at: idx)
+        if tracks.isEmpty {
+            stop()
+            return
+        }
+        _ = updated.replaceTracks(tracks)
+        self.queue = updated
+        clearPrefetch()
+    }
+
+    /// Insert a track right after the current one (1.0.9,
+    /// search long-press "Play Next"). The insert is in the
+    /// canonical track list, so with shuffle off it is exactly
+    /// next; with shuffle on, the rebuilt order keeps the
+    /// current track first and the inserted one near the front.
+    public func playNext(track: PlaylistTrack) {
+        guard var queue else { return }
+        var tracks = queue.tracks
+        if let dup = tracks.firstIndex(where: { $0.videoId == track.videoId }) {
+            tracks.remove(at: dup)
+        }
+        let at = min(queue.currentIndex + 1, tracks.count)
+        tracks.insert(track, at: at)
+        _ = queue.replaceTracks(tracks)
+        self.queue = queue
+        clearPrefetch()
+    }
+
+    /// Append a track to the end of the queue (1.0.9, search
+    /// long-press "Add to Up Next"). A track already in the
+    /// queue is not duplicated.
+    public func enqueue(track: PlaylistTrack) {
+        guard var queue else { return }
+        guard !queue.tracks.contains(where: { $0.videoId == track.videoId }) else { return }
+        var tracks = queue.tracks
+        tracks.append(track)
+        _ = queue.replaceTracks(tracks)
+        self.queue = queue
+    }
+
+    /// Retry the current track (1.0.9): the transport's retry
+    /// button when a track failed to resolve.
+    public func retryCurrentTrack() {
+        guard currentTrack != nil else { return }
+        consecutiveFailures = 0
+        errorKey = nil
+        Task { await playCurrent() }
+    }
+
     public func seek(to seconds: Double) {
         guard player.currentItem != nil else { return }
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
@@ -349,6 +462,9 @@ public final class PlayerViewModel: ObservableObject {
 
     public func stop() {
         recordHistoryPosition()
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        sleepTimerRemaining = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
         isPlaying = false
@@ -371,6 +487,142 @@ public final class PlayerViewModel: ObservableObject {
 
     public func clearError() {
         errorKey = nil
+    }
+
+    // MARK: - Download, local playback, sleep timer (1.0.9)
+
+    /// Download a track's audio as a direct file (1.0.9): resolve
+    /// the track through the normal chain and save the direct
+    /// link into the downloads library. Only a direct (progressive
+    /// / file) link is downloaded — an HLS media playlist is a
+    /// playlist, not a file, and downloading a whole HLS package
+    /// (master + segments) is not implemented: that case reports
+    /// `download.hlsUnsupported` and nothing is saved.
+    public func download(track: PlaylistTrack) async {
+        guard let store = downloadsStore else {
+            errorKey = "download.notReady"
+            return
+        }
+        isDownloading = true
+        defer { isDownloading = false }
+        do {
+            let direct = try await directAudioURL(for: track)
+            var request = URLRequest(url: direct.url)
+            for (field, value) in direct.headers {
+                request.setValue(value, forHTTPHeaderField: field)
+            }
+            let (tmpURL, _) = try await URLSession.shared.download(for: request)
+            _ = try await store.save(track: track, from: tmpURL)
+            errorKey = nil
+            log("Downloaded \(track.videoId) to library")
+        } catch let failure as DownloadFailure {
+            switch failure {
+            case .hlsOnly: errorKey = "download.hlsUnsupported"
+            }
+            log("Download failed: \(failure)")
+        } catch {
+            errorKey = "download.failed"
+            log("Download failed: \(error)")
+        }
+    }
+
+    private enum DownloadFailure: Error {
+        /// The only resolution is an HLS playlist (no direct file).
+        case hlsOnly
+    }
+
+    /// The direct audio file URL for a track, with the request
+    /// headers its channel needs (Migu's referer, Nianxin's user
+    /// agent); throws `.hlsOnly` when the resolution is HLS-only.
+    private func directAudioURL(for track: PlaylistTrack) async throws -> (url: URL, headers: [String: String]) {
+        switch track.effectiveSource {
+        case .youtube, .spotify:
+            let videoId = try await youTubeVideoID(for: track)
+            let media = try await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality)
+            // The progressive file first; an HLS-only resolution
+            // has no downloadable file.
+            if let progressive = media.progressiveAudioURL { return (progressive, [:]) }
+            if case .progressive(let url, _) = media.audio { return (url, [:]) }
+            throw DownloadFailure.hlsOnly
+        case .qq, .netease, .kuwo, .migu, .ext:
+            let stream = try await resolveSourcedTrack(track)
+            if stream.url.pathExtension.lowercased() == "m3u8"
+                || stream.url.absoluteString.contains(".m3u8") {
+                throw DownloadFailure.hlsOnly
+            }
+            return (stream.url, stream.headers)
+        }
+    }
+
+    /// Play a downloaded local file (1.0.9): the file URL becomes
+    /// the current track's source on the same AVPlayer chain. The
+    /// track joins (or jumps inside) the queue so next / previous
+    /// keep working; a failure reports `play.error`.
+    public func playLocalFile(url: URL, track: PlaylistTrack) {
+        guard downloadsStore != nil else {
+            errorKey = "download.notReady"
+            return
+        }
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            errorKey = "play.error"
+            return
+        }
+        configureAudioSession()
+        if let queue, let index = queue.tracks.firstIndex(where: { $0.videoId == track.videoId }) {
+            var copy = queue
+            _ = copy.jump(to: index)
+            self.queue = copy
+        } else {
+            self.queue = PlaybackQueue(tracks: [track], startIndex: 0)
+        }
+        detachedTrack = nil
+        clearPrefetch()
+        currentTrack = track
+        errorKey = nil
+        isResolving = false
+        hasSynthesizedEnd = false
+        resolvedMedia = nil
+        resolvedChannelLabel = nil
+        trustedDuration = track.durationSeconds
+        videoOpenGeneration += 1
+        videoPresented = false
+        mvMedia = nil
+        audioItemBeforeVideo = nil
+        Task { await lyricsStore?.load(for: track) }
+        Task { await refreshLikedState() }
+        let item = AVPlayerItem(url: url)
+        player.replaceCurrentItem(with: item)
+        currentTime = 0
+        duration = trustedDuration ?? 0
+        player.play()
+        isPlaying = true
+        resumeIfNeeded(for: track)
+        updateNowPlaying()
+        fetchArtwork(for: track)
+        log("Playing local file for \(track.videoId)")
+    }
+
+    /// Arm (or clear) the sleep timer (1.0.9): `minutes` counts
+    /// down in seconds; at zero the player stops and the timer
+    /// clears itself. `nil` (or 0) cancels a running timer.
+    public func setSleepTimer(minutes: Int?) {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        guard let minutes, minutes > 0 else {
+            sleepTimerRemaining = nil
+            return
+        }
+        sleepTimerRemaining = minutes * 60
+        sleepTimerTask = Task {
+            while let remaining = sleepTimerRemaining, remaining > 0 {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                sleepTimerRemaining = remaining - 1
+            }
+            guard !Task.isCancelled else { return }
+            sleepTimerRemaining = nil
+            stop()
+        }
     }
 
     /// Like or unlike the current track (Now Playing's more menu).
@@ -539,7 +791,8 @@ public final class PlayerViewModel: ObservableObject {
             track: track,
             quality: settings.qualityTier,
             key: settings.hywKey,
-            disabledProviders: settings.disabledChannels
+            disabledProviders: settings.disabledChannels,
+            requiresLossless: settings.requiresLossless
         )
     }
 
@@ -558,7 +811,8 @@ public final class PlayerViewModel: ObservableObject {
             ext.0.map(\.id).joined(separator: ","),
             ext.1.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
             settings.disabledChannels.sorted().joined(separator: ","),
-            settings.hywKey.isEmpty ? "" : "key"
+            settings.hywKey.isEmpty ? "" : "key",
+            settings.audioQuality.rawValue
         ].joined(separator: "|")
         if cachedResolver == nil || cachedResolverFingerprint != fingerprint {
             cachedResolver = subscription.makeResolver(
@@ -580,6 +834,75 @@ public final class PlayerViewModel: ObservableObject {
     /// / glass heavier Liquid Glass). Defaults to standard.
     public var playerStyle: PlayerStyle {
         settingsStore?.settings.playerStyle ?? .standard
+    }
+
+    /// The glass tint from settings (0 = light, 1 = dark, default
+    /// 0.5): the glass skin tints its panel with it.
+    public var glassTint: Double {
+        settingsStore?.settings.glassTint ?? 0.5
+    }
+
+    /// Open the full-screen Now Playing view (1.0.9): the Pro
+    /// trial is counted here — one use per Pro style per
+    /// presentation (see `applyPlayerStyle`).
+    public func openNowPlaying() {
+        countedSkinStyles = []
+        applyPlayerStyle(settingsStore?.settings.playerStyle ?? .standard)
+        nowPlayingPresented = true
+    }
+
+    /// Switch the Now Playing style (1.0.9): from the settings
+    /// Picker, the home toolbar palette menu, or the track "more"
+    /// menu. While Now Playing is open the trial rules apply at
+    /// once (a fresh Pro style in this presentation counts one
+    /// use; an exhausted one falls back to standard with the
+    /// refusal toast); otherwise the choice just waits for the
+    /// next open.
+    public func setPlayerStyle(_ style: PlayerStyle) {
+        settingsStore?.settings.playerStyle = style
+        applyPlayerStyle(style)
+    }
+
+    /// Apply a style for this presentation with the Pro trial
+    /// rules (1.0.9, Yingxia `MusicSkinAccess`): free styles show
+    /// as-is and never count; a Pro style with tries left counts
+    /// one use (once per style per presentation — switching back
+    /// to an already-counted style does not count again); a Pro
+    /// style with no tries left falls back to standard, resets
+    /// the setting to standard, and raises the refusal toast for
+    /// 3.5 s.
+    private func applyPlayerStyle(_ style: PlayerStyle) {
+        guard MusicSkinAccess.isProStyle(style) else {
+            presentedStyle = style
+            return
+        }
+        guard let store = settingsStore else {
+            presentedStyle = style
+            return
+        }
+        if countedSkinStyles.contains(style) {
+            presentedStyle = style
+            return
+        }
+        let used = store.settings.skinFreeTriesUsed
+        let remaining = MusicSkinAccess.triesRemaining(for: style, used: used)
+        if remaining > 0 {
+            if let updated = MusicSkinAccess.recordUse(for: style, used: used) {
+                store.settings.skinFreeTriesUsed = updated
+            }
+            countedSkinStyles.insert(style)
+            presentedStyle = style
+            return
+        }
+        presentedStyle = .standard
+        store.settings.playerStyle = .standard
+        skinRefusalStyle = style
+        refusalDismissTask?.cancel()
+        refusalDismissTask = Task {
+            try? await Task.sleep(for: .milliseconds(3500))
+            guard !Task.isCancelled else { return }
+            skinRefusalStyle = nil
+        }
     }
 
     /// Whether the lyrics toggle shows in Now Playing (Phase 4).
@@ -820,11 +1143,6 @@ public final class PlayerViewModel: ObservableObject {
     /// is resolved.
     public var audioSourceLabel: String? {
         resolvedChannelLabel ?? resolvedMedia?.audio.label
-    }
-
-    /// Open the full-screen Now Playing view.
-    public func openNowPlaying() {
-        nowPlayingPresented = true
     }
 
     /// Close it from the chevron button.

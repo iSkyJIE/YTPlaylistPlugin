@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Music search (QQ / NetEase / Kuwo / Migu catalogs, channels for playback)
+// MARK: - Music search (1.0.9, Yingxia UI spec §5)
 //
 // Searches the four song catalogs in parallel (Yingxia's
 // MusicSearchModel, adapted: one combined list, platform badges,
@@ -14,26 +14,67 @@ import SwiftUI
 // (except they never auto-sync: there is no upstream list to
 // re-fetch).
 //
+// The search box is `.searchable` in the navigation bar; below it
+// are the kind chips (songs / artists / albums / playlists), then
+// the filter row (decade / genre / language menus — only the ones
+// the current kind can actually filter by) and the platform chips
+// that choose which catalogs to ask. Filters only narrow the
+// results already fetched; they never send a new platform request.
+// Submitting the search auto-plays a strong direct hit (title +
+// artist matching the first result); a weak match never auto-plays.
+//
 // QQ search answers code 2001 to anonymous callers from datacenter
 // IPs; on a phone (residential IP) it answers normally. A failure
-// is shown as a per-platform row, not a blocking error, so the
-// other platforms' results still play.
+// is shown as a banner row, not a blocking error, so the other
+// platforms' results still play.
+
+/// Which result kind the search page shows.
+private enum SearchKind: String, CaseIterable {
+    case songs, artists, albums, playlists
+
+    /// Written out as a switch so every key is a literal
+    /// `L.string` call (check-project.py verifies literal keys
+    /// only — never build a key by interpolation or return it
+    /// from a computed property).
+    func title() -> String {
+        switch self {
+        case .songs: return L.string("search.kind.songs")
+        case .artists: return L.string("search.kind.artists")
+        case .albums: return L.string("search.kind.albums")
+        case .playlists: return L.string("search.kind.playlists")
+        }
+    }
+}
+
+/// Language filter values (detected from a title's script).
+private enum SearchLanguage: String, CaseIterable {
+    case chinese, other
+
+    /// Literal keys, like SearchKind.title() above.
+    func title() -> String {
+        switch self {
+        case .chinese: return L.string("search.filter.language.chinese")
+        case .other: return L.string("search.filter.language.other")
+        }
+    }
+}
 
 struct MusicSearchView: View {
     @ObservedObject var viewModel: YTPlaylistViewModel
     @State private var query = ""
+    @State private var selectedKind: SearchKind = .songs
     @State private var results: [PlaylistTrack] = []
     @State private var collections: [MusicCollection] = []
     @State private var artists: [MusicArtist] = []
     @State private var appleSongs: [AppleMusicMetadata] = []
     @State private var appleAlbums: [AppleMusicMetadata] = []
     @State private var failures: [MusicPlatform] = []
-    /// Search filters (Phase 4): which catalogs to ask, which
-    /// version of a song to keep. All four catalogs on by
-    /// default; the quality segment below binds the same setting
-    /// the settings page edits (it applies at play time).
+    /// Which catalogs to ask (a query control, not a filter).
     @State private var selectedPlatforms: Set<MusicPlatform> = [.qq, .netease, .kuwo, .migu]
-    @State private var versionFilter: SearchVersionFilter = .all
+    /// Local-only filters (never re-query a platform).
+    @State private var decadeFilter: Int?
+    @State private var genreFilter: String?
+    @State private var languageFilter: SearchLanguage?
     @State private var isSearching = false
     @State private var hasSearched = false
     @State private var debounceTask: Task<Void, Never>?
@@ -42,218 +83,264 @@ struct MusicSearchView: View {
     /// An Apple album pushed from an Apple song row (the song's
     /// own album, synthesized from its collection ID).
     @State private var appleAlbumDestination: AppleMusicMetadata?
+    /// The track offered to "Add to playlist".
+    @State private var addToPlaylistTrack: PlaylistTrack?
+
+    init(viewModel: YTPlaylistViewModel, initialQuery: String = "") {
+        self.viewModel = viewModel
+        _query = State(initialValue: initialQuery)
+    }
+
+    // MARK: Filtered results (local only)
+
+    private var filteredTracks: [PlaylistTrack] {
+        results.filter { matchesLanguage($0) }
+    }
+
+    private var filteredAppleSongs: [AppleMusicMetadata] {
+        appleSongs.filter { matchesLanguage($0) }
+    }
+
+    private var filteredCollections: [MusicCollection] {
+        collections.filter { matchesDecade($0) && matchesLanguage($0) }
+    }
+
+    private var filteredAppleAlbums: [AppleMusicMetadata] {
+        appleAlbums.filter { matchesDecade($0) && matchesGenre($0) && matchesLanguage($0) }
+    }
+
+    /// Whether any filter is active right now.
+    private var hasActiveFilters: Bool {
+        decadeFilter != nil || genreFilter != nil || languageFilter != nil
+    }
+
+    /// Whether the current kind shows anything after filtering
+    /// while the unfiltered lists are non-empty (the
+    /// "no matching results" state).
+    private var filteredOutEverything: Bool {
+        guard hasActiveFilters, hasSearched, !isSearching else { return false }
+        switch selectedKind {
+        case .songs:
+            return !results.isEmpty && filteredTracks.isEmpty && filteredAppleSongs.isEmpty
+        case .artists:
+            return false
+        case .albums:
+            return (collections.contains { $0.kind == .album } || !appleAlbums.isEmpty)
+                && filteredCollections.filter { $0.kind == .album }.isEmpty && filteredAppleAlbums.isEmpty
+        case .playlists:
+            return !collections.isEmpty && filteredCollections.filter { $0.kind == .playlist }.isEmpty
+        }
+    }
+
+    private func matchesDecade(_ collection: MusicCollection) -> Bool {
+        guard let decade = decadeFilter else { return true }
+        guard let year = collection.year, let yearValue = Int(year) else { return false }
+        return yearValue / 10 * 10 == decade
+    }
+
+    private func matchesDecade(_ metadata: AppleMusicMetadata) -> Bool {
+        guard let decade = decadeFilter else { return true }
+        guard let year = metadata.year, let yearValue = Int(year) else { return false }
+        return yearValue / 10 * 10 == decade
+    }
+
+    private func matchesGenre(_ metadata: AppleMusicMetadata) -> Bool {
+        guard let genre = genreFilter else { return true }
+        return metadata.genre == genre
+    }
+
+    private func matchesLanguage(_ track: PlaylistTrack) -> Bool {
+        guard let language = languageFilter else { return true }
+        let text = [track.title, track.artist].compactMap { $0 }.joined(separator: " ")
+        return languageOf(text) == language
+    }
+
+    private func matchesLanguage(_ collection: MusicCollection) -> Bool {
+        guard let language = languageFilter else { return true }
+        let text = [collection.title, collection.subtitle].compactMap { $0 }.joined(separator: " ")
+        return languageOf(text) == language
+    }
+
+    private func matchesLanguage(_ metadata: AppleMusicMetadata) -> Bool {
+        guard let language = languageFilter else { return true }
+        let text = [metadata.title, metadata.artist].compactMap { $0 }.joined(separator: " ")
+        return languageOf(text) == language
+    }
+
+    /// The script of a title: CJK characters count as Chinese,
+    /// anything else as other languages.
+    private func languageOf(_ text: String) -> SearchLanguage {
+        let hasCJK = text.unicodeScalars.contains { scalar in
+            (0x4E00...0x9FFF).contains(scalar.value) || (0x3400...0x4DBF).contains(scalar.value)
+        }
+        return hasCJK ? .chinese : .other
+    }
+
+    /// Decade options (newest first) from the years the current
+    /// kind's results actually carry.
+    private var decadeOptions: [Int] {
+        var years: [Int] = []
+        switch selectedKind {
+        case .albums:
+            years += collections.compactMap { $0.year }.compactMap { Int($0) }
+            years += appleAlbums.compactMap { $0.year }.compactMap { Int($0) }
+        case .playlists:
+            years += collections.compactMap { $0.year }.compactMap { Int($0) }
+        case .songs, .artists:
+            break
+        }
+        let decades = Set(years.map { $0 / 10 * 10 })
+        return decades.sorted(by: >)
+    }
+
+    /// Genre options from the Apple albums in the current results.
+    private var genreOptions: [String] {
+        Array(Set(appleAlbums.compactMap { $0.genre })).sorted()
+    }
+
+    private func decadeLabel(_ decade: Int) -> String {
+        // Chinese "2020年代", English "2020s".
+        if LanguageManager.isCurrentlyEnglish() {
+            return "\(decade)s"
+        }
+        return "\(decade)年代"
+    }
+
+    private func clearFilters() {
+        decadeFilter = nil
+        genreFilter = nil
+        languageFilter = nil
+    }
+
+    // MARK: Body
 
     var body: some View {
         List {
-            Section {
-                TextField(L.string("search.placeholder"), text: $query)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.search)
-                    .onSubmit {
-                        debounceTask?.cancel()
-                        Task { await runSearch() }
-                    }
-                    .onChange(of: query) { newValue in
-                        debounceTask?.cancel()
-                        saveMessageKey = nil
-                        let text = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !text.isEmpty else {
-                            results = []
-                            collections = []
-                            artists = []
-                            appleSongs = []
-                            appleAlbums = []
-                            failures = []
-                            hasSearched = false
-                            isSearching = false
-                            return
-                        }
-                        debounceTask = Task {
-                            try? await Task.sleep(for: .milliseconds(350))
-                            guard !Task.isCancelled else { return }
-                            await runSearch()
-                        }
-                    }
-                if isSearching {
-                    ProgressView(L.string("search.searching"))
-                }
-            }
+            kindChipsSection
+            filterSection
 
-            Section {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach([MusicPlatform.qq, .netease, .kuwo, .migu], id: \.self) { platform in
-                            Button {
-                                if selectedPlatforms.contains(platform) {
-                                    selectedPlatforms.remove(platform)
-                                } else {
-                                    selectedPlatforms.insert(platform)
+            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !viewModel.recentSearches.queries.isEmpty {
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(viewModel.recentSearches.queries, id: \.self) { recent in
+                                Button {
+                                    query = recent
+                                    submitSearch()
+                                } label: {
+                                    Text(recent)
+                                        .font(.subheadline)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(Color.secondary.opacity(0.15))
+                                        .clipShape(Capsule())
                                 }
-                                Task { await runSearch() }
-                            } label: {
-                                Text(L.platformName(platform))
-                                    .font(.subheadline)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(selectedPlatforms.contains(platform) ? Color.accentColor : Color.secondary.opacity(0.15))
-                                    .foregroundStyle(selectedPlatforms.contains(platform) ? .white : .primary)
-                                    .clipShape(Capsule())
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
-                Picker(L.string("search.filter.version"), selection: $versionFilter) {
-                    ForEach(SearchVersionFilter.allCases, id: \.self) { filter in
-                        Text(versionLabel(filter)).tag(filter)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: versionFilter) { _ in
-                    Task { await runSearch() }
-                }
-                Picker(L.string("settings.audioQuality"), selection: Binding(
-                    get: { viewModel.settingsStore.settings.audioQuality },
-                    set: { viewModel.settingsStore.settings.audioQuality = $0 }
-                )) {
-                    ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
-                        Text(audioQualityLabel(quality)).tag(quality)
-                    }
-                }
-                .pickerStyle(.segmented)
-            } header: {
-                Text(L.string("search.filter.title"))
             }
 
             if hasSearched, !failures.isEmpty {
                 Section {
                     ForEach(failures, id: \.self) { platform in
                         Label(
-                            String(format: L.string("search.platformFailed"), L.platformName(platform)),
+                            String(format: L.string("search.platformNoResponse"), L.platformName(platform)),
                             systemImage: "exclamationmark.triangle"
                         )
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.orange)
                     }
                 }
             }
 
-            if !results.isEmpty {
+            if isSearching {
                 Section {
-                    HStack {
-                        TextField(L.string("search.playlistTitle"), text: $playlistTitle)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Button(L.string("search.savePlaylist")) {
-                            Task { await saveResults() }
-                        }
-                        .disabled(playlistTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                    if let saveMessageKey {
-                        Text(L.string(saveMessageKey))
-                            .font(.footnote)
+                    ProgressView(L.string("search.searching"))
+                }
+            }
+
+            switch selectedKind {
+            case .songs:
+                songsSections
+            case .artists:
+                artistsSection
+            case .albums:
+                albumsSection
+            case .playlists:
+                playlistsSection
+            }
+
+            if hasSearched, !isSearching {
+                if filteredOutEverything {
+                    Section {
+                        Text(L.string("search.noFilteredResults"))
                             .foregroundStyle(.secondary)
+                        Button(L.string("search.filter.clearAll")) {
+                            clearFilters()
+                        }
                     }
-                }
-                Section {
-                    ForEach(Array(results.enumerated()), id: \.element.id) { index, track in
-                        searchRow(track)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                playResults(from: index)
+                } else if results.isEmpty, collections.isEmpty, artists.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty {
+                    if !failures.isEmpty {
+                        // Every platform failed: a failure state
+                        // with a retry, not an empty state.
+                        Section {
+                            Label(L.string("search.failed"), systemImage: "exclamationmark.triangle")
+                            Button(L.string("search.retry")) {
+                                Task { await runSearch() }
                             }
-                            .contextMenu {
-                                Button {
-                                    Task { await viewModel.toggleLike(track: track) }
-                                } label: {
-                                    Label(
-                                        L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
-                                        systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
-                                }
-                                if let artist = track.artist, !artist.isEmpty {
-                                    Button {
-                                        viewModel.artistDestination = artist
-                                    } label: {
-                                        Label(L.string("artist.viewArtist"), systemImage: "person")
-                                    }
-                                }
-                                if MusicAlbumLookup.canLook(track) {
-                                    Button {
-                                        Task { await viewModel.openAlbum(for: track) }
-                                    } label: {
-                                        Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
-                                    }
-                                }
-                            }
-                    }
-                } header: {
-                    Text(String(format: L.string("search.resultsHeader"), results.count))
-                }
-            }
-
-            if !collections.isEmpty {
-                Section {
-                    ForEach(collections) { collection in
-                        NavigationLink {
-                            MusicCollectionView(collection: collection, viewModel: viewModel)
-                        } label: {
-                            collectionRow(collection)
+                        }
+                    } else {
+                        Section {
+                            Text(L.string("search.noSongs"))
+                            Text(L.string("search.noSongsHint"))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                         }
                     }
-                } header: {
-                    Text(L.string("search.collectionsHeader"))
-                }
-            }
-
-            if !artists.isEmpty {
-                Section {
-                    ForEach(artists) { artist in
-                        NavigationLink {
-                            MusicArtistView(name: artist.name, artist: artist, viewModel: viewModel)
-                        } label: {
-                            artistRow(artist)
-                        }
-                    }
-                } header: {
-                    Text(L.string("search.artistsHeader"))
-                }
-            }
-
-            if !appleSongs.isEmpty || !appleAlbums.isEmpty {
-                Section {
-                    ForEach(appleSongs) { song in
-                        Button {
-                            openAppleAlbum(for: song)
-                        } label: {
-                            appleRow(song)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    ForEach(appleAlbums) { album in
-                        NavigationLink {
-                            AppleMusicAlbumView(metadata: album, viewModel: viewModel)
-                        } label: {
-                            appleRow(album)
-                        }
-                    }
-                } header: {
-                    Text(L.string("search.appleHeader"))
-                } footer: {
-                    Text(L.string("apple.metadataOnlyNote"))
-                }
-            }
-
-            if results.isEmpty, collections.isEmpty, artists.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty,
-               hasSearched, !isSearching {
-                Section {
-                    Text(L.string("search.noResults"))
-                        .foregroundStyle(.secondary)
                 }
             }
         }
         .navigationTitle(L.string("search.title"))
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, prompt: L.string("search.prompt"))
+        .onSubmit(of: .search) {
+            submitSearch()
+        }
+        .onChange(of: query) { newValue in
+            debounceTask?.cancel()
+            saveMessageKey = nil
+            let text = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else {
+                results = []
+                collections = []
+                artists = []
+                appleSongs = []
+                appleAlbums = []
+                failures = []
+                hasSearched = false
+                isSearching = false
+                return
+            }
+            debounceTask = Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
+                await runSearch()
+            }
+        }
+        .onChange(of: selectedKind) { _ in
+            // A filter means nothing on another kind (its results
+            // carry different fields), so switching kinds clears it.
+            clearFilters()
+        }
+        .task {
+            // Opened from the home search box with a query: run it.
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !hasSearched {
+                await runSearch()
+            }
+        }
         .navigationDestination(isPresented: Binding(
             get: { appleAlbumDestination != nil },
             set: { if !$0 { appleAlbumDestination = nil } }
@@ -262,9 +349,363 @@ struct MusicSearchView: View {
                 AppleMusicAlbumView(metadata: album, viewModel: viewModel)
             }
         }
+        .sheet(item: $addToPlaylistTrack) { track in
+            AddToPlaylistSheet(track: track, viewModel: viewModel)
+        }
+    }
+
+    // MARK: Kind chips + filters
+
+    private var kindChipsSection: some View {
+        Section {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(SearchKind.allCases, id: \.self) { kind in
+                        Button {
+                            selectedKind = kind
+                        } label: {
+                            Text(kind.title())
+                                .font(.subheadline)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(selectedKind == kind ? Color.accentColor : Color.secondary.opacity(0.15))
+                                .foregroundStyle(selectedKind == kind ? .white : .primary)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Platform chips (which catalogs to ask) + the filter menus
+    /// the current kind can use. A menu appears only when the
+    /// kind's results carry that field.
+    private var filterSection: some View {
+        Section {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach([MusicPlatform.qq, .netease, .kuwo, .migu], id: \.self) { platform in
+                        Button {
+                            if selectedPlatforms.contains(platform) {
+                                selectedPlatforms.remove(platform)
+                            } else {
+                                selectedPlatforms.insert(platform)
+                            }
+                            Task { await runSearch() }
+                        } label: {
+                            Text(L.platformName(platform))
+                                .font(.subheadline)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(selectedPlatforms.contains(platform) ? Color.accentColor : Color.secondary.opacity(0.15))
+                                .foregroundStyle(selectedPlatforms.contains(platform) ? .white : .primary)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                if selectedKind == .albums || selectedKind == .playlists {
+                    if !decadeOptions.isEmpty {
+                        Menu {
+                            Button(L.string("search.filter.any")) { decadeFilter = nil }
+                            ForEach(decadeOptions, id: \.self) { decade in
+                                Button(decadeLabel(decade)) { decadeFilter = decade }
+                            }
+                        } label: {
+                            filterMenuLabel(
+                                title: L.string("search.filter.decade"),
+                                selected: decadeFilter.map { decadeLabel($0) }
+                            )
+                        }
+                    }
+                }
+                if selectedKind == .albums, !genreOptions.isEmpty {
+                    Menu {
+                        Button(L.string("search.filter.any")) { genreFilter = nil }
+                        ForEach(genreOptions, id: \.self) { genre in
+                            Button(genre) { genreFilter = genre }
+                        }
+                    } label: {
+                        filterMenuLabel(
+                            title: L.string("search.filter.genre"),
+                            selected: genreFilter
+                        )
+                    }
+                }
+                if selectedKind != .artists {
+                    Menu {
+                        Button(L.string("search.filter.any")) { languageFilter = nil }
+                        ForEach(SearchLanguage.allCases, id: \.self) { language in
+                            Button(language.title()) { languageFilter = language }
+                        }
+                    } label: {
+                        filterMenuLabel(
+                            title: L.string("search.filter.language"),
+                            selected: languageFilter.map { $0.title() }
+                        )
+                    }
+                }
+                if hasActiveFilters {
+                    Button {
+                        clearFilters()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L.string("search.filter.clearAll"))
+                }
+            }
+        } header: {
+            Text(L.string("search.filter.title"))
+        }
+    }
+
+    /// A filter menu's label: the menu name, or the chosen value
+    /// once one is picked.
+    private func filterMenuLabel(title: String, selected: String?) -> some View {
+        Text(selected ?? title)
+            .font(.subheadline)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(selected == nil ? Color.secondary.opacity(0.15) : Color.accentColor.opacity(0.15))
+            .foregroundStyle(selected == nil ? .primary : Color.accentColor)
+            .clipShape(Capsule())
+    }
+
+    // MARK: Result sections
+
+    @ViewBuilder
+    private var songsSections: some View {
+        if !filteredTracks.isEmpty {
+            Section {
+                HStack {
+                    TextField(L.string("search.playlistTitle"), text: $playlistTitle)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button(L.string("search.savePlaylist")) {
+                        Task { await saveResults() }
+                    }
+                    .disabled(playlistTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                if let saveMessageKey {
+                    Text(L.string(saveMessageKey))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Section {
+                ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { index, track in
+                    MusicTrackRow(track: track, viewModel: viewModel)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            playResults(from: index)
+                        }
+                        .contextMenu {
+                            searchTrackMenu(track, index: index)
+                        }
+                }
+            } header: {
+                Text(String(format: L.string("search.resultsHeader"), filteredTracks.count))
+            }
+        }
+        if !filteredAppleSongs.isEmpty {
+            Section {
+                ForEach(filteredAppleSongs) { song in
+                    Button {
+                        openAppleAlbum(for: song)
+                    } label: {
+                        appleRow(song)
+                    }
+                    .buttonStyle(.plain)
+                }
+            } header: {
+                Text(L.string("search.appleHeader"))
+            } footer: {
+                Text(L.string("apple.metadataOnlyNote"))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var artistsSection: some View {
+        if !artists.isEmpty {
+            Section {
+                ForEach(artists) { artist in
+                    NavigationLink {
+                        MusicArtistView(name: artist.name, artist: artist, viewModel: viewModel)
+                    } label: {
+                        artistRow(artist)
+                    }
+                }
+            } header: {
+                Text(L.string("search.artistsHeader"))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var albumsSection: some View {
+        let albums = filteredCollections.filter { $0.kind == .album }
+        if !albums.isEmpty {
+            Section {
+                ForEach(albums) { collection in
+                    NavigationLink {
+                        MusicCollectionView(collection: collection, viewModel: viewModel)
+                    } label: {
+                        collectionRow(collection)
+                    }
+                }
+            } header: {
+                Text(L.string("search.collectionsHeader"))
+            }
+        }
+        if !filteredAppleAlbums.isEmpty {
+            Section {
+                ForEach(filteredAppleAlbums) { album in
+                    NavigationLink {
+                        AppleMusicAlbumView(metadata: album, viewModel: viewModel)
+                    } label: {
+                        appleRow(album)
+                    }
+                }
+            } header: {
+                Text(L.string("search.appleHeader"))
+            } footer: {
+                Text(L.string("apple.metadataOnlyNote"))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var playlistsSection: some View {
+        let playlists = filteredCollections.filter { $0.kind == .playlist }
+        if !playlists.isEmpty {
+            Section {
+                ForEach(playlists) { collection in
+                    NavigationLink {
+                        MusicCollectionView(collection: collection, viewModel: viewModel)
+                    } label: {
+                        collectionRow(collection)
+                    }
+                }
+            } header: {
+                Text(L.string("search.collectionsHeader"))
+            }
+        }
+    }
+
+    /// The search row's long-press menu (spec §5): like, add to
+    /// playlist, view artist, view album, play MV, download.
+    /// "Play next" and "Add to up-next" are not here: the player
+    /// has no queue-insert API to back them (see the handoff) —
+    /// a dead menu item would be worse than a missing one.
+    @ViewBuilder
+    private func searchTrackMenu(_ track: PlaylistTrack, index: Int) -> some View {
+        Button {
+            Task { await viewModel.toggleLike(track: track) }
+        } label: {
+            Label(
+                L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
+                systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+        }
+        Button {
+            addToPlaylistTrack = track
+        } label: {
+            Label(L.string("search.addToPlaylist"), systemImage: "plus")
+        }
+        Button {
+            viewModel.player.playNext(track: track)
+        } label: {
+            Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+        }
+        Button {
+            viewModel.player.enqueue(track: track)
+        } label: {
+            Label(L.string("search.enqueue"), systemImage: "text.append")
+        }
+        if let artist = track.artist, !artist.isEmpty {
+            Button {
+                viewModel.artistDestination = artist
+            } label: {
+                Label(L.string("artist.viewArtist"), systemImage: "person")
+            }
+        }
+        if MusicAlbumLookup.canLook(track) {
+            Button {
+                Task { await viewModel.openAlbum(for: track) }
+            } label: {
+                Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
+            }
+        }
+        Button {
+            playMusicVideo(for: track, at: index)
+        } label: {
+            Label(L.string("search.playMV"), systemImage: "play.rectangle")
+        }
+        Button {
+            Task { await viewModel.player.download(track: track) }
+        } label: {
+            Label(L.string("search.download"), systemImage: "arrow.down.to.line")
+        }
+    }
+
+    /// Play a row's MV: the player only plays the MV of the
+    /// current track, so a non-playing row starts playing first
+    /// and its MV opens once the track is current.
+    private func playMusicVideo(for track: PlaylistTrack, at index: Int) {
+        if viewModel.player.currentTrack?.videoId == track.videoId {
+            viewModel.player.openMusicVideo()
+            return
+        }
+        playResults(from: index)
+        Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            if viewModel.player.currentTrack?.videoId == track.videoId {
+                viewModel.player.openMusicVideo()
+            }
+        }
     }
 
     // MARK: Search
+
+    /// Submit (return key / search button): record the recent
+    /// search, run it, then auto-play a strong direct hit — the
+    /// first result whose title + artist match the query. A weak
+    /// match never auto-plays.
+    private func submitSearch() {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        debounceTask?.cancel()
+        viewModel.recentSearches.add(text)
+        Task {
+            await runSearch()
+            if let first = filteredTracks.first, isStrongDirectHit(first, query: text) {
+                playResults(from: 0)
+            }
+        }
+    }
+
+    /// Strong direct hit: the normalized query is the title, the
+    /// title + artist (either order), or holds both the title and
+    /// the artist. Title-only is NOT enough (that is what
+    /// `MusicMatching.isDirectHit` checks, and it auto-plays too
+    /// eagerly for a bare song name).
+    private func isStrongDirectHit(_ track: PlaylistTrack, query: String) -> Bool {
+        let wanted = MusicMatching.normalize(query)
+        guard !wanted.isEmpty else { return false }
+        let title = MusicMatching.normalize(track.title)
+        guard !title.isEmpty else { return false }
+        if title == wanted { return true }
+        let artist = MusicMatching.normalize(track.artist ?? "")
+        guard !artist.isEmpty else { return false }
+        if wanted == title + artist || wanted == artist + title { return true }
+        return wanted.contains(title) && wanted.contains(artist)
+    }
 
     private func runSearch() async {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -278,9 +719,7 @@ struct MusicSearchView: View {
         // (QQ, NetEase, Migu, Kuwo — Yingxia's order) rather than
         // task-completion order, so a result keeps its place
         // between searches; `merge(query:)` ranks exact matches
-        // first (see MusicMatching). The version filter applies
-        // after the merge, so a filtered-out version never hides
-        // the same recording in another version.
+        // first (see MusicMatching).
         let extCatalogs = viewModel.extSources.catalogs()
         let perPlatform = await withTaskGroup(of: (MusicPlatform, [PlaylistTrack]?).self) { group in
             if selectedPlatforms.contains(.qq) {
@@ -319,7 +758,7 @@ struct MusicSearchView: View {
             failed.append(.ext)
         }
         let merged = SourcedSearch.merge(mergedLists, query: text)
-        results = merged.filter { versionFilter.matches($0) }
+        results = merged
         failures = failed
         // A catalog that failed this search is recorded in the
         // health store (Phase 4): the failure is a network-level
@@ -396,37 +835,17 @@ struct MusicSearchView: View {
 
     // MARK: Play / save
 
-    /// Play the results as an ephemeral playlist (never saved):
-    /// the player owns the queue, the shelf is untouched.
-    /// Picker labels, as literal keys so `check-project.py`
-    /// can verify every one is defined in both languages.
-    private func versionLabel(_ filter: SearchVersionFilter) -> String {
-        switch filter {
-        case .all: return L.string("search.filter.version.all")
-        case .live: return L.string("search.filter.version.live")
-        case .remix: return L.string("search.filter.version.remix")
-        case .instrumental: return L.string("search.filter.version.instrumental")
-        case .cover: return L.string("search.filter.version.cover")
-        }
-    }
-
-    private func audioQualityLabel(_ quality: AudioQualityPreference) -> String {
-        switch quality {
-        case .auto: return L.string("settings.audioQuality.auto")
-        case .high: return L.string("settings.audioQuality.high")
-        case .standard: return L.string("settings.audioQuality.standard")
-        }
-    }
-
+    /// Play the (filtered) results as an ephemeral playlist (never
+    /// saved): the player owns the queue, the shelf is untouched.
     private func playResults(from index: Int) {
-        guard !results.isEmpty else { return }
+        guard !filteredTracks.isEmpty else { return }
         let playlist = SavedPlaylist(
             playlistId: "search-\(UUID().uuidString)",
             title: query.trimmingCharacters(in: .whitespacesAndNewlines),
             sourceInput: "",
             isComplete: true,
-            tracks: results,
-            source: results.first?.source
+            tracks: filteredTracks,
+            source: filteredTracks.first?.source
         )
         viewModel.player.play(playlist: playlist, at: index)
     }
@@ -434,7 +853,7 @@ struct MusicSearchView: View {
     private func saveResults() async {
         let title = playlistTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
-        if await viewModel.saveSourcedPlaylist(title: title, tracks: results) {
+        if await viewModel.saveSourcedPlaylist(title: title, tracks: filteredTracks) {
             saveMessageKey = "search.saved"
         } else {
             saveMessageKey = "search.saveFailed"
@@ -451,18 +870,18 @@ struct MusicSearchView: View {
                 } placeholder: {
                     Color.secondary.opacity(0.2)
                 }
-                .frame(width: 56, height: 42)
+                .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             } else {
                 Image(systemName: collection.kind == .album ? "opticaldisc" : "music.note.list")
-                    .frame(width: 56, height: 42)
+                    .frame(width: 48, height: 48)
                     .background(Color.secondary.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(collection.title)
                     .font(.subheadline)
-                    .lineLimit(2)
+                    .lineLimit(1)
                 HStack(spacing: 6) {
                     if let subtitle = collection.subtitle {
                         Text(subtitle)
@@ -541,18 +960,18 @@ struct MusicSearchView: View {
                 } placeholder: {
                     Color.secondary.opacity(0.2)
                 }
-                .frame(width: 56, height: 42)
+                .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             } else {
                 Image(systemName: metadata.kind == .album ? "opticaldisc" : "music.note")
-                    .frame(width: 56, height: 42)
+                    .frame(width: 48, height: 48)
                     .background(Color.secondary.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(metadata.title)
                     .font(.subheadline)
-                    .lineLimit(2)
+                    .lineLimit(1)
                 HStack(spacing: 6) {
                     if let artist = metadata.artist {
                         Text(artist)
@@ -570,43 +989,89 @@ struct MusicSearchView: View {
             }
             Spacer()
             if let duration = metadata.durationSeconds {
-                Text(formatDuration(duration))
-                    .font(.footnote)
+                Text(formatTrackDuration(duration))
+                    .font(.footnote.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
         }
     }
+}
 
-    private func searchRow(_ track: PlaylistTrack) -> some View {
+// MARK: - Song row (spec §5, shared by search / collection / artist / favorites)
+//
+// 48pt cover (or a track number on collection pages), title,
+// "artist · album" subtitle, version tag pills, the current track
+// in purple with a waveform mark, and a monospaced duration on the
+// right. Favorites rows add a heart button beside the row.
+
+struct MusicTrackRow: View {
+    let track: PlaylistTrack
+    let viewModel: YTPlaylistViewModel
+    /// When set, the row shows this track number instead of the
+    /// cover (collection pages).
+    var index: Int? = nil
+    /// Favorites rows show a heart button beside the row.
+    var showsLikeButton: Bool = false
+    @ObservedObject private var player: PlayerViewModel
+
+    init(track: PlaylistTrack, viewModel: YTPlaylistViewModel, index: Int? = nil, showsLikeButton: Bool = false) {
+        self.track = track
+        self.viewModel = viewModel
+        self.index = index
+        self.showsLikeButton = showsLikeButton
+        _player = ObservedObject(wrappedValue: viewModel.player)
+    }
+
+    private var isCurrent: Bool {
+        player.currentTrack?.videoId == track.videoId
+    }
+
+    /// "artist · album", or the platform name when neither is known.
+    private var subtitleText: String? {
+        let parts = [track.artist, track.album].compactMap { $0 }.filter { !$0.isEmpty }
+        if parts.isEmpty { return nil }
+        return parts.joined(separator: " · ")
+    }
+
+    private var versionTags: [String] {
+        Array(MusicVersionTag.tags(in: track.title).sorted().prefix(2))
+    }
+
+    var body: some View {
         HStack(spacing: 12) {
-            if let cover = track.coverURL {
+            if let index {
+                Text("\(index + 1)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, alignment: .trailing)
+            } else if let cover = track.coverURL {
                 AsyncImage(url: cover) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.secondary.opacity(0.2)
                 }
-                .frame(width: 56, height: 42)
+                .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             } else {
                 Image(systemName: "music.note")
-                    .frame(width: 56, height: 42)
+                    .frame(width: 48, height: 48)
                     .background(Color.secondary.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
                     .font(.subheadline)
-                    .lineLimit(2)
+                    .foregroundStyle(isCurrent ? .purple : .primary)
+                    .lineLimit(1)
                 HStack(spacing: 6) {
-                    if let artist = track.artist {
-                        Text(artist)
+                    if let subtitle = subtitleText {
+                        Text(subtitle)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                    if let source = track.source,
-                       let platform = MusicPlatform(rawValue: source.rawValue) {
-                        Text(L.platformName(platform))
+                    ForEach(versionTags, id: \.self) { tag in
+                        Text(tag)
                             .font(.caption2)
                             .fontWeight(.semibold)
                             .padding(.horizontal, 6)
@@ -617,51 +1082,90 @@ struct MusicSearchView: View {
                 }
             }
             Spacer()
+            if isCurrent {
+                if player.isResolving {
+                    ProgressView()
+                } else {
+                    Image(systemName: "waveform")
+                        .foregroundStyle(.purple)
+                }
+            }
+            if showsLikeButton {
+                Button {
+                    Task { await viewModel.toggleLike(track: track) }
+                } label: {
+                    Image(systemName: viewModel.isLikedSync(track: track) ? "heart.fill" : "heart")
+                        .foregroundStyle(viewModel.isLikedSync(track: track) ? .red : .secondary)
+                }
+                .buttonStyle(.plain)
+            }
             if let duration = track.durationSeconds {
-                Text(formatDuration(duration))
-                    .font(.footnote)
+                Text(formatTrackDuration(duration))
+                    .font(.footnote.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
         }
     }
-
-    private func formatDuration(_ seconds: Double) -> String {
-        let total = Int(seconds)
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let secs = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, secs)
-        }
-        return String(format: "%d:%02d", minutes, secs)
-    }
 }
 
-// MARK: - Search version filter (Phase 4)
+// MARK: - Add to playlist sheet
 
-/// Which version of a song to keep in search results. Tags come
-/// from MusicMatching (lowercase, normalized): "live" covers the
-/// live family (live / 现场 / 演唱会), "remix" the remix family,
-/// "instrumental" the instrumental family (incl. 伴奏), "cover"
-/// the cover family (incl. 翻唱).
-private enum SearchVersionFilter: String, CaseIterable {
-    case all, live, remix, instrumental, cover
+/// Pick a saved playlist to append a track to (or make a new
+/// one-track playlist from it). Dismisses on success; a failed
+/// save stays open with a message.
+struct AddToPlaylistSheet: View {
+    let track: PlaylistTrack
+    @ObservedObject var viewModel: YTPlaylistViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var messageKey: String?
 
-    func matches(_ track: PlaylistTrack) -> Bool {
-        switch self {
-        case .all: return true
-        case .live:
-            let tags = MusicVersionTag.tags(in: track.title)
-            return tags.contains("live") || tags.contains("现场") || tags.contains("演唱会") || tags.contains("live版")
-        case .remix:
-            let tags = MusicVersionTag.tags(in: track.title)
-            return tags.contains("remix") || tags.contains("dj")
-        case .instrumental:
-            let tags = MusicVersionTag.tags(in: track.title)
-            return tags.contains("instrumental") || tags.contains("伴奏") || tags.contains("伴奏版") || tags.contains("纯音乐")
-        case .cover:
-            let tags = MusicVersionTag.tags(in: track.title)
-            return tags.contains("cover") || tags.contains("翻唱")
+    var body: some View {
+        NavigationStack {
+            List {
+                Button {
+                    Task {
+                        if await viewModel.saveSourcedPlaylist(title: track.title, tracks: [track]) {
+                            dismiss()
+                        } else {
+                            messageKey = "search.saveFailed"
+                        }
+                    }
+                } label: {
+                    Label(L.string("search.newPlaylist"), systemImage: "plus")
+                }
+                ForEach(viewModel.playlists) { playlist in
+                    Button {
+                        Task {
+                            if await viewModel.addTrack(track, to: playlist) {
+                                dismiss()
+                            } else {
+                                messageKey = "search.saveFailed"
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Text(playlist.title)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if let messageKey {
+                    Text(L.string(messageKey))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle(L.string("search.choosePlaylist"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L.string("videoplayer.done")) { dismiss() }
+                }
+            }
         }
     }
 }

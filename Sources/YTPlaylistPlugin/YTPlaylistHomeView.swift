@@ -2,17 +2,18 @@ import SwiftUI
 import UIKit
 import GnoixPluginKit
 
-// MARK: - Home view
+// MARK: - Home view (1.0.9, Yingxia UI spec §1/§2)
 //
-// Paste any public YouTube playlist link -> fetch its tracks -> save it
-// into 收藏歌单 -> play the tracks one after another with AVPlayer.
-// The tracks ARE the YouTube videos, and the audio is resolved from
-// YouTube at play time. Search (QQ / NetEase catalogs) is an additional
-// entry point: its results play through the music-source channels and
-// can be saved into the same shelf as sourced playlists, which never
-// auto-sync (there is no upstream list to re-fetch).
-// All user-visible strings go through `L.string(_:)` (plugin bundle,
-// zh-Hans + en); no hardcoded Chinese-only UI.
+// ScrollView + LazyVStack under a NavigationStack, with the
+// search box as `.searchable` (not an in-page text field). The
+// sections come from `MusicHomeSections.sections(...)` in render
+// order: continue-playing card, liked songs, liked collections,
+// my playlists, downloads (only with downloads), browse shelves,
+// recent plays, or the empty state when there is nothing at all.
+// The YouTube / Spotify paste box is gone from the page: importing
+// an external playlist is one row at the top that opens a sheet.
+// All user-visible strings go through `L.string(_:)` (plugin
+// bundle, zh-Hans + en); no hardcoded Chinese-only UI.
 
 @MainActor
 final class YTPlaylistViewModel: ObservableObject {
@@ -32,6 +33,10 @@ final class YTPlaylistViewModel: ObservableObject {
     /// An artist name pushed from "View Artist": the artist page
     /// looks the artist up itself.
     @Published var artistDestination: String?
+    /// A track pushed from Now Playing's "more" menu
+    /// ("Add to Playlist"): the root view presents the
+    /// add-to-playlist sheet for it.
+    @Published var addToPlaylistTrack: PlaylistTrack?
     let settingsStore: PluginSettingsStore
     let subscription: CloudMusicSubscription
     let lxSources: LXSourceLibraryStore
@@ -43,6 +48,13 @@ final class YTPlaylistViewModel: ObservableObject {
     let healthStore: SourceHealthStore
     let historyStore: PlaybackHistoryStore
     let lyricsStore: LyricsStore
+    /// Downloaded tracks (1.0.9, model layer): the home page only
+    /// reads `hasDownloads` for its entry row; the downloads page
+    /// reads the tracks. Created here so the home and downloads
+    /// pages share one store.
+    let downloadsStore: DownloadsStore
+    /// Recent searches (1.0.9): home chips + search page share it.
+    let recentSearches = RecentSearches()
     let player: PlayerViewModel
 
     @Published var urlText = ""
@@ -50,8 +62,9 @@ final class YTPlaylistViewModel: ObservableObject {
     @Published var errorKey: String?
     @Published var playlists: [SavedPlaylist] = []
     @Published var refreshingPlaylistId: String?
-    /// Recently played tracks (Phase 4), newest first. Reloaded
-    /// whenever the player records a position.
+    /// Recently played tracks (Phase 4), newest first, at most 20
+    /// (the home list's cap). Reloaded whenever the player
+    /// records a position.
     @Published var recentHistory: [PlaybackHistoryEntry] = []
 
     init(context: GnoixModuleContext, settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore, extSources: ExtLibraryStore, healthStore: SourceHealthStore, historyStore: PlaybackHistoryStore, lyricsStore: LyricsStore) {
@@ -65,7 +78,8 @@ final class YTPlaylistViewModel: ObservableObject {
         self.lyricsStore = lyricsStore
         self.store = PlaylistStore(directory: context.storage.dataDirectory)
         self.favoritesStore = FavoritesStore(directory: context.storage.dataDirectory)
-        self.player = PlayerViewModel(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, favoritesStore: favoritesStore, extSources: extSources, historyStore: historyStore, healthStore: healthStore, lyricsStore: lyricsStore) { message in
+        self.downloadsStore = DownloadsStore(directory: context.storage.dataDirectory.appendingPathComponent("Downloads"))
+        self.player = PlayerViewModel(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, favoritesStore: favoritesStore, extSources: extSources, historyStore: historyStore, healthStore: healthStore, lyricsStore: lyricsStore, downloadsStore: downloadsStore) { message in
             context.logger.log(message, level: .info, tag: "YTPlaylistPlugin")
         }
         // The player's own like toggle (Now Playing's menu) reloads
@@ -75,6 +89,25 @@ final class YTPlaylistViewModel: ObservableObject {
         }
         player.onHistoryChanged = { [weak self] in
             Task { await self?.reloadHistory() }
+        }
+        // Now Playing's "more" menu (1.0.9): view artist / album /
+        // add-to-playlist need the home navigation, so the player
+        // calls back here. The cover is dismissed first; the
+        // destination is set underneath and pushes once it lifts.
+        player.onViewArtist = { [weak self] track in
+            guard let self else { return }
+            self.player.nowPlayingPresented = false
+            self.artistDestination = track.artist
+        }
+        player.onViewAlbum = { [weak self] track in
+            guard let self else { return }
+            self.player.nowPlayingPresented = false
+            Task { await self.openAlbum(for: track) }
+        }
+        player.onAddToPlaylist = { [weak self] track in
+            guard let self else { return }
+            self.player.nowPlayingPresented = false
+            self.addToPlaylistTrack = track
         }
         Task { await reload() }
         Task { await reloadFavorites() }
@@ -97,7 +130,30 @@ final class YTPlaylistViewModel: ObservableObject {
 
     /// Reload the published recent list from the history store.
     func reloadHistory() async {
-        recentHistory = await historyStore.recent()
+        recentHistory = await historyStore.recent(limit: 20)
+    }
+
+    /// The full recent list (for the "view all" page), newest first.
+    func loadAllHistory() async -> [PlaybackHistoryEntry] {
+        await historyStore.recent(limit: PlaybackHistoryStore.maxEntries)
+    }
+
+    /// The resumable entry for the continue-playing card: the
+    /// newest entry whose saved position is a real resume point
+    /// (past 10 s, and not within the last 10 s of the track —
+    /// the same rule as `PlaybackHistoryStore.resumePosition`).
+    /// Only while nothing is playing (the spec's card shows only
+    /// when there is a resume point and no current track).
+    var resumeEntry: PlaybackHistoryEntry? {
+        guard player.currentTrack == nil else { return nil }
+        return recentHistory.first { entry in
+            let position = entry.lastPositionSeconds
+            guard position > 10 else { return false }
+            if let duration = entry.track.durationSeconds, position > duration - 10 {
+                return false
+            }
+            return true
+        }
     }
 
     /// Play one recently played track (an ephemeral one-track
@@ -113,6 +169,31 @@ final class YTPlaylistViewModel: ObservableObject {
             source: entry.track.source
         )
         player.play(playlist: playlist, at: 0)
+    }
+
+    /// Delete one history entry. The history store has no
+    /// per-entry delete, so this rebuilds the list from the
+    /// remaining entries (clear, then re-record in order — the
+    /// positions survive, the played-at stamps are refreshed).
+    func deleteHistoryEntry(_ entry: PlaybackHistoryEntry) async {
+        let key = PlaybackHistoryStore.trackKey(entry.track)
+        let remaining = await historyStore.recent(limit: PlaybackHistoryStore.maxEntries)
+            .filter { PlaybackHistoryStore.trackKey($0.track) != key }
+        do {
+            try await historyStore.clear()
+            for item in remaining.reversed() {
+                try await historyStore.record(track: item.track, position: item.lastPositionSeconds)
+            }
+        } catch {
+            context.logger.log("Delete history entry failed: \(error.localizedDescription)", level: .warn, tag: "YTPlaylistPlugin")
+        }
+        await reloadHistory()
+    }
+
+    /// Clear all recent plays.
+    func clearHistory() async {
+        try? await historyStore.clear()
+        await reloadHistory()
     }
 
     /// Like or unlike a track, then refresh the published list so
@@ -175,6 +256,34 @@ final class YTPlaylistViewModel: ObservableObject {
             source: favorites.tracks.first?.source
         )
         player.play(playlist: playlist, at: index)
+    }
+
+    /// Append one track to a saved playlist (the search row's
+    /// "Add to playlist"). A track already in the list is a
+    /// no-op success. Returns false when the save failed.
+    @discardableResult
+    func addTrack(_ track: PlaylistTrack, to playlist: SavedPlaylist) async -> Bool {
+        guard !playlist.tracks.contains(where: {
+            $0.videoId == track.videoId && $0.effectiveSource == track.effectiveSource
+        }) else { return true }
+        let updated = SavedPlaylist(
+            playlistId: playlist.playlistId,
+            title: playlist.title,
+            sourceInput: playlist.sourceInput,
+            declaredTotalCount: playlist.declaredTotalCount,
+            isComplete: playlist.isComplete,
+            tracks: playlist.tracks + [track],
+            savedDate: playlist.savedDate,
+            lastSyncAt: playlist.lastSyncAt,
+            source: playlist.source
+        )
+        do {
+            playlists = try await store.update(updated)
+            return true
+        } catch {
+            context.logger.log("Add track to playlist failed: \(error.localizedDescription)", level: .warn, tag: "YTPlaylistPlugin")
+            return false
+        }
     }
 
     func pasteFromClipboard() {
@@ -367,6 +476,9 @@ struct YTPlaylistRootView: View {
                     PlayerBar(player: player)
                 }
             }
+            .sheet(item: $viewModel.addToPlaylistTrack) { track in
+                AddToPlaylistSheet(track: track, viewModel: viewModel)
+            }
             // Re-render when the host language changes (see Localization.swift).
             .id(language.tick)
             .onAppear {
@@ -375,271 +487,520 @@ struct YTPlaylistRootView: View {
     }
 }
 
+// MARK: - Home view
+
 struct YTPlaylistHomeView: View {
     /// Owned by YTPlaylistRootView; this view only reads it.
     @ObservedObject var viewModel: YTPlaylistViewModel
+    /// The downloads store is observed directly so the downloads
+    /// entry row appears as soon as the first download lands.
+    @ObservedObject private var downloadsStore: DownloadsStore
+    @State private var searchQuery = ""
+    @State private var showSearch = false
+    @State private var showSettings = false
+    @State private var showImport = false
+    @State private var showAllHistory = false
+    @State private var showMyPlaylists = false
 
     init(viewModel: YTPlaylistViewModel) {
         self.viewModel = viewModel
+        _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
+    }
+
+    /// The sections to render, in model order. `browseLoaded` is
+    /// always true here: the shelves view owns its own loading /
+    /// failure UI, so the section is rendered and the shelves
+    /// decide what to show.
+    private var homeSections: [HomeSection] {
+        MusicHomeSections.sections(
+            hasResume: viewModel.resumeEntry != nil,
+            likedSongCount: viewModel.favorites.tracks.count,
+            likedCollectionCount: viewModel.favorites.collections.count,
+            playlistCount: viewModel.playlists.count,
+            hasDownloads: downloadsStore.hasDownloads,
+            historyCount: viewModel.recentHistory.count,
+            browseLoaded: true
+        )
     }
 
     var body: some View {
         NavigationStack {
-            // The container width drives the shelf card size (see
-            // below): ~42% of the width, capped, so the shelf fits
-            // every Duo morphology with no fixed widths anywhere.
-            GeometryReader { geo in
-                List {
-                    Section {
-                        HStack {
-                            TextField(L.string("home.urlPlaceholder"), text: $viewModel.urlText)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .keyboardType(.URL)
-                            Button(L.string("home.paste")) { viewModel.pasteFromClipboard() }
-                        }
-                        Button {
-                            Task { await viewModel.addPlaylist() }
-                        } label: {
-                            if viewModel.isAdding {
-                                ProgressView(L.string("home.adding"))
-                            } else {
-                                Text(L.string("home.add"))
-                                    .frame(maxWidth: .infinity)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    importRow
+                    // Recent searches, only while the search box is
+                    // empty — above the shelves, per spec §1.
+                    if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       !viewModel.recentSearches.queries.isEmpty {
+                        recentSearchChips
+                    }
+                    ForEach(homeSections, id: \.self) { section in
+                        sectionView(section)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .navigationTitle(L.string("plugin.title"))
+            .searchable(text: $searchQuery, prompt: L.string("search.prompt"))
+            .onSubmit(of: .search) {
+                submitHomeSearch()
+            }
+            .onChange(of: showSearch) { isShown in
+                // Back from the search page: clear the box so the
+                // chips come back.
+                if !isShown { searchQuery = "" }
+            }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    styleMenu
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
+                    }
+                    .accessibilityLabel(L.string("home.musicSettings"))
+                }
+            }
+            .sheet(isPresented: $showSettings) {
+                SettingsView(
+                    settingsStore: viewModel.settingsStore,
+                    subscription: viewModel.subscription,
+                    lxSources: viewModel.lxSources,
+                    extSources: viewModel.extSources,
+                    healthStore: viewModel.healthStore
+                )
+            }
+            .sheet(isPresented: $showImport) {
+                importSheet
+            }
+            .navigationDestination(isPresented: $showSearch) {
+                MusicSearchView(viewModel: viewModel, initialQuery: searchQuery)
+            }
+            .navigationDestination(isPresented: $showAllHistory) {
+                HistoryAllView(viewModel: viewModel)
+            }
+            .navigationDestination(isPresented: $showMyPlaylists) {
+                MyPlaylistsView(viewModel: viewModel)
+            }
+            // The album/artist destinations live on the root
+            // stack: any pushed page (track list, search,
+            // collection page) can set them through the shared
+            // view model and the stack pushes the page.
+            .navigationDestination(isPresented: Binding(
+                get: { viewModel.albumDestination != nil },
+                set: { if !$0 { viewModel.albumDestination = nil } }
+            )) {
+                if let collection = viewModel.albumDestination {
+                    MusicCollectionView(collection: collection, viewModel: viewModel)
+                }
+            }
+            .navigationDestination(isPresented: Binding(
+                get: { viewModel.artistDestination != nil },
+                set: { if !$0 { viewModel.artistDestination = nil } }
+            )) {
+                if let name = viewModel.artistDestination {
+                    MusicArtistView(name: name, viewModel: viewModel)
+                }
+            }
+        }
+    }
+
+    // MARK: Toolbar
+
+    /// Player style picker (standard / glass / studio / turntable).
+    /// Only the style choice lives here — the Pro trial counting
+    /// happens in the player when Now Playing opens, never here.
+    private var styleMenu: some View {
+        Menu {
+            ForEach(PlayerStyle.allCases, id: \.self) { style in
+                Button {
+                    viewModel.settingsStore.settings.playerStyle = style
+                } label: {
+                    Label(
+                        styleLabel(style),
+                        systemImage: viewModel.settingsStore.settings.playerStyle == style ? "checkmark" : "paintpalette"
+                    )
+                }
+            }
+        } label: {
+            Label(L.string("settings.playerStyle"), systemImage: "paintpalette")
+        }
+    }
+
+    private func styleLabel(_ style: PlayerStyle) -> String {
+        switch style {
+        case .standard: return L.string("settings.playerStyle.standard")
+        case .glass: return L.string("settings.playerStyle.glass")
+        case .studio: return L.string("settings.playerStyle.studio")
+        case .turntable: return L.string("settings.playerStyle.turntable")
+        }
+    }
+
+    // MARK: Top rows
+
+    /// The only import entry on the home page: one row that opens
+    /// the paste sheet. No big input box on the page itself.
+    private var importRow: some View {
+        Button {
+            showImport = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "square.and.arrow.down.on.square")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                Text(L.string("home.importPlaylist"))
+                    .font(.subheadline)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var recentSearchChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(viewModel.recentSearches.queries, id: \.self) { query in
+                    Button {
+                        searchQuery = query
+                        submitHomeSearch()
+                    } label: {
+                        Text(query)
+                            .font(.subheadline)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.secondary.opacity(0.15))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func submitHomeSearch() {
+        let text = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        viewModel.recentSearches.add(text)
+        showSearch = true
+    }
+
+    private var importSheet: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack {
+                        TextField(L.string("home.urlPlaceholder"), text: $viewModel.urlText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                        Button(L.string("home.paste")) { viewModel.pasteFromClipboard() }
+                    }
+                    Button {
+                        Task {
+                            await viewModel.addPlaylist()
+                            if viewModel.errorKey == nil {
+                                showImport = false
                             }
                         }
-                        .disabled(viewModel.isAdding || viewModel.urlText.isEmpty)
-                        Text(L.string("home.hint"))
+                    } label: {
+                        if viewModel.isAdding {
+                            ProgressView(L.string("home.adding"))
+                        } else {
+                            Text(L.string("home.add"))
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .disabled(viewModel.isAdding || viewModel.urlText.isEmpty)
+                    if let errorKey = viewModel.errorKey {
+                        Label(L.string(errorKey), systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
+                    }
+                } footer: {
+                    Text(L.string("home.importHint"))
+                }
+            }
+            .navigationTitle(L.string("home.importPlaylist"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L.string("videoplayer.done")) { showImport = false }
+                }
+            }
+        }
+    }
+
+    // MARK: Sections
+
+    @ViewBuilder
+    private func sectionView(_ section: HomeSection) -> some View {
+        switch section {
+        case .resume:
+            if let entry = viewModel.resumeEntry {
+                continueCard(entry)
+            }
+        case .likedSongs:
+            if !viewModel.favorites.tracks.isEmpty {
+                NavigationLink {
+                    FavoritesView(viewModel: viewModel)
+                } label: {
+                    homeLinkRow(
+                        systemImage: "heart.fill",
+                        gradient: [Color.pink, Color.red],
+                        title: L.string("home.likedSongs"),
+                        subtitle: String(format: L.string("home.likedSongsCount"), viewModel.favorites.tracks.count)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        case .likedCollections:
+            if !viewModel.favorites.collections.isEmpty {
+                NavigationLink {
+                    FavoritesView(viewModel: viewModel)
+                } label: {
+                    homeLinkRow(
+                        systemImage: "square.stack.fill",
+                        gradient: [Color.pink, Color.red],
+                        title: L.string("home.likedCollections"),
+                        subtitle: String(format: L.string("home.likedCollectionsCount"), viewModel.favorites.collections.count)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        case .playlists:
+            if !viewModel.playlists.isEmpty {
+                Button {
+                    showMyPlaylists = true
+                } label: {
+                    homeLinkRow(
+                        systemImage: "music.note.list",
+                        gradient: [Color.purple, Color.indigo],
+                        title: L.string("home.myPlaylists"),
+                        subtitle: String(format: L.string("home.playlistsCount"), viewModel.playlists.count)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        case .downloads:
+            if downloadsStore.hasDownloads {
+                NavigationLink {
+                    MusicDownloadsView(downloadsStore: viewModel.downloadsStore, player: viewModel.player)
+                } label: {
+                    homeLinkRow(
+                        systemImage: "arrow.down.to.line",
+                        gradient: [Color.blue, Color.teal],
+                        title: L.string("home.downloads"),
+                        subtitle: String(format: L.string("home.tracksCount"), downloadsStore.tracks.count)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        case .browse:
+            MusicBrowseShelves(viewModel: viewModel)
+        case .history:
+            if !viewModel.recentHistory.isEmpty {
+                recentSection
+            }
+        case .empty:
+            emptyState
+        }
+    }
+
+    /// A link row: coloured gradient square with a white icon,
+    /// title + subtitle, chevron.
+    private func homeLinkRow(systemImage: String, gradient: [Color], title: String, subtitle: String) -> some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(LinearGradient(colors: gradient, startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 44, height: 44)
+                .overlay {
+                    Image(systemName: systemImage)
+                        .foregroundStyle(.white)
+                }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Text(subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// The continue-playing card (spec §1): 67pt cover, three
+    /// lines (purple "Continue playing" / title .headline /
+    /// "artist · source · stopped at mm:ss" .subheadline grey),
+    /// purple play.circle.fill on the right. Tap resumes.
+    private func continueCard(_ entry: PlaybackHistoryEntry) -> some View {
+        let track = entry.track
+        return Button {
+            viewModel.playHistoryEntry(entry)
+        } label: {
+            HStack(spacing: 12) {
+                if let cover = track.coverURL {
+                    AsyncImage(url: cover) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.secondary.opacity(0.2)
+                    }
+                    .frame(width: 67, height: 67)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                } else {
+                    Image(systemName: "music.note")
+                        .frame(width: 67, height: 67)
+                        .background(Color.secondary.opacity(0.2))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L.string("home.resume"))
+                        .font(.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.purple)
+                    Text(track.title)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Text("\(track.artist ?? L.string("player.unknownArtist")) · \(sourceName(for: track)) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(entry.lastPositionSeconds)))")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 29))
+                    .foregroundStyle(.purple)
+            }
+            .padding(14)
+            .background(Color.secondary.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// "最近播放": title row with a Clear button, up to 20 rows,
+    /// a "View all" row past 20 (the store caps at 50), per-row
+    /// long-press delete.
+    private var recentSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(L.string("history.title"))
+                    .font(.title3.bold)
+                Spacer()
+                Button(L.string("home.clear")) {
+                    Task { await viewModel.clearHistory() }
+                }
+                .font(.subheadline)
+            }
+            ForEach(viewModel.recentHistory, id: \.track) { entry in
+                historyRow(entry)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        viewModel.playHistoryEntry(entry)
+                    }
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            Task { await viewModel.deleteHistoryEntry(entry) }
+                        } label: {
+                            Label(L.string("home.deleteEntry"), systemImage: "trash")
+                        }
+                    }
+            }
+            if viewModel.recentHistory.count >= 20 {
+                Button {
+                    showAllHistory = true
+                } label: {
+                    HStack {
+                        Text(L.string("home.viewAll"))
+                            .font(.subheadline)
+                        Spacer()
+                        Image(systemName: "chevron.right")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                    } header: {
-                        Text(L.string("home.addSection"))
-                    }
-
-                    if let errorKey = viewModel.errorKey {
-                        Section {
-                            Label(L.string(errorKey), systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.red)
-                        }
-                    }
-
-                    // Search (QQ / NetEase catalogs) is an additional
-                    // entry point next to pasting a playlist link —
-                    // not a replacement for the shelf below. Browse
-                    // (charts / recommended / new albums) and
-                    // Favorites (liked songs and collections) live
-                    // next to it.
-                    Section {
-                        NavigationLink {
-                            MusicSearchView(viewModel: viewModel)
-                        } label: {
-                            Label(L.string("search.title"), systemImage: "magnifyingglass")
-                        }
-                        NavigationLink {
-                            MusicBrowseView(viewModel: viewModel)
-                        } label: {
-                            Label(L.string("browse.title"), systemImage: "square.grid.2x2")
-                        }
-                        NavigationLink {
-                            FavoritesView(viewModel: viewModel)
-                        } label: {
-                            Label(L.string("favorites.title"), systemImage: "heart")
-                        }
-                    }
-
-                    recentHistorySection
-                    collectedPlaylistsSection(containerWidth: geo.size.width)
-                }
-                .navigationTitle(L.string("plugin.title"))
-                // The album/artist destinations live on the root
-                // list: any pushed page (track list, search,
-                // collection page) can set them through the shared
-                // view model and the stack pushes the page.
-                .navigationDestination(isPresented: Binding(
-                    get: { viewModel.albumDestination != nil },
-                    set: { if !$0 { viewModel.albumDestination = nil } }
-                )) {
-                    if let collection = viewModel.albumDestination {
-                        MusicCollectionView(collection: collection, viewModel: viewModel)
                     }
                 }
-                .navigationDestination(isPresented: Binding(
-                    get: { viewModel.artistDestination != nil },
-                    set: { if !$0 { viewModel.artistDestination = nil } }
-                )) {
-                    if let name = viewModel.artistDestination {
-                        MusicArtistView(name: name, viewModel: viewModel)
-                    }
-                }
+                .buttonStyle(.plain)
             }
         }
     }
 
-    /// "收藏歌单": a horizontal shelf of playlist cards (Yingxia
-    /// shelf style), one card per saved playlist — the only
-    /// playlist display; the vertical "我的歌单" list is gone.
-    /// Card width is relative (~42% of the container, capped at
-    /// 220 pt) and card height derives from it, so the shelf fits
-    /// all six Duo morphologies. Tapping a card opens the same
-    /// TrackListView the old list row opened; long-press offers
-    /// Refresh (manual sync) and Delete.
-    /// Recently played tracks (Phase 4): a horizontal row of
-    /// cover cards, newest first. Tapping one plays it (resume
-    /// picks up where it last stopped). Hidden while empty.
-    @ViewBuilder
-    private var recentHistorySection: some View {
-        if !viewModel.recentHistory.isEmpty {
-            Section {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(viewModel.recentHistory, id: \.track.videoId) { entry in
-                            Button {
-                                viewModel.playHistoryEntry(entry)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    if let cover = entry.track.coverURL {
-                                        AsyncImage(url: cover) { image in
-                                            image.resizable().scaledToFill()
-                                        } placeholder: {
-                                            Color.secondary.opacity(0.2)
-                                        }
-                                        .frame(width: 96, height: 96)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                                    } else {
-                                        RoundedRectangle(cornerRadius: 10)
-                                            .fill(Color.secondary.opacity(0.2))
-                                            .frame(width: 96, height: 96)
-                                            .overlay {
-                                                Image(systemName: "music.note")
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                    }
-                                    Text(entry.track.title)
-                                        .font(.caption)
-                                        .lineLimit(1)
-                                        .frame(width: 96, alignment: .leading)
-                                    if let artist = entry.track.artist {
-                                        Text(artist)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                            .frame(width: 96, alignment: .leading)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            } header: {
-                Text(L.string("history.title"))
-            }
-        }
-    }
-
-    private func collectedPlaylistsSection(containerWidth: CGFloat) -> some View {
-        let cardWidth = min(containerWidth * 0.42, 220)
-        // Cover (16:10) + title + count/badge + date rows.
-        let cardHeight = cardWidth * 0.6 + 96
-        return Section {
-            if viewModel.playlists.isEmpty {
-                Text(L.string("home.emptyPlaylists"))
-                    .foregroundStyle(.secondary)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(viewModel.playlists) { playlist in
-                            NavigationLink {
-                                TrackListView(playlist: playlist, viewModel: viewModel)
-                            } label: {
-                                playlistCard(playlist, width: cardWidth, height: cardHeight)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button {
-                                    Task { await viewModel.refresh(playlist) }
-                                } label: {
-                                    Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
-                                }
-                                Button(role: .destructive) {
-                                    viewModel.delete(playlist)
-                                } label: {
-                                    Label(L.string("home.delete"), systemImage: "trash")
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 2)
-                    .padding(.vertical, 2)
-                }
-                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-            }
-        } header: {
-            Text(L.string("home.collectedPlaylists"))
-        }
-    }
-
-    /// One shelf card: cover (the first track's cover, music.note
-    /// placeholder when the list has none), title (2 lines), track
-    /// count + source badge, last-sync date, and the refreshing
-    /// spinner on the card being synced.
-    private func playlistCard(_ playlist: SavedPlaylist, width: CGFloat, height: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let cover = playlist.tracks.first?.coverURL {
+    private func historyRow(_ entry: PlaybackHistoryEntry) -> some View {
+        let track = entry.track
+        return HStack(spacing: 12) {
+            if let cover = track.coverURL {
                 AsyncImage(url: cover) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.secondary.opacity(0.2)
                 }
-                .frame(width: width, height: width * 0.6)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
             } else {
                 Image(systemName: "music.note")
-                    .font(.title)
-                    .foregroundStyle(.secondary)
-                    .frame(width: width, height: width * 0.6)
+                    .frame(width: 48, height: 48)
                     .background(Color.secondary.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(playlist.title)
-                    .font(.headline)
-                    .lineLimit(2)
-                HStack(spacing: 6) {
-                    Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
-                    if let total = playlist.declaredTotalCount, total > playlist.tracks.count {
-                        Text(String(format: L.string("home.declaredTotal"), total))
-                    }
-                    // Source badge: where the list comes from.
-                    Text(sourceBadge(playlist))
-                        .font(.caption2)
-                        .fontWeight(.semibold)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.secondary.opacity(0.15))
-                        .clipShape(Capsule())
-                    if viewModel.refreshingPlaylistId == playlist.playlistId {
-                        ProgressView()
-                    }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track.title)
+                    .font(.subheadline)
+                    .lineLimit(1)
+                Text("\(track.artist ?? L.string("player.unknownArtist")) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(entry.lastPositionSeconds)))")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if viewModel.player.currentTrack?.videoId == track.videoId {
+                if viewModel.player.isResolving {
+                    ProgressView()
+                } else {
+                    Image(systemName: "waveform")
+                        .foregroundStyle(.purple)
                 }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                // Last sync (or the save date before any sync).
-                Text(playlist.effectiveLastSync.formatted(date: .abbreviated, time: .omitted))
+            } else if let duration = track.durationSeconds {
+                Text(formatTrackDuration(duration))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 2)
         }
-        .frame(width: width, height: height, alignment: .top)
     }
 
-    /// The shelf card's source badge: YouTube / Spotify by brand
+    /// Empty state: note icon, "Search for songs", the copy, and
+    /// a Music settings button.
+    private var emptyState: some View {
+        VStack(alignment: .center, spacing: 12) {
+            Image(systemName: "music.note")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+            Text(L.string("home.emptyTitle"))
+                .font(.title2.bold)
+            Text(L.string("home.emptyBody"))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button(L.string("home.musicSettings")) {
+                showSettings = true
+            }
+            .buttonStyle(.bordered)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 32)
+    }
+
+    /// The shelf card's source name: YouTube / Spotify by brand
     /// name, sourced lists by their platform's localised name.
-    private func sourceBadge(_ playlist: SavedPlaylist) -> String {
-        switch playlist.effectiveSource {
+    private func sourceName(for track: PlaylistTrack) -> String {
+        switch track.effectiveSource {
         case .youtube: return "YouTube"
         case .spotify: return "Spotify"
         case .qq: return L.platformName(.qq)
@@ -649,6 +1010,164 @@ struct YTPlaylistHomeView: View {
         case .ext: return L.platformName(.ext)
         }
     }
+}
+
+// MARK: - My playlists (vertical list page)
+
+/// The "我的歌单" list page: one row per saved playlist. The old
+/// vertical list was replaced by a horizontal shelf in 1.0.3; the
+/// 1.0.9 home entry point needs a list page again, so this is a
+/// plain list (cover thumb, title, count, date) opening the same
+/// TrackListView the shelf cards open.
+struct MyPlaylistsView: View {
+    @ObservedObject var viewModel: YTPlaylistViewModel
+
+    var body: some View {
+        List {
+            if viewModel.playlists.isEmpty {
+                Text(L.string("home.emptyPlaylists"))
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(viewModel.playlists) { playlist in
+                    NavigationLink {
+                        TrackListView(playlist: playlist, viewModel: viewModel)
+                    } label: {
+                        HStack(spacing: 12) {
+                            if let cover = playlist.tracks.first?.coverURL {
+                                AsyncImage(url: cover) { image in
+                                    image.resizable().scaledToFill()
+                                } placeholder: {
+                                    Color.secondary.opacity(0.2)
+                                }
+                                .frame(width: 48, height: 48)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                            } else {
+                                Image(systemName: "music.note")
+                                    .frame(width: 48, height: 48)
+                                    .background(Color.secondary.opacity(0.2))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(playlist.title)
+                                    .font(.subheadline)
+                                    .lineLimit(1)
+                                Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if viewModel.refreshingPlaylistId == playlist.playlistId {
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .contextMenu {
+                        Button {
+                            Task { await viewModel.refresh(playlist) }
+                        } label: {
+                            Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
+                        }
+                        Button(role: .destructive) {
+                            viewModel.delete(playlist)
+                        } label: {
+                            Label(L.string("home.delete"), systemImage: "trash")
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle(L.string("home.myPlaylists"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - All recent plays
+
+/// The full recent list (up to the store's 50), with per-entry
+/// delete. Reached from the home "View all" row.
+struct HistoryAllView: View {
+    @ObservedObject var viewModel: YTPlaylistViewModel
+    @State private var entries: [PlaybackHistoryEntry] = []
+
+    var body: some View {
+        List {
+            ForEach(entries, id: \.track) { entry in
+                HStack(spacing: 12) {
+                    if let cover = entry.track.coverURL {
+                        AsyncImage(url: cover) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Color.secondary.opacity(0.2)
+                        }
+                        .frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                    } else {
+                        Image(systemName: "music.note")
+                            .frame(width: 48, height: 48)
+                            .background(Color.secondary.opacity(0.2))
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.track.title)
+                            .font(.subheadline)
+                            .lineLimit(1)
+                        Text("\(entry.track.artist ?? L.string("player.unknownArtist")) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(entry.lastPositionSeconds)))")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    if let duration = entry.track.durationSeconds {
+                        Text(formatTrackDuration(duration))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    viewModel.playHistoryEntry(entry)
+                }
+                .contextMenu {
+                    Button(role: .destructive) {
+                        Task {
+                            await viewModel.deleteHistoryEntry(entry)
+                            entries = await viewModel.loadAllHistory()
+                        }
+                    } label: {
+                        Label(L.string("home.deleteEntry"), systemImage: "trash")
+                    }
+                }
+            }
+            .onDelete { offsets in
+                let doomed = offsets.map { entries[$0] }
+                Task {
+                    for entry in doomed {
+                        await viewModel.deleteHistoryEntry(entry)
+                    }
+                    entries = await viewModel.loadAllHistory()
+                }
+            }
+        }
+        .navigationTitle(L.string("home.historyAll"))
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            entries = await viewModel.loadAllHistory()
+        }
+    }
+}
+
+// MARK: - Duration formatting (shared by the home rows)
+
+/// "m:ss" (or "h:mm:ss" past an hour).
+func formatTrackDuration(_ seconds: Double) -> String {
+    let total = Int(seconds)
+    let hours = total / 3600
+    let minutes = (total % 3600) / 60
+    let secs = total % 60
+    if hours > 0 {
+        return String(format: "%d:%02d:%02d", hours, minutes, secs)
+    }
+    return String(format: "%d:%02d", minutes, secs)
 }
 
 // MARK: - Track list
@@ -816,17 +1335,18 @@ struct TrackListView: View {
     }
 }
 
-// MARK: - Mini player
+// MARK: - Mini player (spec §2)
 //
-// Yingxia's MusicMiniPlayer pattern (design studied, code written
-// fresh): a strip — square cover that crossfades on track change,
-// title/artist, play/pause, next, stop. Tap opens Now Playing;
-// a sideways swipe changes the song (left: next, right: previous),
-// with the content following the finger and fading as it goes.
-// A context menu offers Stop. The thin progress line stays.
-// Root-level persistence is unchanged (1.0.3): the bar lives in
-// YTPlaylistRootView's safeAreaInset, above the NavigationStack,
-// so it survives every navigation push.
+// A 56pt capsule in ultraThinMaterial (no Liquid Glass on iOS 16),
+// pinned by the root view's `.safeAreaInset(edge: .bottom)` —
+// NOT iOS 26's tabViewBottomAccessory. Cover 34pt, title/artist,
+// three 36pt buttons (play-pause / next / close). Tap the body
+// opens Now Playing; a sideways swipe changes the song (left:
+// next, right: previous), with the content following the finger
+// and fading; past the ends of the queue it only gives a quarter.
+// A long-press menu offers Stop only. No progress bar, no volume,
+// no lyrics entry.
+
 struct PlayerBar: View {
     @ObservedObject var player: PlayerViewModel
     /// How far the cover and title follow a sideways swipe, which
@@ -834,113 +1354,105 @@ struct PlayerBar: View {
     @State private var swipe: CGFloat = 0
 
     var body: some View {
-        VStack(spacing: 0) {
+        HStack(spacing: 12) {
+            // Track info: tap to expand into Now Playing.
             HStack(spacing: 12) {
-                // Track info: tap to expand into Now Playing.
-                HStack(spacing: 12) {
-                    if let cover = player.currentTrack?.coverURL {
-                        AsyncImage(url: cover) { image in
-                            image.resizable().scaledToFill()
-                        } placeholder: {
-                            Color.secondary.opacity(0.2)
-                        }
-                        .frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                        // The next song's cover fades in over this
-                        // one, as in Music, rather than cutting to it.
-                        .id(cover)
-                        .transition(.opacity)
-                    } else {
-                        Image(systemName: "music.note")
-                            .frame(width: 44, height: 44)
-                            .background(Color.secondary.opacity(0.2))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                if let cover = player.currentTrack?.coverURL {
+                    AsyncImage(url: cover) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.secondary.opacity(0.2)
                     }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(player.currentTrack?.title ?? "")
-                            .font(.subheadline.weight(.semibold))
+                    .frame(width: 34, height: 34)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    // The next song's cover fades in over this
+                    // one, as in Music, rather than cutting to it.
+                    .id(cover)
+                    .transition(.opacity)
+                } else {
+                    Image(systemName: "music.note")
+                        .frame(width: 34, height: 34)
+                        .background(Color.secondary.opacity(0.2))
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(player.currentTrack?.title ?? "")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    if let errorKey = player.errorKey {
+                        Button(L.string(errorKey)) { player.clearError() }
+                            .font(.caption)
+                            .foregroundStyle(.orange)
                             .lineLimit(1)
-                        if let errorKey = player.errorKey {
-                            Button(L.string(errorKey)) { player.clearError() }
-                                .font(.footnote)
-                                .foregroundStyle(.orange)
-                                .lineLimit(1)
-                        } else {
-                            Text(player.currentTrack?.artist ?? L.string("player.unknownArtist"))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture { player.openNowPlaying() }
-                // Swipe: the cover and title follow the finger and
-                // fade; past the ends of the queue it only gives a
-                // little (resistance), as in Yingxia.
-                .offset(x: swipe)
-                .opacity(1 - min(Double(abs(swipe)) / 120, 0.7))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .clipped()
-                .animation(.easeInOut(duration: 0.35), value: player.currentTrack?.coverURL)
-
-                Spacer()
-
-                Group {
-                    if player.isResolving {
-                        ProgressView()
-                            .frame(width: 36, height: 36)
                     } else {
-                        Button {
-                            player.togglePlayPause()
-                        } label: {
-                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .frame(width: 36, height: 36)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    Button {
-                        player.nextTrack()
-                    } label: {
-                        Image(systemName: "forward.fill")
-                            .frame(width: 36, height: 36)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    // Closes the strip without opening Now Playing
-                    // first; playback stops.
-                    Button {
-                        player.stop()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .frame(width: 36, height: 36)
-                            .contentShape(Rectangle())
+                        Text(player.currentTrack?.artist ?? L.string("player.unknownArtist"))
+                            .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { player.openNowPlaying() }
+            // Swipe: the cover and title follow the finger and
+            // fade; past the ends of the queue it only gives a
+            // little (resistance), as in Yingxia.
+            .offset(x: swipe)
+            .opacity(1 - min(Double(abs(swipe)) / 120, 0.7))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .clipped()
+            .animation(.easeInOut(duration: 0.35), value: player.currentTrack?.coverURL)
+
+            Group {
+                if player.isResolving, !player.isPlaying {
+                    ProgressView()
+                        .frame(width: 36, height: 36)
+                } else if player.errorKey != nil {
+                    Button {
+                        player.clearError()
+                        player.togglePlayPause()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Button {
+                        player.togglePlayPause()
+                    } label: {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
-                .font(.title3)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
-
-            // Thin progress line.
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.secondary.opacity(0.25))
-                        .frame(height: 3)
-                    Capsule()
-                        .fill(Color.accentColor)
-                        .frame(width: progressFraction * geo.size.width, height: 3)
+                Button {
+                    player.nextTrack()
+                } label: {
+                    Image(systemName: "forward.fill")
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .disabled(player.queue?.hasNext != true)
+                // Closes the strip without opening Now Playing
+                // first; playback stops (the resume point stays).
+                Button {
+                    player.stop()
+                } label: {
+                    Image(systemName: "xmark")
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
             }
-            .frame(height: 3)
+            .font(.title3)
         }
-        .background(.regularMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .frame(height: 56)
+        .padding(.horizontal, 16)
+        .background(.ultraThinMaterial, in: Capsule())
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .shadow(radius: 4)
@@ -971,16 +1483,23 @@ struct PlayerBar: View {
                 Label(L.string("player.stop"), systemImage: "xmark")
             }
         }
+        .accessibilityAction(named: Text(L.string("player.openNowPlaying"))) {
+            player.openNowPlaying()
+        }
+        .accessibilityAction(named: Text(L.string("player.next"))) {
+            player.nextTrack()
+        }
+        .accessibilityAction(named: Text(L.string("player.previous"))) {
+            player.previousTrack()
+        }
+        .accessibilityAction(named: Text(L.string("player.stop"))) {
+            player.stop()
+        }
         .fullScreenCover(isPresented: $player.nowPlayingPresented) {
             NowPlayingView(player: player)
         }
         .fullScreenCover(isPresented: $player.videoPresented) {
             VideoPlayerView(player: player)
         }
-    }
-
-    private var progressFraction: Double {
-        guard player.duration > 0 else { return 0 }
-        return min(max(player.currentTime / player.duration, 0), 1)
     }
 }

@@ -1,7 +1,7 @@
 import SwiftUI
 import GnoixPluginKit
 
-// MARK: - 阿罗哈音乐 module
+// MARK: - Aloha module
 //
 // Implements the host `GnoixModule` contract and nothing else. All
 // services come from the injected `GnoixModuleContext` (preferences,
@@ -29,10 +29,10 @@ public final class YTPlaylistModule: GnoixModule {
 
     public static let descriptor = GnoixModuleDescriptor(
         id: "ytplaylist",
-        title: "阿罗哈音乐",
+        title: "Aloha",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.8"
+        version: "1.0.9"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -42,6 +42,34 @@ public final class YTPlaylistModule: GnoixModule {
 
     /// Last context handed to a view, kept only for lifecycle logging.
     private var lastContext: GnoixModuleContext?
+
+    /// Settings-entry registration guard: `ModuleSettingsRegistry.register`
+    /// has no dedup, and `makeRootView` can be called more than once,
+    /// so register exactly once per module lifetime.
+    private var settingsEntryRegistered = false
+
+    /// Register our settings page with the host. The host never calls
+    /// `makeSettingsView` (verified against Gnoix source: zero call
+    /// sites); the host settings page only renders entries the plugin
+    /// registers itself in `ModuleSettingsRegistry`. Without this,
+    /// no settings entry exists at all.
+    private func registerSettingsEntry() {
+        guard !settingsEntryRegistered else { return }
+        settingsEntryRegistered = true
+        ModuleSettingsRegistry.shared.register(ModuleSettingsEntry(
+            moduleID: "ytplaylist",
+            title: "Aloha",
+            iconSystemName: "music.note.list",
+            tintColor: .purple,
+            destination: { [weak self] in
+                guard let self, let context = self.lastContext else {
+                    return AnyView(Text("请先打开一次Aloha"))
+                }
+                let (settingsStore, subscription, lxSources, extSources, healthStore, _, _) = self.sharedStores(context: context)
+                return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore))
+            }
+        ))
+    }
     /// Shared stores, created once from the first context (see the
     /// file comment): the root view and the settings view must see
     /// the same settings and the same channel listing.
@@ -84,6 +112,7 @@ public final class YTPlaylistModule: GnoixModule {
 
     public func makeRootView(context: GnoixModuleContext) -> AnyView {
         lastContext = context
+        registerSettingsEntry()
         let (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore) = sharedStores(context: context)
         return AnyView(YTPlaylistRootView(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, historyStore: historyStore, lyricsStore: lyricsStore))
     }
@@ -99,15 +128,15 @@ public final class YTPlaylistModule: GnoixModule {
     }
 
     public func moduleDidActivate() {
-        lastContext?.logger.log("阿罗哈音乐 module activated", level: .info, tag: "YTPlaylistPlugin")
+        lastContext?.logger.log("Aloha module activated", level: .info, tag: "YTPlaylistPlugin")
     }
 
     public func moduleDidDeactivate() {
-        lastContext?.logger.log("阿罗哈音乐 module deactivated", level: .info, tag: "YTPlaylistPlugin")
+        lastContext?.logger.log("Aloha module deactivated", level: .info, tag: "YTPlaylistPlugin")
     }
 
     public func moduleWillUnload() {
-        lastContext?.logger.log("阿罗哈音乐 module unloading", level: .info, tag: "YTPlaylistPlugin")
+        lastContext?.logger.log("Aloha module unloading", level: .info, tag: "YTPlaylistPlugin")
         lastContext = nil
         sharedSettingsStore = nil
         sharedSubscription = nil
