@@ -20,7 +20,9 @@ implemented, where it lives, and what is deliberately not implemented.
 | 曲目解析（当前形状）：`lockupViewModel`，`contentType == LOCKUP_CONTENT_TYPE_VIDEO`，`contentId` 即 videoId，标题/频道/时长/封面 | yt-dlp `_tab.py` `_extract_lockup_view_model` | `InnerTubeClient.parseLockup(_:)`：标题 `metadata.lockupMetadataViewModel.title.content`；频道取带 `browseEndpoint` 的 metadata 行；时长取缩略图角标文字；封面取最大缩略图 |
 | 曲目解析（旧形状兜底）：`playlistVideoRenderer` | 旧版 InnerTube 响应 | `InnerTubeClient.parseLegacyRenderer(_:)` |
 | 取音频：`POST youtubei/v1/player`，VISIONOS 1.02 客户端 + homepage 现取的 `visitorData`（请求头 `X-Goog-Visitor-Id` + `context.client.visitorData`），免登录免 key | yt-dlp `_base.py` `INNERTUBE_CLIENTS` + `_video.py` 默认客户端；YouTube.js 的 InnerTube session | `InnerTubeClient.resolveAudioURL(videoId:)`。无 visitorData 时一律 `LOGIN_REQUIRED`，有则 `OK`（2026-12-06 实测 3 首 + 第 2 个单子首首） |
-| 音频格式选择：itag 140（m4a AAC）优先，139 兜底；绝不选 251（Opus/WebM，AVPlayer 播不了） | yt-dlp 的格式排序（按需取音频） | 同上。带 `signatureCipher` 的格式直接跳过，不解签 |
+| 音频格式选择：itag 140（m4a AAC）优先，139 兜底；绝不选 251（Opus/WebM，AVPlayer 播不了） | yt-dlp 的格式排序（按需取音频） | 同上。带 `signatureCipher` 的格式直接跳过，不解签。**1.0.2 起：先走 HLS**——`streamingData.hlsManifestUrl` 的默认音频媒体列表优先（LC-AAC 234 高于 HE-AAC 233）；itag 140 只作兜底，因为渐进式 itag 140 DASH m4a 常带空 stts atom，AVPlayer 会把时长报成约 2 倍、后半段放静音（FreeTube iOS CLAUDE.md §7；Spotube；phonto-native）。兜底命中时按已知真实时长钳制时间线并合成自然结束（`PlaybackTimeline.reconciledPlayback`） |
+| 视频格式选择：itag 134（360p）优先，135、136 兜底；无渐进式格式（`formats` 数组为空，无 itag 18/22） | — | `MediaResolution.selectVideoFormatURL`。视频与音频用 `AVMutableComposition` 合成后播放（SmartTubeIOS 同法） |
+| 搜索匹配：`POST youtubei/v1/search`，WEB 客户端，keyless + visitorData | yt-dlp `YoutubeSearchIE` 的搜索对应物 | `InnerTubeClient.searchVideo(query:)`：取第一个 `videoRenderer` 的 videoId。供 Spotify 曲目匹配到 YouTube 用（1.0.2 起） |
 | 直链有时效（约 6 小时）且绑定 IP：播放时现取现用，绝不存盘 | yt-dlp 每次播放都重新解析 | `PlaylistTrack` 模型根本没有音频链接字段；`PlaylistStore` 存盘前还会用测试断言没有 `googlevideo` 字样 |
 | 歌单链接解析：playlist/watch/embed/ youtu.be / music.youtube.com / 裸 ID | yt-dlp `YoutubeIE._match_id()` 的 playlist 对应物 | `Sources/YTPlaylistCore/PlaylistURLParser.swift` |
 | 队列：顺序 / 随机 / 循环（关/全部/单曲） | 各播放器的队列逻辑 | `Sources/YTPlaylistCore/PlaybackQueue.swift`（纯逻辑，Linux 可测） |
@@ -53,3 +55,5 @@ implemented, where it lives, and what is deliberately not implemented.
 - 例单（标题“音乐”）：列表标 1,051 首，实际可播 **955 首**（10 页，每页 100 首，去重后；90 首已死：50 首标题不可见、40 首“视频不可用”）。
 - 第二单（Lofi Girl Compilations & Mixes）：78 集，1 页 76 首（余下 2 首在续页），首首可播。
 - 取音频：VISIONOS + visitorData，3 首测试视频 + 第二单首首全部 `playabilityStatus: OK`，itag 140 直链，`expiresInSeconds` 21540（约 6 小时），Range 取回 HTTP 206 `audio/mp4` 1024 字节。
+- 1.0.2（2026-12-07）：HLS 优先——VISIONOS 响应含 `hlsManifestUrl`，主列表含两路音频（itag 233 HE-AAC、234 LC-AAC，均 DEFAULT=YES），234 媒体列表 51 段、#EXTINF 合计 258.72 s、#EXT-X-ENDLIST；live 检查解析到 HLS 播放列表 URL（`application/vnd.apple.mpegurl`），真实时长与列表一致，itag 140 兜底仍 Range 取回 HTTP 206 `audio/mp4`。
+- Spotify 读单（2026-12-07）：embed 页 `__NEXT_DATA__` 含歌单名 + 曲目列表 + 匿名 token；"Today's Top Hits" 取回 50 首全单；Web API 从数据中心 IP 回 HTTP 429、Retry-After 约 7 小时，故 embed 优先、API 只补超 100 首的余量。
