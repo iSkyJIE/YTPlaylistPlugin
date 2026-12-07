@@ -471,15 +471,18 @@ struct TrackListView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            switch currentPlaylist.effectiveSource {
-            case .qq, .netease, .kuwo, .migu:
+            // Sourced playlists (QQ / NetEase / Kuwo / Migu) come from
+            // search results, not from a pasted link, so they show a
+            // note. A `switch` with a `break`-only case is not allowed
+            // inside a ViewBuilder — it makes the compiler fail with
+            // "failed to produce diagnostic for expression" — so this
+            // is a plain `if`.
+            if [.qq, .netease, .kuwo, .migu].contains(currentPlaylist.effectiveSource) {
                 Section {
                     Label(L.string("tracklist.sourceNote"), systemImage: "info.circle")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-            case .youtube, .spotify:
-                break
             }
             Section {
                 ForEach(Array(currentPlaylist.tracks.enumerated()), id: \.element.id) { index, track in
