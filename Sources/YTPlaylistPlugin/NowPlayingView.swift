@@ -894,40 +894,58 @@ struct NowPlayingView: View {
 // (iOS 26, no namespace wired here).
 struct NowPlayingOpening: View {
     @ObservedObject var player: PlayerViewModel
-    @State private var phase = Phase.opening
+    /// The opening phase lives in a retained object, NOT in @State.
+    /// The `landed` closure (stored on the display-link controller)
+    /// and the fade Task both write the phase; if the view is
+    /// dismantled while either is still alive, a @State write goes
+    /// through dead SwiftUI graph storage (unowned load, SIGABRT —
+    /// the 1.0.27 crash, and again in 1.0.28 despite the dismantle
+    /// hook and the window guard, which only stop the link when
+    /// the teardown actually delivers them). A write to this
+    /// object is always safe: the closure retains the object, so
+    /// it outlives the view, and with no observers left the
+    /// @Published send is a no-op. Yingxia keeps `phase` in
+    /// @State because in its app teardown always delivers
+    /// viewWillDisappear; in the plugin/host environment it can
+    /// bypass it, so the state ownership is the adaptation.
+    @StateObject private var phaseStore = PhaseStore()
     @StateObject private var averageColor = CoverAverageColor()
-    /// The fade-out clock. Cancelled in `onDisappear`: like the
-    /// display link, it must not write to this view's @State after
-    /// the view is dismantled (same SIGABRT class as the 1.0.27
-    /// crash — a late write to dead SwiftUI graph storage).
-    @State private var fadeTask: Task<Void, Never>?
 
     /// The dots alone, then the player fading in over them,
     /// then the player alone (the spinner and its clock gone).
     private enum Phase { case opening, fading, open }
 
+    /// Retained phase holder for the opening gate (see above).
+    /// The fade clock lives here too, for the same reason: the
+    /// `landed` closure cancels and stores it, so it must not
+    /// be @State either.
+    final class PhaseStore: ObservableObject {
+        @Published var phase = Phase.opening
+        var fadeTask: Task<Void, Never>?
+    }
+
     var body: some View {
         ZStack {
-            if phase != .open {
+            if phaseStore.phase != .open {
                 NowPlayingWait(player: player, tint: averageColor.color)
             }
-            if phase != .opening {
+            if phaseStore.phase != .opening {
                 NowPlayingView(player: player)
                     .transition(.opacity)
             }
         }
         .background {
             PresentationLanded {
-                guard phase == .opening else { return }
-                withAnimation(.easeOut(duration: 0.25)) { phase = .fading }
-                fadeTask?.cancel()
-                fadeTask = Task {
+                guard phaseStore.phase == .opening else { return }
+                withAnimation(.easeOut(duration: 0.25)) { phaseStore.phase = .fading }
+                phaseStore.fadeTask?.cancel()
+                phaseStore.fadeTask = Task {
                     try? await Task.sleep(for: .seconds(0.25))
-                    if phase == .fading { phase = .open }
+                    if phaseStore.phase == .fading { phaseStore.phase = .open }
                 }
             }
         }
-        .onDisappear { fadeTask?.cancel() }
+        .onDisappear { phaseStore.fadeTask?.cancel() }
         .onAppear {
             averageColor.load(url: player.currentTrack?.coverURL)
         }
