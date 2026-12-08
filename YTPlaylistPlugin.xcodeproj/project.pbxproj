@@ -74,6 +74,7 @@
 		200000000000000000000057 /* GlassKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000057 /* GlassKit.swift */; };
 		200000000000000000000058 /* LiveScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000058 /* LiveScene.swift */; };
 		200000000000000000000087 /* TurntableStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000087 /* TurntableStage.swift */; };
+		200000000000000000000088 /* ColorThemes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000088 /* ColorThemes.swift */; };
 		200000000000000000000020 /* GnoixPluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 300000000000000000000020 /* GnoixPluginKit.framework */; };
 		200000000000000000000021 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 		200000000000000000000080 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000080 /* VinylBase.png */; };
@@ -153,6 +154,7 @@
 		300000000000000000000057 /* GlassKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassKit.swift; sourceTree = "<group>"; };
 		300000000000000000000058 /* LiveScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveScene.swift; sourceTree = "<group>"; };
 		300000000000000000000087 /* TurntableStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurntableStage.swift; sourceTree = "<group>"; };
+		300000000000000000000088 /* ColorThemes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorThemes.swift; sourceTree = "<group>"; };
 		300000000000000000000022 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000023 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000020 /* GnoixPluginKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GnoixPluginKit.framework; path = "$(GNOIX_PATH)/GnoixPluginKit.framework"; sourceTree = SOURCE_ROOT; };
@@ -273,7 +275,8 @@
 				300000000000000000000056 /* MusicPlayerSkins.swift */,
 				300000000000000000000057 /* GlassKit.swift */,
 				300000000000000000000058 /* LiveScene.swift */,
-				300000000000000000000087 /* TurntableStage.swift */
+				300000000000000000000087 /* TurntableStage.swift */,
+				300000000000000000000088 /* ColorThemes.swift */
 			);
 			path = YTPlaylistPlugin;
 			sourceTree = "<group>";
@@ -449,7 +452,8 @@
 				200000000000000000000056 /* MusicPlayerSkins.swift in Sources */,
 				200000000000000000000057 /* GlassKit.swift in Sources */,
 				200000000000000000000058 /* LiveScene.swift in Sources */,
-				200000000000000000000087 /* TurntableStage.swift in Sources */
+				200000000000000000000087 /* TurntableStage.swift in Sources */,
+				200000000000000000000088 /* ColorThemes.swift in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
