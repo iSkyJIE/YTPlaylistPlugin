@@ -683,6 +683,56 @@ struct NowPlayingView: View {
 
 }
 
+// MARK: - Now Playing opening (1.0.14)
+//
+// The full-screen player while it opens, after Yingxia's
+// `MusicNowPlayingOpening`: the page is built only once the
+// cover has landed, so it is never laid out mid-transition at
+// a half-way size. Until then the dark ground, a close button
+// and the loading dots — the user is never stuck on a blank
+// screen. The 0.25s matches the fade Yingxia uses.
+struct NowPlayingOpening: View {
+    @ObservedObject var player: PlayerViewModel
+    @State private var landed = false
+
+    var body: some View {
+        ZStack {
+            if landed {
+                NowPlayingView(player: player)
+                    .transition(.opacity)
+            } else {
+                Color.black.ignoresSafeArea()
+                VStack {
+                    HStack {
+                        Button { player.closeNowPlaying() } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 16, weight: .semibold))
+                                .frame(width: 40, height: 40)
+                                .background(.white.opacity(0.14), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.white)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    Spacer()
+                    ProgressView()
+                        .tint(.white)
+                    Spacer()
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: landed)
+        .onAppear {
+            Task {
+                try? await Task.sleep(for: .seconds(0.25))
+                landed = true
+            }
+        }
+    }
+}
+
 // MARK: - Repeat Off icon
 
 /// Two small hand-drawn right arrows (Yingxia's repeat-off

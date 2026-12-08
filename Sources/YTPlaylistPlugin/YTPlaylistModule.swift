@@ -45,7 +45,7 @@ public final class YTPlaylistModule: GnoixModule {
         title: "Aloha",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.13"
+        version: "1.0.14"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -272,8 +272,8 @@ public final class YTPlaylistModule: GnoixModule {
 // host floating bar is the single mini player on every tab in
 // theory — in practice it never appears for Jack (see the root
 // view's safeAreaInset note), so the root view pins its own
-// PlayerBar again and the full-screen covers live on the bar,
-// not on the presenter.
+// PlayerBar again. The full-screen covers live on the presenter
+// (1.0.14), not on the bar.
 extension YTPlaylistModule: GnoixNowPlayingProviding {
     public var hasTrack: Bool { trackSubject.value }
 
@@ -296,16 +296,26 @@ extension YTPlaylistModule: GnoixNowPlayingProviding {
     }
 }
 
-/// Host-mounted full-player presenter (1.0.12, covers moved back
-/// to the bar in 1.0.13): an invisible view mounted at the host
-/// root. It owns no presentation any more — the two full-screen
-/// covers live on PlayerBar itself, which is the view that is
-/// always mounted while a track plays. Kept as the presenter's
-/// mount point so the host's Now Playing wiring stays intact.
+/// Host-mounted full-player presenter (1.0.14): the host mounts
+/// this at its root, outside the tab tree ("独立隔离全屏音乐播放器
+/// 承载器"), so the full-screen covers get the host-root window
+/// and traits — the same place Yingxia's player lives in its own
+/// app. In 1.0.10/1.0.11 and 1.0.13 the covers lived on the
+/// PlayerBar inside the tab instead, and on the Duo that cover
+/// got a container wider than the outer screen (rows spread past
+/// the right edge, the "..." menu rendered as an iPad popover):
+/// the same layout code, the wrong container. The bar still owns
+/// the tap; the presenter owns the presentation.
 private struct NowPlayingPresenter: View {
     @ObservedObject var player: PlayerViewModel
 
     var body: some View {
         Color.clear
+            .fullScreenCover(isPresented: $player.nowPlayingPresented) {
+                NowPlayingOpening(player: player)
+            }
+            .fullScreenCover(isPresented: $player.videoPresented) {
+                VideoPlayerView(player: player)
+            }
     }
 }

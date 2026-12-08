@@ -11,10 +11,12 @@ import SwiftUI
 // style has one. There is no `LiquidGlassSupport.current`
 // kill-switch here: on iOS 26 the glass is always on.
 //
-// Scope is the HOME page only (toolbar icon buttons, search kind
+// Scope was the HOME page only (toolbar icon buttons, search kind
 // chips / filter menus, capsule/action buttons, the continue
-// card). The player skins and the mini player bar are NOT touched
-// by this file.
+// card). Since 1.0.14 the mini player bar and the big-screen
+// panel use it too (`.glassSurface(.regular.interactive(), in:
+// Capsule())` for the bar, `contentPanel` for the panel). The
+// player skins still do not.
 //
 // What Yingxia does on iPhone, and what this port copies:
 // - Toolbar icon buttons: 44pt glass circles

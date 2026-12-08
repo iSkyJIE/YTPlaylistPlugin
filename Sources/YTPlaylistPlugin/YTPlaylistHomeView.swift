@@ -487,19 +487,21 @@ struct YTPlaylistRootView: View {
             .sheet(item: $viewModel.addToPlaylistTrack) { track in
                 AddToPlaylistSheet(track: track, viewModel: viewModel)
             }
-            // The in-tab mini bar (1.0.10/1.0.11, restored in
+            // The in-tab strip (1.0.10/1.0.11, restored in
             // 1.0.13): 1.0.12 removed it and delegated to the
             // host's floating bar, but the host bar never appears
             // for Jack — ContentView subscribes to the track
             // publisher before this module registers, so it keeps
             // listening to the Empty fallback and never learns a
-            // track is playing. The bar lives here again, exactly
-            // as before. The host registration stays as well, in
-            // case it helps the status bar.
+            // track is playing. The strip lives here again. The
+            // strip itself observes the player (1.0.14): the root
+            // view only observes the view model, so a nested
+            // `player.currentTrack` read in this body never
+            // re-evaluated when playback started — in 1.0.13 the
+            // bar only appeared after a tab switch or a return
+            // from the desktop forced a redraw.
             .safeAreaInset(edge: .bottom) {
-                if viewModel.player.currentTrack != nil {
-                    PlayerBar(player: viewModel.player)
-                }
+                PlayerStrip(player: viewModel.player)
             }
             .onAppear {
                 Task { await viewModel.autoSyncAllIfNeeded() }
@@ -1493,17 +1495,283 @@ struct TrackListView: View {
     }
 }
 
+// MARK: - Bottom strip (1.0.14)
+//
+// The strip the root view pins with `.safeAreaInset(edge:
+// .bottom)`. It observes the player itself, so it appears the
+// moment a track starts (the root view only observes the view
+// model). Compact width shows the 56pt capsule bar; regular
+// width (the unfolded inner screen) shows Yingxia's
+// `MusicNowPlaying` panel instead (MusicPlayerViews.swift).
+private struct PlayerStrip: View {
+    @ObservedObject var player: PlayerViewModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        if player.currentTrack != nil {
+            if sizeClass == .regular {
+                NowPlayingPanel(player: player)
+            } else {
+                PlayerBar(player: player)
+            }
+        }
+    }
+}
+
+/// The big-screen bottom panel (1.0.14, ported from Yingxia's
+/// `MusicNowPlaying` in App/MusicPlayerViews.swift, GPL-3.0):
+/// 52pt cover, title + artist · queue position, the current
+/// lyric line, the drag-seek progress row, and the format line;
+/// the controls sit in the header row. Yingxia's numbers: inner
+/// padding 14, `contentPanel(cornerRadius: 20)`, max width 1240
+/// (`Layout.maxWidth`), outer gutter 16 (`Layout.gutter`) and
+/// 10pt bottom. The lyric line and the lyrics button open Now
+/// Playing; the panel has no channels sheet of its own (channel
+/// switching lives in Settings), so the video button appears
+/// only when the track has video.
+struct NowPlayingPanel: View {
+    @ObservedObject var player: PlayerViewModel
+    @State private var scrubbing: Double?
+    @State private var scrubOrigin: (position: Double, x: CGFloat)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                Button { player.openNowPlaying() } label: {
+                    HStack(spacing: 14) {
+                        cover
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(player.currentTrack?.title ?? "")
+                                .font(.headline)
+                                .lineLimit(1)
+                            Text(artistLine)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Spacer(minLength: 8)
+                panelControls
+            }
+            lyricLine
+            progressRow
+            statusLine
+        }
+        .padding(14)
+        .contentPanel(cornerRadius: 20)
+        .frame(maxWidth: 1240)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
+    }
+
+    private var cover: some View {
+        Group {
+            if let coverURL = player.currentTrack?.coverURL {
+                AsyncImage(url: coverURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.2)
+                }
+                .frame(width: 52, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                Image(systemName: "music.note")
+                    .frame(width: 52, height: 52)
+                    .background(Color.secondary.opacity(0.2))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+        }
+    }
+
+    private var artistLine: String {
+        let artist = player.currentTrack?.displayArtist ?? L.string("player.unknownArtist")
+        if let queue = player.queuePositionText {
+            return artist + " · " + queue
+        }
+        return artist
+    }
+
+    private var panelControls: some View {
+        HStack(spacing: 8) {
+            if (player.queue?.tracks.count ?? 0) > 1 {
+                Button { player.previousTrack() } label: {
+                    Image(systemName: "backward.fill").frame(width: 22)
+                }
+                .buttonStyle(GlassButtonStyle())
+                .accessibilityLabel(L.string("player.previous"))
+            }
+            if player.errorKey != nil {
+                Button { player.retryCurrentTrack() } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 22)
+                }
+                .buttonStyle(GlassButtonStyle(prominent: true))
+                .accessibilityLabel(L.string("player.retry"))
+            } else {
+                Button { player.togglePlayPause() } label: {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").frame(width: 22)
+                }
+                .buttonStyle(GlassButtonStyle(prominent: true))
+                .disabled(player.isResolving)
+                .accessibilityLabel(L.string(player.isPlaying ? "player.pause" : "player.play"))
+            }
+            if (player.queue?.tracks.count ?? 0) > 1 {
+                Button { player.nextTrack() } label: {
+                    Image(systemName: "forward.fill").frame(width: 22)
+                }
+                .buttonStyle(GlassButtonStyle())
+                .disabled(player.queue?.hasNext != true)
+                .accessibilityLabel(L.string("player.next"))
+            }
+            Button { player.openNowPlaying() } label: {
+                Image(systemName: "quote.bubble").frame(width: 22)
+            }
+            .buttonStyle(GlassButtonStyle())
+            .accessibilityLabel(L.string("lyrics.title"))
+            if player.showsVideoAction {
+                Button { player.openVideoPlayer() } label: {
+                    Image(systemName: "play.rectangle").frame(width: 22)
+                }
+                .buttonStyle(GlassButtonStyle())
+                .accessibilityLabel(L.string("nowplaying.playMV"))
+            }
+            Button { player.stop() } label: {
+                Image(systemName: "xmark").frame(width: 22)
+            }
+            .buttonStyle(GlassButtonStyle())
+            .accessibilityLabel(L.string("player.stop"))
+        }
+        .labelStyle(.iconOnly)
+    }
+
+    /// The line being sung, shown as it changes (Yingxia's
+    /// `lyricLine`): only when the loaded lyric has timings.
+    @ViewBuilder private var lyricLine: some View {
+        if let store = player.lyricsStore,
+           let lyrics = store.lyrics,
+           lyrics.lines.contains(where: { $0.time > 0 }),
+           let index = store.lineIndex(at: player.currentTime + store.timeOffset),
+           !lyrics.lines[index].text.isEmpty {
+            Button { player.openNowPlaying() } label: {
+                Text(store.displayText(lyrics.lines[index].text))
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .id(index)
+                    .transition(.opacity)
+            }
+            .buttonStyle(.plain)
+            .animation(.easeInOut(duration: 0.25), value: index)
+        }
+    }
+
+    /// Elapsed time, the 8pt capsule drag-seek bar (drag from the
+    /// origin, tap to jump — Yingxia's `progress`, the same
+    /// gesture as our `SeekBar`), total time.
+    private var progressRow: some View {
+        let total = max(player.duration, 1)
+        let position = scrubbing ?? min(player.currentTime, total)
+        return HStack(spacing: 10) {
+            Text(formatTime(position))
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                let fraction = total > 0 ? min(1, max(0, position / total)) : 0
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.quaternary)
+                    Capsule().fill(Color.accentColor)
+                        .frame(width: max(0, width * CGFloat(fraction)))
+                }
+                .frame(height: 8)
+                .frame(maxHeight: .infinity)
+                .contentShape(.rect)
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard player.duration > 0, width > 0 else { return }
+                        let start = scrubOrigin ?? (position, value.startLocation.x)
+                        scrubOrigin = start
+                        scrubbing = min(max(0, start.position + Double((value.location.x - start.x) / width) * total), total)
+                    }
+                    .onEnded { value in
+                        defer { scrubbing = nil; scrubOrigin = nil }
+                        guard player.duration > 0, width > 0 else { return }
+                        let tapped = hypot(value.translation.width, value.translation.height) < 6
+                        let target = tapped ? total * Double(min(max(0, value.startLocation.x / width), 1)) : (scrubbing ?? position)
+                        player.seek(to: target)
+                    })
+            }
+            .frame(height: 22)
+            .opacity(player.currentTrack != nil && player.duration > 0 ? 1 : 0.5)
+            .allowsHitTesting(player.currentTrack != nil && player.duration > 0)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L.string("player.scrubber"))
+            .accessibilityValue(formatTime(position) + " / " + formatTime(total))
+            .accessibilityAdjustableAction { direction in
+                player.seek(to: min(max(0, player.currentTime + (direction == .increment ? 10 : -10)), total))
+            }
+            Text(player.duration > 0 ? formatTime(player.duration) : "--:--")
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// The format actually read ("HLS" / "itag 140" / channel),
+    /// resolving, or the failure — its own full-width line, so
+    /// the format is never cut short beside the controls.
+    @ViewBuilder private var statusLine: some View {
+        if let errorKey = player.errorKey {
+            Text(L.string(errorKey))
+                .font(.caption.weight(.medium))
+                .monospacedDigit()
+                .lineLimit(2)
+                .foregroundStyle(.orange)
+        } else if player.isResolving {
+            Text(L.string("nowplaying.resolving"))
+                .font(.caption.weight(.medium))
+                .monospacedDigit()
+                .lineLimit(2)
+                .foregroundStyle(.secondary)
+        } else if let label = player.audioSourceLabel {
+            Text(label)
+                .font(.caption.weight(.medium))
+                .monospacedDigit()
+                .lineLimit(2)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 // MARK: - Mini player (spec §2)
 //
-// A 56pt capsule in ultraThinMaterial (no Liquid Glass on iOS 16),
-// pinned by the root view's `.safeAreaInset(edge: .bottom)` —
-// NOT iOS 26's tabViewBottomAccessory. Cover 34pt, title/artist,
+// A 56pt capsule in real Liquid Glass on iOS 26
+// (`.glassSurface(.regular.interactive(), in: Capsule())`, as
+// in Yingxia's `MusicMiniPlayer`; ultraThinMaterial below iOS
+// 26), pinned by the root view's `.safeAreaInset(edge: .bottom)`
+// — NOT iOS 26's tabViewBottomAccessory. Cover 34pt, title/artist,
 // three 36pt buttons (play-pause / next / close). Tap the body
 // opens Now Playing; a sideways swipe changes the song (left:
 // next, right: previous), with the content following the finger
 // and fading; past the ends of the queue it only gives a quarter.
 // A long-press menu offers Stop only. No progress bar, no volume,
 // no lyrics entry.
+
+/// Yingxia's play/pause morph (MusicMiniPlayer): the symbol
+/// cross-fades instead of swapping. iOS 17+ only.
+extension View {
+    @ViewBuilder func playPauseSymbolTransition() -> some View {
+        if #available(iOS 17, *) {
+            contentTransition(.symbolEffect(.replace))
+        } else {
+            self
+        }
+    }
+}
 
 struct PlayerBar: View {
     @ObservedObject var player: PlayerViewModel
@@ -1580,6 +1848,7 @@ struct PlayerBar: View {
                         player.togglePlayPause()
                     } label: {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .playPauseSymbolTransition()
                             .frame(width: 36, height: 36)
                             .contentShape(Rectangle())
                     }
@@ -1600,6 +1869,7 @@ struct PlayerBar: View {
                     player.stop()
                 } label: {
                     Image(systemName: "xmark")
+                        .font(.body)
                         .frame(width: 36, height: 36)
                         .contentShape(Rectangle())
                         .foregroundStyle(.secondary)
@@ -1609,11 +1879,11 @@ struct PlayerBar: View {
             .font(.title3)
         }
         .frame(height: 56)
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .glassSurface(.regular.interactive(), in: Capsule())
         .padding(.horizontal, 16)
-        .background(.ultraThinMaterial, in: Capsule())
-        .padding(.horizontal, 12)
         .padding(.bottom, 8)
-        .shadow(radius: 4)
         // A swipe across the strip changes the song: left for the
         // next, right for the one before.
         .simultaneousGesture(DragGesture(minimumDistance: 16)
@@ -1653,17 +1923,10 @@ struct PlayerBar: View {
         .accessibilityAction(named: Text(L.string("player.stop"))) {
             player.stop()
         }
-        // The full-screen presentations live on the bar itself
-        // (1.0.10/1.0.11, restored in 1.0.13): the bar is the
-        // view that is always mounted while a track plays, so
-        // tapping it always opens Now Playing — the 1.0.12
-        // presenter at the host root only mounts after the host
-        // re-evaluates past registration, which may never happen.
-        .fullScreenCover(isPresented: $player.nowPlayingPresented) {
-            NowPlayingView(player: player)
-        }
-        .fullScreenCover(isPresented: $player.videoPresented) {
-            VideoPlayerView(player: player)
-        }
+        // The full-screen presentations live on the host-root
+        // presenter (1.0.14), not on this bar: the bar sits
+        // inside the host tab, and on the Duo its cover got a
+        // container wider than the outer screen. See
+        // NowPlayingPresenter.
     }
 }
