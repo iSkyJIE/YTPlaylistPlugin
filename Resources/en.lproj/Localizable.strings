@@ -305,8 +305,6 @@
 "nowplaying.info.duration" = "Duration";
 "nowplaying.info.source" = "Source";
 "nowplaying.info.quality" = "Audio Quality";
-"skin.refusal.title" = "Glass and Studio styles are for Pro members only.";
-"skin.refusal.usedUp" = "Your %@ free tries are used up.";
 "download.notReady" = "Downloads are not ready yet";
 "download.failed" = "Download failed";
 "download.hlsUnsupported" = "This audio is a stream and cannot be downloaded";
@@ -320,8 +318,6 @@
 "settings.audioQuality.losslessOnly" = "Lossless Only";
 "settings.audioQualityNote109" = "“Lossless First” plays the best lossy version and labels it when no channel offers lossless audio; “Lossless Only” stops playback instead. “High” and “Standard” make every channel serve 320 or 128 kbps lossy audio, using much less data.";
 "settings.styleFootnote" = "How Now Playing looks. You can also switch it from a song’s “More” menu.";
-"settings.proNote" = "Glass and Studio styles are for Pro members only.";
-"settings.skinTriesLeft" = "%@: %d free tries left";
 "settings.glassTint.light" = "Light";
 "settings.glassTint.dark" = "Dark";
 "settings.ttml.title" = "TTML Lyrics";
