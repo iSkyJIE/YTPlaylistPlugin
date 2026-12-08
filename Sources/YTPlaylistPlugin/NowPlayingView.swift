@@ -896,6 +896,11 @@ struct NowPlayingOpening: View {
     @ObservedObject var player: PlayerViewModel
     @State private var phase = Phase.opening
     @StateObject private var averageColor = CoverAverageColor()
+    /// The fade-out clock. Cancelled in `onDisappear`: like the
+    /// display link, it must not write to this view's @State after
+    /// the view is dismantled (same SIGABRT class as the 1.0.27
+    /// crash — a late write to dead SwiftUI graph storage).
+    @State private var fadeTask: Task<Void, Never>?
 
     /// The dots alone, then the player fading in over them,
     /// then the player alone (the spinner and its clock gone).
@@ -915,12 +920,14 @@ struct NowPlayingOpening: View {
             PresentationLanded {
                 guard phase == .opening else { return }
                 withAnimation(.easeOut(duration: 0.25)) { phase = .fading }
-                Task {
+                fadeTask?.cancel()
+                fadeTask = Task {
                     try? await Task.sleep(for: .seconds(0.25))
                     if phase == .fading { phase = .open }
                 }
             }
         }
+        .onDisappear { fadeTask?.cancel() }
         .onAppear {
             averageColor.load(url: player.currentTrack?.coverURL)
         }
@@ -983,6 +990,16 @@ private struct PresentationLanded: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> Controller { Controller(landed: landed) }
     func updateUIViewController(_ controller: Controller, context: Context) { controller.landed = landed }
 
+    /// SwiftUI's teardown hook. Without this, a display link created in
+    /// `viewWillAppear` can keep firing after the view is dismantled:
+    /// the link retains the controller, `follow()` then calls the stored
+    /// `landed` closure, and that closure writes to the dismantled view's
+    /// @State — an unowned load on dead SwiftUI graph storage, SIGABRT
+    /// (signal 6, `swift_unownedRetainStrong` in `follow()`, seen on device
+    /// 2026-12-08 08:05 HST). `viewWillDisappear` alone does not cover
+    /// every dismantle path.
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) { controller.stop() }
+
     final class Controller: UIViewController {
         var landed: @MainActor () -> Void
         private var link: CADisplayLink?
@@ -1032,6 +1049,15 @@ private struct PresentationLanded: UIViewControllerRepresentable {
             stop()
         }
 
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            stop()
+        }
+
+        deinit {
+            stop()
+        }
+
         @objc private func follow() {
             guard let window = view.window else { return }
             let full = window.layer.bounds.size
@@ -1065,10 +1091,15 @@ private struct PresentationLanded: UIViewControllerRepresentable {
 
         private func land() {
             stop()
+            // A late fallback/coordinator call must not write to a view
+            // that is no longer on screen (see dismantle note above).
+            guard view.window != nil else { return }
             landed()
         }
 
-        private func stop() {
+        /// Stops the display link and the fallback. Internal (not
+        /// private) so `dismantleUIViewController` can call it.
+        func stop() {
             link?.invalidate()
             link = nil
             fallback?.cancel()
