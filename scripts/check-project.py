@@ -274,8 +274,8 @@ check(re.search(r"<key>GnoixPluginEntryClass</key>\s*<string>%s</string>" % re.e
 entry_src = open(os.path.join(ROOT, "Sources/YTPlaylistPlugin/YTPlaylistPluginEntry.swift")).read()
 check('@objc(%s)' % manifest["entryClass"] in entry_src, "@objc entry class matches manifest entryClass")
 check(manifest["binaryPath"] == "YTPlaylistPlugin.framework/YTPlaylistPlugin", "manifest binaryPath is the framework binary")
-check(re.search(r"<key>CFBundleIdentifier</key>\s*<string>com\.gnoix\.plugin\.ytplaylist</string>", plist) is not None,
-      "plist bundle id is com.gnoix.plugin.ytplaylist")
+check(re.search(r"<key>CFBundleIdentifier</key>\s*<string>com\.gnoix\.plugin\.aloha</string>", plist) is not None,
+      "plist bundle id is com.gnoix.plugin.aloha")
 
 # 4. forbidden content in Swift sources (and everywhere except docs)
 swift_files = []

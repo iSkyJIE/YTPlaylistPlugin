@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the YTPlaylistPlugin framework with Xcode and assemble a
-# YTPlaylistPlugin.gnoixplugin directory (manifest.json + framework),
+# Aloha.gnoixplugin directory (manifest.json + framework),
 # then zip it for installation into Gnoix (Documents/Plugins).
 #
 #   GNOIX_PATH=~/workspace/Gnoix ./scripts/package-plugin.sh
@@ -40,7 +40,7 @@ fi
 
 VERSION="$(python3 -c "import json; print(json.load(open('manifest.json'))['version'])")"
 BUILD_DIR="$(pwd)/build"
-PLUGIN_DIR="$BUILD_DIR/YTPlaylistPlugin.gnoixplugin"
+PLUGIN_DIR="$BUILD_DIR/Aloha.gnoixplugin"
 
 rm -rf "$BUILD_DIR"
 mkdir -p "$PLUGIN_DIR"
@@ -75,23 +75,23 @@ python3 scripts/check-project.py
 python3 -c "
 import json, plistlib
 m = json.load(open('$PLUGIN_DIR/manifest.json'))
-assert m['id'] == 'ytplaylist' and m['entryClass'] == 'YTPlaylistPluginEntry', m
+assert m['id'] == 'aloha' and m['entryClass'] == 'YTPlaylistPluginEntry', m
 with open('$PLUGIN_DIR/YTPlaylistPlugin.framework/Info.plist', 'rb') as f:
     info = plistlib.load(f)
-assert info['GnoixPluginID'] == 'ytplaylist', info
+assert info['GnoixPluginID'] == 'aloha', info
 assert info['GnoixPluginEntryClass'] == 'YTPlaylistPluginEntry', info
 print('packaged manifest + embedded Info.plist agree')
 "
 
 cd "$BUILD_DIR"
-zip -qr "YTPlaylistPlugin-${VERSION}.gnoixplugin.zip" "YTPlaylistPlugin.gnoixplugin"
+zip -qr "Aloha-${VERSION}.gnoixplugin.zip" "Aloha.gnoixplugin"
 
 echo
 echo "Done:"
 echo "  $PLUGIN_DIR"
-echo "  $BUILD_DIR/YTPlaylistPlugin-${VERSION}.gnoixplugin.zip"
+echo "  $BUILD_DIR/Aloha-${VERSION}.gnoixplugin.zip"
 echo
-echo "Install: copy YTPlaylistPlugin.gnoixplugin into Gnoix Documents/Plugins"
+echo "Install: copy Aloha.gnoixplugin into Gnoix Documents/Plugins"
 echo "(Files app -> Gnoix -> Plugins, or via the host's plugin import),"
 echo "then restart Gnoix. The host re-signs the plugin with its own"
 echo "certificate on first load; a restart is required after install."

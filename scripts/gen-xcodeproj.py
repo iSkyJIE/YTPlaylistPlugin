@@ -422,7 +422,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t\t"@loader_path/Frameworks",
 \t\t\t\t);
 \t\t\t\tMACH_O_TYPE = mh_dylib;
-\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.gnoix.plugin.ytplaylist;
+\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.gnoix.plugin.aloha;
 \t\t\t\tPRODUCT_NAME = "$(TARGET_NAME)";
 \t\t\t\tSDKROOT = iphoneos;
 \t\t\t\tSKIP_INSTALL = YES;
@@ -464,7 +464,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t\t"@loader_path/Frameworks",
 \t\t\t\t);
 \t\t\t\tMACH_O_TYPE = mh_dylib;
-\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.gnoix.plugin.ytplaylist;
+\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.gnoix.plugin.aloha;
 \t\t\t\tPRODUCT_NAME = "$(TARGET_NAME)";
 \t\t\t\tSDKROOT = iphoneos;
 \t\t\t\tSKIP_INSTALL = YES;
