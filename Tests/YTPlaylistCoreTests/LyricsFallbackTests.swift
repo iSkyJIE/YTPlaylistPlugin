@@ -7,13 +7,18 @@ import XCTest
 
 final class LyricsFallbackTests: XCTestCase {
 
-    /// Records which catalogs were searched and which platform song
-    /// IDs were fetched, so tests can prove ordering and prove the
-    /// fetch was (not) reached.
+    /// Records which catalogs were searched, with which queries,
+    /// and which platform song IDs were fetched, so tests can prove
+    /// ordering, prove the query was clean, and prove the fetch was
+    /// (not) reached.
     private actor CallLog {
         var searchedPlatforms: [MusicPlatform] = []
+        var searchedQueries: [String] = []
         var fetched: [(MusicPlatform, String)] = []
-        func recordSearch(platform: MusicPlatform) { searchedPlatforms.append(platform) }
+        func recordSearch(platform: MusicPlatform, query: String) {
+            searchedPlatforms.append(platform)
+            searchedQueries.append(query)
+        }
         func recordFetch(platform: MusicPlatform, songID: String) { fetched.append((platform, songID)) }
     }
 
@@ -24,7 +29,7 @@ final class LyricsFallbackTests: XCTestCase {
         let log: CallLog
 
         func search(_ query: String, page: Int) async throws -> [PlaylistTrack] {
-            await log.recordSearch(platform: platform)
+            await log.recordSearch(platform: platform, query: query)
             if shouldThrow { throw SourceError.noResource }
             return tracks
         }
@@ -311,5 +316,131 @@ final class LyricsFallbackTests: XCTestCase {
         XCTAssertNotNil(lyrics)
         let fetched = await log.fetched
         XCTAssertEqual(fetched.count, 1)
+    }
+
+    // MARK: - 《》 titles, quality tags, 45 s nearest rule
+
+    /// The device track (2026-12-07): the 《》 song title is the
+    /// real title, the channel is not a singer, and every NetEase
+    /// candidate is more than 3 s from the 215 s track — the old
+    /// code found nothing. The loader must search the clean title
+    /// "不能成情人" and pick the nearest version, 邓岳章 201 s.
+    func testFallbackPicksNearestVersionForBookTitleTrack() async {
+        let log = CallLog()
+        let tracks = [
+            candidate(platform: .netease, songID: "ne-djy-194", title: "不能成情人", artist: "丁家怡", duration: 194),
+            candidate(platform: .netease, songID: "ne-ciao-168", title: "不能成情人（男声版）", artist: "Ciao-T", duration: 168),
+            candidate(platform: .netease, songID: "ne-deng-201", title: "不能成情人", artist: "邓岳章", duration: 201),
+            candidate(platform: .netease, songID: "ne-djy-178", title: "不能成情人(开平DJ小鱼版)", artist: "丁家怡", duration: 178),
+            candidate(platform: .netease, songID: "ne-djy-192", title: "不能成情人(港风电音)", artist: "丁家怡", duration: 192),
+        ]
+        let netease = StubCatalog(platform: .netease, tracks: tracks, shouldThrow: false, log: log)
+        let sut = loader(catalogs: [netease]) { [log] platform, songID in
+            await log.recordFetch(platform: platform, songID: songID)
+            return self.lyricLines()
+        }
+        let track = youtubeTrack(
+            title: "《不能成情人》- 深情粤语女声翻唱 | 和你竟不能绵绵情深，不能成情人 | (High-Quality Audio)",
+            artist: "ZEROCHORD", duration: 215)
+        let lyrics = await sut.load(track: track)
+        XCTAssertNotNil(lyrics)
+        let fetched = await log.fetched
+        XCTAssertEqual(fetched.count, 1)
+        XCTAssertEqual(fetched.first?.0, .netease)
+        XCTAssertEqual(fetched.first?.1, "ne-deng-201")
+        let queries = await log.searchedQueries
+        XCTAssertEqual(queries, ["不能成情人"])
+    }
+
+    func testIsLyricMatchBookTitleBeatsPipeSplit() {
+        // The 《》 title wins over the " | " split: the last
+        // segment "(High-Quality Audio)" is a quality tag, never
+        // a song title.
+        let track = youtubeTrack(
+            title: "《不能成情人》- 深情粤语女声翻唱 | 和你竟不能绵绵情深，不能成情人 | (High-Quality Audio)",
+            artist: "ZEROCHORD", duration: 215)
+        XCTAssertTrue(LyricsLoader.isLyricMatch(
+            track: track,
+            candidate: candidate(platform: .netease, songID: "1", title: "不能成情人", artist: "邓岳章", duration: 201)))
+        XCTAssertFalse(LyricsLoader.isLyricMatch(
+            track: track,
+            candidate: candidate(platform: .netease, songID: "1", title: "(High-Quality Audio)", artist: "邓岳章", duration: 201)))
+    }
+
+    func testFallbackSearchesCleanTitleForQualityTag() async {
+        // "(High-Quality Audio)" strips, so the search query is
+        // the clean title — not the raw title with the tag.
+        let log = CallLog()
+        let netease = StubCatalog(platform: .netease, tracks: [candidate(platform: .netease, songID: "12345")],
+                                  shouldThrow: false, log: log)
+        let sut = loader(catalogs: [netease]) { [log] platform, songID in
+            await log.recordFetch(platform: platform, songID: songID)
+            return self.lyricLines()
+        }
+        let lyrics = await sut.load(track: youtubeTrack(title: "晴天 (High-Quality Audio)", artist: nil))
+        XCTAssertNotNil(lyrics)
+        let queries = await log.searchedQueries
+        XCTAssertEqual(queries, ["晴天"])
+    }
+
+    func testIsLyricMatchQualityTagsStrip() {
+        // "(4K)" / "(HD)" are quality tags, not version tags:
+        // they strip and the plain title matches.
+        XCTAssertTrue(LyricsLoader.isLyricMatch(
+            track: youtubeTrack(title: "晴天 (4K)"),
+            candidate: candidate(platform: .netease, songID: "1")))
+        XCTAssertTrue(LyricsLoader.isLyricMatch(
+            track: youtubeTrack(title: "晴天 (HD)"),
+            candidate: candidate(platform: .netease, songID: "1")))
+    }
+
+    func testFallbackNoArtistPicksNearestWithin45s() async {
+        // No artist signal: the nearest by duration wins, even
+        // though both are more than 3 s away — and ranking beats
+        // search order (the 29 s candidate is listed first).
+        let log = CallLog()
+        let tracks = [
+            candidate(platform: .netease, songID: "far", title: "晴天", artist: "周杰伦", duration: 240),
+            candidate(platform: .netease, songID: "near", title: "晴天", artist: "林俊杰", duration: 265),
+        ]
+        let netease = StubCatalog(platform: .netease, tracks: tracks, shouldThrow: false, log: log)
+        let sut = loader(catalogs: [netease]) { [log] platform, songID in
+            await log.recordFetch(platform: platform, songID: songID)
+            return self.lyricLines()
+        }
+        let lyrics = await sut.load(track: youtubeTrack(artist: nil))
+        XCTAssertNotNil(lyrics)
+        let fetched = await log.fetched
+        XCTAssertEqual(fetched.count, 1)
+        XCTAssertEqual(fetched.first?.1, "near")
+    }
+
+    func testFallbackNoArtistRejectsWhenNearestBeyond45s() async {
+        // No artist signal and the nearest candidate is still
+        // more than 45 s away: no lyric, rather than a wrong one.
+        let log = CallLog()
+        let tracks = [
+            candidate(platform: .netease, songID: "far1", title: "晴天", artist: "周杰伦", duration: 200),
+            candidate(platform: .netease, songID: "far2", title: "晴天", artist: "林俊杰", duration: 210),
+        ]
+        let netease = StubCatalog(platform: .netease, tracks: tracks, shouldThrow: false, log: log)
+        let sut = loader(catalogs: [netease]) { [log] platform, songID in
+            await log.recordFetch(platform: platform, songID: songID)
+            return self.lyricLines()
+        }
+        let lyrics = await sut.load(track: youtubeTrack(artist: nil))
+        XCTAssertNil(lyrics)
+        let fetched = await log.fetched
+        XCTAssertTrue(fetched.isEmpty)
+    }
+
+    func testIsLyricMatchNoArtist45sWindow() {
+        // No artist signal: 29 s apart is close enough now, 69 s
+        // is not.
+        let track = youtubeTrack(artist: nil)
+        XCTAssertTrue(LyricsLoader.isLyricMatch(
+            track: track, candidate: candidate(platform: .netease, songID: "1", duration: 240)))
+        XCTAssertFalse(LyricsLoader.isLyricMatch(
+            track: track, candidate: candidate(platform: .netease, songID: "1", duration: 200)))
     }
 }
