@@ -35,14 +35,21 @@
 //     VolumeBar, AirPlayButton, UpNextPanelView).
 //
 // Sizing is relative — no fixed widths — so it fits all six
-// iPhone Duo morphologies, except for one width the page owns:
-// `LiveDisplaySizeReader` (1.0.15) reports the display
-// actually showing the app, the content is narrowed to that
-// live width, and the live-derived size classes are injected
-// (see `body`). The container alone cannot be trusted on the
-// Duo — it can be the other display's size. PlayerViewModel
-// stays the single source of truth; this view only reads and
-// sends commands.
+// iPhone Duo morphologies, and the page owns NO width of its
+// own (1.0.16): the 1.0.15 `LiveDisplaySizeReader` is deleted
+// — the foreground-active scene's screen reports the OTHER
+// display's size on the Duo, so the "live" width was the
+// wrong display's, and the artwork's matched geometry
+// resolved against a stale frame (Jack's 1.0.15 device
+// screenshots show the cover and the rows disagreeing by
+// ~190pt, which one centred column cannot produce). The
+// artwork is laid out inline where the placeholder was, so
+// cover and rows share one column by construction. The
+// covers live on PlayerStrip (always mounted, both widths),
+// and the unfold orientation re-evaluation lives at the root
+// view (Yingxia RootView #3094). PlayerViewModel stays the
+// single source of truth; this view only reads and sends
+// commands.
 
 import SwiftUI
 import UIKit
@@ -66,102 +73,45 @@ struct NowPlayingView: View {
     @State private var showingSongInfo = false
     @State private var breathing = false
     @StateObject private var averageColor = CoverAverageColor()
-    @Namespace private var coverNamespace
-    /// Yingxia's `sideways` (1.0.10): `verticalSizeClass ==
-    /// .compact` — but read from the LIVE display size, not the
-    /// inherited size class (1.0.15). On the Duo the cover's
-    /// inherited traits can be the other display's: UIKit keeps
-    /// the old orientation/size when the phone folds or unfolds
-    /// until it is asked to re-evaluate (Yingxia's RootView
-    /// comment, #3094 — it calls `PlayerOrientation.refresh()`
-    /// on the size-class change to regular/regular for exactly
-    /// this). The inherited `.compact` put the landscape
-    /// two-column page and the iPad popover menu on the outer
-    /// screen, and the 1.0.14 presenter move did not fix it —
-    /// the mount point was never the (only) cause.
-    @Environment(\.horizontalSizeClass) private var inheritedHorizontal
+    /// Yingxia's `sideways`: `verticalSizeClass == .compact`,
+    /// read from the inherited size class (1.0.16, back from
+    /// 1.0.15's live-size derivation — the scene's screen
+    /// reports the other display's size, so the derived
+    /// classes were the wrong display's). The inherited
+    /// traits come from the same window the host lays out
+    /// in; the unfold re-evaluation lives at the root view
+    /// (Yingxia RootView #3094).
     @Environment(\.verticalSizeClass) private var inheritedVertical
 
-    /// The size of the display actually showing the app
-    /// (1.0.15), from `LiveDisplaySizeReader`. `.zero` until
-    /// the first reading arrives; until then the page falls
-    /// back to its container and the inherited size classes
-    /// (the first layout pass).
-    @State private var liveSize: CGSize = .zero
-
-    /// The Duo split: the outer display is 466pt wide, the
-    /// inner 626pt (LCDuoGeometry). At or above 600 the page
-    /// uses the regular-width rules; below it the compact
-    /// rules — which is what makes the "..." menu render as a
-    /// compact menu instead of an iPad popover on the outer
-    /// screen. These are injected into the page's environment
-    /// below, so every child (including the system `Menu`)
-    /// sees the live classes, not the stale inherited ones.
-    private var liveHorizontal: UserInterfaceSizeClass {
-        guard liveSize.width > 0 else { return inheritedHorizontal ?? .compact }
-        return liveSize.width >= 600 ? .regular : .compact
-    }
-
-    private var liveVertical: UserInterfaceSizeClass {
-        guard liveSize.width > 0 else { return inheritedVertical ?? .regular }
-        return liveSize.width > liveSize.height ? .compact : .regular
-    }
-
-    private var sideways: Bool { liveVertical == .compact }
-
-    /// The width the page content may use: never wider than
-    /// the display actually showing the app. The container
-    /// (the cover's window) can be the other display's size —
-    /// wider than the outer screen — which spread every row
-    /// past the right edge. The background still fills the
-    /// whole container; only the content is narrowed, and the
-    /// ZStack centres it (a wider-than-screen container is
-    /// centred on the screen, per the 1.0.13 device evidence:
-    /// the pause button sat near the screen centre, i.e. the
-    /// centre of the wider container).
-    private func contentWidth(containerWidth: CGFloat) -> CGFloat {
-        guard liveSize.width > 0 else { return containerWidth }
-        return min(containerWidth, liveSize.width)
-    }
+    private var sideways: Bool { inheritedVertical == .compact }
 
     var body: some View {
-        // 1.0.15: Yingxia's layout is pure flexible — no explicit
-        // frame, no measured window size — and the 1.0.11/1.0.12
-        // frames froze the page to a measured window size (the
-        // reader's callbacks never fired for the new size after
-        // a fold / rotate). The 1.0.13 deletion went too far
-        // the other way: with no size of its own the page took
-        // whatever the container offered, and on the Duo the
-        // container can be the OTHER display's size (UIKit
-        // keeps the old orientation/size until asked to
-        // re-evaluate — Yingxia #3094), so every row spread
-        // past the right edge and the "..." menu rendered as an
-        // iPad popover. The fix is a size the page owns and
-        // that cannot go stale: `LiveDisplaySizeReader` reports
-        // the foreground-active scene's screen, re-read on
-        // layout / trait change / scene activation, and asks
-        // UIKit to re-evaluate the orientation when the size
-        // changes. The content is narrowed to that live width
-        // (centred; the background still fills the container)
-        // and the live-derived size classes are injected, so
-        // the menu renders compact on the outer screen. A
-        // layout-measured size cannot go stale; a cached one
-        // can — and a container-measured one is the wrong
-        // display's.
-        GeometryReader { geo in
-            ZStack {
-                standardBackground
-                content()
-                    .frame(width: contentWidth(containerWidth: geo.size.width), alignment: .top)
-                    .frame(maxHeight: .infinity, alignment: .top)
-            }
+        // 1.0.16: Yingxia's layout is pure flexible — no explicit
+        // frame, no measured window size, no injected size
+        // classes, no matched geometry. The 1.0.11/1.0.12 frames
+        // froze the page to a measured window size; 1.0.13
+        // deleted the frame and the page took whatever the
+        // container offered; 1.0.15 narrowed the content to a
+        // "live" scene size that turned out to be the other
+        // display's size, and the artwork's matched geometry
+        // resolved against a stale frame — Jack's 1.0.15 device
+        // screenshots show the cover and the rows disagreeing
+        // by ~190pt, which one centred column cannot produce.
+        // So the whole size apparatus is gone
+        // (LiveDisplaySizeReader, the injected classes, the
+        // min-width frame) and the artwork is laid out inline
+        // where the placeholder was, so cover and rows share
+        // one column by construction. The covers live on
+        // PlayerStrip (always mounted, both widths), and the
+        // unfold orientation re-evaluation lives at the root
+        // view (Yingxia RootView #3094).
+        ZStack {
+            standardBackground
+            content()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .preferredColorScheme(.dark)
         .foregroundStyle(.white)
-        .environment(\.horizontalSizeClass, liveHorizontal)
-        .environment(\.verticalSizeClass, liveVertical)
-        .background(LiveDisplaySizeReader { size in liveSize = size })
         .interactiveDismissDisabled(player.presentedStyle == .turntable)
         .sheet(isPresented: $showingLyricsEditor) {
             if let track = player.currentTrack, let store = player.lyricsStore {
@@ -191,15 +141,23 @@ struct NowPlayingView: View {
 
     @ViewBuilder
     private func content() -> some View {
-        switch player.presentedStyle {
-        case .standard:
+        // Yingxia forces the standard layout when sideways,
+        // except the turntable (1.0.16 — ours dispatched to
+        // the selected skin regardless, so a glass/studio skin
+        // kept its own geometry on outer landscape).
+        if sideways && player.presentedStyle != .turntable {
             standardPage
-        case .glass:
-            GlassSkinView(player: player)
-        case .studio:
-            StudioSkinView(player: player)
-        case .turntable:
-            TurntableSkinView(player: player)
+        } else {
+            switch player.presentedStyle {
+            case .standard:
+                standardPage
+            case .glass:
+                GlassSkinView(player: player)
+            case .studio:
+                StudioSkinView(player: player)
+            case .turntable:
+                TurntableSkinView(player: player)
+            }
         }
     }
 
@@ -221,7 +179,6 @@ struct NowPlayingView: View {
                 portraitContent
             }
         }
-        .overlay { artwork }
         .padding(.horizontal, 28)
         .padding(.top, sideways || panel != .none ? 56 : 30)
         .padding(.bottom, 6)
@@ -268,8 +225,8 @@ struct NowPlayingView: View {
                 panelView
             } else {
                 Spacer(minLength: 12)
-                Color.clear.aspectRatio(1, contentMode: .fit)
-                    .matchedGeometryEffect(id: "cover", in: coverNamespace)
+                artwork
+                    .aspectRatio(1, contentMode: .fit)
                 Spacer(minLength: 12)
                 header(compact: false)
             }
@@ -294,8 +251,8 @@ struct NowPlayingView: View {
                 .frame(maxWidth: .infinity)
                 panelView
             } else {
-                Color.clear.aspectRatio(1, contentMode: .fit)
-                    .matchedGeometryEffect(id: "cover", in: coverNamespace)
+                artwork
+                    .aspectRatio(1, contentMode: .fit)
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     header(compact: false)
@@ -381,7 +338,6 @@ struct NowPlayingView: View {
         .shadow(color: .black.opacity(large ? 0.35 : 0.3), radius: large ? 16 : 8, y: large ? 14 : 5)
         .scaleEffect(!large || player.isPlaying || player.isResolving ? 1 : 0.84)
         .animation(.spring(response: 0.5, dampingFraction: 0.72), value: player.isPlaying)
-        .matchedGeometryEffect(id: "cover", in: coverNamespace, isSource: false)
         .allowsHitTesting(false)
     }
 
@@ -428,8 +384,8 @@ struct NowPlayingView: View {
     private func header(compact: Bool) -> some View {
         HStack(spacing: 14) {
             if compact {
-                Color.clear.frame(width: 64, height: 64)
-                    .matchedGeometryEffect(id: "cover", in: coverNamespace)
+                artwork
+                    .frame(width: 64, height: 64)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.currentTrack?.title ?? "")
@@ -1321,117 +1277,5 @@ struct PlayerLayerView: UIViewRepresentable {
     final class PlayerVideoView: UIView {
         override static var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-    }
-}
-
-// MARK: - Live display size (1.0.15)
-
-/// Reports the size of the display actually showing the app.
-/// On iPhone Duo the cover's container can be the OTHER
-/// display's size: UIKit keeps the old orientation/size when
-/// the phone folds or unfolds until it is asked to re-evaluate
-/// (Yingxia's RootView comment, #3094 — it calls
-/// `PlayerOrientation.refresh()` on the size-class change to
-/// regular/regular for exactly this). The 1.0.11/1.0.12 readers
-/// read the key window / the view's own window, which is the
-/// stale one; this reads the foreground-active scene's screen
-/// instead (LCDuoGeometry: prefer the foreground-active scene
-/// when there are two), and re-reads on layout, trait change
-/// and scene activation — and asks UIKit to re-evaluate the
-/// orientation whenever the size changes, so the stale window
-/// is corrected instead of merely observed.
-private struct LiveDisplaySizeReader: UIViewRepresentable {
-    var onChange: (CGSize) -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onChange: onChange)
-    }
-
-    func makeUIView(context: Context) -> DisplaySizeView {
-        let view = DisplaySizeView()
-        view.coordinator = context.coordinator
-        context.coordinator.view = view
-        return view
-    }
-
-    func updateUIView(_ uiView: DisplaySizeView, context: Context) {
-        uiView.refresh()
-    }
-
-    final class Coordinator {
-        var onChange: (CGSize) -> Void
-        weak var view: DisplaySizeView?
-        private var observers: [NSObjectProtocol] = []
-
-        init(onChange: @escaping (CGSize) -> Void) {
-            self.onChange = onChange
-            // A fold / unfold changes which scene is active;
-            // the view gets no layout callback for that, so
-            // listen for the scene activation directly.
-            let center = NotificationCenter.default
-            observers.append(center.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.view?.refresh()
-            })
-            observers.append(center.addObserver(forName: UIScene.willDeactivateNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.view?.refresh()
-            })
-            observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.view?.refresh()
-            })
-        }
-
-        deinit {
-            observers.forEach { NotificationCenter.default.removeObserver($0) }
-        }
-
-        /// Reported on the next runloop turn: the refresh can
-        /// fire from inside a layout pass, and the state update
-        /// must not run during SwiftUI's view update.
-        func report(_ size: CGSize) {
-            DispatchQueue.main.async { [onChange] in onChange(size) }
-        }
-    }
-
-    final class DisplaySizeView: UIView {
-        weak var coordinator: Coordinator?
-        private var lastSize: CGSize = .zero
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            refresh()
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            refresh()
-        }
-
-        override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-            super.traitCollectionDidChange(previousTraitCollection)
-            refresh()
-        }
-
-        func refresh() {
-            let size = Self.currentSize()
-            guard size.width > 0, size != lastSize else { return }
-            lastSize = size
-            coordinator?.report(size)
-            // Ask UIKit to re-evaluate the orientation (Yingxia
-            // #3094): if the window is still the other
-            // display's size, this is what corrects it.
-            UIViewController.attemptRotationToDeviceOrientation()
-        }
-
-        /// The foreground-active scene's screen — the display
-        /// the user is actually looking at. Falls back to the
-        /// first scene; `.zero` when there is no scene yet.
-        static func currentSize() -> CGSize {
-            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            let active = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
-            if let screen = active?.screen {
-                return screen.bounds.size
-            }
-            return .zero
-        }
     }
 }
