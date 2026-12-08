@@ -271,6 +271,9 @@
 "player.openNowPlaying" = "Now playing";
 "player.next" = "Next";
 "player.previous" = "Previous";
+"player.pause" = "Pause";
+"player.play" = "Play";
+"player.retry" = "Retry";
 "search.playNext" = "Play Next";
 "search.enqueue" = "Add to Up Next";
 "player.close" = "Close";
