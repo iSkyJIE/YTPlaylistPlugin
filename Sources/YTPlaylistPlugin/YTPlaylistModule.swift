@@ -68,6 +68,17 @@ import GnoixPluginKit
 // tap opens the player through that presenter — so the
 // covers still get the host window as their container.
 //
+// 1.0.21 root cause found (2026-12-08 00:40 HST, Jack:
+// strip is back but its tap does nothing): the load-time
+// registration IS overwritten — MusicPlugin's manifest id
+// is "music", which sorts after "aloha", so the host loads
+// it after us and its entry takes `nowPlaying` for itself.
+// 1.0.19's missing host bar and 1.0.20's dead strip tap are
+// the same failure: the mounted presenter was MusicPlugin's.
+// The fix is to re-assert ownership in `makeRootView`, every
+// time this tab renders (see there) — the presenter the host
+// mounts is then ours whenever the Aloha tab is open.
+//
 // One correction (build #204): the provider registers at
 // load WITHOUT a view model. There is no context at load —
 // the host injects it per call, and the store that builds
@@ -89,7 +100,7 @@ public final class YTPlaylistModule: GnoixModule, ObservableObject {
         title: "Aloha",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.20"
+        version: "1.0.21"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -292,6 +303,29 @@ public final class YTPlaylistModule: GnoixModule, ObservableObject {
     public func makeRootView(context: GnoixModuleContext) -> AnyView {
         lastContext = context
         registerSettingsEntry()
+        // Re-assert Now Playing ownership (1.0.21): the
+        // load-time registration is NOT enough — the host loads
+        // plugins alphabetically by id
+        // (`ModulePluginLoader.loadAll`, sorted by manifest.id),
+        // and MusicPlugin's id is "music" (manifest of
+        // 1.3.35, verified 2026-12-08), which sorts AFTER
+        // "aloha" — so MusicPlugin loads after us and its
+        // entry overwrites `ModuleRegistry.shared.nowPlaying`
+        // with itself (its binary references the setter and
+        // conforms to `GnoixNowPlayingProviding`). That is why
+        // 1.0.19's host bar never appeared and 1.0.20's strip
+        // tap did nothing: the presenter the host mounted was
+        // MusicPlugin's, not ours, and its track subject never
+        // fires while Jack plays in Aloha. Re-asserting here —
+        // every time this tab renders — makes Aloha the
+        // provider whenever its tab is open; the host's next
+        // body evaluation mounts OUR presenter, and the track
+        // subject stays false (1.0.20), so there is still no
+        // host bar and no double bar. If Jack opens
+        // MusicPlugin's tab afterwards it takes ownership
+        // back, and returning to Aloha re-asserts it — the
+        // ownership follows the last-opened music tab.
+        ModuleRegistry.shared.nowPlaying = self
         // The view model is shared by the module (1.0.10): the
         // host rebuilds the root view when tabs change, and a
         // per-view view model would die with it — mini player
