@@ -999,3 +999,8 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - Turntable: Yingxia's 3D stage ported verbatim (`TurntableStage` + `GLBModel` + `turntable.glb`, SceneKit), full-screen under the chrome; 2D disc/rack/caption deleted. If the .glb fails to load the stage renders nothing, never a substitute disc.
 - Gaps stated in BUILD_LOG: 3D caption under the front sleeve not wired; Metal `heroDots` shader not ported (iOS 17+); no `MusicAudioLevels` tap (HLS reads nothing through it anyway); stage covers are listing thumbnails, not upscaled 400px; no turntable dot grid.
 - Awaiting CI plugin-ios (Linux cannot type-check the iOS SwiftUI/SceneKit code) and Jack device testing: studio switch must not crash, studio turntable must look like Yingxia's layers, turntable must be the 3D stage. DBG readout kept.
+
+## 1.0.28
+- Local: swift build (complete), swift test (Executed 335 tests, with 10 tests skipped and 0 failures), check-project.py (all project checks passed), swiftc -parse on NowPlayingView.swift (PARSE-OK).
+- Crash fix (Jack's 08:05 HST backtrace, signal 6): `PresentationLanded` display link fired after the opening view was dismantled; `follow()` → `land()` → stored `landed` closure wrote to dead @State. Fix: `dismantleUIViewController` stops the link, plus `deinit`/`viewDidDisappear` stops, a window guard in `land()`, and the fade Task cancelled in `onDisappear`. Verified against Yingxia's source: the original Controller has the same shape (no deinit/dismantle) — the port was verbatim; the host environment needs the extra teardown guards.
+- Awaiting CI plugin-ios (Linux cannot type-check the iOS SwiftUI code) and Jack device test: open/close the player (including fast close and skin switch) must not crash; all four skins still lay out as in 1.0.26/1.0.27.
