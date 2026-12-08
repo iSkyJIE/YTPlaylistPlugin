@@ -77,7 +77,13 @@ struct LiveTraitsReader: UIViewRepresentable {
 
     final class LiveTraitsView: UIView {
         var onTraits: ((UserInterfaceSizeClass?, UserInterfaceSizeClass?) -> Void)?
-        private var last: (UserInterfaceSizeClass?, UserInterfaceSizeClass?)?
+        // Dedup state kept as two plain optionals, not a tuple:
+        // Swift tuples do not conform to Equatable, so neither
+        // `last != pair` nor `last != Optional(pair)` compiles for
+        // an optional tuple (builds #202/#203 both failed here).
+        private var lastHorizontal: UserInterfaceSizeClass?
+        private var lastVertical: UserInterfaceSizeClass?
+        private var hasReported = false
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -91,16 +97,13 @@ struct LiveTraitsReader: UIViewRepresentable {
 
         private func report() {
             guard let traits = window?.windowScene?.traitCollection else { return }
-            let pair: (UserInterfaceSizeClass?, UserInterfaceSizeClass?) = (
-                sizeClass(traits.horizontalSizeClass),
-                sizeClass(traits.verticalSizeClass)
-            )
-            // `last` is an optional tuple, `pair` is not — Swift does
-            // not auto-lift a tuple for `!=`, so wrap explicitly.
-            // (1.0.19 build #202: plain `last != pair` failed here.)
-            if last != Optional(pair) {
-                last = pair
-                onTraits?(pair.0, pair.1)
+            let horizontal = sizeClass(traits.horizontalSizeClass)
+            let vertical = sizeClass(traits.verticalSizeClass)
+            if !hasReported || lastHorizontal != horizontal || lastVertical != vertical {
+                hasReported = true
+                lastHorizontal = horizontal
+                lastVertical = vertical
+                onTraits?(horizontal, vertical)
             }
         }
 
