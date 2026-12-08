@@ -41,9 +41,9 @@
 		200000000000000000000076 /* PlaybackHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000076 /* PlaybackHistory.swift */; };
 		200000000000000000000077 /* DownloadsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000077 /* DownloadsStore.swift */; };
 		200000000000000000000078 /* MusicHomeSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000078 /* MusicHomeSections.swift */; };
-		20000000000000000000000B /* YTPlaylistPluginEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000B /* YTPlaylistPluginEntry.swift */; };
-		20000000000000000000000C /* YTPlaylistModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000C /* YTPlaylistModule.swift */; };
-		20000000000000000000000D /* YTPlaylistHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000D /* YTPlaylistHomeView.swift */; };
+		20000000000000000000000B /* AlohaPluginEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000B /* AlohaPluginEntry.swift */; };
+		20000000000000000000000C /* AlohaModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000C /* AlohaModule.swift */; };
+		20000000000000000000000D /* AlohaHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000D /* AlohaHomeView.swift */; };
 		20000000000000000000000E /* PlayerViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000E /* PlayerViewModel.swift */; };
 		20000000000000000000000F /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000F /* Localization.swift */; };
 		200000000000000000000010 /* NowPlayingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000010 /* NowPlayingView.swift */; };
@@ -73,8 +73,8 @@
 		200000000000000000000056 /* MusicPlayerSkins.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000056 /* MusicPlayerSkins.swift */; };
 		200000000000000000000057 /* GlassKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000057 /* GlassKit.swift */; };
 		200000000000000000000058 /* LiveScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000058 /* LiveScene.swift */; };
-		200000000000000000000087 /* TurntableStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000087 /* TurntableStage.swift */; };
-		200000000000000000000088 /* ColorThemes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000088 /* ColorThemes.swift */; };
+		200000000000000000000059 /* TurntableStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000059 /* TurntableStage.swift */; };
+		20000000000000000000005A /* ColorThemes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000005A /* ColorThemes.swift */; };
 		200000000000000000000020 /* GnoixPluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 300000000000000000000020 /* GnoixPluginKit.framework */; };
 		200000000000000000000021 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 		200000000000000000000080 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000080 /* VinylBase.png */; };
@@ -86,7 +86,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		10000000000000000000000D /* YTPlaylistPlugin.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = YTPlaylistPlugin.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		10000000000000000000000D /* AlohaPlugin.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = AlohaPlugin.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		300000000000000000000001 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		300000000000000000000002 /* PlaylistURLParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistURLParser.swift; sourceTree = "<group>"; };
 		300000000000000000000003 /* InnerTubeClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InnerTubeClient.swift; sourceTree = "<group>"; };
@@ -121,9 +121,9 @@
 		300000000000000000000076 /* PlaybackHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackHistory.swift; sourceTree = "<group>"; };
 		300000000000000000000077 /* DownloadsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsStore.swift; sourceTree = "<group>"; };
 		300000000000000000000078 /* MusicHomeSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicHomeSections.swift; sourceTree = "<group>"; };
-		30000000000000000000000B /* YTPlaylistPluginEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YTPlaylistPluginEntry.swift; sourceTree = "<group>"; };
-		30000000000000000000000C /* YTPlaylistModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YTPlaylistModule.swift; sourceTree = "<group>"; };
-		30000000000000000000000D /* YTPlaylistHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YTPlaylistHomeView.swift; sourceTree = "<group>"; };
+		30000000000000000000000B /* AlohaPluginEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginEntry.swift; sourceTree = "<group>"; };
+		30000000000000000000000C /* AlohaModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaModule.swift; sourceTree = "<group>"; };
+		30000000000000000000000D /* AlohaHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaHomeView.swift; sourceTree = "<group>"; };
 		30000000000000000000000E /* PlayerViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerViewModel.swift; sourceTree = "<group>"; };
 		30000000000000000000000F /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Localization.swift; sourceTree = "<group>"; };
 		300000000000000000000010 /* NowPlayingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingView.swift; sourceTree = "<group>"; };
@@ -153,8 +153,8 @@
 		300000000000000000000056 /* MusicPlayerSkins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlayerSkins.swift; sourceTree = "<group>"; };
 		300000000000000000000057 /* GlassKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassKit.swift; sourceTree = "<group>"; };
 		300000000000000000000058 /* LiveScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveScene.swift; sourceTree = "<group>"; };
-		300000000000000000000087 /* TurntableStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurntableStage.swift; sourceTree = "<group>"; };
-		300000000000000000000088 /* ColorThemes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorThemes.swift; sourceTree = "<group>"; };
+		300000000000000000000059 /* TurntableStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurntableStage.swift; sourceTree = "<group>"; };
+		30000000000000000000005A /* ColorThemes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorThemes.swift; sourceTree = "<group>"; };
 		300000000000000000000022 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000023 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000020 /* GnoixPluginKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GnoixPluginKit.framework; path = "$(GNOIX_PATH)/GnoixPluginKit.framework"; sourceTree = SOURCE_ROOT; };
@@ -193,13 +193,13 @@
 		100000000000000000000007 /* Sources */ = {
 			isa = PBXGroup;
 			children = (
-				100000000000000000000008 /* YTPlaylistCore */,
-				100000000000000000000009 /* YTPlaylistPlugin */,
+				100000000000000000000008 /* AlohaCore */,
+				100000000000000000000009 /* AlohaPlugin */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
 		};
-		100000000000000000000008 /* YTPlaylistCore */ = {
+		100000000000000000000008 /* AlohaCore */ = {
 			isa = PBXGroup;
 			children = (
 				300000000000000000000001 /* Models.swift */,
@@ -240,12 +240,12 @@
 			path = YTPlaylistCore;
 			sourceTree = "<group>";
 		};
-		100000000000000000000009 /* YTPlaylistPlugin */ = {
+		100000000000000000000009 /* AlohaPlugin */ = {
 			isa = PBXGroup;
 			children = (
-				30000000000000000000000B /* YTPlaylistPluginEntry.swift */,
-				30000000000000000000000C /* YTPlaylistModule.swift */,
-				30000000000000000000000D /* YTPlaylistHomeView.swift */,
+				30000000000000000000000B /* AlohaPluginEntry.swift */,
+				30000000000000000000000C /* AlohaModule.swift */,
+				30000000000000000000000D /* AlohaHomeView.swift */,
 				30000000000000000000000E /* PlayerViewModel.swift */,
 				30000000000000000000000F /* Localization.swift */,
 				300000000000000000000010 /* NowPlayingView.swift */,
@@ -275,8 +275,8 @@
 				300000000000000000000056 /* MusicPlayerSkins.swift */,
 				300000000000000000000057 /* GlassKit.swift */,
 				300000000000000000000058 /* LiveScene.swift */,
-				300000000000000000000087 /* TurntableStage.swift */,
-				300000000000000000000088 /* ColorThemes.swift */
+				300000000000000000000059 /* TurntableStage.swift */,
+				30000000000000000000005A /* ColorThemes.swift */
 			);
 			path = YTPlaylistPlugin;
 			sourceTree = "<group>";
@@ -306,7 +306,7 @@
 		10000000000000000000000C /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				10000000000000000000000D /* YTPlaylistPlugin.framework */,
+				10000000000000000000000D /* AlohaPlugin.framework */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -314,9 +314,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		100000000000000000000002 /* YTPlaylistPlugin */ = {
+		100000000000000000000002 /* AlohaPlugin */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 100000000000000000000011 /* Build configuration list for PBXNativeTarget "YTPlaylistPlugin" */;
+			buildConfigurationList = 100000000000000000000011 /* Build configuration list for PBXNativeTarget "AlohaPlugin" */;
 			buildPhases = (
 				100000000000000000000003 /* Sources */,
 				100000000000000000000004 /* Frameworks */,
@@ -326,9 +326,9 @@
 			);
 			dependencies = (
 			);
-			name = YTPlaylistPlugin;
-			productName = YTPlaylistPlugin;
-			productReference = 10000000000000000000000D /* YTPlaylistPlugin.framework */;
+			name = AlohaPlugin;
+			productName = AlohaPlugin;
+			productReference = 10000000000000000000000D /* AlohaPlugin.framework */;
 			productType = "com.apple.product-type.framework";
 		};
 /* End PBXNativeTarget section */
@@ -340,12 +340,12 @@
 				BuildIndependentTargetsInParallel = 1;
 				LastUpgradeCheck = 1500;
 				TargetAttributes = {
-					100000000000000000000002 /* YTPlaylistPlugin */ = {
+					100000000000000000000002 /* AlohaPlugin */ = {
 						CreatedOnToolsVersion = 15.0;
 					};
 				};
 			};
-			buildConfigurationList = 100000000000000000000010 /* Build configuration list for PBXProject "YTPlaylistPlugin" */;
+			buildConfigurationList = 100000000000000000000010 /* Build configuration list for PBXProject "AlohaPlugin" */;
 			compatibilityVersion = "Xcode 14.0";
 			developmentRegion = zh-Hans;
 			hasScannedForEncodings = 0;
@@ -359,7 +359,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				100000000000000000000002 /* YTPlaylistPlugin */,
+				100000000000000000000002 /* AlohaPlugin */,
 			);
 		};
 /* End PBXProject section */
@@ -420,9 +420,9 @@
 				200000000000000000000076 /* PlaybackHistory.swift in Sources */,
 				200000000000000000000077 /* DownloadsStore.swift in Sources */,
 				200000000000000000000078 /* MusicHomeSections.swift in Sources */,
-				20000000000000000000000B /* YTPlaylistPluginEntry.swift in Sources */,
-				20000000000000000000000C /* YTPlaylistModule.swift in Sources */,
-				20000000000000000000000D /* YTPlaylistHomeView.swift in Sources */,
+				20000000000000000000000B /* AlohaPluginEntry.swift in Sources */,
+				20000000000000000000000C /* AlohaModule.swift in Sources */,
+				20000000000000000000000D /* AlohaHomeView.swift in Sources */,
 				20000000000000000000000E /* PlayerViewModel.swift in Sources */,
 				20000000000000000000000F /* Localization.swift in Sources */,
 				200000000000000000000010 /* NowPlayingView.swift in Sources */,
@@ -452,8 +452,8 @@
 				200000000000000000000056 /* MusicPlayerSkins.swift in Sources */,
 				200000000000000000000057 /* GlassKit.swift in Sources */,
 				200000000000000000000058 /* LiveScene.swift in Sources */,
-				200000000000000000000087 /* TurntableStage.swift in Sources */,
-				200000000000000000000088 /* ColorThemes.swift in Sources */
+				200000000000000000000059 /* TurntableStage.swift in Sources */,
+				20000000000000000000005A /* ColorThemes.swift in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -590,7 +590,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		100000000000000000000010 /* Build configuration list for PBXProject "YTPlaylistPlugin" */ = {
+		100000000000000000000010 /* Build configuration list for PBXProject "AlohaPlugin" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				100000000000000000000012 /* Debug */,
@@ -599,7 +599,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		100000000000000000000011 /* Build configuration list for PBXNativeTarget "YTPlaylistPlugin" */ = {
+		100000000000000000000011 /* Build configuration list for PBXNativeTarget "AlohaPlugin" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				100000000000000000000014 /* Debug */,
