@@ -74,6 +74,16 @@ public struct PlaylistTrack: Identifiable, Hashable, Codable, Sendable {
     /// listings without one (Kuwo / Migu name the album only).
     public let albumIDs: [MusicPlatform: String]?
 
+    /// Display artist: nil when the listing names no artist or
+    /// names only blank text. A downloaded track stores "" when
+    /// the listing named no artist, and `??` does not catch "" —
+    /// the mini bar showed a blank second line instead of the
+    /// "unknown artist" copy (1.0.12).
+    public var displayArtist: String? {
+        guard let artist, !artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return artist
+    }
+
     /// Effective source (`.youtube` unless the track says otherwise).
     public var effectiveSource: PlaylistSource { source ?? .youtube }
 

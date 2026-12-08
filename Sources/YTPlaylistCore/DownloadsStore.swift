@@ -55,6 +55,14 @@ public struct DownloadedTrack: Identifiable, Codable, Equatable, Sendable {
         self.date = date
         self.duration = duration
     }
+
+    /// Display artist, nil when the stored artist is blank (a
+    /// download saved from a track the listing named no artist
+    /// for stores "") — same rule as `PlaylistTrack.displayArtist`
+    /// (1.0.12).
+    public var displayArtist: String? {
+        artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : artist
+    }
 }
 
 /// The downloads index file (`downloads.json` in the directory).
