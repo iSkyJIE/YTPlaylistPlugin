@@ -467,6 +467,13 @@ final class YTPlaylistViewModel: ObservableObject {
 // construction, because the bar no longer lives in any tab's
 // view hierarchy. The full-screen covers live on the host
 // presenter for the same reason.
+/// Pair of size classes for the unfold watcher in
+/// `YTPlaylistRootView` (1.0.16).
+private struct DuoSizeClasses: Equatable {
+    var horizontal: UserInterfaceSizeClass?
+    var vertical: UserInterfaceSizeClass?
+}
+
 struct YTPlaylistRootView: View {
     /// The module-shared view model (1.0.10): this view only
     /// observes it, it never creates one — the host rebuilds
@@ -475,6 +482,8 @@ struct YTPlaylistRootView: View {
     /// and the playback with it.
     @ObservedObject var viewModel: YTPlaylistViewModel
     @StateObject private var language = LanguageRefresh()
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
         // The language identity lives on the home view only
@@ -502,6 +511,20 @@ struct YTPlaylistRootView: View {
             // from the desktop forced a redraw.
             .safeAreaInset(edge: .bottom) {
                 PlayerStrip(player: viewModel.player)
+            }
+            .onChange(of: DuoSizeClasses(horizontal: horizontalSizeClass, vertical: verticalSizeClass)) { now in
+                // Yingxia RootView #3094 (1.0.16): unfolding Duo
+                // moves the app to the inner display; UIKit can
+                // keep the outer screen's orientation there until
+                // a relaunch, so the inner screen stays locked
+                // in landscape. Ask it to re-evaluate when the
+                // size classes become regular/regular. This
+                // lives here, on the home screen where the
+                // unfold happens — 1.0.15 put the nudge inside
+                // the player, so it never fired at unfold time.
+                if now.horizontal == .regular && now.vertical == .regular {
+                    UIViewController.attemptRotationToDeviceOrientation()
+                }
             }
             .onAppear {
                 Task { await viewModel.autoSyncAllIfNeeded() }
@@ -1508,12 +1531,30 @@ private struct PlayerStrip: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        if player.currentTrack != nil {
-            if sizeClass == .regular {
-                NowPlayingPanel(player: player)
-            } else {
-                PlayerBar(player: player)
+        Group {
+            if player.currentTrack != nil {
+                if sizeClass == .regular {
+                    NowPlayingPanel(player: player)
+                } else {
+                    PlayerBar(player: player)
+                }
             }
+        }
+        // The full-screen presentations live on this strip
+        // (1.0.16, up from PlayerBar): the strip is mounted
+        // whenever a track exists, on BOTH widths — PlayerBar
+        // is only mounted on compact, so on the inner screen
+        // the panel's tap set `nowPlayingPresented` and nothing
+        // presented (Jack 2026-12-07 20:24: the expanded
+        // screen's mini bar tap does not open the player).
+        // The plugin still does not register as the host's Now
+        // Playing provider (see YTPlaylistModule), so there is
+        // no host bar and no presenter.
+        .fullScreenCover(isPresented: $player.nowPlayingPresented) {
+            NowPlayingOpening(player: player)
+        }
+        .fullScreenCover(isPresented: $player.videoPresented) {
+            VideoPlayerView(player: player)
         }
     }
 }
@@ -1922,29 +1963,6 @@ struct PlayerBar: View {
         }
         .accessibilityAction(named: Text(L.string("player.stop"))) {
             player.stop()
-        }
-        // The full-screen presentations live on this bar again
-        // (1.0.15, back from 1.0.14's host-root presenter): the
-        // bar is always mounted when it can be tapped, so the
-        // tap always presents. The presenter was not mounted
-        // when the bar was first tappable — the host body
-        // evaluates the presenter branch before the tab's
-        // `makeRootView` registers, and
-        // `ModuleRegistry.nowPlaying` is a plain weak var, so
-        // nothing re-triggers the host body — so taps did
-        // nothing; and when the host body later re-evaluated,
-        // its floating bar appeared next to this one (double
-        // mini bar). The plugin no longer registers as the
-        // host's Now Playing provider (see YTPlaylistModule),
-        // so there is no host bar and no presenter. The Duo
-        // container problem is fixed inside the page instead:
-        // NowPlayingView lays out from the live display size
-        // (1.0.15), not from the inherited container.
-        .fullScreenCover(isPresented: $player.nowPlayingPresented) {
-            NowPlayingOpening(player: player)
-        }
-        .fullScreenCover(isPresented: $player.videoPresented) {
-            VideoPlayerView(player: player)
         }
     }
 }
