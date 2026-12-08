@@ -103,7 +103,7 @@ struct AppleMusicAlbumView: View {
                 }
             } else if !tracks.isEmpty {
                 Section {
-                    ForEach(tracks, id: \.id) { track in
+                    ForEach(Array(tracks.enumerated()), id: \.element.id) { _, track in
                         HStack(spacing: 12) {
                             if let number = track.trackNumber {
                                 Text("\(number)")
