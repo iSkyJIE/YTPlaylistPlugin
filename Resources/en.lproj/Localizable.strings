@@ -353,6 +353,7 @@
 "turntable.panel.rack" = "Record Rack";
 "turntable.panel.lyrics" = "Lyrics";
 "turntable.panel.none" = "Hidden";
+"turntable.load.failed" = "The turntable couldn't be loaded.";
 
 /* Color themes (1.0.31, Yingxia ColorThemes) */
 "Classic" = "Classic";
