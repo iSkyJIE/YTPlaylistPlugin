@@ -1529,15 +1529,39 @@ struct TrackListView: View {
 private struct PlayerStrip: View {
     @ObservedObject var player: PlayerViewModel
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The strip's measured width (1.0.17): on Duo the
+    /// environment size class can stay at the folded screen's
+    /// compact after unfolding, so the strip showed the small
+    /// capsule on the inner screen instead of Yingxia's panel
+    /// (Jack 2026-12-07 21:06: the big-screen mini player is
+    /// not Yingxia's). Measure the real width instead: outer
+    /// 466pt, inner 626pt, threshold 600pt (the Duo skill's
+    /// expanded-width threshold). The environment class is
+    /// only the fallback before the first measurement; both
+    /// children span the full width, so the measurement
+    /// cannot loop.
+    @State private var measuredWidth: CGFloat?
+
+    private var showsPanel: Bool {
+        if let measuredWidth { return measuredWidth >= 600 }
+        return sizeClass == .regular
+    }
 
     var body: some View {
         Group {
             if player.currentTrack != nil {
-                if sizeClass == .regular {
+                if showsPanel {
                     NowPlayingPanel(player: player)
                 } else {
                     PlayerBar(player: player)
                 }
+            }
+        }
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { measuredWidth = proxy.size.width }
+                    .onChange(of: proxy.size.width) { measuredWidth = $0 }
             }
         }
         // The full-screen presentations live on this strip

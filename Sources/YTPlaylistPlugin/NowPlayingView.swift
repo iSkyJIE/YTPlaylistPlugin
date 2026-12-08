@@ -164,13 +164,20 @@ struct NowPlayingView: View {
     // MARK: - Standard page (Yingxia `standard`, 1.0.10)
 
     /// Yingxia's exact structure: portrait / landscape stack,
-    /// the artwork drawn once as an overlay on the whole stack
-    /// (it follows the `cover` placeholder via matched
-    /// geometry), fixed page padding (horizontal 28, top 56
-    /// sideways-or-panel / 30, bottom 6 — NO safeAreaInsets),
-    /// and the close chevron + grabber in a top overlay, never
-    /// inside the VStack. The page is always presented
-    /// full-screen here, so Yingxia's `coversScreen` is true.
+    /// the cover as a clear placeholder (no intrinsic size)
+    /// with the artwork drawn over it, fixed page padding
+    /// (horizontal 28, top 56 sideways-or-panel / 30, bottom
+    /// 6 — NO safeAreaInsets), and the close chevron +
+    /// grabber in a top overlay, never inside the VStack. The
+    /// page is always presented full-screen here, so
+    /// Yingxia's `coversScreen` is true. (1.0.17: 1.0.16
+    /// inlined the artwork itself, and the loaded image's
+    /// pixel size drove the layout — sideways it pushed the
+    /// controls off the screen, leaving only the cover.
+    /// Yingxia's placeholder carries no size; the overlay
+    /// follows it. No matched geometry: the 1.0.15 cover sat
+    /// ~190pt off its rows because the geometry resolved
+    /// against a stale frame.)
     private var standardPage: some View {
         Group {
             if sideways {
@@ -225,8 +232,8 @@ struct NowPlayingView: View {
                 panelView
             } else {
                 Spacer(minLength: 12)
-                artwork
-                    .aspectRatio(1, contentMode: .fit)
+                Color.clear.aspectRatio(1, contentMode: .fit)
+                    .overlay { artwork }
                 Spacer(minLength: 12)
                 header(compact: false)
             }
@@ -251,8 +258,8 @@ struct NowPlayingView: View {
                 .frame(maxWidth: .infinity)
                 panelView
             } else {
-                artwork
-                    .aspectRatio(1, contentMode: .fit)
+                Color.clear.aspectRatio(1, contentMode: .fit)
+                    .overlay { artwork }
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     header(compact: false)
@@ -309,14 +316,16 @@ struct NowPlayingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// The cover poster, drawn once over the whole page stack
-    /// (Yingxia's `artwork`): it follows the `cover`
-    /// placeholder via matched geometry, so opening a panel
-    /// animates it down to the 64pt slot beside the title.
+    /// The cover poster (Yingxia's `artwork`), drawn over its
+    /// clear placeholder — never inlined into the stack, so
+    /// the image's pixel size cannot drive the layout.
     /// Large (no panel): corner radius 12, shadow black 0.35 /
     /// 16 / y 14, and it steps back to 0.84x while paused on a
     /// spring (response 0.5, damping 0.72). Small (panel open):
-    /// radius 8, shadow 0.3 / 8 / y 5, no pause shrink.
+    /// radius 8, shadow 0.3 / 8 / y 5, no pause shrink. The
+    /// shrink-to-the-64pt-slot animation is gone with matched
+    /// geometry (1.0.16): the cover now simply appears in the
+    /// slot when a panel opens.
     private var artwork: some View {
         let large = panel == .none
         return ZStack {

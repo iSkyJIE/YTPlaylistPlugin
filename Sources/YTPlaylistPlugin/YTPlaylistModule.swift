@@ -55,7 +55,7 @@ public final class YTPlaylistModule: GnoixModule {
         title: "Aloha",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.16"
+        version: "1.0.17"
     )
 
     /// No large cache is needed: playlists are small JSON (track

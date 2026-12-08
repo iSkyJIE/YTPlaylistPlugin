@@ -16,17 +16,18 @@
 //     tap does a small spring scale on the panel instead — see
 //     the report; the gap is recorded there.
 //   - studio (Pro): light console (#ECECF0 / ink #121212 / red
-//     #EE3333), Yingxia's Mac two-column design 1020x608
-//     scaled to fit (scale min(1.25, (w-80)/1020, (h-120)/608),
-//     floored at 0.6, offset y 12). Left: 440pt turntable (the
-//     cover as the record, tonearm swinging with the song,
-//     volume knob, drag to seek) over transport (previous /
-//     play 64 ink / next in a white capsule) + volume ruler.
-//     Right (516): title 17 + byline 13 with close / queue /
-//     menu knobs (36pt), big time 100pt, "Ends in / Next song
-//     in", then lyrics over a dot wave with a red NOW line.
-//     Shuffle / Repeat are alarm-style cards (red switch +
-//     next song / repeat mode).
+//     #EE3333), Yingxia's iPhone `MusicStudioPhone` 390x812
+//     single column scaled to fit (scale min(1.15, w/390,
+//     h/812), no floor): header (close / title / AirPlay /
+//     Up Next / menu knobs, 36pt), 296pt turntable (the cover
+//     as the record, tonearm swinging with the song, volume
+//     knob, drag to seek), big time 58pt + "Ends in / Next
+//     song in", lyrics over a dot wave (178pt, 2 lines) with
+//     a red NOW line, transport (previous 56 / play 68 ink /
+//     next 56 in a white capsule). Shuffle / Repeat are small
+//     cards (red switch + next song / repeat mode). No volume
+//     ruler on the phone — volume rides the turntable dial +
+//     the hidden system slider.
 //   - turntable (free): 2D approximation of Yingxia's 3D GLB
 //     turntable — a spinning disc (cover as the label, turns
 //     while playing, stops where it is on pause) + the queue as
@@ -443,46 +444,34 @@ struct GlassSkinView: View {
 
 // MARK: - Studio skin (Pro)
 
-/// Yingxia's `MusicStudioNowPlaying` (GPL-3.0 — structure
-/// copied with attribution; this plugin is AGPL-3.0): the Mac
-/// two-column layout, design 1020x608 — deck 440 left with
-/// the song's info beside it (516), transport + volume ruler
-/// under the deck with Shuffle / Repeat beside them. Scale =
-/// min(1.25, (width-80)/1020, (height-120)/608), offset y 12.
-/// Yingxia floors the scale at 0.6 — dropped here: the floor
-/// assumes a Mac-width window, and on the Duo outer screen
-/// (~402pt) it renders 612pt wide and overflows both sides
-/// (the 1.0.10 bug). Without the floor the design scales to
-/// fit every morphology.
-///
-/// Plugin deviations from the Mac file, both forced by the
-/// plugin running full-screen on an iPhone: the info row
-/// gains a close knob at its left (the Mac relies on the
-/// window chrome; the other skins all close with a knob),
-/// and there is no AirPlay knob in the info row (AirPlay
-/// stays in the standard skin and Control Center). The
-/// turntable's Figma layers (VinylBase / VinylArm /
-/// VinylOverlay / VinylSpindle images) are not in this repo,
-/// so the body, record, grooves and arm are drawn with
-/// shapes at Yingxia's exact design coordinates; the dot
-/// wave stands in for HeroDotGrid (no audio-level tap in
-/// the plugin) and the volume knob + ruler drive the system
-/// volume through the existing VolumeBridge.
+/// Yingxia's `MusicStudioPhone` (GPL-3.0 — structure copied
+/// with attribution; this plugin is AGPL-3.0): the iPhone
+/// studio, design 390x812 — NOT the Mac two-column
+/// `MusicStudioNowPlaying` (1020x608) this skin copied in
+/// 1.0.11, which renders 612pt wide on the Duo outer screen
+/// and overflows both sides (Jack 2026-12-07 21:06: all four
+/// skins still enlarged). Single column: header (close,
+/// title, AirPlay, Up Next, menu), the 296pt turntable, the
+/// 58pt time, the lyrics waveform (178pt, 2 lyric lines),
+/// transport (prev 56 / play 68 / next 56 in a capsule),
+/// Shuffle / Repeat cards. Scale = min(1.15, width/390,
+/// height/812), no floor, no y offset. The volume ruler is
+/// gone: the phone studio has no visible volume control
+/// (volume rides the turntable dial + the hidden system
+/// slider, as in Yingxia). The turntable's Figma layers are
+/// not in this repo, so the body, record, grooves and arm
+/// are drawn with shapes at Yingxia's exact design
+/// coordinates; the dot wave stands in for HeroDotGrid (no
+/// audio-level tap in the plugin).
 struct StudioSkinView: View {
     @ObservedObject var player: PlayerViewModel
     @State private var showingQueue = false
     @StateObject private var volumeBridge = VolumeBridge()
 
-    /// Yingxia's exact design numbers (`MusicStudioNowPlaying`).
-    private static let designWidth: CGFloat = 1020
-    private static let deck: CGFloat = 440
-    private static let gap: CGFloat = 18
-    private static let lower: CGFloat = 150
-    /// design.width - deck - 64: the two columns sit 64 apart.
-    private static let right: CGFloat = 516
-    private static let columnGap: CGFloat = 64
-    /// deck + gap + lower.
-    private static var designHeight: CGFloat { deck + gap + lower }
+    /// Yingxia's exact design numbers (`MusicStudioPhone`).
+    private static let designWidth: CGFloat = 390
+    private static let designHeight: CGFloat = 812
+    private static let deck: CGFloat = 296
 
     private let ink = Color(white: 0.07)
     private let studioGrey = Color(white: 0.55)
@@ -497,33 +486,27 @@ struct StudioSkinView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let scale = min(1.25, (proxy.size.width - 80) / Self.designWidth, (proxy.size.height - 120) / Self.designHeight)
+            let scale = min(1.15, proxy.size.width / Self.designWidth, proxy.size.height / Self.designHeight)
             ZStack {
                 StudioBackdropView()
-                VStack(spacing: Self.gap) {
-                    HStack(alignment: .top, spacing: Self.columnGap) {
-                        StudioTurntableView(player: player, volume: volumeBinding, side: Self.deck)
-                        infoColumn
-                            .frame(width: Self.right, height: Self.deck)
-                    }
-                    HStack(alignment: .top, spacing: Self.columnGap) {
-                        VStack(spacing: 14) {
-                            transport
-                            StudioVolumeView(level: volumeBinding)
-                        }
-                        .frame(width: Self.deck, height: Self.lower)
-                        modes
-                            .frame(width: Self.right, height: Self.lower)
-                    }
+                VStack(spacing: 0) {
+                    header
+                    StudioTurntableView(player: player, volume: volumeBinding, side: Self.deck)
+                        .padding(.top, 14)
+                    timeRow
+                        .padding(.top, 12)
+                    StudioWaveformView(player: player)
+                        .frame(height: 178)
+                        .padding(.top, 8)
+                    transport
+                        .padding(.top, 14)
+                    modes
+                        .padding(.top, 14)
                 }
-                .frame(width: Self.designWidth, height: Self.designHeight)
-                // Yingxia floors the effective scale at 0.6
-                // (`max(0.6, scale)`): on a small screen the
-                // design shrinks but never below 0.6x, so the
-                // deck stays usable instead of shrinking to a dot.
-                .scaleEffect(max(0.6, scale))
+                .padding(.horizontal, 16)
+                .frame(width: Self.designWidth, height: Self.designHeight, alignment: .top)
+                .scaleEffect(scale)
                 .frame(width: proxy.size.width, height: proxy.size.height)
-                .offset(y: 12)
                 HiddenVolumeView(bridge: volumeBridge)
                     .frame(width: 1, height: 1)
                     .opacity(0.01)
@@ -535,43 +518,39 @@ struct StudioSkinView: View {
         .ignoresSafeArea()
     }
 
-    // MARK: Info column
+    // MARK: Header
 
-    /// Title + byline, queue + menu knobs; big time; ends-in
-    /// / next line; the waveform taking what height is left.
-    private var infoColumn: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center) {
-                knobButton(systemName: "chevron.down") {
-                    player.closeNowPlaying()
-                }
-                .accessibilityLabel(L.string("player.close"))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(player.currentTrack?.title ?? "")
-                        .font(.system(size: 17, weight: .semibold))
-                        .lineLimit(1)
-                    Text(studioSubtitle)
-                        .font(.system(size: 13))
-                        .foregroundStyle(studioGrey)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 16)
-                knobButton(systemName: "list.bullet") {
-                    showingQueue.toggle()
-                }
-                .accessibilityLabel(L.string("nowplaying.upNext"))
-                .popover(isPresented: $showingQueue, arrowEdge: .bottom) {
-                    StudioQueueView(player: player)
-                }
-                menuKnob
+    /// Close, the song, AirPlay, Up Next and the song's menu
+    /// (Yingxia's `MusicStudioPhone.header`).
+    private var header: some View {
+        HStack(spacing: 10) {
+            knobButton(systemName: "chevron.down") {
+                player.closeNowPlaying()
             }
-            StudioTimeView(seconds: player.currentTime)
-                .padding(.top, 4)
-            endsInLine
-            StudioWaveformView(player: player)
-                .frame(maxHeight: .infinity)
-                .padding(.top, 14)
+            .accessibilityLabel(L.string("player.close"))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(player.currentTrack?.title ?? "")
+                    .font(.system(size: 16, weight: .semibold))
+                    .lineLimit(1)
+                Text(studioSubtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(studioGrey)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            StudioRoutePickerView()
+                .frame(width: 36, height: 36)
+                .background { StudioKnobView(diameter: 36) }
+            knobButton(systemName: "list.bullet") {
+                showingQueue.toggle()
+            }
+            .accessibilityLabel(L.string("nowplaying.upNext"))
+            .popover(isPresented: $showingQueue, arrowEdge: .top) {
+                StudioQueueView(player: player)
+            }
+            menuKnob
         }
+        .frame(height: 40)
     }
 
     private var studioSubtitle: String {
@@ -579,25 +558,6 @@ struct StudioSkinView: View {
         if let artist = player.currentTrack?.displayArtist { parts.append(artist) }
         if let album = player.currentTrack?.album { parts.append(album) }
         return parts.joined(separator: " — ")
-    }
-
-    private var endsInLine: some View {
-        Group {
-            if let errorKey = player.errorKey {
-                Text(L.string(errorKey)).foregroundStyle(studioRed)
-            } else if player.isResolving {
-                Text(L.string("nowplaying.resolving"))
-            } else if player.duration > 0 {
-                Text(String(format: L.string(player.upNextTracks.isEmpty ? "studio.endsIn" : "studio.nextSong"),
-                            formatTime(max(0, player.duration - player.currentTime))))
-            } else {
-                Text(" ")
-            }
-        }
-        .font(.system(size: 14, weight: .medium))
-        .monospacedDigit()
-        .foregroundStyle(studioGrey)
-        .lineLimit(1)
     }
 
     private func knobButton(systemName: String, action: @escaping () -> Void) -> some View {
@@ -639,12 +599,43 @@ struct StudioSkinView: View {
         }
     }
 
-    // MARK: Transport + volume
+    // MARK: Time
 
-    /// Previous / play (64pt ink) / next in a white capsule.
+    /// The time large, and what comes next beside it
+    /// (Yingxia's `MusicStudioPhone.time`).
+    private var timeRow: some View {
+        HStack(alignment: .lastTextBaseline, spacing: 12) {
+            StudioTimeView(seconds: player.currentTime, size: 58)
+            Spacer(minLength: 0)
+            endsInLine
+        }
+    }
+
+    private var endsInLine: some View {
+        Group {
+            if let errorKey = player.errorKey {
+                Text(L.string(errorKey)).foregroundStyle(studioRed)
+            } else if player.isResolving {
+                Text(L.string("nowplaying.resolving"))
+            } else if player.duration > 0 {
+                Text(String(format: L.string(player.upNextTracks.isEmpty ? "studio.endsIn" : "studio.nextSong"),
+                            formatTime(max(0, player.duration - player.currentTime))))
+            }
+        }
+        .font(.system(size: 13, weight: .medium))
+        .monospacedDigit()
+        .foregroundStyle(studioGrey)
+        .multilineTextAlignment(.trailing)
+        .lineLimit(2)
+    }
+
+    // MARK: Transport
+
+    /// Previous / play (68pt ink) / next in a white capsule
+    /// (Yingxia's `MusicStudioPhone.transport`).
     private var transport: some View {
-        HStack(spacing: 10) {
-            StudioRoundButtonView(symbol: "backward.fill", label: L.string("player.previous")) {
+        HStack(spacing: 14) {
+            StudioRoundButtonView(symbol: "backward.fill", label: L.string("player.previous"), diameter: 56) {
                 player.previousTrack()
             }
             Button {
@@ -668,14 +659,15 @@ struct StudioSkinView: View {
                             .foregroundStyle(.white)
                     }
                 }
-                .frame(width: 64, height: 64)
+                .frame(width: 68, height: 68)
                 .background(ink, in: Circle())
             }
             .buttonStyle(.plain)
             .shadow(color: .black.opacity(0.25), radius: 8, y: 5)
-            StudioRoundButtonView(symbol: "forward.fill", label: L.string("player.next")) {
+            StudioRoundButtonView(symbol: "forward.fill", label: L.string("player.next"), diameter: 56) {
                 player.nextTrack()
             }
+            .disabled(player.queue?.hasNext != true)
         }
         .padding(8)
         .background {
@@ -687,28 +679,18 @@ struct StudioSkinView: View {
 
     // MARK: Mode cards
 
-    /// Shuffle, with the next song, and Repeat: the bottom
-    /// row, beside the transport.
+    /// Shuffle, with the next song, and Repeat, as two small
+    /// cards with red switches (Yingxia's
+    /// `MusicStudioPhone.modes`).
     private var modes: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             modeCard(symbol: "shuffle", title: L.string("nowplaying.shuffle"), on: player.queue?.isShuffling == true,
-                     big: player.upNextTracks.first?.track.title ?? L.string("nowplaying.upNext.empty"),
-                     foot: shuffleFoot,
-                     enabled: (player.queue?.tracks.count ?? 0) > 1,
-                     open: { showingQueue = true }) { player.toggleShuffle() }
+                     detail: player.upNextTracks.first?.track.title ?? L.string("nowplaying.upNext.empty"),
+                     enabled: (player.queue?.tracks.count ?? 0) > 1) { player.toggleShuffle() }
             modeCard(symbol: repeatSymbol, title: L.string("nowplaying.menu.repeat"), on: player.queue?.repeatMode != .off,
-                     big: repeatModeText,
-                     foot: String(format: L.string("artist.songsCount"), player.queue?.tracks.count ?? 0),
+                     detail: repeatModeText,
                      enabled: true) { player.cycleRepeatMode() }
         }
-    }
-
-    private var shuffleFoot: String {
-        guard let next = player.upNextTracks.first else { return "" }
-        var parts: [String] = []
-        if let artist = next.track.artist { parts.append(artist) }
-        if let duration = next.track.durationSeconds { parts.append(formatTime(duration)) }
-        return parts.joined(separator: " · ")
     }
 
     private var repeatSymbol: String {
@@ -723,54 +705,49 @@ struct StudioSkinView: View {
         }
     }
 
-    /// A card like an alarm's: a pill naming the mode and its
-    /// red switch, then what it means now.
-    private func modeCard(symbol: String, title: String, on: Bool, big: String, foot: String, enabled: Bool,
-                          open: (() -> Void)? = nil, toggle: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
+    /// A small card: a pill naming the mode and its red
+    /// switch, then what it means now (Yingxia's
+    /// `MusicStudioPhone.mode`).
+    private func modeCard(symbol: String, title: String, on: Bool, detail: String, enabled: Bool, toggle: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
                 Label(title, systemImage: symbol)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color(white: 0.4))
+                    .lineLimit(1)
                     .padding(.horizontal, 9)
                     .frame(height: 24)
                     .background {
                         Capsule().fill(Color(white: 0.95))
                             .overlay { Capsule().strokeBorder(Color(white: 0.82), lineWidth: 0.5) }
                     }
-                Spacer()
+                Spacer(minLength: 0)
                 StudioSwitchView(on: on, action: toggle)
                     .disabled(!enabled)
                     .accessibilityLabel(title)
             }
-            Spacer(minLength: 0)
-            let words = VStack(alignment: .leading, spacing: 0) {
-                Text(big)
-                    .font(.system(size: 24, weight: .semibold))
-                    .tracking(-0.6)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .padding(.top, 14)
-                Label(foot, systemImage: "music.note")
-                    .font(.system(size: 12))
-                    .foregroundStyle(studioGrey)
-                    .lineLimit(1)
-                    .padding(.top, 4)
-            }
-            // The next song's card opens Up Next.
-            if let open {
-                Button(action: open) {
-                    words.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            } else {
-                words
-            }
+            Text(detail)
+                .font(.system(size: 15, weight: .semibold))
+                .lineLimit(1)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background { StudioCardView(radius: 22) }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { StudioCardView(radius: 18) }
     }
+}
+
+/// The system's AirPlay button, in Studio's greys
+/// (Yingxia's `StudioRoutePicker`).
+private struct StudioRoutePickerView: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.tintColor = UIColor(white: 0.3, alpha: 1)
+        view.activeTintColor = UIColor(red: 0.93, green: 0.2, blue: 0.2, alpha: 1)
+        view.prioritizesVideoDevices = false
+        return view
+    }
+
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
 }
 
 /// The light ground, lit from the top left (Yingxia's
@@ -887,6 +864,15 @@ private struct StudioSwitchView: View {
 /// dots while paused; dots left of the playhead are ink,
 /// the rest light, and a red NOW line marks the playhead.
 /// Drag across it to seek.
+/// The song as a wave of dots, lyrics over it
+/// (Yingxia's `StudioWaveform` for the phone: lyric lines
+/// 2, lyrics height 70, current line 16, minimum wave 40,
+/// inset 14, no times row). The dot grid stands in for
+/// HeroDotGrid — the plugin has no audio-level tap — so the
+/// wave moves at a middling height while playing and is a
+/// flat line of dots while paused; dots left of the playhead
+/// are ink, the rest light, and a red NOW line marks the
+/// playhead. Drag across it to seek.
 private struct StudioWaveformView: View {
     @ObservedObject var player: PlayerViewModel
     @State private var dragging: Double?
@@ -894,7 +880,7 @@ private struct StudioWaveformView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             waveformLyrics
-                .frame(height: 92, alignment: .top)
+                .frame(height: 70, alignment: .top)
                 .clipped()
             GeometryReader { proxy in
                 let size = proxy.size
@@ -917,35 +903,26 @@ private struct StudioWaveformView: View {
                         dragging = nil
                     })
             }
-            .frame(minHeight: 76, maxHeight: .infinity)
+            .frame(minHeight: 40, maxHeight: .infinity)
             .padding(.top, 2)
-            HStack {
-                Text(formatTime(dragging ?? player.currentTime))
-                Spacer()
-                Text("-" + formatTime(max(0, player.duration - (dragging ?? player.currentTime))) + " / " + (player.duration > 0 ? formatTime(player.duration) : "--:--"))
-            }
-            .font(.system(size: 12, weight: .medium))
-            .monospacedDigit()
-            .foregroundStyle(Color(white: 0.5))
-            .padding(.top, 6)
         }
-        .padding(18)
+        .padding(14)
         .background { StudioCardView(radius: 26) }
     }
 
-    /// The line being sung large, the ones before and after
-    /// in grey; the album when there is no lyric.
+    /// The line before and the one being sung, the current
+    /// one taking two lines; the album when there is no lyric.
     private var waveformLyrics: some View {
         Group {
             if let store = player.lyricsStore,
                let lyrics = store.lyrics, !lyrics.lines.isEmpty,
                let current = store.lineIndex(at: player.currentTime + store.timeOffset) {
-                let start = max(0, min(current - 1, lyrics.lines.count - 3))
+                let start = max(0, min(current - 1, lyrics.lines.count - 2))
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(start..<min(start + 3, lyrics.lines.count), id: \.self) { index in
+                    ForEach(start..<min(start + 2, lyrics.lines.count), id: \.self) { index in
                         let line = lyrics.lines[index]
                         Text(store.displayText(line.text))
-                            .font(.system(size: index == current ? 19 : 13, weight: index == current ? .semibold : .regular))
+                            .font(.system(size: index == current ? 16 : 13, weight: index == current ? .semibold : .regular))
                             .foregroundStyle(index == current ? Color(white: 0.07) : Color(white: 0.6))
                             .lineLimit(index == current ? 2 : 1)
                     }
@@ -994,80 +971,6 @@ private struct StudioWaveformView: View {
             }
             .frame(width: size.width, height: size.height)
         }
-    }
-}
-
-/// The volume on a ruler: ticks, a red marker where it is
-/// set, the percentage; drag along it. The speaker mutes
-/// and unmutes (Yingxia's `StudioVolume`, driving the
-/// system volume through VolumeBridge).
-private struct StudioVolumeView: View {
-    @Binding var level: Double
-    @State private var before: Double?
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Button {
-                if level > 0 { before = level; level = 0 } else { level = before ?? 0.6 }
-            } label: {
-                Image(systemName: speakerSymbol(level))
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Color(white: 0.3))
-                    .frame(width: 40, height: 40)
-                    .background { StudioKnobView(diameter: 40) }
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L.string("player.volume"))
-            GeometryReader { proxy in
-                let width = proxy.size.width
-                ZStack(alignment: .leading) {
-                    Canvas { context, size in
-                        let count = 48
-                        for index in 0...count {
-                            let x = 10 + (size.width - 20) * CGFloat(index) / CGFloat(count)
-                            let long = index % 6 == 0
-                            let length: CGFloat = long ? 9 : 5
-                            for top in [true, false] {
-                                let y = top ? 6 : size.height - 6 - length
-                                context.fill(Path(CGRect(x: x - 0.5, y: y, width: 1, height: length)),
-                                             with: .color(Color(white: long ? 0.55 : 0.72)))
-                            }
-                        }
-                    }
-                    let x = 10 + (width - 20) * CGFloat(level)
-                    Rectangle()
-                        .fill(Color(red: 0.93, green: 0.2, blue: 0.2))
-                        .frame(width: 2, height: 26)
-                        .offset(x: x - 1)
-                    Text("\(Int((level * 100).rounded()))%")
-                        .font(.system(size: 13, weight: .semibold))
-                        .monospacedDigit()
-                        .fixedSize()
-                        .offset(x: level > 0.8 ? x - 44 : x + 8)
-                }
-                .frame(height: 40)
-                .background { Capsule().fill(Color(white: 0.9)).shadow(color: .white, radius: 1, y: 1) }
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                    let fraction = (value.location.x - 10) / max(1, width - 20)
-                    level = min(1, max(0, Double(fraction)))
-                })
-            }
-            .frame(height: 40)
-            .accessibilityElement()
-            .accessibilityLabel(L.string("player.volume"))
-            .accessibilityValue("\(Int((level * 100).rounded()))%")
-            .accessibilityAdjustableAction { direction in
-                level = min(1, max(0, level + (direction == .increment ? 0.1 : -0.1)))
-            }
-        }
-        .padding(6)
-        .background { Capsule().fill(Color(white: 0.975)).shadow(color: .black.opacity(0.07), radius: 12, y: 6) }
-    }
-
-    private func speakerSymbol(_ level: Double) -> String {
-        level <= 0 ? "speaker.slash.fill" : level < 0.34 ? "speaker.wave.1.fill" : level < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
     }
 }
 
