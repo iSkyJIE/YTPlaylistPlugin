@@ -23,7 +23,6 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.glassTint, 0.5)
         XCTAssertFalse(settings.onlineTTMLLyrics)
         XCTAssertNil(settings.ttmlMirrorURL)
-        XCTAssertTrue(settings.skinFreeTriesUsed.isEmpty)
         XCTAssertTrue(settings.shouldAutoSync(lastSync: Date().addingTimeInterval(-31 * 60)))
         XCTAssertFalse(settings.shouldAutoSync(lastSync: Date().addingTimeInterval(-10 * 60)))
     }
@@ -77,7 +76,6 @@ final class SettingsTests: XCTestCase {
         settings.glassTint = 0.75
         settings.onlineTTMLLyrics = true
         settings.ttmlMirrorURL = "https://mirror.example.com/%s?platform=%p"
-        settings.skinFreeTriesUsed = ["glass": 2, "studio": 1]
         let data = try JSONEncoder().encode(settings)
         let decoded = try JSONDecoder().decode(PluginSettings.self, from: data)
         XCTAssertEqual(decoded.audioQuality, .losslessOnly)
@@ -88,7 +86,6 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(decoded.glassTint, 0.75)
         XCTAssertTrue(decoded.onlineTTMLLyrics)
         XCTAssertEqual(decoded.ttmlMirrorURL, "https://mirror.example.com/%s?platform=%p")
-        XCTAssertEqual(decoded.skinFreeTriesUsed, ["glass": 2, "studio": 1])
         XCTAssertTrue(decoded.requiresLossless)
     }
 
@@ -125,15 +122,13 @@ final class SettingsTests: XCTestCase {
             PluginSettings.self,
             from: """
             {"audioQuality": "auto", "glassTint": 2.5,
-             "onlineTTMLLyrics": "yes", "ttmlMirrorURL": 42,
-             "skinFreeTriesUsed": {"glass": "two"}}
+             "onlineTTMLLyrics": "yes", "ttmlMirrorURL": 42}
             """.data(using: .utf8)!
         )
         XCTAssertEqual(decoded.audioQuality, .losslessFirst)
         XCTAssertEqual(decoded.glassTint, 1.0) // Out-of-range clamps, it does not reset.
         XCTAssertFalse(decoded.onlineTTMLLyrics)
         XCTAssertNil(decoded.ttmlMirrorURL)
-        XCTAssertTrue(decoded.skinFreeTriesUsed.isEmpty)
     }
 
     func testPlaylistTrackCatalogIDs() {
