@@ -45,6 +45,7 @@ struct SettingsView: View {
     /// only — no health section is shown any more (1.0.9).
     let healthStore: SourceHealthStore?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isRefreshingSubscription = false
     @State private var subscriptionRefreshed: Date?
     @State private var isShowingTTMLMirrorEditor = false
@@ -66,6 +67,7 @@ struct SettingsView: View {
             Form {
                 audioQualitySection
                 playerStyleSection
+                colorThemeSection
                 autoSyncSection
                 channelsSection
                 ttmlSection
@@ -81,6 +83,18 @@ struct SettingsView: View {
                 // .ext scripts, asked after the LX sources.
                 if let extSources {
                     ExtSourcesSection(store: extSources)
+                }
+            }
+            // The colour theme (1.0.31): the accent tints every
+            // control on this page, and a non-Classic theme draws
+            // its canvas behind the form (Classic keeps the
+            // system's, as in Yingxia). The picker page inherits
+            // this tint through the navigation stack.
+            .tint(settingsStore.settings.themeAccent)
+            .scrollContentBackground(settingsStore.settings.tintsChrome ? .hidden : .automatic)
+            .background {
+                if settingsStore.settings.tintsChrome {
+                    ThemeCanvas(palette: settingsStore.settings.themePalette, dark: colorScheme == .dark)
                 }
             }
             .navigationTitle(L.string("settings.title"))
@@ -172,6 +186,25 @@ struct SettingsView: View {
         case .glass: return L.string("settings.playerStyle.glass")
         case .studio: return L.string("settings.playerStyle.studio")
         case .turntable: return L.string("settings.playerStyle.turntable")
+        }
+    }
+
+    // MARK: - 2b. Colour theme (1.0.31, Yingxia ColorThemes)
+
+    private var colorThemeSection: some View {
+        Section {
+            NavigationLink {
+                ColorThemeSettingsView(settingsStore: settingsStore)
+            } label: {
+                HStack(spacing: 10) {
+                    ColorThemeSwatch(palette: settingsStore.settings.themePalette, dark: colorScheme == .dark)
+                        .frame(width: 44, height: 28)
+                    Text(settingsStore.settings.theme.title)
+                    Spacer()
+                }
+            }
+        } header: {
+            Text(L.string("Color Theme"))
         }
     }
 

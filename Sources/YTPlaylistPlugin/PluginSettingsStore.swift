@@ -26,6 +26,11 @@ final class PluginSettingsStore: ObservableObject {
     static let glassTintKey = "aloha.glassTint"
     static let onlineTTMLLyricsKey = "aloha.onlineTTMLLyrics"
     static let ttmlMirrorURLKey = "aloha.ttmlMirrorURL"
+    /// 1.0.31: colour theme (Yingxia `ColorTheme`) + Custom's
+    /// colours, persisted like the rest so a restart never
+    /// resets them.
+    static let colorThemeKey = "aloha.colorTheme"
+    static let customThemeColorsKey = "aloha.colorThemeCustom"
 
     @Published var settings: PluginSettings {
         didSet { persist() }
@@ -68,6 +73,12 @@ final class PluginSettingsStore: ObservableObject {
         if let mirror = preferences.string(forKey: ttmlMirrorURLKey), !mirror.isEmpty {
             settings.ttmlMirrorURL = mirror
         }
+        if let raw = preferences.string(forKey: colorThemeKey), !raw.isEmpty {
+            settings.colorTheme = raw
+        }
+        if let colors = preferences.object(forKey: customThemeColorsKey) as? [String: String] {
+            settings.customThemeColors = colors
+        }
         return settings
     }
 
@@ -91,6 +102,16 @@ final class PluginSettingsStore: ObservableObject {
             preferences.set(mirror, forKey: Self.ttmlMirrorURLKey)
         } else {
             preferences.removeObject(forKey: Self.ttmlMirrorURLKey)
+        }
+        if settings.colorTheme == "Classic" {
+            preferences.removeObject(forKey: Self.colorThemeKey)
+        } else {
+            preferences.set(settings.colorTheme, forKey: Self.colorThemeKey)
+        }
+        if settings.customThemeColors.isEmpty {
+            preferences.removeObject(forKey: Self.customThemeColorsKey)
+        } else {
+            preferences.set(settings.customThemeColors, forKey: Self.customThemeColorsKey)
         }
     }
 

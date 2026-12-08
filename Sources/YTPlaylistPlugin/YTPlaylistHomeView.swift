@@ -484,6 +484,7 @@ struct YTPlaylistRootView: View {
     @StateObject private var language = LanguageRefresh()
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         // The language identity lives on the home view only
@@ -493,6 +494,19 @@ struct YTPlaylistRootView: View {
         // re-renders.
         YTPlaylistHomeView(viewModel: viewModel)
             .id(language.tick)
+            // The colour theme (1.0.31, Yingxia ColorThemes):
+            // the accent tints the home's controls and the mini
+            // player, and a non-Classic theme draws its canvas
+            // behind the home (Classic keeps the system's, as in
+            // Yingxia). The Now Playing skins keep their own
+            // fixed looks and are not tinted.
+            .tint(viewModel.settingsStore.settings.themeAccent)
+            .background {
+                if viewModel.settingsStore.settings.tintsChrome {
+                    ThemeCanvas(palette: viewModel.settingsStore.settings.themePalette, dark: colorScheme == .dark)
+                        .ignoresSafeArea()
+                }
+            }
             .sheet(item: $viewModel.addToPlaylistTrack) { track in
                 AddToPlaylistSheet(track: track, viewModel: viewModel)
             }
@@ -1499,8 +1513,10 @@ struct TrackListView: View {
                 if player.isResolving {
                     ProgressView()
                 } else {
+                    // The playing-track mark in the theme's
+                    // accent (1.0.31), not the host's.
                     Image(systemName: "waveform")
-                        .foregroundStyle(viewModel.context.theme.accentColor)
+                        .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
                 }
             } else if let duration = track.durationSeconds {
                 Text(formatDuration(duration))
