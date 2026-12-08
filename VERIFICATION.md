@@ -846,3 +846,13 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - 拼音、咪咕歌词、macOS/tvOS、Siri、AppleMusicCatalog Worker 后端、音频电平可视化、唱臂。
 - 扩展的搜索结果目前不进专辑/歌单/艺人区（只进歌曲列表）；扩展目录的失败行在搜索页只显示一个 `.ext` 行。
 - `playNext` 在随机播放开时插到 canonical 列表当前位置之后，洗牌顺序下只是“靠近前面”，不是严格下一首。
+
+## 18. 1.0.10 — 迷你条保活 + 正在播放按映匣精确结构重做（2026-12-07，本地未推送）
+
+- 迷你条消失：`YTPlaylistViewModel`（连同 `PlayerViewModel`）从根视图的 `@StateObject` 改为模块共享单例（`YTPlaylistModule.sharedViewModel`，`moduleWillUnload` 清掉）；`YTPlaylistRootView` 只 `@ObservedObject` 观察传入实例；`.id(language.tick)` 下移到 `YTPlaylistHomeView`，语言切换不再重建根视图与播放器。切页回来 `currentTrack` 不变，迷你条与播放都在。
+- 正在播放裁切：标准页按映匣 `MusicNowPlayingScreen.standard` 精确重做——封面是弹性占位（无固定尺寸）、整页固定边距 28/56 或 30/6（不用 `safeAreaInsets`）、关闭行在顶部 overlay（不在 VStack 里）、`sideways` 读 `verticalSizeClass`。任意高度下封面自适应，固定高度的只有映匣定死的行（40pt 按钮、64pt 小封面、状态行 26pt、传输 84pt、底栏 50pt）。
+- 歌词不显示：`LyricsLoader.load` 末尾加关键词回退——无可用平台 ID 的曲目（YouTube / Spotify / ID 失效的源曲目）用 “标题 艺人” 搜 QQ/网易第一页（QQ 曲目 QQ 优先，否则网易优先），只有 `isLyricMatch` 认定的同一录音才取其歌词：候选标题须等于曲目标题三形之一（原标题、去视频后缀、从“艺人 - 歌名”拆出的歌名），艺人须等于曲目艺人或拆出的艺人（频道名不算）；曲目完全没有艺人信号时，时长差 ≤3 秒是唯一证据；有名艺人却不同的一律拒（哪怕时长吻合）；强版本标签一致、时长差 >3 秒一票否决。其余一律无词不报错。`onlineTTMLLyrics` 默认仍关（隐私选择）。新增 `LyricsFallbackTests` 19 测（桩搜索/桩取词，无网络）。已知限度：同名不同歌 + 时长恰好 ≤3 秒 + 曲目无艺人信号时可能错配；有名艺人不同时宁缺毋滥，哪怕是翻唱的同一首词也不取；标题里冒号后跟版本词（“晴天：Live版”）会被当成分隔，拆出的歌名不对——括号里的版本词不受影响。
+- 皮肤试用上限拆除：玻璃/录音室的 3 次试用是映匣 Pro 付费的照搬，插件没有 Pro 付费，3 次用完就永远锁死且无处交钱。1.0.10 起四款皮肤全部免费：删 `MusicSkinAccess.swift` 与 `SkinTrialTests.swift`，`PlayerViewModel` 删试用计数/拒绝，`NowPlayingView` 删拒绝 toast，设置页删 Pro 脚注与剩余次数行，`PluginSettings.skinFreeTriesUsed` 字段与持久化键删除，四个相关字符串键删除。测试总数 323 → 317。
+- 设置页音源栏文案重复：通道行同时显示平台列表行与详情行，而详情本身就是平台名（“网易云音乐”“QQ 音乐”……），同一句话连续写两次。映匣的通道行只有标题 + 详情。修法：删平台列表行，只留名称 + 详情。脚注两条 notes 是订阅文件原样，各一条，未动。
+- 版本三处一致 1.0.10（manifest / plist / module）。
+- 诚实限度：插件目标编译、切页保活、六形态正在播放不裁切、歌词回退的真网 QQ/网易搜索只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。
