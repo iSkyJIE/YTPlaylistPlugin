@@ -964,3 +964,9 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - 根因：宿主按 id 字母顺序加载插件，MusicPlugin（id "music"，1.3.35 manifest 已核实）排在 "aloha" 后面，加载时把 nowPlaying 抢走；宿主挂的 presenter 是它的。makeRootView 每次渲染重新夺回，宿主随后挂我们的 presenter；track subject 仍恒 false，宿主条仍关掉。
 - 版本三处一致 1.0.21（manifest / plist / module）；字符串 334 键/语言（无新增文案）。
 - 诚实限度：插件目标编译、宿主根挂载只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.21.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
+
+## 30. 1.0.22 — 恢复映匣 matched geometry（2026-12-08，本地未推送）
+- 触发：1.0.21 真机两张截图量到的尺寸错：竖屏封面 437×280、标题切左、暂停偏左 42；横屏封面 113×65、暂停偏右 42、仍是竖屏布局。
+- 改法：封面恢复映匣 matched geometry（占位是源、整页 overlay 里的封面是目标 isSource: false；64×64 槽同样是源）；sideways 改读 GeometryReader 容器尺寸；横屏两列补 maxWidth:.infinity；页面忽略横向安全区（竖向保留）。
+- 版本三处一致 1.0.22（manifest / plist / module）；字符串 334 键/语言（无新增文案）。
+- 诚实限度：插件目标编译、横竖屏尺寸只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.22.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。

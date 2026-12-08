@@ -713,3 +713,10 @@ behaviour.
 - 改法：makeRootView 每次渲染都执行 `ModuleRegistry.shared.nowPlaying = self`，把归属夺回来；宿主下次 body 求值就挂我们的 presenter。track subject 仍恒 false（宿主条仍关掉、页内条仍是唯一一条）。加载时注册保留（无竞争时 presenter 从启动就挂上）。若 Jack 之后打开 MusicPlugin 的标签页，它会再抢回去；回到 Aloha 标签页即夺回——归属跟随最后打开的音乐标签页。
 - 版本三处一致 1.0.21（manifest / plist / module）；字符串仍 334 键/语言（无新增文案）。
 - 诚实限度：MusicPlugin 到底在 entry.register() 里还是 makeRootView 里写 nowPlaying，没反汇编确认不了；但 makeRootView 重夺在两种情况下都成立（加载时抢：打开标签页即夺回；makeRootView 里抢：后打开者赢）。真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.21.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
+
+## 1.0.22 — 恢复映匣 matched geometry（2026-12-08，本地未推送）
+- 触发：1.0.21 真机已能点进播放器，但尺寸仍错；Jack 01:05 HST 发来外屏竖横屏两张截图。
+- 量到的数据（1398×2034 @3x = 466×678；2034×1398 @3x = 678×466）：竖屏封面 437×280（应为正方形，x=0 起无 28 边距）、标题左边被切、暂停键中心 x=191（屏中心 233，偏左 42）；横屏封面只剩 113×65、标题 x=22–628（爱心被切右）、暂停键中心 x=381（屏中心 339，偏右 42）、上一曲在 44（对）、音量条被切右、底部三键却在 678 的三等分上（对）。暂停键两方向偏 42、符号相反——整页按比屏幕宽 84 的尺寸排、边被裁；横屏仍是竖屏布局——live 尺寸类同样 stale。
+- 根因（对映匣源码逐行比对，/tmp/yx-src，MusicNowPlayingScreen.swift:118/127/257）：① 映匣封面是 matched geometry——占位（Color.clear aspectRatio + matchedGeometryEffect id "cover"）是源，整页 Group 上 `.overlay { artwork }` 里的封面是目标（isSource: false），帧被强制等于占位；我们 1.0.16 删了它、改成占位上的 overlay，实测封面会溢出成宽图。② 横屏右列缺 `.frame(maxWidth: .infinity)`（映匣 landscape 有）。③ sideways 不能信尺寸类。
+- 改法（只改 NowPlayingView.swift）：封面恢复 matched geometry（大占位 + 面板开时 64×64 槽都是源，artwork 加 isSource: false，Group 级 overlay；面板开关时封面会动画缩进小槽——1.0.16 丢掉的过渡也回来了）；sideways 改读 GeometryReader 的容器真实尺寸（宽>高即横屏，@Environment 只做首帧 fallback）；横屏两列补 maxWidth:.infinity；页面加 .ignoresSafeArea(edges: .horizontal)（竖向安全区仍保留，关闭键不顶刘海；外屏侧边不是不透明遮挡，封面在 x=0 可见）。注意：onChange 必须用 iOS 16 单参数形式（双参数是 iOS 17 的，部署目标仍是 iOS 16）。
+- 诚实限度：暂停键偏 42 的完整机理仍未彻底证实（safe area 只是最可能的解释；底部三键与控制行宽度矛盾说明还有没量清的东西），这版把映匣原样机制+几何判定+横向安全区三处一起改了，若真机仍偏，下一版截图里它会被单独隔离出来。安装：直接覆盖装 `Aloha-1.0.22.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
