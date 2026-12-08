@@ -706,3 +706,10 @@ behaviour.
 - 改法：页内 PlayerStrip 经 root view 的 safeAreaInset 恢复（1.0.15–1.0.18 已证明会出现）；点条子经 openNowPlaying → host-root presenter 出盖子，1.0.19 的容器修复保留。宿主条有意关掉：trackSubject 恒 false，hasTrack 镜像 subject（不是播放器），moduleWillUnload 不再有 trackCancellable；provider 注册保留（presenter 挂载需要 nowPlaying != nil）。NowPlayingMiniHost 休眠。
 - 版本三处一致 1.0.20（manifest / plist / module）；字符串仍 334 键/语言（无新增文案）。
 - 诚实限度：宿主条不出现的原因未确诊，1.0.20 是绕过去不是修根因；真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.20.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
+
+## 1.0.21 — makeRootView 里重新夺回 nowPlaying（2026-12-08，本地未推送）
+- 触发：Jack 2026-12-08 00:40 HST 报告 1.0.20 真机“迷你条出现，但点它进不去播放器”。
+- 根因已查实：加载时注册在加载时就被盖掉了——宿主 loadAll 按 manifest.id 字母顺序加载插件，MusicPlugin 的 id 是 "music"（1.3.35 的 manifest.json 已核实），排在 "aloha" 后面；它的二进制引用了 ModuleRegistry.nowPlaying 的 setter 且实现了 GnoixNowPlayingProviding，加载时把 nowPlaying 抢走。1.0.19 宿主条不出现、1.0.20 点条子没反应是同一个原因：宿主挂的 presenter 是 MusicPlugin 的，它的 subject 在 Aloha 里放歌时永远不触发。1.0.14 双条也对上了：那时注册在 makeRootView（标签页打开时），后注册盖掉了 MusicPlugin，宿主条才出现。
+- 改法：makeRootView 每次渲染都执行 `ModuleRegistry.shared.nowPlaying = self`，把归属夺回来；宿主下次 body 求值就挂我们的 presenter。track subject 仍恒 false（宿主条仍关掉、页内条仍是唯一一条）。加载时注册保留（无竞争时 presenter 从启动就挂上）。若 Jack 之后打开 MusicPlugin 的标签页，它会再抢回去；回到 Aloha 标签页即夺回——归属跟随最后打开的音乐标签页。
+- 版本三处一致 1.0.21（manifest / plist / module）；字符串仍 334 键/语言（无新增文案）。
+- 诚实限度：MusicPlugin 到底在 entry.register() 里还是 makeRootView 里写 nowPlaying，没反汇编确认不了；但 makeRootView 重夺在两种情况下都成立（加载时抢：打开标签页即夺回；makeRootView 里抢：后打开者赢）。真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.21.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
