@@ -432,7 +432,7 @@ struct ColorThemeSettingsView: View {
 
     var body: some View {
         Form {
-            Section(footer: Text(L.string("Changes the app's colors: the highlight, page backgrounds, cards and icons, and on a Mac the sidebar and title bar. Classic is the app's original look."))) {
+            Section {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: ColorThemeTile.width), spacing: 12, alignment: .top)], spacing: 18) {
                     ForEach(ColorTheme.choices) { theme in
                         Button {
@@ -450,10 +450,11 @@ struct ColorThemeSettingsView: View {
                     }
                 }
                 .padding(.vertical, 10)
+            } footer: {
+                Text(L.string("Changes the app's colors: the highlight, page backgrounds, cards and icons, and on a Mac the sidebar and title bar. Classic is the app's original look."))
             }
             if settingsStore.settings.theme == .custom {
-                Section(L.string("Custom"),
-                        footer: Text(L.string("Each color is used exactly as picked, in light and dark mode. Text turns light or dark to match the page background."))) {
+                Section {
                     HStack {
                         Label(L.string("Start From a Theme"), systemImage: "wand.and.stars")
                         Spacer()
@@ -480,6 +481,10 @@ struct ColorThemeSettingsView: View {
                         }
                         .accessibilityIdentifier("colorTheme.custom.\(element.rawValue)")
                     }
+                } header: {
+                    Text(L.string("Custom"))
+                } footer: {
+                    Text(L.string("Each color is used exactly as picked, in light and dark mode. Text turns light or dark to match the page background."))
                 }
             }
         }

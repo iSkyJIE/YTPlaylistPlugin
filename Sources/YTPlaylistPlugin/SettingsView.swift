@@ -26,7 +26,7 @@ import GnoixPluginKit
 //   7. 音乐扩展 (ExtSourcesSection).
 //
 // The source-health section is gone (1.0.9): the `healthStore`
-// init parameter is kept only so YTPlaylistModule's call site
+// init parameter is kept only so AlohaModule's call site
 // still compiles — the store itself is untouched and the
 // resolver keeps recording health in the background. Changes
 // apply immediately (the store persists on every change and the

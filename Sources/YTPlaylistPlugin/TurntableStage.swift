@@ -17,7 +17,7 @@
 // adaptation is marked `Aloha A<n>` in place; see the report that delivered this file.
 //
 // FALLBACK: the .glb is loaded at runtime from the plugin framework bundle
-// (`Bundle(for: YTPlaylistPluginEntry.self)`, resource `turntable.glb`). If it is missing or
+// (`Bundle(for: AlohaPluginEntry.self)`, resource `turntable.glb`). If it is missing or
 // corrupt, the stage is never built, `TurntableStageDirector.failed` is set, and
 // `TurntableStageView` renders NOTHING (a clear, empty SCNView with no scene) — it never
 // crashes and never draws a substitute disc. The parent must bundle `turntable.glb` as a loose
@@ -1763,7 +1763,7 @@ final class TurntableStageDirector: ObservableObject {
     /// `-qaTurntableFull` override is dropped.
     func load() async {
         guard stage == nil, !failed else { return }
-        let bundle = Bundle(for: YTPlaylistPluginEntry.self)
+        let bundle = Bundle(for: AlohaPluginEntry.self)
         let built = await Task.detached(priority: .userInitiated) {
             bundle.url(forResource: "turntable", withExtension: "glb")
                 .flatMap { try? Data(contentsOf: $0) }

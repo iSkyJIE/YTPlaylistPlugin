@@ -9,7 +9,7 @@ import UIKit
 // Owns the AVPlayer and the play queue. Audio URLs are resolved fresh
 // here, at play time, from the InnerTube player call — one URL per
 // track, held only in memory while that track plays, never written to
-// disk (see YTPlaylistCore: the track model has no audio-URL field).
+// disk (see AlohaCore: the track model has no audio-URL field).
 //
 // Behaviour on a track that cannot be resolved (deleted / private /
 // region-blocked video inside an otherwise public list): skip ahead
@@ -509,6 +509,43 @@ public final class PlayerViewModel: ObservableObject {
         clearNowPlaying()
     }
 
+    /// Give up on the current track after repeated resolution
+    /// failures — WITHOUT clearing it (Jack 2026-12-08 10:11 HST:
+    /// a tapped search song showed the mini bar, never played,
+    /// and the bar vanished with no explanation). `stop()` used
+    /// to run here: it nils `currentTrack`, which hides the mini
+    /// bar, closes Now Playing, and makes the transport retry
+    /// (which guards on `currentTrack != nil`) unreachable — so
+    /// the failure was invisible and unrecoverable. This keeps
+    /// the audio stopped and the error (`errorKey`, set by the
+    /// caller to the failure's own localization key) on screen:
+    /// the bar stays, Now Playing stays open on the error, and
+    /// the retry button can try the same track again.
+    private func giveUpOnCurrentTrack() {
+        recordHistoryPosition()
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        sleepTimerRemaining = nil
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        isPlaying = false
+        currentTime = 0
+        duration = 0
+        videoErrorKey = nil
+        videoPresented = false
+        videoOpenGeneration += 1
+        detachedTrack = nil
+        resolvedMedia = nil
+        resolvedChannelLabel = nil
+        trustedDuration = nil
+        mvMedia = nil
+        audioItemBeforeVideo = nil
+        clearPrefetch()
+        clearNowPlaying()
+        // currentTrack, errorKey and nowPlayingPresented stay:
+        // the failure stays visible with its retry.
+    }
+
     public func clearError() {
         errorKey = nil
     }
@@ -759,23 +796,23 @@ public final class PlayerViewModel: ObservableObject {
                 prefetchNext()
             }
         } catch let error as PlaylistError {
-            errorKey = "play.error"
+            errorKey = error.localizationKey
             log("Play failed: \(error)")
             consecutiveFailures += 1
             if consecutiveFailures >= 2 {
                 log("Two consecutive play failures - stopping auto-advance")
-                stop()
+                giveUpOnCurrentTrack()
             } else {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 nextTrack()
             }
         } catch let error as SourceError {
-            errorKey = "play.error"
+            errorKey = error.localizationKey
             log("Play failed: \(error)")
             consecutiveFailures += 1
             if consecutiveFailures >= 2 {
                 log("Two consecutive play failures - stopping auto-advance")
-                stop()
+                giveUpOnCurrentTrack()
             } else {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 nextTrack()
@@ -786,7 +823,7 @@ public final class PlayerViewModel: ObservableObject {
             consecutiveFailures += 1
             if consecutiveFailures >= 2 {
                 log("Two consecutive play failures - stopping auto-advance")
-                stop()
+                giveUpOnCurrentTrack()
             } else {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 nextTrack()

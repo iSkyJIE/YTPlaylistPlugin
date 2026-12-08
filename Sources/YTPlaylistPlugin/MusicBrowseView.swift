@@ -26,7 +26,7 @@ private func browseGroupIndex(_ id: String) -> Int {
 }
 
 struct MusicBrowseView: View {
-    @ObservedObject var viewModel: YTPlaylistViewModel
+    @ObservedObject var viewModel: AlohaViewModel
 
     var body: some View {
         ScrollView {
@@ -44,7 +44,7 @@ struct MusicBrowseView: View {
 /// opening the whole group as a grid page) over a horizontal strip
 /// of 148pt cards, 14pt apart, 8pt under the title.
 struct MusicBrowseShelves: View {
-    @ObservedObject var viewModel: YTPlaylistViewModel
+    @ObservedObject var viewModel: AlohaViewModel
     @State private var sections: [MusicBrowseSection] = []
     @State private var failedPlatforms: [MusicPlatform] = []
     @State private var isLoading = false
@@ -195,7 +195,7 @@ struct MusicBrowseShelves: View {
 /// shelf's title row.
 struct MusicCollectionsPage: View {
     let section: MusicBrowseSection
-    @ObservedObject var viewModel: YTPlaylistViewModel
+    @ObservedObject var viewModel: AlohaViewModel
 
     var body: some View {
         GeometryReader { geo in
