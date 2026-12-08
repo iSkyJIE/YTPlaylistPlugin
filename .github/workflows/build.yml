@@ -48,6 +48,21 @@ jobs:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
+      - name: Select Xcode 26 (iOS 26 SDK for Liquid Glass)
+        run: |
+          # The plugin's GlassKit uses the iOS 26 `Glass` type
+          # (Liquid Glass). The runner's default Xcode 16.4 ships
+          # the iOS 18 SDK, where `Glass` does not exist at all, so
+          # the build fails with "cannot find type 'Glass' in
+          # scope" — `@available(iOS 26, *)` cannot help because
+          # the type must exist at compile time. The macos-15
+          # image has Xcode 26 installed (just not selected), so
+          # pick the newest Xcode 26 on the runner.
+          XCODE26="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$XCODE26" ]; then echo "No Xcode 26 found on runner"; ls -d /Applications/Xcode_*.app; exit 1; fi
+          echo "Selecting $XCODE26"
+          sudo xcode-select -s "$XCODE26"
+          xcodebuild -version
       - name: Check out Gnoix host (for GnoixPluginKit)
         uses: actions/checkout@v4
         with:
