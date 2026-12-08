@@ -976,3 +976,8 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - 改法：只加诊断读数，不改布局：播放器顶部黄色等宽字显示容器尺寸、安全区四边、尺寸类、sideways、封面占位尺寸（四个主题共用根部）。等 Jack 的截图数字，再按真实数字改。
 - 版本三处一致 1.0.23（manifest / plist / module）；字符串 334 键/语言（无新增文案）。
 - 诚实限度：插件目标编译、横竖屏尺寸只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.23.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
+
+## 1.0.24
+- Local: swift build, swift test, check-project.py, swiftc -parse on MusicPlayerSkins.swift.
+- Turntable vertical budget recomputed from the 1.0.23 measured containers: outer portrait 466x644, outer landscape 678x432, inner 951x635, inner portrait 669x835. Middle remainder = container minus fixed chrome; disc+panel fit inside it by construction in all four.
+- Awaiting Jack device screenshots: turntable (all four morphologies) + standard skin with the diagnostic readout.

@@ -17,24 +17,22 @@
 	<key>CFBundlePackageType</key>
 	<string>FMWK</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.23</string>
+	<string>1.0.24</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
-	<key>MinimumOSVersion</key>
-	<string>16.0</string>
-	<!-- Gnoix host contract (read by ModulePluginLoader.readEmbeddedManifest):
-	     an embedded framework is recognised by these GnoixPlugin* keys. -->
-	<key>GnoixPluginID</key>
-	<string>aloha</string>
-	<key>GnoixPluginEntryClass</key>
-	<string>YTPlaylistPluginEntry</string>
-	<key>GnoixPluginName</key>
-	<string>Aloha</string>
+	<string>1.0.24</string>
 	<key>GnoixPluginAPIVersion</key>
 	<integer>1</integer>
 	<key>GnoixPluginAuthor</key>
 	<string>iSkyJIE</string>
 	<key>GnoixPluginDescription</key>
 	<string>Aloha：粘贴任意公开 YouTube 播放列表链接，直接读列表、直接播 YouTube 音频；也可以直接搜 QQ 音乐与网易云音乐，搜索结果通过音源通道播放；还可以导入 LX 音乐源脚本（.js），作为通道失败时的解析后备。Aloha Music: paste any public YouTube or Spotify playlist link to read it and play its YouTube audio directly — or search QQ Music and NetEase Cloud Music and play results through the source channels; imported LX Music source scripts (.js) act as a fallback resolver when the channels fail.</string>
+	<key>GnoixPluginEntryClass</key>
+	<string>YTPlaylistPluginEntry</string>
+	<key>GnoixPluginID</key>
+	<string>aloha</string>
+	<key>GnoixPluginName</key>
+	<string>Aloha</string>
+	<key>MinimumOSVersion</key>
+	<string>16.0</string>
 </dict>
 </plist>

@@ -725,3 +725,8 @@ behaviour.
 - 触发：1.0.22 真机仍失败——Jack 01:34 HST 回报播放器仍然扩大撑大，而且四个主题界面都乱。1.0.22 的四处改动（matched geometry、GeometryReader sideways、maxWidth、横向忽略安全区）全都没修好。这是第 14 个播放器界面失败的版本（1.0.9–1.0.22）。
 - 决定：不再猜布局。这版只加诊断读数，不改任何布局逻辑：NowPlayingView 根部（四个主题共用）顶部叠一层黄色等宽字黑底条，显示容器真实尺寸、safeAreaInsets 四边、继承的尺寸类、sideways 判断、封面占位实际尺寸（占位用 background 里的 GeometryReader 读，不影响布局）。让他截外屏竖横屏各一张，数字会说明容器到底多大、安全区到底多宽、占位到底多大——下次按真实数字一次改对，改完就删掉这层读数。
 - 注意：onChange 仍用 iOS 16 单参数形式；diagnosticsOverlay 在 body 根部 overlay（alignment .top，padding top 56，避开关闭键那一行）。
+
+## 1.0.24 — turntable vertical budget fix (2026-12-08)
+- 1.0.23 diagnostic screenshots (Jack, 01:47 HST): outer portrait 466x644, outer landscape 678x432, inner landscape 951x635, inner portrait 669x835; safe L0 R0 T0 B34 (inner portrait T82); V/H classes correct; sideways correct; place:0x0 expected (turntable skin has no standard placeholder). Container was never the problem.
+- TurntableSkinView: old layout disc min(W-40, 0.38H) + panel 0.26H + topBar/switcher/glassPanel ~350pt = ~750pt on a 644pt outer portrait container — transport pushed ~107pt off-screen in all four morphologies. New layout: nested GeometryReader measures the remainder after the fixed chrome; portrait disc 0.58 of remainder, panel 0.38; landscape HStack disc min(midH, 0.5 midW) + panel 0.42 midW. Rack sleeves shrink to max(80, min(120, panelH-16)).
+- Diagnostic readout kept in 1.0.24 so the next screenshots (standard skin especially) still show numbers.

@@ -188,3 +188,6 @@ YTPlaylist/
 ## 许可 / License
 
 本仓库原创 Swift 代码为 **AGPL-3.0**（见 [LICENSE](LICENSE)）。YouTube.js（MIT）与 yt-dlp（Unlicense）是参考实现：本插件不包含它们的源码，只是按同一套 InnerTube 接口重新实现；概念映射见 [docs/INNERTUBE-MAPPING.md](docs/INNERTUBE-MAPPING.md)。映匣（jo32/tvbox-silicon，GPL-3.0）是音乐功能的来源：GPL 代码可以复用进插件，合起来按 AGPL-3.0 走，做法是“能抄就抄、改着用”，逐段拿、逐段改并注明来源；六通道是按公开 HTTP 行为原生 Swift 重写的；移植范围与界限见 [docs/YINGXIA-FULL-PORT-PLAN.md](docs/YINGXIA-FULL-PORT-PLAN.md)。宿主 Gnoix（iSkyJIE/Gnoix，AGPL-3.0）提供插件框架与宿主服务。MusicPlugin 是闭源插件，只对照其二进制行为，不碰源码。
+
+## 1.0.24
+Turntable skin fix, from the 1.0.23 diagnostic numbers: the real containers are outer portrait 466x644, outer landscape 678x432, inner 951x635 / 669x835, with side safe areas 0 — the container was never the problem. The turntable sized disc 0.38H + panel 0.26H + ~350pt fixed chrome, 100pt+ too tall in every morphology, so the transport was pushed off-screen. The disc and rack/lyrics now take only the remainder after the fixed chrome (nested GeometryReader); rack sleeves shrink to the panel. The diagnostic readout stays on.
