@@ -48,6 +48,19 @@ public struct PluginSettings: Codable, Equatable, Sendable {
     /// `qq-lyrics`), or nil to use the official AMLL service.
     /// Default nil.
     public var ttmlMirrorURL: String?
+    /// The colour theme in use (Yingxia `ColorTheme`, 1.0.31):
+    /// the raw value of the theme ("Classic", "Violet", ...,
+    /// "Custom"). Default "Classic" — the app's original look,
+    /// which keeps the system's backgrounds (see `tintsChrome`
+    /// in the plugin layer). Unknown values decode to Classic.
+    public var colorTheme: String
+    /// Custom theme colours (Yingxia `ColorTheme.custom`), one
+    /// "r g b" string per element ("highlight", "canvasTop",
+    /// "canvasBottom", "panel", "icon1"..."icon4"). Empty by
+    /// default — until the user picks a colour, Custom starts
+    /// from the theme in use. Unknown elements are ignored by
+    /// the plugin layer.
+    public var customThemeColors: [String: String]
 
     public static let `default` = PluginSettings(
         audioQuality: .losslessFirst,
@@ -59,7 +72,9 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         resumePlayback: true,
         glassTint: 0.5,
         onlineTTMLLyrics: false,
-        ttmlMirrorURL: nil
+        ttmlMirrorURL: nil,
+        colorTheme: "Classic",
+        customThemeColors: [:]
     )
 
     public init(
@@ -72,7 +87,9 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         resumePlayback: Bool = true,
         glassTint: Double = 0.5,
         onlineTTMLLyrics: Bool = false,
-        ttmlMirrorURL: String? = nil
+        ttmlMirrorURL: String? = nil,
+        colorTheme: String = "Classic",
+        customThemeColors: [String: String] = [:]
     ) {
         self.audioQuality = audioQuality
         self.playerStyle = playerStyle
@@ -88,6 +105,8 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         } else {
             self.ttmlMirrorURL = nil
         }
+        self.colorTheme = colorTheme
+        self.customThemeColors = customThemeColors
     }
 
     /// The auto-sync interval in seconds, or nil when manual
@@ -163,5 +182,7 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         } else {
             ttmlMirrorURL = nil
         }
+        colorTheme = (try? container.decode(String.self, forKey: .colorTheme)) ?? "Classic"
+        customThemeColors = (try? container.decode([String: String].self, forKey: .customThemeColors)) ?? [:]
     }
 }
