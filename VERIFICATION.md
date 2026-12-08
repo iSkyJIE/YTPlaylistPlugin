@@ -986,3 +986,8 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - Local: swift build, swift test, check-project.py, swiftc -parse on NowPlayingView.swift and MusicPlayerSkins.swift.
 - All four skins pinned to the player root's measured container (outer 466x644 / 678x432, inner 951x635 / 669x835): standard cover inside its own square box (no matched geometry), glass card height capped by available space, studio scaled/centred in the correct container, turntable VStack pinned to the correct area. No more sideways→standard forcing.
 - Awaiting Jack device screenshots: all four skins, outer + inner, portrait + landscape, with the diagnostic readout.
+
+## 1.0.26
+- Local: swift build, swift test (Executed 335 tests, with 10 tests skipped and 0 failures), check-project.py, swiftc -parse on NowPlayingView.swift and MusicPlayerSkins.swift.
+- Faithful port of Yingxia's Now Playing: standard page (empty placeholder + page-level artwork overlay, environment sideways, no root GeometryReader / container frame / passed sizes), PresentationLanded opening (no fixed 0.25s sleep), glass nested readers + un-capped card on the full window, studio scale from its own reader, turntable container-aspect branch + Yingxia header/panel/bar. Glass/studio stay themselves in landscape (Jack's rule); DBG readout kept.
+- Awaiting CI plugin-ios (Linux cannot type-check the iOS SwiftUI code) and Jack device screenshots: all four skins, outer + inner, portrait + landscape, with the diagnostic readout.
