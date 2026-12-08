@@ -864,3 +864,14 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - YouTube《》歌词：回退守卫用归一化标题判空，这首归一化后是空串，回退根本没跑；匹配器按 ` | ` 取末段当歌名，取到 `(High-Quality Audio)`。修法：先提《》里的歌名；标题候选多形去重；尾部括号含 high-quality/hq/4k/8k/hd/uhd 时剥掉；先干净标题单搜；《》标题出现时频道名不算艺人信号；无艺人信号时按时长最近、45 秒内接受（实测：网易云“不能成情人”丁家怡 194s、邓岳章 201s，YouTube 215s，选中邓岳章 201s）。有名艺人不同仍一律拒。`LyricsFallbackTests` 26 测。已知限度：无艺人信号 + 45 秒窗内最近候选若是同名不同歌的另一版本，词可能是同一首歌的不同版本用词（粤语翻唱 vs 普通话版存在用词差异的风险）；翻唱/现场版时长差超过 45 秒时仍无词。
 - 版本三处一致 1.0.11（manifest / plist / module）。
 - 诚实限度：插件目标编译、盖子跟随折叠/旋转重排、录音室双栏真机尺寸、歌词真网命中只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。
+
+## 20. 1.0.12 — 状态栏/宿主迷你条 + 正在播放 KVO 跟随 + 主页玻璃 + 歌单页按映匣重做（2026-12-07，本地未推送）
+
+- 状态栏/宿主迷你条：模块注册为 `GnoixNowPlayingProviding`（`ModuleRegistry.shared.nowPlaying`），`CurrentValueSubject` 推送 `hasTrack`，宿主浮条用 `PlayerBar`、全屏盖子由 `NowPlayingPresenter` 开；根视图不再自挂迷你条。`PlayerViewModel` 中断恢复、`beginReceivingRemoteControlEvents`、缓冲时速率 1.0、远程命令显式启用。
+- 迷你条歌手空白：`displayArtist`（空/空白视作无）替换全部显示处；`DisplayArtistTests` 6 测。
+- 正在播放仍放大：`WindowSizeReader` 直接 KVO 监听自身 window 的 `bounds`，优先读自己所在窗口，折叠换窗重挂。
+- 我的歌单横架：标题行 + 148pt 横向卡片，与其他主页分类一致；完整列表页保留。
+- 主页玻璃：移植映匣 `GlassKit.swift`（iOS 26 glass，以下 ultraThinMaterial），十二处落地（工具栏圆钮、chips 胶囊、继续卡面板、空态/清空胶囊、歌单工具栏圆钮、搜索筛选胶囊）。
+- 歌单页按映匣截图重做：播放/随机改玻璃胶囊（播放紫色 prominent）、下载/喜欢改 44pt 玻璃圆，删 `maxWidth: .infinity`（竖排文字根因）；List 改 plain、无滚动背景、分组背景色、行背景透明，删白卡；曲目行副标题只显示艺人；版本标签改中文（现场/混音等）。同款修到艺人页、专辑页、喜欢页。
+- 版本三处一致 1.0.12（manifest / plist / module）；字符串仍 327 键/语言。
+- 诚实限度：插件目标编译、状态栏/宿主迷你条、六形态正在播放不放大、玻璃真机效果、歌单页真机对照只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。

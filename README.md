@@ -4,7 +4,7 @@
 
 > Paste **any** public YouTube playlist link to read it and play its YouTube audio directly — or search QQ Music, NetEase Cloud Music, Kuwo and Migu and play results through the source channels. The YouTube playlist feature stays: **no matching to other music sources** for YouTube lists — the videos in the list are the tracks, Spotify tracks play by matching to YouTube.
 
-**状态 / Status：1.0.11，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.11 当作已验证可用的发布。全量移植全部阶段已完成（Phase 1–4，见 [docs/YINGXIA-FULL-PORT-PLAN.md](docs/YINGXIA-FULL-PORT-PLAN.md) §9），1.0.9 按映匣界面原样重做（见 §10）。
+**状态 / Status：1.0.12，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.12 当作已验证可用的发布。全量移植全部阶段已完成（Phase 1–4，见 [docs/YINGXIA-FULL-PORT-PLAN.md](docs/YINGXIA-FULL-PORT-PLAN.md) §9），1.0.9 按映匣界面原样重做（见 §10）。
 
 ---
 
