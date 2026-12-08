@@ -401,9 +401,17 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\tDYLIB_COMPATIBILITY_VERSION = 1;
 \t\t\t\tDYLIB_CURRENT_VERSION = 1;
 \t\t\t\tDYLIB_INSTALL_NAME_BASE = "@rpath";
+\t\t\t\t// Kingfisher is a GnoixPluginKit dependency; Xcode 26
+\t\t\t\t// puts its framework in a Kingfisher/ subfolder of the
+\t\t\t\t// products dir, and Swift 6.2's dependency scanner
+\t\t\t\t// refuses to build without it on the search path
+\t\t\t\t// ("unable to resolve module dependency:
+\t\t\t\t// 'Kingfisher'"). A missing dir is ignored, so this
+\t\t\t\t// stays harmless on older Xcodes.
 \t\t\t\tFRAMEWORK_SEARCH_PATHS = (
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"$(GNOIX_PATH)",
+\t\t\t\t\t"$(GNOIX_PATH)/Kingfisher",
 \t\t\t\t);
 \t\t\t\tINFOPLIST_FILE = "GnoixPlugin-Info.plist";
 \t\t\t\tINSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
@@ -434,9 +442,17 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\tDYLIB_COMPATIBILITY_VERSION = 1;
 \t\t\t\tDYLIB_CURRENT_VERSION = 1;
 \t\t\t\tDYLIB_INSTALL_NAME_BASE = "@rpath";
+\t\t\t\t// Kingfisher is a GnoixPluginKit dependency; Xcode 26
+\t\t\t\t// puts its framework in a Kingfisher/ subfolder of the
+\t\t\t\t// products dir, and Swift 6.2's dependency scanner
+\t\t\t\t// refuses to build without it on the search path
+\t\t\t\t// ("unable to resolve module dependency:
+\t\t\t\t// 'Kingfisher'"). A missing dir is ignored, so this
+\t\t\t\t// stays harmless on older Xcodes.
 \t\t\t\tFRAMEWORK_SEARCH_PATHS = (
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"$(GNOIX_PATH)",
+\t\t\t\t\t"$(GNOIX_PATH)/Kingfisher",
 \t\t\t\t);
 \t\t\t\tINFOPLIST_FILE = "GnoixPlugin-Info.plist";
 \t\t\t\tINFOPLIST_KEY_NSHumanReadableCopyright = "";
