@@ -927,6 +927,22 @@ struct NowPlayingOpening: View {
         var fadeTask: Task<Void, Never>?
     }
 
+    /// (Re)starts the 0.25s fade clock. A re-land while the
+    /// phase is already `.fading`, or an appear after the clock
+    /// was cancelled by `onDisappear`, must still reach `.open`:
+    /// otherwise the wait view (black ground + spinner) stays
+    /// in the stack under the player and its spinner shows
+    /// through the turntable stage's clear middle (Jack's
+    /// 2026-12-08 09:25 screenshot: player visible, spinner
+    /// stuck in the middle).
+    private func startFade() {
+        phaseStore.fadeTask?.cancel()
+        phaseStore.fadeTask = Task {
+            try? await Task.sleep(for: .seconds(0.25))
+            if phaseStore.phase == .fading { phaseStore.phase = .open }
+        }
+    }
+
     var body: some View {
         ZStack {
             if phaseStore.phase != .open {
@@ -939,14 +955,15 @@ struct NowPlayingOpening: View {
         }
         .background {
             PresentationLanded {
-                guard phaseStore.phase == .opening else { return }
-                withAnimation(.easeOut(duration: 0.25)) { phaseStore.phase = .fading }
-                phaseStore.fadeTask?.cancel()
-                phaseStore.fadeTask = Task {
-                    try? await Task.sleep(for: .seconds(0.25))
-                    if phaseStore.phase == .fading { phaseStore.phase = .open }
+                guard phaseStore.phase != .open else { return }
+                if phaseStore.phase == .opening {
+                    withAnimation(.easeOut(duration: 0.25)) { phaseStore.phase = .fading }
                 }
+                startFade()
             }
+        }
+        .onAppear {
+            if phaseStore.phase == .fading { startFade() }
         }
         .onDisappear { phaseStore.fadeTask?.cancel() }
         .onAppear {
@@ -996,36 +1013,40 @@ private struct NowPlayingWait: View {
 
 /// Calls `landed` once the screen it is in has come to rest.
 /// The zoom out of the mini player takes about a second to
-/// report itself finished, but its last 0.6 s or so move the
-/// screen by less than a point. So while it runs, a display
-/// link follows the shape the screen is drawn in (the window's
-/// layer whose size is being animated up to the whole window)
-/// and calls as soon as that shape is within a point or two of
-/// full screen. UIKit's end of the presentation (sheets; a zoom
-/// drawn some other way), a screen that came on with no
-/// animation, or a second's wait cover the rest.
-/// (Yingxia `PresentationLanded`, GPL-3.0, verbatim.)
+/// report itself finished. UIKit's end of the presentation
+/// (the transition coordinator's completion, `viewDidAppear`),
+/// a screen that came on with no animation, or a second's
+/// wait cover the landing. Yingxia ALSO followed the animated
+/// window layer with a display link (`follow()`), to land a
+/// few frames early — but that link is GONE here, on purpose:
+/// it walked the whole window layer tree calling
+/// `presentation()` on layers being torn down (opening
+/// animation, skin switch), and `presentation()` on such a
+/// layer loads an unowned Swift object through AnimationKit
+/// and aborts (signal 6, `swift_unownedRetainStrong` inside
+/// `follow()`, same +384 offset on 1.0.27, 1.0.28 and 1.0.29,
+/// last seen when Jack switched player style 2026-12-08
+/// 09:34 HST). The backtrace never reaches the `landed`
+/// closure, so the 1.0.29 PhaseStore fix addressed the wrong
+/// write. Landing a fraction later (coordinator / didAppear /
+/// 1s fallback) is the safe trade; the player is still only
+/// built once the cover has landed.
+/// (Yingxia `PresentationLanded`, GPL-3.0, adapted: no
+/// display link, no layer-tree walk.)
 private struct PresentationLanded: UIViewControllerRepresentable {
     let landed: @MainActor () -> Void
 
     func makeUIViewController(context: Context) -> Controller { Controller(landed: landed) }
     func updateUIViewController(_ controller: Controller, context: Context) { controller.landed = landed }
 
-    /// SwiftUI's teardown hook. Without this, a display link created in
-    /// `viewWillAppear` can keep firing after the view is dismantled:
-    /// the link retains the controller, `follow()` then calls the stored
-    /// `landed` closure, and that closure writes to the dismantled view's
-    /// @State — an unowned load on dead SwiftUI graph storage, SIGABRT
-    /// (signal 6, `swift_unownedRetainStrong` in `follow()`, seen on device
-    /// 2026-12-08 08:05 HST). `viewWillDisappear` alone does not cover
-    /// every dismantle path.
+    /// SwiftUI's teardown hook. Stops the fallback so a late
+    /// `land()` cannot fire after the view is dismantled.
+    /// (`viewWillDisappear` alone does not cover every
+    /// dismantle path in the host.)
     static func dismantleUIViewController(_ controller: Controller, coordinator: ()) { controller.stop() }
 
     final class Controller: UIViewController {
         var landed: @MainActor () -> Void
-        private var link: CADisplayLink?
-        private weak var shape: CALayer?
-        private var searchDeadline: CFTimeInterval = 0
         private var fallback: Task<Void, Never>?
 
         init(landed: @escaping @MainActor () -> Void) {
@@ -1046,12 +1067,11 @@ private struct PresentationLanded: UIViewControllerRepresentable {
                 coordinator.animate(alongsideTransition: nil) { [weak self] context in
                     if !context.isCancelled { self?.land() }
                 }
-                link?.invalidate()
-                let link = CADisplayLink(target: self, selector: #selector(follow))
-                link.add(to: .main, forMode: .common)
-                self.link = link
-                searchDeadline = 0
             }
+            // No display link here on purpose (see the struct note):
+            // following the animated window layer crashed in
+            // `follow()` on teardown. The 1-second fallback below
+            // is the backstop.
             fallback?.cancel()
             fallback = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(1))
@@ -1079,37 +1099,6 @@ private struct PresentationLanded: UIViewControllerRepresentable {
             stop()
         }
 
-        @objc private func follow() {
-            guard let window = view.window else { return }
-            let full = window.layer.bounds.size
-            if shape == nil {
-                // Looked for briefly as the zoom gets going; not found, UIKit's end decides.
-                if searchDeadline == 0 { searchDeadline = CACurrentMediaTime() + 0.35 }
-                guard CACurrentMediaTime() < searchDeadline else { return }
-                shape = Self.growing(in: window.layer, to: full)
-            }
-            guard let drawn = shape?.presentation()?.bounds.size else { return }
-            if drawn.width >= full.width - 1.5, drawn.height >= full.height - 1.5 {
-                land()
-            }
-        }
-
-        /// The layer whose size is being animated, now at least a third of the window but not yet all of it.
-        private static func growing(in layer: CALayer, to full: CGSize) -> CALayer? {
-            // The zoom animates a "match-bounds" key, and that layer's own bounds stay zero while it runs (iOS 27
-            // simulator): match the key's end, and don't ask for the model size to be full screen.
-            if let keys = layer.animationKeys(), keys.contains(where: { $0.hasSuffix("bounds") || $0.hasPrefix("bounds.size") }),
-               let size = layer.presentation()?.bounds.size,
-               size.width > full.width / 3, size.height > full.height / 3,
-               size.width < full.width - 1.5 || size.height < full.height - 1.5 {
-                return layer
-            }
-            for sublayer in layer.sublayers ?? [] {
-                if let found = growing(in: sublayer, to: full) { return found }
-            }
-            return nil
-        }
-
         private func land() {
             stop()
             // A late fallback/coordinator call must not write to a view
@@ -1118,11 +1107,9 @@ private struct PresentationLanded: UIViewControllerRepresentable {
             landed()
         }
 
-        /// Stops the display link and the fallback. Internal (not
-        /// private) so `dismantleUIViewController` can call it.
+        /// Stops the fallback. Internal (not private) so
+        /// `dismantleUIViewController` can call it.
         func stop() {
-            link?.invalidate()
-            link = nil
             fallback?.cancel()
         }
     }
