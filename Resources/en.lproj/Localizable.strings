@@ -309,6 +309,7 @@
 "download.failed" = "Download failed";
 "download.hlsUnsupported" = "This audio is a stream and cannot be downloaded";
 "studio.endsIn" = "Ends in %@";
+"studio.dragToSeek" = "Drag to Seek";
 "studio.nextSong" = "Next: %@";
 "lyrics.source" = "Lyrics from %@";
 "lyrics.timeReset" = "Reset";
