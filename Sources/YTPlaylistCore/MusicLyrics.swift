@@ -934,9 +934,13 @@ public struct TTMLLyricsSource: Sendable {
 /// configured (see `TTMLLyricsSource` — only when the user enabled
 /// online TTML lyrics; any TTML failure silently falls through),
 /// then the online LRC lyric for each platform ID the track
-/// carries, in platform order. Returns nil when no source has one
-/// — a track without lyrics simply shows no lyric panel, never an
-/// error.
+/// carries, in platform order, and finally a keyword-search
+/// fallback for tracks with no usable platform IDs at all
+/// (YouTube / Spotify-matched / sourced tracks whose IDs failed):
+/// search "title artist" on the catalogs and take the lyric of
+/// the first result that is the same recording — never a wrong
+/// song's lyric. Returns nil when no source has one — a track
+/// without lyrics simply shows no lyric panel, never an error.
 public struct LyricsLoader {
     public let mirror: LyricsMirrorStore
     public let session: URLSession
@@ -945,11 +949,28 @@ public struct LyricsLoader {
     /// (`onlineTTMLLyrics` + `ttmlMirrorURL`); a nil source means
     /// the LRC path runs exactly as before.
     public let ttml: TTMLLyricsSource?
+    /// Keyword-search catalogs for the ID-less fallback. Defaults
+    /// to NetEase + QQ built from `session`; tests pass stubs so
+    /// no network runs.
+    public let catalogs: [any MusicCatalogSource]
+    /// Lyric fetch for a platform song ID. Defaults to
+    /// `OnlineLyrics.fetch`; tests pass a stub so no network runs.
+    public let lyricFetch: @Sendable (MusicPlatform, String) async throws -> Lyrics
 
-    public init(mirror: LyricsMirrorStore, session: URLSession = .shared, ttml: TTMLLyricsSource? = nil) {
+    public init(
+        mirror: LyricsMirrorStore,
+        session: URLSession = .shared,
+        ttml: TTMLLyricsSource? = nil,
+        catalogs: [any MusicCatalogSource]? = nil,
+        lyricFetch: (@Sendable (MusicPlatform, String) async throws -> Lyrics)? = nil
+    ) {
         self.mirror = mirror
         self.session = session
         self.ttml = ttml
+        self.catalogs = catalogs ?? [NeteaseMusicCatalog(session: session), QQMusicCatalog(session: session)]
+        self.lyricFetch = lyricFetch ?? { [session] platform, songID in
+            try await OnlineLyrics.fetch(platform: platform, songID: songID, session: session)
+        }
     }
 
     public func load(track: PlaylistTrack) async -> Lyrics? {
@@ -969,11 +990,199 @@ public struct LyricsLoader {
         }
         for platform in platforms {
             guard let songID = track.songID(for: platform) else { continue }
-            if let lyrics = try? await OnlineLyrics.fetch(platform: platform, songID: songID, session: session) {
+            if let lyrics = try? await lyricFetch(platform, songID) {
                 return lyrics
             }
         }
+        // No ID worked (or there was no ID to try): keyword search.
+        if let lyrics = await keywordFallback(track: track) {
+            return lyrics
+        }
         return nil
+    }
+
+    /// Keyword-search fallback (1.0.10): "title artist" on the
+    /// catalogs, first page only, first few candidates. QQ first
+    /// when the track's own source is QQ, else NetEase first. Any
+    /// search failure just means no lyric; a candidate that is not
+    /// the same recording never lends its lyric.
+    private func keywordFallback(track: PlaylistTrack) async -> Lyrics? {
+        guard !MusicMatching.normalize(track.title).isEmpty else { return nil }
+        let artist = track.artist.map { MusicMatching.normalize($0) } ?? ""
+        let query = artist.isEmpty ? track.title : "\(track.title) \(track.artist!)"
+        for catalog in orderedFallbackCatalogs(for: track) {
+            guard let results = try? await catalog.search(query, page: 1) else { continue }
+            for candidate in results.prefix(5) {
+                guard Self.isLyricMatch(track: track, candidate: candidate) else { continue }
+                guard let songID = candidate.songID(for: catalog.platform) else { continue }
+                if let lyrics = try? await lyricFetch(catalog.platform, songID) {
+                    return lyrics
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Fallback catalog order: QQ first when the track's own source
+    /// is QQ, else NetEase first; anything else keeps its place
+    /// after those two.
+    private func orderedFallbackCatalogs(for track: PlaylistTrack) -> [any MusicCatalogSource] {
+        let qqFirst = track.source == .qq
+        func rank(_ platform: MusicPlatform) -> Int {
+            if platform == .qq { return qqFirst ? 0 : 1 }
+            if platform == .netease { return qqFirst ? 1 : 0 }
+            return 2
+        }
+        return catalogs.sorted { rank($0.platform) < rank($1.platform) }
+    }
+
+    /// Whether a search candidate may lend its lyric to the track.
+    ///
+    /// Title: the candidate's normalized title must equal one of
+    /// the track's title forms — the raw title, the title with a
+    /// trailing video tag stripped ("晴天 (Official Video)" →
+    /// "晴天"), or the song title split out of an "Artist - Title"
+    /// YouTube title ("周杰伦 - 晴天" → "晴天"). Artist: the
+    /// candidate's artist must equal the track's artist or the
+    /// artist split out of the title — a YouTube track's artist
+    /// field is the channel/uploader, not the singer. When the
+    /// track names no artist at all (no artist field, no split),
+    /// equal durations are the only evidence and they suffice. A
+    /// named artist that differs is a contradiction, not a missing
+    /// signal: a different singer's version never lends its lyric,
+    /// even when the durations coincide (hence no bare
+    /// artist-OR-duration rule — it would accept a cover). Strong
+    /// version tags must agree; durations within 3 s when both are
+    /// known (a wider gap vetoes, even when the artist matches).
+    static func isLyricMatch(track: PlaylistTrack, candidate: PlaylistTrack) -> Bool {
+        let stripped = stripVideoSuffix(from: track.title)
+        let split = splitArtistTitle(from: stripped)
+        var titleForms = [MusicMatching.normalize(track.title), MusicMatching.normalize(stripped)]
+        if let split { titleForms.append(MusicMatching.normalize(split.title)) }
+        let candidateTitle = MusicMatching.normalize(candidate.title)
+        guard !candidateTitle.isEmpty, titleForms.contains(candidateTitle) else { return false }
+        let trackArtist = MusicMatching.normalize(track.artist ?? "")
+        let splitArtist = split.map { MusicMatching.normalize($0.artist) } ?? ""
+        let candidateArtist = MusicMatching.normalize(candidate.artist ?? "")
+        let artistMatches = !candidateArtist.isEmpty
+            && (candidateArtist == trackArtist || candidateArtist == splitArtist)
+        let durationsClose: Bool = {
+            guard let da = track.durationSeconds, let db = candidate.durationSeconds else { return false }
+            return abs(da - db) <= 3
+        }()
+        // No artist signal at all: durations are the only evidence.
+        // A named artist that differs is a contradiction — the
+        // duration path must not rescue it.
+        let noArtistSignal = trackArtist.isEmpty && splitArtist.isEmpty
+        guard artistMatches || (noArtistSignal && durationsClose) else { return false }
+        let tagsA = MusicVersionTag.tags(in: track.title)
+        let tagsB = MusicVersionTag.tags(in: candidate.title)
+        if tagsA.intersection(MusicVersionTag.strong) != tagsB.intersection(MusicVersionTag.strong) { return false }
+        if !tagsA.isEmpty, !tagsB.isEmpty, tagsA != tagsB { return false }
+        if let da = track.durationSeconds, let db = candidate.durationSeconds,
+           abs(da - db) > 3 {
+            return false
+        }
+        return true
+    }
+
+    /// Bracketed video tags at the end of a YouTube title
+    /// ("(Official Video)", "[Official MV]", "(Lyrics)", …),
+    /// lowercased for comparison. A version tag such as "(Live)"
+    /// is NOT here — it stays for the strong-tag rule.
+    private static let videoSuffixTags: Set<String> = [
+        "official video", "official audio", "official music video",
+        "official mv", "official lyric video", "official lyrics",
+        "music video", "lyrics", "lyric video", "audio",
+    ]
+
+    /// The title with trailing video tags removed, repeatedly
+    /// ("晴天 (Official Video)" → "晴天"). Pure.
+    private static func stripVideoSuffix(from title: String) -> String {
+        var text = title.trimmingCharacters(in: .whitespaces)
+        while let stripped = stripOneTrailingVideoTag(from: text) {
+            text = stripped
+        }
+        return text
+    }
+
+    /// One trailing bracketed group removed when its inner text is
+    /// a video tag; nil when the title does not end in a bracketed
+    /// group or the group is not a video tag. Pure.
+    private static func stripOneTrailingVideoTag(from title: String) -> String? {
+        let text = title.trimmingCharacters(in: .whitespaces)
+        guard let last = text.unicodeScalars.last, MusicBrackets.isCloser(last) else { return nil }
+        var depth = 0
+        var openerIndex: String.Index?
+        var idx = text.endIndex
+        while idx > text.startIndex {
+            idx = text.index(before: idx)
+            guard let scalar = text[idx].unicodeScalars.first else { continue }
+            if MusicBrackets.isCloser(scalar) {
+                depth += 1
+            } else if MusicBrackets.isOpener(scalar) {
+                depth -= 1
+                if depth == 0 {
+                    openerIndex = idx
+                    break
+                }
+            }
+        }
+        guard let opener = openerIndex else { return nil }
+        let inner = text[text.index(after: opener)..<text.index(before: text.endIndex)]
+            .trimmingCharacters(in: .whitespaces)
+            .lowercased()
+        guard videoSuffixTags.contains(inner) else { return nil }
+        return text[..<opener].trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Artist–title separators in a YouTube title ("周杰伦 - 晴天",
+    /// "周杰伦：晴天", "晴天 | 周杰伦"). Dashes only count with
+    /// spaces around them (" - "), so "G-Dragon" does not split;
+    /// ":" and "|" count bare (segments are trimmed).
+    private static let artistTitleSeparators: [String] = [
+        " - ", " – ", " — ", "：", ":", "|", "／", " / ",
+    ]
+
+    /// Split an "Artist - Title" title into artist and song
+    /// title: the first segment is the artist, the last the song.
+    /// Nil when there is no separator outside brackets, so
+    /// "晴天 (Live: 现场版)" does not split. Pure.
+    private static func splitArtistTitle(from title: String) -> (artist: String, title: String)? {
+        var segments: [String] = []
+        var depth = 0
+        var segmentStart = title.startIndex
+        var idx = title.startIndex
+        while idx < title.endIndex {
+            guard let scalar = title[idx].unicodeScalars.first else {
+                idx = title.index(after: idx)
+                continue
+            }
+            if MusicBrackets.isOpener(scalar) {
+                depth += 1
+            } else if MusicBrackets.isCloser(scalar) {
+                depth = max(0, depth - 1)
+            } else if depth == 0 {
+                var matched: String?
+                for separator in artistTitleSeparators where title[idx...].hasPrefix(separator) {
+                    matched = separator
+                    break
+                }
+                if let separator = matched {
+                    segments.append(String(title[segmentStart..<idx]))
+                    idx = title.index(idx, offsetBy: separator.count)
+                    segmentStart = idx
+                    continue
+                }
+            }
+            idx = title.index(after: idx)
+        }
+        segments.append(String(title[segmentStart..<title.endIndex]))
+        let trimmed = segments
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard trimmed.count >= 2 else { return nil }
+        return (artist: trimmed.first!, title: trimmed.last!)
     }
 }
 
