@@ -5,29 +5,30 @@
 //   - Full-screen presentation via `fullScreenCover` (no iOS 26
 //     zoom transition — deployment target is iOS 16).
 //   - Portrait, 28pt side margins, top to bottom: the cover
-//     is an EXPLICIT square box (1.0.18 — the flexible
-//     placeholder let the artwork escape to 437x269 on the
-//     outer screen; the side is computed from the page's own
-//     measured container, clamped to the known outer size);
-//     title row (title .title3 bold + artist
-//     .title3 grey, heart + "..." menu right); thin scrubber
-//     (7pt, 12pt while dragging); fixed 26pt status row
-//     (failure amber / "finding best channel" / sleep badge +
-//     repeat button, Off = two hand-drawn right arrows); 84pt
-//     transport row; 40pt volume row (hidden 1x1 MPVolumeView
-//     really changes the system volume); 50pt bottom bar
-//     (lyrics / AirPlay / Up Next, three equal parts). The
-//     close chevron + grabber live in a top overlay, NOT in
-//     the VStack; page padding is the fixed Yingxia numbers
-//     (horizontal 28, top 56 sideways-or-panel / 30, bottom 6)
-//     with NO safeAreaInsets — the 1.0.9 page computed a fixed
-//     cover box and padded by safeAreaInsets, and clipped on
-//     short Duo screens (1.0.10 fix, per Jack's device report).
-//     Lyrics / Up Next panels replace the cover position; the
-//     cover shrinks to the title row. Landscape
-//     (`verticalSizeClass == .compact`) is two columns: cover
-//     full height left, title + controls right, panels in the
-//     right column.
+//     is Yingxia's flexible square placeholder
+//     (`Color.clear.aspectRatio(1)`) with the artwork drawn
+//     over it (no matched geometry: the 1.0.15 cover sat
+//     ~190pt off its rows because the geometry resolved
+//     against a stale frame); title row (title .title3 bold +
+//     artist .title3 grey, heart + "..." menu right); thin
+//     scrubber (7pt, 12pt while dragging); fixed 26pt status
+//     row (failure amber / "finding best channel" / sleep
+//     badge + repeat button, Off = two hand-drawn right
+//     arrows); 84pt transport row; 40pt volume row (hidden
+//     1x1 MPVolumeView really changes the system volume);
+//     50pt bottom bar (lyrics / AirPlay / Up Next, three
+//     equal parts). The close chevron + grabber live in a
+//     top overlay, NOT in the VStack; page padding is the
+//     fixed Yingxia numbers (horizontal 28, top 56
+//     sideways-or-panel / 30, bottom 6) with NO
+//     safeAreaInsets — the 1.0.9 page computed a fixed
+//     cover box and padded by safeAreaInsets, and clipped
+//     on short Duo screens (1.0.10 fix, per Jack's device
+//     report). Lyrics / Up Next panels replace the cover
+//     position; the cover shrinks to the title row.
+//     Landscape (`verticalSizeClass == .compact`) is two
+//     columns: cover full height left, title + controls
+//     right, panels in the right column.
 //   - Background: blurred cover, slow breathing, average-cover
 //     colour gradient (black mix 0.2 top → 0.62 bottom). The whole
 //     page is forced dark with white foreground.
@@ -36,29 +37,26 @@
 //     plus the shared subviews the skins reuse (SeekBar,
 //     VolumeBar, AirPlayButton, UpNextPanelView).
 //
-// Sizing is explicit, from the page's own container (1.0.18,
-// outer screen first — Jack 2026-12-07 22:41 HST: "先做好
-// 外屏"): a GeometryReader on the page itself measures the
-// real container (the 1.0.15 scene/window readers reported
-// the OTHER display's size; the page's own container is what
-// SwiftUI actually lays out in), portrait/landscape comes
-// from that container's aspect — never from the size class,
-// which can stay stale across a fold — and the cover and the
-// rows get explicit frames, clamped to the known outer size
-// (466x678 / 678x466) when the horizontal size class is
-// compact. The 1.0.17 placeholder + overlay did NOT hold on
-// the outer screen: Jack's 1.0.17 screenshots show the cover
-// 437x269 wide instead of square, starting at x=0, the
-// title cut at the left edge, the transport spread as if
-// ~626 wide (only the pause button visible, off-centre),
-// the scrubber full-bleed — the flexible negotiation
-// resolves against inconsistent proposals on Duo, so
-// nothing in the standard page negotiates any more. The
-// covers live on PlayerStrip (always mounted, both widths),
-// and the unfold orientation re-evaluation lives at the root
-// view (Yingxia RootView #3094). PlayerViewModel stays the
-// single source of truth; this view only reads and sends
-// commands.
+// Sizing is Yingxia's flexible layout again (1.0.19 — the
+// 1.0.18 explicit frames were the wrong fix: Jack 2026-12-07
+// 23:08 HST, both orientations still the wrong size, and the
+// "..." menu back to not scrolling). The container was the
+// problem, not the geometry: the page is now presented from
+// the host-root presenter (see YTPlaylistModule), so its
+// container is the host window — the flexible placeholder
+// holds there, as it does in Yingxia itself. And
+// portrait/landscape comes from the LIVE window scene's
+// traits (`LiveTraitsReader`, Yingxia
+// `WatchPage.isLargeDisplay`), never from `@Environment`:
+// after unfolding Duo, SwiftUI's environment on a view can
+// still hold the outer display's compact class (#1967,
+// #1528, #2103), and that stale class is what laid this
+// page out wrong in every version so far. The covers live
+// on the host-root presenter (always mounted, from plugin
+// load), and the unfold orientation re-evaluation lives at
+// the root view (Yingxia RootView #3094, real refresh —
+// see LiveScene.swift). PlayerViewModel stays the single
+// source of truth; this view only reads and sends commands.
 
 import SwiftUI
 import UIKit
@@ -82,94 +80,40 @@ struct NowPlayingView: View {
     @State private var showingSongInfo = false
     @State private var breathing = false
     @StateObject private var averageColor = CoverAverageColor()
-    /// Yingxia's `sideways`: `verticalSizeClass == .compact`,
-    /// read from the inherited size class (1.0.16, back from
-    /// 1.0.15's live-size derivation — the scene's screen
-    /// reports the other display's size, so the derived
-    /// classes were the wrong display's). The inherited
-    /// traits come from the same window the host lays out
-    /// in; the unfold re-evaluation lives at the root view
-    /// (Yingxia RootView #3094).
+    /// Yingxia's `sideways`: `verticalSizeClass == .compact`.
+    /// Read from the LIVE window scene's traits (1.0.19 —
+    /// `LiveTraitsReader`, Yingxia `WatchPage.isLargeDisplay`):
+    /// after unfolding Duo, SwiftUI's `@Environment` on a view
+    /// can still hold the outer display's compact class
+    /// (#1967, #1528, #2103). The inherited class is only the
+    /// fallback before the first live report.
     @Environment(\.verticalSizeClass) private var inheritedVertical
+    @State private var liveVertical: UserInterfaceSizeClass?
 
-    private var sideways: Bool { inheritedVertical == .compact }
-
-    /// The page's real container, measured on the page itself
-    /// (1.0.18 — outer screen first). Earlier versions read
-    /// the window or the foreground-active scene, which on Duo
-    /// report the other display's size; the page's own
-    /// container is what SwiftUI actually lays out in.
-    @State private var containerSize: CGSize = .zero
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-
-    /// Portrait or landscape from the measured container's
-    /// aspect — never from the size class, which can stay
-    /// stale across a fold (Yingxia #3094). Falls back to the
-    /// inherited vertical class before the first measurement.
-    private var isLandscape: Bool {
-        if containerSize == .zero { return sideways }
-        return containerSize.width > containerSize.height
-    }
-
-    /// Layout size for the standard page. On the outer screen
-    /// (compact width) the known outer size wins over whatever
-    /// the container claims: the container has repeatedly
-    /// resolved wider than the visible screen (1.0.17: the
-    /// transport row spread as if ~626 wide, the cover came
-    /// out 437x269). On the inner screen (regular width) the
-    /// measured container is used.
-    private var layoutSize: CGSize {
-        if horizontalSizeClass != .regular {
-            return isLandscape ? CGSize(width: 678, height: 466) : CGSize(width: 466, height: 678)
-        }
-        if containerSize == .zero { return CGSize(width: 626, height: 890) }
-        return containerSize
-    }
-
-    /// Portrait cover side: as large as fits — the width
-    /// minus the 28pt margins, or the height minus the top /
-    /// bottom padding and a 360pt reserve for the spacers,
-    /// header and controls. Outer portrait: min(410, 318).
-    private var portraitCoverSide: CGFloat {
-        min(layoutSize.width - 56, layoutSize.height - 360)
-    }
-
-    /// Landscape cover side: the height minus the top / bottom
-    /// padding, or the width minus the margins, the 28pt
-    /// gutter and a 260pt minimum for the right column (the
-    /// transport alone needs ~250pt). Outer landscape:
-    /// min(404, 334) = 334, leaving a 260pt column.
-    private var landscapeCoverSide: CGFloat {
-        min(layoutSize.height - 62, layoutSize.width - 56 - 28 - 260)
-    }
-
-    /// The right column's width in landscape.
-    private var landscapeColumnWidth: CGFloat {
-        layoutSize.width - 56 - 28 - landscapeCoverSide
+    private var sideways: Bool {
+        if let liveVertical { return liveVertical == .compact }
+        return inheritedVertical == .compact
     }
 
     var body: some View {
-        // 1.0.18: the standard page is laid out from explicit
-        // frames computed from the page's own measured
-        // container (see containerSize / layoutSize), with
-        // the cover in an explicit clipped square box — the
-        // 1.0.17 flexible placeholder + overlay did not hold
-        // on the outer screen (cover 437x269, rows cut and
-        // shifted). Nothing in the standard page negotiates
-        // a size any more. The covers live on PlayerStrip
-        // (always mounted, both widths), and the unfold
-        // orientation re-evaluation lives at the root view
-        // (Yingxia RootView #3094).
+        // 1.0.19: the page is presented from the host-root
+        // presenter (see YTPlaylistModule), so its container
+        // is the host window and Yingxia's flexible layout
+        // holds — the 1.0.18 explicit frames were the wrong
+        // fix (Jack 2026-12-07 23:08: both orientations still
+        // the wrong size, "..." menu back to not scrolling).
+        // Portrait/landscape comes from the live window
+        // scene's traits (LiveTraitsReader), never from
+        // `@Environment`, which goes stale across a fold
+        // (Yingxia #1967).
         ZStack {
             standardBackground
             content()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { containerSize = proxy.size }
-                    .onChange(of: proxy.size) { containerSize = $0 }
+            LiveTraitsReader { _, vertical in
+                liveVertical = vertical
             }
         }
         .preferredColorScheme(.dark)
@@ -206,10 +150,11 @@ struct NowPlayingView: View {
         // Yingxia forces the standard layout when sideways,
         // except the turntable (1.0.16 — ours dispatched to
         // the selected skin regardless, so a glass/studio skin
-        // kept its own geometry on outer landscape). 1.0.18:
-        // sideways here is the measured container's aspect
-        // (isLandscape), not the possibly-stale size class.
-        if isLandscape && player.presentedStyle != .turntable {
+        // kept its own geometry on outer landscape). 1.0.19:
+        // sideways comes from the live window scene's traits
+        // (LiveTraitsReader), not the possibly-stale size
+        // class.
+        if sideways && player.presentedStyle != .turntable {
             standardPage
         } else {
             switch player.presentedStyle {
@@ -228,31 +173,29 @@ struct NowPlayingView: View {
     // MARK: - Standard page (Yingxia `standard`, 1.0.10)
 
     /// Yingxia's exact structure: portrait / landscape stack,
-    /// the cover in an explicit square box (1.0.18 — the
-    /// flexible placeholder + overlay let the artwork escape
-    /// to 437x269 on the outer screen), fixed page padding
+    /// the cover as a flexible square placeholder with the
+    /// artwork drawn over it (no matched geometry: the 1.0.15
+    /// cover sat ~190pt off its rows because the geometry
+    /// resolved against a stale frame), fixed page padding
     /// (horizontal 28, top 56 sideways-or-panel / 30, bottom
     /// 6 — NO safeAreaInsets), and the close chevron +
     /// grabber in a top overlay, never inside the VStack. The
     /// page is always presented full-screen here, so
-    /// Yingxia's `coversScreen` is true. (1.0.17: 1.0.16
-    /// inlined the artwork itself, and the loaded image's
-    /// pixel size drove the layout — sideways it pushed the
-    /// controls off the screen, leaving only the cover.
-    /// Yingxia's placeholder carries no size; the overlay
-    /// follows it. No matched geometry: the 1.0.15 cover sat
-    /// ~190pt off its rows because the geometry resolved
-    /// against a stale frame.)
+    /// Yingxia's `coversScreen` is true. (1.0.16 inlined the
+    /// artwork itself, and the loaded image's pixel size drove
+    /// the layout — sideways it pushed the controls off the
+    /// screen, leaving only the cover. Yingxia's placeholder
+    /// carries no size; the overlay follows it.)
     private var standardPage: some View {
         Group {
-            if isLandscape {
+            if sideways {
                 landscapeContent
             } else {
                 portraitContent
             }
         }
         .padding(.horizontal, 28)
-        .padding(.top, isLandscape || panel != .none ? 56 : 30)
+        .padding(.top, sideways || panel != .none ? 56 : 30)
         .padding(.bottom, 6)
         .overlay(alignment: .top) {
             HStack {
@@ -285,14 +228,10 @@ struct NowPlayingView: View {
 
     // MARK: - Standard portrait
 
-    /// Yingxia portrait: no panel — an explicit square cover
-    /// box (1.0.18, see coverBox) between two spacers, then
-    /// the full header, then the controls. The whole stack
-    /// gets an explicit width (the layout width minus the
-    /// 28pt margins), so the rows cannot negotiate wider
-    /// than the visible screen the way they did in 1.0.17.
-    /// Panel open — the compact header first, then the panel
-    /// in the cover's place.
+    /// Yingxia portrait: no panel — the flexible square
+    /// cover placeholder between two spacers, then the full
+    /// header, then the controls. Panel open — the compact
+    /// header first, then the panel in the cover's place.
     private var portraitContent: some View {
         VStack(spacing: 0) {
             if panel != .none {
@@ -300,24 +239,22 @@ struct NowPlayingView: View {
                 panelView
             } else {
                 Spacer(minLength: 12)
-                coverBox(side: portraitCoverSide)
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay { artwork }
                 Spacer(minLength: 12)
                 header(compact: false)
             }
             controls
         }
-        .frame(width: layoutSize.width - 56)
     }
 
     // MARK: - Standard landscape
 
     /// Yingxia landscape: two columns, 28pt apart. No panel —
-    /// the explicit square cover box on the left, title +
-    /// controls on the right in an explicit-width column
-    /// (1.0.18 — in 1.0.17 the flexible column started
-    /// inside the cover and ran past the right edge). Panel
-    /// open — compact header + controls on the left, the
-    /// panel on the right.
+    /// the flexible square cover placeholder on the left,
+    /// title + controls on the right. Panel open — compact
+    /// header + controls on the left, the panel on the right.
     private var landscapeContent: some View {
         HStack(spacing: 28) {
             if panel != .none {
@@ -326,35 +263,21 @@ struct NowPlayingView: View {
                     Spacer(minLength: 0)
                     controls
                 }
-                .frame(width: landscapeColumnWidth)
                 panelView
             } else {
-                coverBox(side: landscapeCoverSide)
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay { artwork }
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     header(compact: false)
                     controls
                 }
-                .frame(width: landscapeColumnWidth)
             }
         }
-        .frame(width: layoutSize.width - 56)
     }
 
     // MARK: - Cover / panels
-
-    /// The cover's explicit square box (1.0.18): an explicit
-    /// frame + clip, so the artwork cannot escape the box the
-    /// way the 1.0.17 placeholder + overlay did on the outer
-    /// screen (cover 437x269, not square). The side comes
-    /// from the measured container, clamped to the known
-    /// outer size when compact (see layoutSize).
-    private func coverBox(side: CGFloat) -> some View {
-        Color.clear
-            .frame(width: side, height: side)
-            .overlay { artwork }
-            .clipped()
-    }
 
     /// The scrubber, the status row, the transport, the volume
     /// and the bottom bar, in Yingxia's order and paddings
@@ -400,13 +323,10 @@ struct NowPlayingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// The cover poster (Yingxia's `artwork`), drawn inside
-    /// its explicit square box (see coverBox) — never inlined
-    /// into the stack, so the image's pixel size cannot drive
-    /// the layout. The box is clipped, so the artwork cannot
-    /// escape it the way the 1.0.17 placeholder + overlay let
-    /// it (cover 437x269 on the outer screen).
-    /// Large (no panel): corner radius 12, shadow black 0.35 /
+    /// The cover poster (Yingxia's `artwork`), drawn over the
+    /// flexible square placeholder — never inlined into the
+    /// stack, so the image's pixel size cannot drive the
+    /// layout. Large (no panel): corner radius 12, shadow black 0.35 /
     /// 16 / y 14, and it steps back to 0.84x while paused on a
     /// spring (response 0.5, damping 0.72). Small (panel open):
     /// radius 8, shadow 0.3 / 8 / y 5, no pause shrink. The
@@ -509,6 +429,9 @@ struct NowPlayingView: View {
                     .font(.system(size: compact ? 20 : 22, weight: .bold))
                     .frame(width: 40, height: 40)
                     .background(.white.opacity(0.16), in: Circle())
+                    // Yingxia makes the whole round button
+                    // tappable with an explicit content shape.
+                    .contentShape(.rect)
             }
             .accessibilityLabel(L.string("player.more"))
         }

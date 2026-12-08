@@ -496,34 +496,32 @@ struct YTPlaylistRootView: View {
             .sheet(item: $viewModel.addToPlaylistTrack) { track in
                 AddToPlaylistSheet(track: track, viewModel: viewModel)
             }
-            // The in-tab strip (1.0.10/1.0.11, restored in
-            // 1.0.13): 1.0.12 removed it and delegated to the
-            // host's floating bar, but the host bar never appears
-            // for Jack — ContentView subscribes to the track
-            // publisher before this module registers, so it keeps
-            // listening to the Empty fallback and never learns a
-            // track is playing. The strip lives here again. The
-            // strip itself observes the player (1.0.14): the root
-            // view only observes the view model, so a nested
-            // `player.currentTrack` read in this body never
-            // re-evaluated when playback started — in 1.0.13 the
-            // bar only appeared after a tab switch or a return
-            // from the desktop forced a redraw.
-            .safeAreaInset(edge: .bottom) {
-                PlayerStrip(player: viewModel.player)
-            }
+            // No in-tab strip any more (1.0.19): the host
+            // renders the floating bar itself from
+            // `makeMiniPlayerView()` — ContentView mounts it
+            // above the tab bar and reserves the 62pt bottom
+            // inset when a track is active — and the module
+            // registers as the host's Now Playing provider at
+            // plugin load (see YTPlaylistModule). An in-tab
+            // strip next to the host bar was the 1.0.14
+            // double mini bar.
             .onChange(of: DuoSizeClasses(horizontal: horizontalSizeClass, vertical: verticalSizeClass)) { now in
                 // Yingxia RootView #3094 (1.0.16): unfolding Duo
                 // moves the app to the inner display; UIKit can
                 // keep the outer screen's orientation there until
                 // a relaunch, so the inner screen stays locked
                 // in landscape. Ask it to re-evaluate when the
-                // size classes become regular/regular. This
-                // lives here, on the home screen where the
-                // unfold happens — 1.0.15 put the nudge inside
-                // the player, so it never fired at unfold time.
+                // size classes become regular/regular. 1.0.19:
+                // Yingxia's real refresh — invalidate the whole
+                // controller chain from the scene's key window
+                // root (see LiveScene.swift) — not
+                // `attemptRotationToDeviceOrientation()`, which
+                // never fixed the lock. This lives here, on the
+                // home screen where the unfold happens — 1.0.15
+                // put the nudge inside the player, so it never
+                // fired at unfold time.
                 if now.horizontal == .regular && now.vertical == .regular {
-                    UIViewController.attemptRotationToDeviceOrientation()
+                    DuoOrientationRefresh.refresh()
                 }
             }
             .onAppear {
@@ -1520,13 +1518,16 @@ struct TrackListView: View {
 
 // MARK: - Bottom strip (1.0.14)
 //
-// The strip the root view pins with `.safeAreaInset(edge:
-// .bottom)`. It observes the player itself, so it appears the
-// moment a track starts (the root view only observes the view
-// model). Compact width shows the 56pt capsule bar; regular
-// width (the unfolded inner screen) shows Yingxia's
+// The strip the HOST pins above its tab bar (1.0.19 — it used
+// to be pinned in-tab by the root view's `.safeAreaInset`,
+// but the host already renders `makeMiniPlayerView()` there
+// and reserves the 62pt bottom inset; an in-tab strip next
+// to it was the 1.0.14 double mini bar). It observes the
+// player itself, so it appears the moment a track starts.
+// Compact width shows the 56pt capsule bar; regular width
+// (the unfolded inner screen) shows Yingxia's
 // `MusicNowPlaying` panel instead (MusicPlayerViews.swift).
-private struct PlayerStrip: View {
+struct PlayerStrip: View {
     @ObservedObject var player: PlayerViewModel
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The strip's measured width (1.0.17): on Duo the
@@ -1564,22 +1565,34 @@ private struct PlayerStrip: View {
                     .onChange(of: proxy.size.width) { measuredWidth = $0 }
             }
         }
-        // The full-screen presentations live on this strip
-        // (1.0.16, up from PlayerBar): the strip is mounted
-        // whenever a track exists, on BOTH widths — PlayerBar
-        // is only mounted on compact, so on the inner screen
-        // the panel's tap set `nowPlayingPresented` and nothing
-        // presented (Jack 2026-12-07 20:24: the expanded
-        // screen's mini bar tap does not open the player).
-        // The plugin still does not register as the host's Now
-        // Playing provider (see YTPlaylistModule), so there is
-        // no host bar and no presenter.
-        .fullScreenCover(isPresented: $player.nowPlayingPresented) {
-            NowPlayingOpening(player: player)
-        }
-        .fullScreenCover(isPresented: $player.videoPresented) {
-            VideoPlayerView(player: player)
-        }
+    }
+}
+
+/// The host-root full-player presenter (1.0.19): the host
+/// mounts `makeFullPlayerPresenter()` in its own root ZStack
+/// (Gnoix ContentView, "独立隔离全屏音乐播放器承载器"),
+/// so the covers presented here get the host window as
+/// their container — the same place Yingxia presents Now
+/// Playing from its app root. 1.0.14 put the covers on a
+/// presenter like this but registered the provider in
+/// `makeRootView`, after the host body had already evaluated
+/// the presenter branch, so the presenter was never mounted
+/// when the bar was first tappable. 1.0.19 registers at
+/// plugin load (see YTPlaylistModule / YTPlaylistPluginEntry),
+/// before the host's first body evaluation, so this presenter
+/// is mounted from launch. The strip itself carries no covers
+/// any more — one presenter, one place.
+struct NowPlayingPresenter: View {
+    @ObservedObject var player: PlayerViewModel
+
+    var body: some View {
+        Color.clear
+            .fullScreenCover(isPresented: $player.nowPlayingPresented) {
+                NowPlayingOpening(player: player)
+            }
+            .fullScreenCover(isPresented: $player.videoPresented) {
+                VideoPlayerView(player: player)
+            }
     }
 }
 
@@ -1817,8 +1830,9 @@ struct NowPlayingPanel: View {
 // A 56pt capsule in real Liquid Glass on iOS 26
 // (`.glassSurface(.regular.interactive(), in: Capsule())`, as
 // in Yingxia's `MusicMiniPlayer`; ultraThinMaterial below iOS
-// 26), pinned by the root view's `.safeAreaInset(edge: .bottom)`
-// — NOT iOS 26's tabViewBottomAccessory. Cover 34pt, title/artist,
+// 26), rendered by the host above its tab bar (1.0.19 —
+// `makeMiniPlayerView()`; the host reserves the 62pt bottom
+// inset) — NOT iOS 26's tabViewBottomAccessory. Cover 34pt, title/artist,
 // three 36pt buttons (play-pause / next / close). Tap the body
 // opens Now Playing; a sideways swipe changes the song (left:
 // next, right: previous), with the content following the finger
