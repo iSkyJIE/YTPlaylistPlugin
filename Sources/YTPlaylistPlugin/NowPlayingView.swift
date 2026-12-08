@@ -94,15 +94,6 @@ struct NowPlayingView: View {
     /// inherited class is only the fallback before the first
     /// geometry report.
     @Environment(\.verticalSizeClass) private var inheritedVertical
-    /// Yingxia's cover matched-geometry namespace (1.0.22):
-    /// the placeholder (large, or the 64pt slot with a panel
-    /// open) is the source, the artwork drawn once over the
-    /// page is the destination (`isSource: false`) — its
-    /// frame is then the placeholder's frame exactly, so it
-    /// cannot render wide the way the 1.0.16 overlay-on-
-    /// placeholder did on Jack's device (1.0.21: cover
-    /// 437x280 instead of square, title cut at the left).
-    @Namespace private var coverNamespace
     /// The container's real size, from a GeometryReader
     /// (1.0.22). `sideways` is the container being wider
     /// than tall — ground truth, immune to the stale size
@@ -229,55 +220,65 @@ struct NowPlayingView: View {
 
     @ViewBuilder
     private func content() -> some View {
-        // Yingxia forces the standard layout when sideways,
-        // except the turntable (1.0.16 — ours dispatched to
-        // the selected skin regardless, so a glass/studio skin
-        // kept its own geometry on outer landscape). 1.0.22:
-        // sideways comes from the container's real size
-        // (GeometryReader), not the possibly-stale size
-        // class.
-        if sideways && player.presentedStyle != .turntable {
+        // 1.0.25: no more forcing the standard layout when
+        // sideways. Yingxia does force it
+        // (MusicNowPlayingScreen `shown`: sideways &&
+        // skin != .turntable ? .standard), but Jack wants the
+        // chosen skin to stay itself in landscape — glass and
+        // studio turning into standard on rotate is the bug he
+        // reported (2026-12-08 01:53 / 01:55 HST). Each skin
+        // lays out in both orientations now.
+        // The page and skins are also pinned to the root's
+        // measured container (the DBG numbers: outer 466x644 /
+        // 678x432, inner 951x635 / 669x835). The 1.0.23
+        // screenshots proved the player was NOT in the correct
+        // area: the glass card sat at x≈260 in a 466 container,
+        // the studio content was pushed off the right edge, the
+        // standard cover sat on a stale frame — each skin was
+        // laying out in a wider, wrong area. So the correct
+        // area is passed down from the root (which the DBG
+        // proves right) instead of trusting each skin's own
+        // GeometryReader.
+        switch player.presentedStyle {
+        case .standard:
             standardPage
-        } else {
-            switch player.presentedStyle {
-            case .standard:
-                standardPage
-            case .glass:
-                GlassSkinView(player: player)
-            case .studio:
-                StudioSkinView(player: player)
-            case .turntable:
-                TurntableSkinView(player: player)
-            }
+                .frame(width: containerSize?.width, height: containerSize?.height)
+        case .glass:
+            GlassSkinView(player: player, containerSize: containerSize, safeInsets: safeInsets)
+        case .studio:
+            StudioSkinView(player: player, containerSize: containerSize, safeInsets: safeInsets)
+        case .turntable:
+            TurntableSkinView(player: player, containerSize: containerSize, safeInsets: safeInsets)
         }
     }
 
     // MARK: - Standard page (Yingxia `standard`, 1.0.10)
 
     /// Yingxia's exact structure: portrait / landscape stack,
-    /// the cover as a flexible square placeholder with the
-    /// artwork drawn over the page by matched geometry
-    /// (1.0.22 — the 1.0.15 cover sat ~190pt off its rows
-    /// because the geometry resolved against a stale frame,
-    /// which is why 1.0.16 removed it; the removal turned out
-    /// to be the wrong fix, the overlay-on-placeholder
-    /// rendered the artwork wide instead), fixed page padding
-    /// (horizontal 28, top 56 sideways-or-panel / 30, bottom
-    /// 6 — horizontal safe area ignored, 1.0.22, vertical
-    /// respected), and the close chevron +
-    /// grabber in a top overlay, never inside the VStack. The
-    /// page is always presented full-screen here, so
-    /// Yingxia's `coversScreen` is true. (1.0.16 inlined the
-    /// artwork itself, and the loaded image's pixel size drove
-    /// the layout — sideways it pushed the controls off the
-    /// screen, leaving only the cover. Yingxia's placeholder
-    /// carries no size; the overlay follows it.)
-    /// 1.0.22: the artwork is drawn ONCE over the whole page
-    /// (Yingxia `standard` — `.overlay { artwork }` on the
-    /// Group, positioned by matched geometry), NOT as an
-    /// overlay on the placeholder: the 1.0.16 overlay-on-
-    /// placeholder rendered the artwork wide on Jack's
-    /// device (1.0.21: 437x280 instead of square).
+    /// the cover as a flexible square box with the artwork
+    /// drawn INSIDE it (1.0.25 — the 1.0.22 page-level overlay
+    /// + matched geometry put the cover on a stale frame:
+    /// Jack's 1.0.23 screenshots showed the cover shifted
+    /// right and cut at the edge while the rows were in the
+    /// right place, and the inner-portrait placeholder read
+    /// 704x704 in a 669 container, which no live layout can
+    /// produce. The box's frame comes from the layout itself
+    /// — `aspectRatio(1, .fit)` in the padded column — and the
+    /// image fills it, clipped, so no cross-view frame cache
+    /// can ever move it again. The shrink-to-the-64pt-slot
+    /// animation is gone (it was the reason for matched
+    /// geometry); the cover simply appears in the slot when a
+    /// panel opens), fixed page padding (horizontal 28, top 56
+    /// sideways-or-panel / 30, bottom 6 — horizontal safe area
+    /// ignored, 1.0.22, vertical respected), and the close
+    /// chevron + grabber in a top overlay, never inside the
+    /// VStack. The page is always presented full-screen here,
+    /// so Yingxia's `coversScreen` is true. (1.0.16 inlined
+    /// the artwork itself, and the loaded image's pixel size
+    /// drove the layout — sideways it pushed the controls off
+    /// the screen, leaving only the cover. The image now lives
+    /// inside the box with an explicit frame and clipping, so
+    /// its pixel size cannot drive anything.)
     private var standardPage: some View {
         Group {
             if sideways {
@@ -286,7 +287,6 @@ struct NowPlayingView: View {
                 portraitContent
             }
         }
-        .overlay { artwork }
         .padding(.horizontal, 28)
         .padding(.top, sideways || panel != .none ? 56 : 30)
         .padding(.bottom, 6)
@@ -332,16 +332,7 @@ struct NowPlayingView: View {
                 panelView
             } else {
                 Spacer(minLength: 12)
-                Color.clear
-                    .aspectRatio(1, contentMode: .fit)
-                    .matchedGeometryEffect(id: "cover", in: coverNamespace)
-                    .background {
-                        GeometryReader { proxy in
-                            Color.clear
-                                .onAppear { placeholderSize = proxy.size }
-                                .onChange(of: proxy.size) { newSize in placeholderSize = newSize }
-                        }
-                    }
+                coverBox
                 Spacer(minLength: 12)
                 header(compact: false)
             }
@@ -366,16 +357,7 @@ struct NowPlayingView: View {
                 .frame(maxWidth: .infinity)
                 panelView
             } else {
-                Color.clear
-                    .aspectRatio(1, contentMode: .fit)
-                    .matchedGeometryEffect(id: "cover", in: coverNamespace)
-                    .background {
-                        GeometryReader { proxy in
-                            Color.clear
-                                .onAppear { placeholderSize = proxy.size }
-                                .onChange(of: proxy.size) { newSize in placeholderSize = newSize }
-                        }
-                    }
+                coverBox
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     header(compact: false)
@@ -432,43 +414,69 @@ struct NowPlayingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// The cover poster (Yingxia's `artwork`), drawn over the
-    /// flexible square placeholder — never inlined into the
-    /// stack, so the image's pixel size cannot drive the
-    /// layout. Large (no panel): corner radius 12, shadow black 0.35 /
-    /// 16 / y 14, and it steps back to 0.84x while paused on a
-    /// spring (response 0.5, damping 0.72). Small (panel open):
-    /// radius 8, shadow 0.3 / 8 / y 5, no pause shrink. The
-    /// shrink-to-the-64pt-slot animation is gone with matched
-    /// geometry (1.0.16): the cover now simply appears in the
-    /// slot when a panel opens.
-    private var artwork: some View {
-        let large = panel == .none
-        return ZStack {
+    /// The cover as a flexible square box (Yingxia's cover
+    /// area): the box's frame comes from the layout —
+    /// `aspectRatio(1, .fit)` in the padded column — and the
+    /// image fills it, clipped, so its pixel size cannot drive
+    /// the layout and no cross-view frame cache can move it
+    /// (1.0.25; see `standardPage`). The image steps back to
+    /// 0.84x while paused on a spring, inside the box. The
+    /// background GeometryReader only reports the box's size
+    /// for the 1.0.23 diagnostic readout; it does not affect
+    /// layout.
+    private var coverBox: some View {
+        ZStack {
+            Color.secondary.opacity(0.2)
+            coverImage
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .scaleEffect(player.isPlaying || player.isResolving ? 1 : 0.84)
+                .animation(.spring(response: 0.5, dampingFraction: 0.72), value: player.isPlaying)
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .shadow(color: .black.opacity(0.35), radius: 16, y: 14)
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { placeholderSize = proxy.size }
+                    .onChange(of: proxy.size) { newSize in placeholderSize = newSize }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// The cover image itself (no frame of its own — the
+    /// caller gives it one), used inside `coverBox` and
+    /// `coverThumb`.
+    private var coverImage: some View {
+        Group {
             if let cover = player.currentTrack?.coverURL {
                 AsyncImage(url: cover) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.secondary.opacity(0.2)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: large ? 12 : 8))
             } else {
                 Image(systemName: "music.note")
                     .font(.largeTitle)
                     .foregroundStyle(.white.opacity(0.7))
-                    .background(Color.secondary.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: large ? 12 : 8))
             }
         }
-        .shadow(color: .black.opacity(large ? 0.35 : 0.3), radius: large ? 16 : 8, y: large ? 14 : 5)
-        .scaleEffect(!large || player.isPlaying || player.isResolving ? 1 : 0.84)
-        .animation(.spring(response: 0.5, dampingFraction: 0.72), value: player.isPlaying)
-        // Yingxia's destination: this view's frame IS the
-        // placeholder's frame (large, or the 64pt slot) —
-        // the cover also animates between the two when a
-        // panel opens, which the 1.0.16 removal had lost.
-        .matchedGeometryEffect(id: "cover", in: coverNamespace, isSource: false)
-        .allowsHitTesting(false)
+    }
+
+    /// The 64pt cover slot shown in the compact header when a
+    /// panel is open: the image fills the fixed frame, clipped
+    /// (1.0.25 — the 1.0.22 matched-geometry slot is gone with
+    /// the rest of the namespace; the cover simply appears
+    /// here when a panel opens).
+    private var coverThumb: some View {
+        coverImage
+            .frame(width: 64, height: 64)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .shadow(color: .black.opacity(0.3), radius: 8, y: 5)
+            .allowsHitTesting(false)
     }
 
     // MARK: - Background
@@ -511,15 +519,13 @@ struct NowPlayingView: View {
     /// 14pt bottom padding. Full: title `.title3` bold,
     /// artist `.title3` secondary, heart 24pt, menu glyph 22pt.
     /// The "..." button is a 40pt circle (white 0.16) in both.
-    /// 1.0.22: the small slot is a matched-geometry
-    /// placeholder (Yingxia `header`), not the artwork
-    /// itself — the page-level artwork moves into it.
+    /// 1.0.25: the small slot is the artwork itself in an
+    /// explicit 64x64 frame (`coverThumb`) — the 1.0.22
+    /// matched-geometry slot is gone with the namespace.
     private func header(compact: Bool) -> some View {
         HStack(spacing: 14) {
             if compact {
-                Color.clear
-                    .frame(width: 64, height: 64)
-                    .matchedGeometryEffect(id: "cover", in: coverNamespace)
+                coverThumb
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.currentTrack?.title ?? "")

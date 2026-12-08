@@ -88,20 +88,36 @@ private func skinStyleName(_ style: PlayerStyle) -> String {
 /// repeat — none of that is Yingxia's glass.)
 struct GlassSkinView: View {
     @ObservedObject var player: PlayerViewModel
+    /// The player root's measured container and safe insets
+    /// (1.0.25 — the root's numbers are the DBG-proven correct
+    /// area; the skin's own GeometryReader measured a wider,
+    /// wrong area on Jack's device, so the card is laid out
+    /// from these and its own reader is only the fallback).
+    let containerSize: CGSize?
+    let safeInsets: EdgeInsets
     @State private var showsQueue = false
 
     /// Yingxia's `MusicGlassPhone.card(in:insets:)` (GPL-3.0).
     private static func card(in canvas: CGSize, insets: EdgeInsets) -> CGRect {
         let width = min(560, canvas.width - 24)
         let bottom = canvas.height - max(insets.bottom, 12) - 2
-        let height = min(620, max(420, canvas.height - insets.top - 230))
+        // 1.0.25: also cap the height by the space actually
+        // available — Yingxia's 420 floor overflows the top
+        // when the canvas is short (outer landscape 678x432:
+        // only 396 available, so the song pane was cut off).
+        let height = min(
+            620,
+            max(420, canvas.height - insets.top - 230),
+            canvas.height - insets.top - max(insets.bottom, 12) - 8
+        )
         return CGRect(x: ((canvas.width - width) / 2).rounded(), y: (bottom - height).rounded(), width: width, height: height)
     }
 
     var body: some View {
         GeometryReader { geo in
-            let insets = geo.safeAreaInsets
-            let card = Self.card(in: geo.size, insets: insets)
+            let size = containerSize ?? geo.size
+            let insets = containerSize == nil ? geo.safeAreaInsets : safeInsets
+            let card = Self.card(in: size, insets: insets)
             ZStack(alignment: .topLeading) {
                 scene
                 VStack(spacing: 0) {
@@ -116,7 +132,7 @@ struct GlassSkinView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, insets.top + 6)
             }
-            .frame(width: geo.size.width, height: geo.size.height)
+            .frame(width: size.width, height: size.height)
         }
         .preferredColorScheme(.dark)
         .foregroundStyle(.white)
@@ -465,6 +481,13 @@ struct GlassSkinView: View {
 /// audio-level tap in the plugin).
 struct StudioSkinView: View {
     @ObservedObject var player: PlayerViewModel
+    /// The player root's measured container (1.0.25 — the
+    /// root's numbers are the DBG-proven correct area; the
+    /// skin's own GeometryReader measured a wider, wrong area
+    /// on Jack's device, so the whole 390x812 design was
+    /// centred in the wrong area and the content sat off the
+    /// right edge, almost invisible in portrait).
+    let containerSize: CGSize?
     @State private var showingQueue = false
     @StateObject private var volumeBridge = VolumeBridge()
 
@@ -486,7 +509,13 @@ struct StudioSkinView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let scale = min(1.15, proxy.size.width / Self.designWidth, proxy.size.height / Self.designHeight)
+            // 1.0.25: scale and centre from the root's measured
+            // container, not this reader's own size — the reader
+            // measured a wider area on device, so the design
+            // was centred off the right edge (Jack 2026-12-08
+            // 01:55 HST: portrait almost invisible).
+            let size = containerSize ?? proxy.size
+            let scale = min(1.15, size.width / Self.designWidth, size.height / Self.designHeight)
             ZStack {
                 StudioBackdropView()
                 VStack(spacing: 0) {
@@ -506,7 +535,7 @@ struct StudioSkinView: View {
                 .padding(.horizontal, 16)
                 .frame(width: Self.designWidth, height: Self.designHeight, alignment: .top)
                 .scaleEffect(scale)
-                .frame(width: proxy.size.width, height: proxy.size.height)
+                .frame(width: size.width, height: size.height)
                 HiddenVolumeView(bridge: volumeBridge)
                     .frame(width: 1, height: 1)
                     .opacity(0.01)
@@ -1302,6 +1331,14 @@ private struct StudioTurntableView: View {
 /// in AppStorage.
 struct TurntableSkinView: View {
     @ObservedObject var player: PlayerViewModel
+    /// The player root's measured container and safe insets
+    /// (1.0.25 — the root's numbers are the DBG-proven correct
+    /// area; the skin's own GeometryReader measured a wider,
+    /// wrong area on Jack's device, so the VStack is pinned to
+    /// these and the nested reader measures the remainder of
+    /// the correct area, not of the wrong one).
+    let containerSize: CGSize?
+    let safeInsets: EdgeInsets
     @AppStorage("aloha.turntablePanel") private var panelState = "rack"
     @State private var discAngle = 0.0
     /// The sleeve brought forward; tapping it again plays it.
@@ -1309,12 +1346,14 @@ struct TurntableSkinView: View {
 
     var body: some View {
         GeometryReader { geo in
-            ZStack {
+            let size = containerSize ?? geo.size
+            let insets = containerSize == nil ? geo.safeAreaInsets : safeInsets
+            ZStack(alignment: .topLeading) {
                 Color.black
                 VStack(spacing: 0) {
                     topBar
                         .padding(.horizontal, 20)
-                        .padding(.top, geo.safeAreaInsets.top + 8)
+                        .padding(.top, insets.top + 8)
                     panelSwitcher
                         .padding(.top, 12)
                     // The middle (disc + rack/lyrics) takes
@@ -1346,8 +1385,9 @@ struct TurntableSkinView: View {
                     glassPanel
                         .padding(.horizontal, 20)
                         .padding(.top, 16)
-                        .padding(.bottom, geo.safeAreaInsets.bottom + 12)
+                        .padding(.bottom, insets.bottom + 12)
                 }
+                .frame(width: size.width, height: size.height)
             }
         }
         .preferredColorScheme(.dark)
