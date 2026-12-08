@@ -48,10 +48,6 @@ public struct PluginSettings: Codable, Equatable, Sendable {
     /// `qq-lyrics`), or nil to use the official AMLL service.
     /// Default nil.
     public var ttmlMirrorURL: String?
-    /// Free trial uses spent per Pro player style, keyed by
-    /// `PlayerStyle` raw value (see `MusicSkinAccess`). Empty by
-    /// default; free styles are never counted here.
-    public var skinFreeTriesUsed: [String: Int]
 
     public static let `default` = PluginSettings(
         audioQuality: .losslessFirst,
@@ -63,8 +59,7 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         resumePlayback: true,
         glassTint: 0.5,
         onlineTTMLLyrics: false,
-        ttmlMirrorURL: nil,
-        skinFreeTriesUsed: [:]
+        ttmlMirrorURL: nil
     )
 
     public init(
@@ -77,8 +72,7 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         resumePlayback: Bool = true,
         glassTint: Double = 0.5,
         onlineTTMLLyrics: Bool = false,
-        ttmlMirrorURL: String? = nil,
-        skinFreeTriesUsed: [String: Int] = [:]
+        ttmlMirrorURL: String? = nil
     ) {
         self.audioQuality = audioQuality
         self.playerStyle = playerStyle
@@ -94,7 +88,6 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         } else {
             self.ttmlMirrorURL = nil
         }
-        self.skinFreeTriesUsed = skinFreeTriesUsed
     }
 
     /// The auto-sync interval in seconds, or nil when manual
@@ -170,6 +163,5 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         } else {
             ttmlMirrorURL = nil
         }
-        skinFreeTriesUsed = (try? container.decode([String: Int].self, forKey: .skinFreeTriesUsed)) ?? [:]
     }
 }
