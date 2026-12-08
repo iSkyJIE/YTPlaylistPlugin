@@ -526,7 +526,7 @@ struct MusicSearchView: View {
     private var artistsSection: some View {
         if !artists.isEmpty {
             Section {
-                ForEach(artists) { artist in
+                ForEach(artists, id: \.id) { artist in
                     NavigationLink {
                         MusicArtistView(name: artist.name, artist: artist, viewModel: viewModel)
                     } label: {

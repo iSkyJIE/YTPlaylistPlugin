@@ -142,7 +142,7 @@ struct MusicArtistView: View {
                 Section {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 12) {
-                            ForEach(albums) { album in
+                            ForEach(albums, id: \.id) { album in
                                 NavigationLink {
                                     MusicCollectionView(collection: album, viewModel: viewModel)
                                 } label: {
@@ -164,7 +164,7 @@ struct MusicArtistView: View {
                 Section {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 12) {
-                            ForEach(appleAlbums) { album in
+                            ForEach(appleAlbums, id: \.id) { album in
                                 NavigationLink {
                                     AppleMusicAlbumView(metadata: album, viewModel: viewModel)
                                 } label: {
