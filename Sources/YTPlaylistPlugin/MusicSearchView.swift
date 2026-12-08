@@ -461,7 +461,7 @@ struct MusicSearchView: View {
     private func filterMenuLabel(title: String, selected: String?) -> some View {
         Text(selected ?? title)
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(selected == nil ? .primary : .white)
+            .foregroundStyle(selected == nil ? Color.primary : Color.white)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(minHeight: 44)
