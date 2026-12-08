@@ -32,7 +32,7 @@ public final class YTPlaylistModule: GnoixModule {
         title: "Aloha",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.9"
+        version: "1.0.10"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -83,8 +83,29 @@ public final class YTPlaylistModule: GnoixModule {
     private var sharedHealthStore: SourceHealthStore?
     private var sharedHistoryStore: PlaybackHistoryStore?
     private var sharedLyricsStore: LyricsStore?
+    /// The home view model, created once from the first context
+    /// like the stores (1.0.10): it owns the PlayerViewModel, so
+    /// it must survive the host rebuilding the root view — the
+    /// host calls `makeRootView` on every body evaluation, and a
+    /// view model created per root view dies with it, taking the
+    /// mini player and the playback with it. Cleared on unload.
+    private var sharedViewModel: YTPlaylistViewModel?
 
     public init() {}
+
+    /// The single shared view model (1.0.10). Created once from
+    /// the shared stores; every root view observes this same
+    /// instance, so switching tabs and coming back keeps the
+    /// current track, the mini player, and the playback.
+    private func sharedViewModel(context: GnoixModuleContext) -> YTPlaylistViewModel {
+        if let viewModel = sharedViewModel {
+            return viewModel
+        }
+        let (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore) = sharedStores(context: context)
+        let viewModel = YTPlaylistViewModel(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, historyStore: historyStore, lyricsStore: lyricsStore)
+        sharedViewModel = viewModel
+        return viewModel
+    }
 
     private func sharedStores(context: GnoixModuleContext) -> (PluginSettingsStore, CloudMusicSubscription, LXSourceLibraryStore, ExtLibraryStore, SourceHealthStore, PlaybackHistoryStore, LyricsStore) {
         if let settingsStore = sharedSettingsStore, let subscription = sharedSubscription,
@@ -113,8 +134,11 @@ public final class YTPlaylistModule: GnoixModule {
     public func makeRootView(context: GnoixModuleContext) -> AnyView {
         lastContext = context
         registerSettingsEntry()
-        let (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore) = sharedStores(context: context)
-        return AnyView(YTPlaylistRootView(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, historyStore: historyStore, lyricsStore: lyricsStore))
+        // The view model is shared by the module (1.0.10): the
+        // host rebuilds the root view when tabs change, and a
+        // per-view view model would die with it — mini player
+        // and playback included.
+        return AnyView(YTPlaylistRootView(viewModel: sharedViewModel(context: context)))
     }
 
     /// Settings page: audio quality, player style, auto-sync
@@ -145,5 +169,6 @@ public final class YTPlaylistModule: GnoixModule {
         sharedHealthStore = nil
         sharedHistoryStore = nil
         sharedLyricsStore = nil
+        sharedViewModel = nil
     }
 }
