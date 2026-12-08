@@ -453,8 +453,12 @@ final class YTPlaylistViewModel: ObservableObject {
 // the Now Playing fullScreenCover attached to it does too. The
 // inset also keeps list content from scrolling underneath the bar.
 struct YTPlaylistRootView: View {
-    let context: GnoixModuleContext
-    @StateObject private var viewModel: YTPlaylistViewModel
+    /// The module-shared view model (1.0.10): this view only
+    /// observes it, it never creates one — the host rebuilds
+    /// this root view when tabs change, and a view model owned
+    /// here died with the old root view, taking the mini player
+    /// and the playback with it.
+    @ObservedObject var viewModel: YTPlaylistViewModel
     @StateObject private var language = LanguageRefresh()
     /// The player is observed directly: its @Published changes
     /// (currentTrack, isPlaying, …) must re-render this view, or
@@ -462,15 +466,19 @@ struct YTPlaylistRootView: View {
     /// (e.g. tapping refresh) — the 1.0.1 bug.
     @ObservedObject private var player: PlayerViewModel
 
-    init(context: GnoixModuleContext, settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore, extSources: ExtLibraryStore, healthStore: SourceHealthStore, historyStore: PlaybackHistoryStore, lyricsStore: LyricsStore) {
-        self.context = context
-        let vm = YTPlaylistViewModel(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, historyStore: historyStore, lyricsStore: lyricsStore)
-        _viewModel = StateObject(wrappedValue: vm)
-        _player = ObservedObject(wrappedValue: vm.player)
+    init(viewModel: YTPlaylistViewModel) {
+        self.viewModel = viewModel
+        _player = ObservedObject(wrappedValue: viewModel.player)
     }
 
     var body: some View {
+        // The language identity lives on the home view only
+        // (1.0.10): on the root view it destroyed the whole root
+        // (and, before the shared view model, the player) on
+        // every language change. Now only the home content
+        // re-renders; the mini player inset and the sheet survive.
         YTPlaylistHomeView(viewModel: viewModel)
+            .id(language.tick)
             .safeAreaInset(edge: .bottom) {
                 if player.currentTrack != nil {
                     PlayerBar(player: player)
@@ -479,8 +487,6 @@ struct YTPlaylistRootView: View {
             .sheet(item: $viewModel.addToPlaylistTrack) { track in
                 AddToPlaylistSheet(track: track, viewModel: viewModel)
             }
-            // Re-render when the host language changes (see Localization.swift).
-            .id(language.tick)
             .onAppear {
                 Task { await viewModel.autoSyncAllIfNeeded() }
             }
