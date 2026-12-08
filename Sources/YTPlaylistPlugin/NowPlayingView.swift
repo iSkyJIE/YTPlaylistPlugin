@@ -58,6 +58,16 @@ struct NowPlayingView: View {
     @State private var showingLyricsEditor = false
     @State private var showingLyricsTiming = false
     @State private var showingSongInfo = false
+    /// The live display size (1.0.11): the cover's own container
+    /// can stay at the size it was presented at after the phone
+    /// folds / rotates (Jack's 1.0.10 screenshots: the page laid
+    /// out for the unfolded screen, shown on the folded one —
+    /// content past the right edge in every skin, although the
+    /// standard page itself is Yingxia's layout line for line).
+    /// The page is framed to this size instead of trusting the
+    /// container. `.zero` until the reader reports — then the
+    /// container is used, exactly as before.
+    @State private var windowSize: CGSize = .zero
     @State private var breathing = false
     @StateObject private var averageColor = CoverAverageColor()
     @Namespace private var coverNamespace
@@ -68,13 +78,30 @@ struct NowPlayingView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     private var sideways: Bool { verticalSizeClass == .compact }
 
+    /// Page width/height (1.0.11): the live display size when the
+    /// reader has reported one, else the container size.
+    private func pageWidth(for container: CGSize) -> CGFloat {
+        windowSize.width > 0 ? windowSize.width : container.width
+    }
+
+    private func pageHeight(for container: CGSize) -> CGFloat {
+        windowSize.height > 0 ? windowSize.height : container.height
+    }
+
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 standardBackground
                 content(geo: geo)
             }
+            // Frame the page to the live display size (1.0.11),
+            // top-leading: a stale-wide container cannot push the
+            // page off the right edge, and a stale-narrow one
+            // cannot shrink it. Without a reported window size
+            // this is the container size, as before.
+            .frame(width: pageWidth(for: geo.size), height: pageHeight(for: geo.size), alignment: .topLeading)
         }
+        .background(WindowSizeReader(size: $windowSize))
         .preferredColorScheme(.dark)
         .foregroundStyle(.white)
         .interactiveDismissDisabled(player.presentedStyle == .turntable)
@@ -1186,5 +1213,71 @@ struct PlayerLayerView: UIViewRepresentable {
     final class PlayerVideoView: UIView {
         override static var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+}
+
+// MARK: - Live window size (1.0.11)
+//
+// Reports the key window's size into a binding, on every layout
+// pass / window move / trait change — so it follows the current
+// display across a Duo fold or rotate. The cover's own
+// GeometryReader can stay at its presentation size after a fold
+// (the 1.0.10 bug: the page laid out for the unfolded screen,
+// shown on the folded one), so Now Playing frames itself to this
+// instead. Falls back to the reader's own window; reports
+// nothing until a window exists, and the page then uses the
+// container size, exactly as before.
+private struct WindowSizeReader: UIViewRepresentable {
+    @Binding var size: CGSize
+
+    func makeUIView(context: Context) -> ReaderView {
+        ReaderView(coordinator: context.coordinator)
+    }
+
+    func updateUIView(_ uiView: ReaderView, context: Context) {
+        uiView.coordinator = context.coordinator
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    final class Coordinator: NSObject {
+        var parent: WindowSizeReader
+        init(parent: WindowSizeReader) { self.parent = parent }
+
+        func report(_ size: CGSize) {
+            guard size.width > 0, size.height > 0, size != parent.size else { return }
+            let newSize = size
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if newSize != self.parent.size { self.parent.size = newSize }
+            }
+        }
+    }
+
+    final class ReaderView: UIView {
+        var coordinator: Coordinator
+
+        init(coordinator: Coordinator) {
+            self.coordinator = coordinator
+            super.init(frame: .zero)
+            backgroundColor = .clear
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func didMoveToWindow() { super.didMoveToWindow(); report() }
+        override func layoutSubviews() { super.layoutSubviews(); report() }
+        override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+            super.traitCollectionDidChange(previousTraitCollection); report()
+        }
+
+        private func report() {
+            let keySize = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap(\.windows)
+                .first(where: \.isKeyWindow)?.bounds.size
+            coordinator.report(keySize ?? window?.bounds.size ?? .zero)
+        }
     }
 }
