@@ -907,3 +907,14 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - 播放页超宽 + “...”菜单不能滚：新增 `LiveDisplaySizeReader`（前台活动场景的屏幕尺寸，布局/尺寸类别/场景激活时重读，尺寸变化时调 `attemptRotationToDeviceOrientation()` 要求 UIKit 重算，映匣 #3094）；页面内容收窄到 `min(容器宽, 实时屏宽)` 并居中；实时尺寸类别注入页面 environment，菜单在外屏上按 compact 渲染；`sideways` 改从实时尺寸取。
 - 版本三处一致 1.0.15（manifest / plist / module）；字符串 334 键/语言。
 - 诚实限度：插件目标编译、点按打开、双条消除、六形态不超宽、菜单可滚只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装直接覆盖，不用再卸载。
+
+## 24. 1.0.16 — 删实时尺寸代码 + 封面 inline + 盖子搬到 PlayerStrip + 根视图展开重算方向（2026-12-07，本地未推送）
+
+- 外屏竖屏/横屏仍错：封面与行差约 190pt（grounding 实测），matched geometry 对着旧帧解析；`LiveDisplaySizeReader` 删掉（场景屏幕报的是另一块屏的尺寸），封面改 inline 进 VStack，与行共用一列。
+- 展开屏点面板无反应：盖子从 PlayerBar 搬到 PlayerStrip（两宽度都挂载），面板点按能弹。
+- 展开屏锁死横屏：根视图监听尺寸类别变 regular/regular 时调 `attemptRotationToDeviceOrientation()`（映匣 RootView #3094）。
+- 横屏分流按映匣：sideways 时除黑胶外强制标准布局。
+- 四套主题不是对着映匣做的（Jack 2026-12-07 20:34 HST 报）：逐行对过映匣 `App/MusicPlayerSkins.swift`（`MusicGlassPhone`）——我们的玻璃皮肤根本不是玻璃：面板是黑 0.85 纯色填充 + 36pt 播放字形，没有随机/重复键，没有“...”菜单，没有 Up Next 行，没有图标信息行，时间红是错的色值（0.93/0.2/0.2），歌词全是 subheadline 且暗 0.45，卡片高是 `高×0.58` 的自创公式。修法：按 `MusicGlassPhone` 重做 `GlassSkinView`——卡片公式改映匣原值（宽 min(560, 屏宽-24)，高 min(620, max(420, 屏高-顶距-230))，底贴 home indicator 上方 2pt）；卡片改真玻璃透镜（`.glassSurface`，iOS 26 Liquid Glass、以下 ultraThinMaterial，色温设置做淡色洗）；歌单格：“NOW PLAYING” 11pt semibold tracking 1.6、“...”菜单 34pt（喜欢/播视频/下载/停止）、标题 26 bold（卡片高>560 时 2 行）、歌手 16、图标信息行（失败/解析中/专辑/格式，图标 13pt 文 14pt）、Up Next 行（list.bullet + 标题 + 下一首 + chevron，点开 Up Next sheet）；控制格：40pt 红时间改映匣色值（0.96/0.26/0.19）+ numericText、去掉自创的“/ 总时长”，transport 补随机 38/上一曲 50/64pt 白底黑字播放键/下一曲 50/重复 38，音量行 12pt 双喇叭，歌词 4 行（15pt、当前 18pt、暗 0.68）+ 底部渐隐。点按涟漪没做：要映匣的 LiquidGlassLook/采样器整套，没移植——透镜、尺寸与行是真的。
+- 标准皮肤：封面 inline + 横屏强制标准布局（除黑胶）已在上面；录音室皮肤 1.0.11 已按映匣 1020×608 双栏重做（deck 440、右栏 516、下栏 150、scale 公式 + 0.6 下限都对过），只剩文档里写明的简化（关闭钮、无线音频钮缺失、点波代替音频电平、形状画唱机）；黑胶皮肤结构对着映匣（唱盘 + 唱片架/歌词面板 + 底部玻璃条），3D 舞台没做——要 SceneKit + turntable.glb 模型，是另一次重做，这版仍是 2D，不装作已做。
+- 版本三处一致 1.0.16（manifest / plist / module）；字符串 334 键/语言；NowPlayingView 1437 → 1281 行（净删）。
+- 诚实限度：插件目标编译、点按打开（内外屏）、展开不锁横屏、六形态不超宽、菜单可滚只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装直接覆盖，不用再卸载。
