@@ -4,25 +4,31 @@
 // structure studied and adapted; this plugin is AGPL-3.0):
 //   - Full-screen presentation via `fullScreenCover` (no iOS 26
 //     zoom transition — deployment target is iOS 16).
-//   - Portrait, 28pt side margins, top to bottom: chevron-down
-//     close (40pt circle) + centre grabber; square cover (spring
-//     to 0.84x on pause, `matchedGeometryEffect` to 64pt beside
-//     the title while a panel is open); title row (title .title3
-//     bold + artist .title3 grey, heart + "..." menu right);
-//     thin scrubber (7pt, 12pt while dragging); fixed 26pt
-//     status row (failure amber / "finding best channel" / sleep
-//     badge + repeat button, Off = two hand-drawn right arrows);
-//     84pt transport row; 40pt volume row (hidden 1x1
-//     MPVolumeView really changes the system volume); 50pt bottom
-//     bar (lyrics / AirPlay / Up Next, three equal parts).
-//   - Background: blurred cover, slow breathing, average-cover
-//     colour gradient (black mix 0.2 top → 0.62 bottom). The whole
-//     page is forced dark with white foreground.
-//   - Lyrics / Up Next panels replace the cover position; the
+//   - Portrait, 28pt side margins, top to bottom: the cover
+//     is a FLEXIBLE placeholder (never a computed fixed size —
+//     it takes whatever height is left, so the page fits any
+//     Duo height); title row (title .title3 bold + artist
+//     .title3 grey, heart + "..." menu right); thin scrubber
+//     (7pt, 12pt while dragging); fixed 26pt status row
+//     (failure amber / "finding best channel" / sleep badge +
+//     repeat button, Off = two hand-drawn right arrows); 84pt
+//     transport row; 40pt volume row (hidden 1x1 MPVolumeView
+//     really changes the system volume); 50pt bottom bar
+//     (lyrics / AirPlay / Up Next, three equal parts). The
+//     close chevron + grabber live in a top overlay, NOT in
+//     the VStack; page padding is the fixed Yingxia numbers
+//     (horizontal 28, top 56 sideways-or-panel / 30, bottom 6)
+//     with NO safeAreaInsets — the 1.0.9 page computed a fixed
+//     cover box and padded by safeAreaInsets, and clipped on
+//     short Duo screens (1.0.10 fix, per Jack's device report).
+//     Lyrics / Up Next panels replace the cover position; the
 //     cover shrinks to the title row. Landscape
 //     (`verticalSizeClass == .compact`) is two columns: cover
 //     full height left, title + controls right, panels in the
 //     right column.
+//   - Background: blurred cover, slow breathing, average-cover
+//     colour gradient (black mix 0.2 top → 0.62 bottom). The whole
+//     page is forced dark with white foreground.
 //   - Skins (glass / studio / turntable) live in
 //     MusicPlayerSkins.swift; this file keeps the standard page
 //     plus the shared subviews the skins reuse (SeekBar,
@@ -55,6 +61,12 @@ struct NowPlayingView: View {
     @State private var breathing = false
     @StateObject private var averageColor = CoverAverageColor()
     @Namespace private var coverNamespace
+    /// Yingxia's `sideways` (1.0.10): `verticalSizeClass ==
+    /// .compact`. The 1.0.9 page compared GeometryReader width
+    /// against height instead — same result on a phone, but the
+    /// size class is what Yingxia's layout decisions read.
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    private var sideways: Bool { verticalSizeClass == .compact }
 
     var body: some View {
         GeometryReader { geo in
@@ -66,9 +78,6 @@ struct NowPlayingView: View {
         .preferredColorScheme(.dark)
         .foregroundStyle(.white)
         .interactiveDismissDisabled(player.presentedStyle == .turntable)
-        .overlay(alignment: .top) {
-            refusalToast
-        }
         .sheet(isPresented: $showingLyricsEditor) {
             if let track = player.currentTrack, let store = player.lyricsStore {
                 LyricsEditorView(store: store, track: track)
@@ -99,11 +108,7 @@ struct NowPlayingView: View {
     private func content(geo: GeometryProxy) -> some View {
         switch player.presentedStyle {
         case .standard:
-            if geo.size.height < geo.size.width {
-                landscapeContent(geo: geo)
-            } else {
-                portraitContent(geo: geo)
-            }
+            standardPage
         case .glass:
             GlassSkinView(player: player)
         case .studio:
@@ -113,98 +118,146 @@ struct NowPlayingView: View {
         }
     }
 
+    // MARK: - Standard page (Yingxia `standard`, 1.0.10)
+
+    /// Yingxia's exact structure: portrait / landscape stack,
+    /// the artwork drawn once as an overlay on the whole stack
+    /// (it follows the `cover` placeholder via matched
+    /// geometry), fixed page padding (horizontal 28, top 56
+    /// sideways-or-panel / 30, bottom 6 — NO safeAreaInsets),
+    /// and the close chevron + grabber in a top overlay, never
+    /// inside the VStack. The page is always presented
+    /// full-screen here, so Yingxia's `coversScreen` is true.
+    private var standardPage: some View {
+        Group {
+            if sideways {
+                landscapeContent
+            } else {
+                portraitContent
+            }
+        }
+        .overlay { artwork }
+        .padding(.horizontal, 28)
+        .padding(.top, sideways || panel != .none ? 56 : 30)
+        .padding(.bottom, 6)
+        .overlay(alignment: .top) {
+            HStack {
+                Button {
+                    player.closeNowPlaying()
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 40, height: 40)
+                        .background(.white.opacity(0.14), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.string("player.close"))
+                Spacer(minLength: 0)
+                grabber
+                Spacer(minLength: 0)
+                Color.clear.frame(width: 40, height: 40)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+        }
+    }
+
+    /// The centred grabber capsule in the top overlay row.
+    private var grabber: some View {
+        Capsule()
+            .fill(.white.opacity(0.35))
+            .frame(width: 36, height: 5)
+    }
+
     // MARK: - Standard portrait
 
-    private func portraitContent(geo: GeometryProxy) -> some View {
-        let pad = EdgeInsets(
-            top: geo.safeAreaInsets.top + 8,
-            leading: geo.safeAreaInsets.leading + 28,
-            bottom: geo.safeAreaInsets.bottom + 8,
-            trailing: geo.safeAreaInsets.trailing + 28
-        )
-        let coverBox = min(
-            geo.size.width - pad.leading - pad.trailing,
-            geo.size.height * 0.42
-        )
-        return VStack(spacing: 0) {
-            topBar
-            Spacer(minLength: 8)
-            panelOrCover(maxWidth: geo.size.width - pad.leading - pad.trailing, maxHeight: coverBox)
-            Spacer(minLength: 12)
-            titleRow
-            SeekBar(player: player)
-                .padding(.top, 16)
-            statusRow
-                .padding(.top, 6)
-            transportRow
-            VolumeBar()
-            bottomBar
+    /// Yingxia portrait: no panel — a flexible square cover
+    /// placeholder (it takes whatever height is left, never a
+    /// computed fixed size) between two spacers, then the full
+    /// header, then the controls. Panel open — the compact
+    /// header first, then the panel in the cover's place.
+    private var portraitContent: some View {
+        VStack(spacing: 0) {
+            if panel != .none {
+                header(compact: true)
+                panelView
+            } else {
+                Spacer(minLength: 12)
+                Color.clear.aspectRatio(1, contentMode: .fit)
+                    .matchedGeometryEffect(id: "cover", in: coverNamespace)
+                Spacer(minLength: 12)
+                header(compact: false)
+            }
+            controls
         }
-        .padding(pad)
     }
 
     // MARK: - Standard landscape
 
-    /// Two columns: cover full height left, title + controls
-    /// right; lyrics / Up Next panels occupy the right column.
-    private func landscapeContent(geo: GeometryProxy) -> some View {
-        let pad = EdgeInsets(
-            top: geo.safeAreaInsets.top + 8,
-            leading: geo.safeAreaInsets.leading + 28,
-            bottom: geo.safeAreaInsets.bottom + 8,
-            trailing: geo.safeAreaInsets.trailing + 28
-        )
-        let columnWidth = (geo.size.width - pad.leading - pad.trailing) * 0.44
-        let columnHeight = geo.size.height - pad.top - pad.bottom - 44
-        return VStack(spacing: 0) {
-            topBar
-            HStack(alignment: .center, spacing: 24) {
-                panelOrCover(maxWidth: columnWidth, maxHeight: columnHeight)
-                VStack(alignment: .leading, spacing: 0) {
+    /// Yingxia landscape: two columns, 28pt apart. No panel —
+    /// the flexible square cover placeholder on the left, title
+    /// + controls on the right. Panel open — compact header +
+    /// controls on the left, the panel on the right.
+    private var landscapeContent: some View {
+        HStack(spacing: 28) {
+            if panel != .none {
+                VStack(spacing: 0) {
+                    header(compact: true)
                     Spacer(minLength: 0)
-                    titleRow
-                    SeekBar(player: player)
-                        .padding(.top, 14)
-                    statusRow
-                        .padding(.top, 6)
-                    transportRow
-                    VolumeBar()
-                    bottomBar
+                    controls
+                }
+                .frame(maxWidth: .infinity)
+                panelView
+            } else {
+                Color.clear.aspectRatio(1, contentMode: .fit)
+                    .matchedGeometryEffect(id: "cover", in: coverNamespace)
+                VStack(spacing: 0) {
                     Spacer(minLength: 0)
+                    header(compact: false)
+                    controls
                 }
                 .frame(maxWidth: .infinity)
             }
-            .padding(.top, 12)
         }
-        .padding(pad)
     }
 
     // MARK: - Cover / panels
 
-    /// The cover, or the lyrics / Up Next panel in its place.
-    /// The cover is the page's only cover view: it moves between
-    /// full size and 64pt beside the title with
-    /// `matchedGeometryEffect`.
-    @ViewBuilder
-    private func panelOrCover(maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
-        switch panel {
-        case .none:
-            coverImage(cornerRadius: 12, isSource: true)
-                .aspectRatio(1, contentMode: .fit)
-                .frame(maxWidth: maxWidth, maxHeight: maxHeight)
-                .shadow(color: .black.opacity(0.35), radius: 16, y: 14)
-        case .lyrics:
-            if let store = player.lyricsStore, player.currentTrack != nil {
-                LyricsPanelView(store: store, player: player, fontSize: 28)
-                    .frame(maxWidth: maxWidth, maxHeight: maxHeight)
-            } else {
-                noLyricsEmptyState
-                    .frame(maxWidth: maxWidth, maxHeight: maxHeight)
-            }
-        case .upNext:
-            UpNextPanelView(player: player)
-                .frame(maxWidth: maxWidth, maxHeight: maxHeight)
+    /// The scrubber, the status row, the transport, the volume
+    /// and the bottom bar, in Yingxia's order and paddings
+    /// (scrubber top 16, volume top 4).
+    private var controls: some View {
+        Group {
+            SeekBar(player: player)
+                .padding(.top, 16)
+            statusRow
+            transportRow
+            VolumeBar()
+                .padding(.top, 4)
+            bottomBar
         }
+    }
+
+    /// Lyrics or Up Next, in the cover's place: under the
+    /// title upright, the right-hand column sideways.
+    @ViewBuilder
+    private var panelView: some View {
+        Group {
+            switch panel {
+            case .none:
+                EmptyView()
+            case .lyrics:
+                if let store = player.lyricsStore, player.currentTrack != nil {
+                    LyricsPanelView(store: store, player: player, fontSize: 28)
+                } else {
+                    noLyricsEmptyState
+                }
+            case .upNext:
+                UpNextPanelView(player: player)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
     }
 
     private var noLyricsEmptyState: some View {
@@ -214,28 +267,37 @@ struct NowPlayingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// The cover poster. Pauses shrink it to 0.84x on a spring.
-    @ViewBuilder
-    private func coverImage(cornerRadius: CGFloat, isSource: Bool) -> some View {
-        ZStack {
+    /// The cover poster, drawn once over the whole page stack
+    /// (Yingxia's `artwork`): it follows the `cover`
+    /// placeholder via matched geometry, so opening a panel
+    /// animates it down to the 64pt slot beside the title.
+    /// Large (no panel): corner radius 12, shadow black 0.35 /
+    /// 16 / y 14, and it steps back to 0.84x while paused on a
+    /// spring (response 0.5, damping 0.72). Small (panel open):
+    /// radius 8, shadow 0.3 / 8 / y 5, no pause shrink.
+    private var artwork: some View {
+        let large = panel == .none
+        return ZStack {
             if let cover = player.currentTrack?.coverURL {
                 AsyncImage(url: cover) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.secondary.opacity(0.2)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+                .clipShape(RoundedRectangle(cornerRadius: large ? 12 : 8))
             } else {
                 Image(systemName: "music.note")
                     .font(.largeTitle)
                     .foregroundStyle(.white.opacity(0.7))
                     .background(Color.secondary.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+                    .clipShape(RoundedRectangle(cornerRadius: large ? 12 : 8))
             }
         }
-        .matchedGeometryEffect(id: "cover", in: coverNamespace, properties: .frame, isSource: isSource)
-        .scaleEffect(player.isPlaying ? 1 : 0.84)
-        .animation(.spring(response: 0.35, dampingFraction: 0.75), value: player.isPlaying)
+        .shadow(color: .black.opacity(large ? 0.35 : 0.3), radius: large ? 16 : 8, y: large ? 14 : 5)
+        .scaleEffect(!large || player.isPlaying || player.isResolving ? 1 : 0.84)
+        .animation(.spring(response: 0.5, dampingFraction: 0.72), value: player.isPlaying)
+        .matchedGeometryEffect(id: "cover", in: coverNamespace, isSource: false)
+        .allowsHitTesting(false)
     }
 
     // MARK: - Background
@@ -268,59 +330,37 @@ struct NowPlayingView: View {
         .ignoresSafeArea()
     }
 
-    // MARK: - Top bar
-
-    /// Chevron-down close (40pt circle, white 0.14) top-left;
-    /// grabber capsule (36x5, white 0.35) centred at the top.
-    private var topBar: some View {
-        ZStack {
-            Capsule()
-                .fill(.white.opacity(0.35))
-                .frame(width: 36, height: 5)
-            HStack {
-                Button {
-                    player.closeNowPlaying()
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.title3)
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(.white.opacity(0.14), in: Circle())
-                }
-                .accessibilityLabel(L.string("player.close"))
-                Spacer()
-            }
-        }
-    }
-
     // MARK: - Title row
 
-    /// Title .title3 bold + artist .title3 grey, both single
-    /// line; the cover sits at 64pt beside them while a panel is
-    /// open. Heart (22–24pt) + "..." menu (40pt circle, white
-    /// 0.16) on the right.
-    private var titleRow: some View {
-        HStack(spacing: 12) {
-            if panel != .none {
-                coverImage(cornerRadius: 8, isSource: false)
-                    .frame(width: 64, height: 64)
+    /// Yingxia's `header`: title + artist on the left, heart
+    /// + "..." menu on the right. Compact (a panel is open):
+    /// a 64x64 `Color.clear` matched-geometry placeholder
+    /// holds the cover's small slot, title `.headline`,
+    /// artist `.subheadline`, heart 22pt, menu glyph 20pt, and
+    /// 14pt bottom padding. Full: title `.title3` bold,
+    /// artist `.title3` secondary, heart 24pt, menu glyph 22pt.
+    /// The "..." button is a 40pt circle (white 0.16) in both.
+    private func header(compact: Bool) -> some View {
+        HStack(spacing: 14) {
+            if compact {
+                Color.clear.frame(width: 64, height: 64)
+                    .matchedGeometryEffect(id: "cover", in: coverNamespace)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.currentTrack?.title ?? "")
-                    .font(.title3.bold())
-                    .foregroundStyle(.white)
+                    .font(compact ? .headline : .title3.weight(.bold))
                     .lineLimit(1)
                 Text(player.currentTrack?.artist ?? L.string("player.unknownArtist"))
-                    .font(.title3)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .font(compact ? .subheadline : .title3)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button {
                 player.toggleLikeCurrentTrack()
             } label: {
                 Image(systemName: player.isCurrentTrackLiked ? "heart.fill" : "heart")
-                    .font(.system(size: 23))
+                    .font(.system(size: compact ? 22 : 24))
                     .foregroundStyle(player.isCurrentTrackLiked ? .red : .white)
             }
             .disabled(player.currentTrack == nil)
@@ -329,13 +369,13 @@ struct NowPlayingView: View {
                 moreMenuContent
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.title3)
-                    .foregroundStyle(.white)
+                    .font(.system(size: compact ? 20 : 22, weight: .bold))
                     .frame(width: 40, height: 40)
                     .background(.white.opacity(0.16), in: Circle())
             }
             .accessibilityLabel(L.string("player.more"))
         }
+        .padding(.bottom, compact ? 14 : 0)
     }
 
     /// The "..." menu: like, song info, add to playlist, view
@@ -632,32 +672,6 @@ struct NowPlayingView: View {
 
     // MARK: - Refusal toast
 
-    /// Top toast (lock icon + purple rounded background) when a
-    /// Pro style's free tries ran out: "Glass and Studio styles
-    /// are for Pro members only." + "Your %@ free tries are used
-    /// up." Clears itself after 3.5 s (see PlayerViewModel).
-    @ViewBuilder
-    private var refusalToast: some View {
-        if let style = player.skinRefusalStyle {
-            HStack(spacing: 10) {
-                Image(systemName: "lock.fill")
-                    .foregroundStyle(.white)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L.string("skin.refusal.title"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                    Text(String(format: L.string("skin.refusal.usedUp"), playerStyleName(style)))
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.85))
-                }
-                Spacer()
-            }
-            .padding(12)
-            .background(Color.purple, in: RoundedRectangle(cornerRadius: 14))
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
-        }
-    }
 }
 
 // MARK: - Repeat Off icon
