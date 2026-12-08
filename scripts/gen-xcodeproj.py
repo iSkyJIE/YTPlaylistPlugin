@@ -83,6 +83,7 @@ PLUGIN_FILES = [
     "RecentSearches.swift",
     "MusicDownloadsView.swift",
     "MusicPlayerSkins.swift",
+    "GlassKit.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
