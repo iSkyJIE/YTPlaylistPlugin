@@ -44,6 +44,15 @@ struct GlassStyle {
     static let identity = GlassStyle(isVisible: false)
     func tint(_ color: Color) -> GlassStyle { var style = self; style.tint = color; return style }
     func interactive() -> GlassStyle { var style = self; style.isInteractive = true; return style }
+    // `Glass` only exists in the iOS 26 SDK (Xcode 26+).
+    // `@available` alone does not help: the type must exist at
+    // compile time, so this is also gated on the compiler — the
+    // CI runner's default Xcode 16.4 (iOS 18 SDK) has no `Glass`
+    // and fails with "cannot find type 'Glass' in scope".
+    // CI selects Xcode 26 (see .github/workflows/build.yml),
+    // so the glass branch is live there; on an older toolchain
+    // the call sites fall back to the material branch below.
+    #if compiler(>=6.2)
     @available(iOS 26, *)
     var glass: Glass {
         guard isVisible else { return .identity }
@@ -51,6 +60,7 @@ struct GlassStyle {
         if let tint { glass = glass.tint(tint) }
         return isInteractive ? glass.interactive() : glass
     }
+    #endif
 }
 
 /// `GlassEffectContainer` where it exists, so nearby glass shapes
@@ -59,11 +69,15 @@ struct GlassGroup<Content: View>: View {
     var spacing: CGFloat?
     @ViewBuilder var content: Content
     var body: some View {
+        #if compiler(>=6.2)
         if #available(iOS 26, *) {
             GlassEffectContainer(spacing: spacing) { content }
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }
 
@@ -71,6 +85,7 @@ extension View {
     /// The glass behind a button, chip or card, or the frosted
     /// material fallback below iOS 26.
     @ViewBuilder func glassSurface(_ style: GlassStyle = .regular, in shape: some Shape) -> some View {
+        #if compiler(>=6.2)
         if #available(iOS 26, *) {
             glassEffect(style.glass, in: shape)
         } else if style.isVisible {
@@ -80,6 +95,15 @@ extension View {
         } else {
             self
         }
+        #else
+        if style.isVisible {
+            background {
+                shape.fill(.ultraThinMaterial).overlay { if let tint = style.tint { shape.fill(tint) } }
+            }
+        } else {
+            self
+        }
+        #endif
     }
 
     /// The frosted material `glassSurface` draws below iOS 26, on
