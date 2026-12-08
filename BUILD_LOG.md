@@ -656,3 +656,14 @@ behaviour.
 - 标准皮肤：封面 inline + 横屏强制标准布局（除黑胶）已在上面；录音室皮肤 1.0.11 已按映匣 1020×608 双栏重做（deck 440、右栏 516、下栏 150、scale 公式 + 0.6 下限都对过），只剩文档里写明的简化（关闭钮、无线音频钮缺失、点波代替音频电平、形状画唱机）；黑胶皮肤结构对着映匣（唱盘 + 唱片架/歌词面板 + 底部玻璃条），3D 舞台没做——要 SceneKit + turntable.glb 模型，是另一次重做，这版仍是 2D，不装作已做。
 - 版本三处一致 1.0.16（manifest / plist / module）；字符串仍 334 键/语言（无新增文案）。
 - 诚实限度：插件目标编译、点按打开（内外屏）、展开不锁横屏、六形态不超宽、菜单可滚只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.16.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
+
+## 1.0.17 — 标准封面改回透明占位 + 录音室按 iPhone 版重做 + 大屏条子按实测宽度分发（2026-12-07，本地未推送）
+
+- 1.0.16 真机验收未过（Jack 2026-12-07 21:06 HST，连报 3 条，另确认 1 条已修好）：① 四套主要播放器界面仍然扩大撑开，“完全就是乱来的”；② 横屏时所有元素都没有了，只剩封面图；③ 大屏时的迷你播放器也不是映匣的一样，“又是你自己画的”。已修好确认：展开屏幕迷你播放条点击进播放器（1.0.16 的 PlayerStrip 盖子搬移生效）。本次未附截图。
+- 根因找清了（三条，都是拿映匣源码逐行对出来的）：
+  - 横屏只剩封面：1.0.16 把封面 inline 进 VStack/HStack（`artwork.aspectRatio(1)`），但 `artwork` 里是 `AsyncImage` 的 `resizable().scaledToFill()`——图片自带像素尺寸，理想尺寸就是图片像素（640 级），横屏 HStack 里它先占 640 宽，右列（标题+控制）被顶出屏外；竖屏里它占 410 宽，控制被顶出屏底。映匣的标准页封面是 `Color.clear.aspectRatio(1)` 占位——透明色没有固有尺寸，封面画在占位上的 overlay 里，尺寸由占位定。修法：纵/横占位处改回 `Color.clear.aspectRatio(1).overlay { artwork }`，64pt 小槽保持显式 frame 不动；仍不用 matched geometry（1.0.15 的教训：几何对着旧帧解析，封面和行差 190pt）。
+  - 录音室仍然放大：1.0.11 自称“按映匣 1020×608 双栏重做”——抄错了结构体。1020×608 是 Mac 版 `MusicStudioNowPlaying`，iPhone 真正用的是 `MusicStudioPhone`（390×812 单栏）。Mac 版在 466 宽外屏上 scale 算出来 0.378、被 0.6 下限抬到 0.6，设计 1020×0.6=612pt，两边都溢出——1.0.11/1.0.15/1.0.16 文档里“scale 公式 + 0.6 下限都对过”的说法是错的，对的是 Mac 版，不是手机上跑的那个。修法：`StudioSkinView` 按 `MusicStudioPhone` 重写——设计 390×812 单栏：标题行 40（关闭/标题 16/歌手 12/AirPlay 36/Up Next 36/菜单 36）、296pt 唱盘、58pt 时间 + 右侧 13pt 状态行、歌词波形 178pt（2 行歌词、当前行 16pt）、transport 56/68/56 胶囊、随机/重复小卡片（padding 12、圆角 18、详情 15pt）；scale = min(1.15, 宽/390, 高/812)，无下限、无 y 偏移。音量尺删掉：手机版没有可见音量控制（音量走唱盘旋钮 + 隐藏的系统音量滑杆，沿用 VolumeBridge）。`StudioVolumeView` 整个删掉（只剩这一处用）；`StudioWaveformView` 改手机版参数（歌词 2 行/高 70/当前 16pt、波形最小 40、内边距 14、不显示时间行）。`StudioTurntableView` 本来就按 side 参数缩放，传 296 即可。文件净减：MusicPlayerSkins.swift 1679 → 1581 行。
+  - 大屏面板“自己画的”：我们的 `NowPlayingPanel` 结构与映匣 `MusicNowPlaying` 逐行对过基本一致（52pt 封面、标题行 controls、歌词行、8pt 进度、状态行、padding 14、contentPanel 20、maxWidth 1240、gutter 16、底 10），差别最可能是分发：`PlayerStrip` 按环境 `horizontalSizeClass` 分发，Duo 折叠后尺寸类可能还停在外屏的 compact，内屏上显示的是 56pt 胶囊而不是面板——Jack 叫它“迷你播放条”而不是面板，吻合。修法：条子改按实测宽度分发（background GeometryReader 读宽，≥600pt 显示面板——外屏 466、内屏 626，600 是 Duo 技能里的展开阈值），环境尺寸类只做首次测量前的 fallback；两边孩子都铺满宽，测量不会循环。
+- 玻璃皮肤 1.0.16 已按 `MusicGlassPhone` 重做，结构无问题，这版不动；黑胶 3D 舞台仍是已知缺口（2D），不装作已做。
+- 版本三处一致 1.0.17（manifest / plist / module）；字符串仍 334 键/语言（无新增文案）。
+- 诚实限度：插件目标编译、封面占位、录音室单栏、大屏面板分发只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.17.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。

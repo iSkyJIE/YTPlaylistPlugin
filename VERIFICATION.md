@@ -918,3 +918,12 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - 标准皮肤：封面 inline + 横屏强制标准布局（除黑胶）已在上面；录音室皮肤 1.0.11 已按映匣 1020×608 双栏重做（deck 440、右栏 516、下栏 150、scale 公式 + 0.6 下限都对过），只剩文档里写明的简化（关闭钮、无线音频钮缺失、点波代替音频电平、形状画唱机）；黑胶皮肤结构对着映匣（唱盘 + 唱片架/歌词面板 + 底部玻璃条），3D 舞台没做——要 SceneKit + turntable.glb 模型，是另一次重做，这版仍是 2D，不装作已做。
 - 版本三处一致 1.0.16（manifest / plist / module）；字符串 334 键/语言；NowPlayingView 1437 → 1281 行（净删）。
 - 诚实限度：插件目标编译、点按打开（内外屏）、展开不锁横屏、六形态不超宽、菜单可滚只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装直接覆盖，不用再卸载。
+
+## 25. 1.0.17 — 标准封面改回透明占位 + 录音室按 iPhone 版重做 + 大屏条子按实测宽度分发（2026-12-07，本地未推送）
+
+- 横屏只剩封面：标准页封面改回 `Color.clear.aspectRatio(1)` 占位 + overlay（1.0.16 inline 的图片像素尺寸撑大了布局）；64pt 小槽保持显式 frame；仍不用 matched geometry。
+- 四套仍放大：录音室按映匣 iPhone 版 `MusicStudioPhone`（390×812 单栏、唱盘 296、时间 58、波形 178、transport 56/68/56、scale min(1.15, 宽/390, 高/812) 无下限）重写，取代 1.0.11 抄错的 Mac 版 `MusicStudioNowPlaying`（1020×608，466 宽外屏上 612pt 溢出）；音量尺删掉（手机版没有），`StudioVolumeView` 整个删掉；波形改手机版参数（2 行/高 70/当前 16pt/最小 40/内边距 14/无时间行）。1.0.11/1.0.15/1.0.16 文档里“录音室 scale 公式 + 0.6 下限都对过”是错的——对的是 Mac 版。
+- 大屏面板不是映匣的：`PlayerStrip` 改按实测宽度分发（≥600pt 显示面板，<600pt 显示胶囊），环境尺寸类只做 fallback；面板本身结构已与映匣 `MusicNowPlaying` 逐行对过。
+- 玻璃皮肤 1.0.16 已按 `MusicGlassPhone` 重做，这版不动；黑胶 3D 仍是 2D 已知缺口。
+- 版本三处一致 1.0.17（manifest / plist / module）；字符串 334 键/语言；MusicPlayerSkins.swift 1679 → 1581 行（净删）。
+- 诚实限度：插件目标编译、封面占位、录音室单栏、大屏面板分发只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装直接覆盖，不用再卸载。
