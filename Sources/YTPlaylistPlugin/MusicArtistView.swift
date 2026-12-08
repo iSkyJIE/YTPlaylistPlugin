@@ -23,7 +23,7 @@ struct MusicArtistView: View {
     /// the page was opened with one — its photo and counts show
     /// immediately; otherwise the page looks the artist up itself.
     let artist: MusicArtist?
-    @ObservedObject var viewModel: YTPlaylistViewModel
+    @ObservedObject var viewModel: AlohaViewModel
     @State private var songs: [PlaylistTrack] = []
     @State private var albums: [MusicCollection] = []
     @State private var appleAlbums: [AppleMusicMetadata] = []
@@ -31,7 +31,7 @@ struct MusicArtistView: View {
     @State private var isLoading = false
     @State private var loaded = false
 
-    init(name: String, artist: MusicArtist? = nil, viewModel: YTPlaylistViewModel) {
+    init(name: String, artist: MusicArtist? = nil, viewModel: AlohaViewModel) {
         self.name = name
         self.artist = artist
         self.viewModel = viewModel

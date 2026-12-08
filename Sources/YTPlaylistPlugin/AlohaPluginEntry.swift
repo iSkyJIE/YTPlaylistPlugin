@@ -5,21 +5,21 @@ import GnoixPluginKit
 //
 // The host finds this class with `NSClassFromString(manifest.entryClass)`
 // and calls `register()`. The class name must match `manifest.json`
-// `entryClass` ("YTPlaylistPluginEntry") exactly, and the registered module
+// `entryClass` ("AlohaPluginEntry") exactly, and the registered module
 // id must match `manifest.json` `id` ("aloha") — the loader verifies
 // the module appears in `ModuleRegistry.shared.sortedModules` under that
 // id, otherwise the load is reported as failed.
 
 /// @objc name is the contract: it is what `manifest.json` points at.
-@objc(YTPlaylistPluginEntry)
+@objc(AlohaPluginEntry)
 @MainActor
-public final class YTPlaylistPluginEntry: NSObject, GnoixPluginEntryPoint {
+public final class AlohaPluginEntry: NSObject, GnoixPluginEntryPoint {
 
     public static func register() {
         ModuleRegistry.shared.register(RegisteredModule(
-            descriptor: YTPlaylistModule.descriptor,
-            capabilities: YTPlaylistModule.capabilities,
-            makeModule: { YTPlaylistModule() }
+            descriptor: AlohaModule.descriptor,
+            capabilities: AlohaModule.capabilities,
+            makeModule: { AlohaModule() }
         ))
         // Eager Now Playing registration (1.0.19): the host
         // mounts the full-player presenter on its FIRST body
@@ -36,12 +36,12 @@ public final class YTPlaylistPluginEntry: NSObject, GnoixPluginEntryPoint {
         // (and the settings entry) — it does NOT build a view
         // model, because there is no context at load; the
         // shared view model is created later by the first
-        // `makeRootView` (see YTPlaylistModule). The host bar
+        // `makeRootView` (see AlohaModule). The host bar
         // itself is off by design in 1.0.20 (the track subject
         // stays false — 1.0.19's host bar never appeared on
         // device); the registration stays because the
         // host-root presenter mount needs it.
-        if let module = ModuleRegistry.shared.instance(for: "aloha") as? YTPlaylistModule {
+        if let module = ModuleRegistry.shared.instance(for: "aloha") as? AlohaModule {
             module.prepareHostNowPlaying()
         }
     }

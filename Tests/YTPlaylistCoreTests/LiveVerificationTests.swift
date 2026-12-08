@@ -3,7 +3,7 @@ import Foundation
 import FoundationNetworking
 #endif
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Live network verification — runs ONLY when the playlist ids are passed
 // via environment variables, so no playlist id is hardcoded anywhere in

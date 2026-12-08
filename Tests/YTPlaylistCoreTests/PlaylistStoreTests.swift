@@ -1,5 +1,5 @@
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // The store persists only metadata (videoId + title + artist + duration
 // + cover). This test also asserts the stored file never contains an
@@ -9,7 +9,7 @@ final class PlaylistStoreTests: XCTestCase {
 
     private func makeStore() -> (PlaylistStore, URL) {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("YTPlaylistStoreTests-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("AlohaStoreTests-\(UUID().uuidString)", isDirectory: true)
         return (PlaylistStore(directory: dir), dir)
     }
 

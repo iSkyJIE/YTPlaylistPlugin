@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build YTPlaylistCore (pure Swift, no host) and run its tests.
+# Build AlohaCore (pure Swift, no host) and run its tests.
 # Works on Linux and macOS wherever the Swift toolchain is installed:
 #   ./scripts/build-core-linux.sh
 #

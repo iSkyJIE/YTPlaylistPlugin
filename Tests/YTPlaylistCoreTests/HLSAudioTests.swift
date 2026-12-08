@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // HLS master parsing + format selection (pure, no network).
 //

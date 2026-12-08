@@ -18,7 +18,7 @@ import SwiftUI
 
 struct MusicCollectionView: View {
     let collection: MusicCollection
-    @ObservedObject var viewModel: YTPlaylistViewModel
+    @ObservedObject var viewModel: AlohaViewModel
     @State private var tracks: [PlaylistTrack] = []
     @State private var isLoading = false
     @State private var loadFailed = false

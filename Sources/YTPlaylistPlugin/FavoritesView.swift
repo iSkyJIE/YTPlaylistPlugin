@@ -11,7 +11,7 @@ import SwiftUI
 // own heart button beside the row.
 
 struct FavoritesView: View {
-    @ObservedObject var viewModel: YTPlaylistViewModel
+    @ObservedObject var viewModel: AlohaViewModel
     @State private var filter = ""
 
     /// Liked songs matching the search box (title or artist).

@@ -162,7 +162,7 @@ struct NowPlayingView: View {
         // 1.0.26: Yingxia's page has NO root GeometryReader,
         // no explicit container frame and no safe-area ignore
         // — the page is laid out by the presentation itself
-        // (host-root fullScreenCover, see YTPlaylistModule).
+        // (host-root fullScreenCover, see AlohaModule).
         // The 1.0.25 root GeometryReader + containerSize state
         // + explicit frames + passed sizes were a deviation
         // that did not control the layout on device. The only

@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // TTML parsing + AMLL TTML DB fetching (Yingxia `MusicTimedLyrics`
 // / `MusicOnlineTTML`, adapted). No network in these tests: the

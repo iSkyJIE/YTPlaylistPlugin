@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // The resolution chain: order, disabled skip, platform skip,
 // all-fail, and the per-service budgets. Fake providers never

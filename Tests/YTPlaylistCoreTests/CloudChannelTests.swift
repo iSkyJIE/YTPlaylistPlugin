@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Listing parsing (the subscription file) + the bundled snapshot.
 // The fixture is a small tvbox.json fragment in the same shape as

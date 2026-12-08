@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Catalog response parsing (pure functions, no network): QQ
 // mobile search, NetEase cloudsearch, GD Studio search +

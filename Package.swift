@@ -1,5 +1,5 @@
 // swift-tools-version: 5.9
-//  YTPlaylistCore only.
+//  AlohaCore only.
 //
 //  This package covers ONLY the pure-Swift core (Sources/YTPlaylistCore)
 //  and its tests, so it can be built and tested on Linux / macOS without
@@ -14,22 +14,22 @@
 import PackageDescription
 
 let package = Package(
-    name: "YTPlaylistCore",
+    name: "AlohaCore",
     platforms: [
         .iOS(.v16),
         .macOS(.v13),
     ],
     products: [
-        .library(name: "YTPlaylistCore", targets: ["YTPlaylistCore"]),
+        .library(name: "AlohaCore", targets: ["AlohaCore"]),
     ],
     targets: [
         .target(
-            name: "YTPlaylistCore",
+            name: "AlohaCore",
             path: "Sources/YTPlaylistCore"
         ),
         .testTarget(
-            name: "YTPlaylistCoreTests",
-            dependencies: ["YTPlaylistCore"],
+            name: "AlohaCoreTests",
+            dependencies: ["AlohaCore"],
             path: "Tests/YTPlaylistCoreTests",
             resources: [
                 // Single file, not the whole Fixtures directory: copying

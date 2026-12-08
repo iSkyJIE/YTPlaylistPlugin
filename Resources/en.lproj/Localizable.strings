@@ -26,6 +26,7 @@
 "tracklist.spotifyNote" = "Spotify playlist: each track is matched to YouTube when it plays.";
 
 "player.unknownArtist" = "Unknown channel";
+"play.error" = "Playback failed. Tap retry.";
 "player.resolving" = "Resolving audio…";
 "player.stop" = "Stop";
 "player.more" = "More";

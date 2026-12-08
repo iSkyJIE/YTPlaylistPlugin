@@ -16,7 +16,7 @@ import GnoixPluginKit
 // bundle, zh-Hans + en); no hardcoded Chinese-only UI.
 
 @MainActor
-final class YTPlaylistViewModel: ObservableObject {
+final class AlohaViewModel: ObservableObject {
     let context: GnoixModuleContext
     private let client = InnerTubeClient()
     private let spotifyClient = SpotifyClient()
@@ -80,7 +80,7 @@ final class YTPlaylistViewModel: ObservableObject {
         self.favoritesStore = FavoritesStore(directory: context.storage.dataDirectory)
         self.downloadsStore = DownloadsStore(directory: context.storage.dataDirectory.appendingPathComponent("Downloads"))
         self.player = PlayerViewModel(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, favoritesStore: favoritesStore, extSources: extSources, historyStore: historyStore, healthStore: healthStore, lyricsStore: lyricsStore, downloadsStore: downloadsStore) { message in
-            context.logger.log(message, level: .info, tag: "YTPlaylistPlugin")
+            context.logger.log(message, level: .info, tag: "AlohaPlugin")
         }
         // The player's own like toggle (Now Playing's menu) reloads
         // this view model's published favorites list.
@@ -185,7 +185,7 @@ final class YTPlaylistViewModel: ObservableObject {
                 try await historyStore.record(track: item.track, position: item.lastPositionSeconds)
             }
         } catch {
-            context.logger.log("Delete history entry failed: \(error.localizedDescription)", level: .warn, tag: "YTPlaylistPlugin")
+            context.logger.log("Delete history entry failed: \(error.localizedDescription)", level: .warn, tag: "AlohaPlugin")
         }
         await reloadHistory()
     }
@@ -282,7 +282,7 @@ final class YTPlaylistViewModel: ObservableObject {
             playlists = try await store.update(updated)
             return true
         } catch {
-            context.logger.log("Add track to playlist failed: \(error.localizedDescription)", level: .warn, tag: "YTPlaylistPlugin")
+            context.logger.log("Add track to playlist failed: \(error.localizedDescription)", level: .warn, tag: "AlohaPlugin")
             return false
         }
     }
@@ -329,13 +329,13 @@ final class YTPlaylistViewModel: ObservableObject {
             urlText = ""
             context.logger.log(
                 "Added playlist \(playlist.playlistId): \(playlist.tracks.count) tracks",
-                level: .info, tag: "YTPlaylistPlugin")
+                level: .info, tag: "AlohaPlugin")
         } catch let error as PlaylistError {
             errorKey = error.localizationKey
-            context.logger.log("Add playlist failed: \(error.localizedDescription)", level: .warn, tag: "YTPlaylistPlugin")
+            context.logger.log("Add playlist failed: \(error.localizedDescription)", level: .warn, tag: "AlohaPlugin")
         } catch {
             errorKey = "playlist.error.network"
-            context.logger.log("Add playlist failed: \(error.localizedDescription)", level: .warn, tag: "YTPlaylistPlugin")
+            context.logger.log("Add playlist failed: \(error.localizedDescription)", level: .warn, tag: "AlohaPlugin")
         }
     }
 
@@ -396,13 +396,13 @@ final class YTPlaylistViewModel: ObservableObject {
             if manual {
                 errorKey = error.localizationKey
             } else {
-                context.logger.log("Auto-sync failed for \(playlist.playlistId): \(error.localizedDescription)", level: .warn, tag: "YTPlaylistPlugin")
+                context.logger.log("Auto-sync failed for \(playlist.playlistId): \(error.localizedDescription)", level: .warn, tag: "AlohaPlugin")
             }
         } catch {
             if manual {
                 errorKey = "playlist.error.network"
             } else {
-                context.logger.log("Auto-sync failed for \(playlist.playlistId): \(error.localizedDescription)", level: .warn, tag: "YTPlaylistPlugin")
+                context.logger.log("Auto-sync failed for \(playlist.playlistId): \(error.localizedDescription)", level: .warn, tag: "AlohaPlugin")
             }
         }
     }
@@ -445,10 +445,10 @@ final class YTPlaylistViewModel: ObservableObject {
             playlists = try await store.add(playlist)
             context.logger.log(
                 "Saved sourced playlist \(playlist.playlistId): \(tracks.count) tracks",
-                level: .info, tag: "YTPlaylistPlugin")
+                level: .info, tag: "AlohaPlugin")
             return true
         } catch {
-            context.logger.log("Save sourced playlist failed: \(error.localizedDescription)", level: .warn, tag: "YTPlaylistPlugin")
+            context.logger.log("Save sourced playlist failed: \(error.localizedDescription)", level: .warn, tag: "AlohaPlugin")
             return false
         }
     }
@@ -460,7 +460,7 @@ final class YTPlaylistViewModel: ObservableObject {
 // whole module. The mini player is NOT pinned here any more
 // (1.0.12): the host renders its floating mini bar above the tab
 // bar for the registered Now Playing provider (see
-// YTPlaylistModule's GnoixNowPlayingProviding conformance), so
+// AlohaModule's GnoixNowPlayingProviding conformance), so
 // there is a single mini player on every tab — the 1.0.2 bug (bar
 // inside the NavigationStack, vanishing on push) and the 1.0.9
 // bug (bar vanishing on tab switch) are both gone by
@@ -468,19 +468,19 @@ final class YTPlaylistViewModel: ObservableObject {
 // view hierarchy. The full-screen covers live on the host
 // presenter for the same reason.
 /// Pair of size classes for the unfold watcher in
-/// `YTPlaylistRootView` (1.0.16).
+/// `AlohaRootView` (1.0.16).
 private struct DuoSizeClasses: Equatable {
     var horizontal: UserInterfaceSizeClass?
     var vertical: UserInterfaceSizeClass?
 }
 
-struct YTPlaylistRootView: View {
+struct AlohaRootView: View {
     /// The module-shared view model (1.0.10): this view only
     /// observes it, it never creates one — the host rebuilds
     /// this root view when tabs change, and a view model owned
     /// here died with the old root view, taking the mini player
     /// and the playback with it.
-    @ObservedObject var viewModel: YTPlaylistViewModel
+    @ObservedObject var viewModel: AlohaViewModel
     @StateObject private var language = LanguageRefresh()
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -492,7 +492,7 @@ struct YTPlaylistRootView: View {
         // (and, before the shared view model, the player) on
         // every language change. Now only the home content
         // re-renders.
-        YTPlaylistHomeView(viewModel: viewModel)
+        AlohaHomeView(viewModel: viewModel)
             .id(language.tick)
             // The colour theme (1.0.31, Yingxia ColorThemes):
             // the accent tints the home's controls and the mini
@@ -552,9 +552,9 @@ struct YTPlaylistRootView: View {
 
 // MARK: - Home view
 
-struct YTPlaylistHomeView: View {
-    /// Owned by YTPlaylistRootView; this view only reads it.
-    @ObservedObject var viewModel: YTPlaylistViewModel
+struct AlohaHomeView: View {
+    /// Owned by AlohaRootView; this view only reads it.
+    @ObservedObject var viewModel: AlohaViewModel
     /// The downloads store is observed directly so the downloads
     /// entry row appears as soon as the first download lands.
     @ObservedObject private var downloadsStore: DownloadsStore
@@ -568,7 +568,7 @@ struct YTPlaylistHomeView: View {
     @State private var renamingPlaylist: SavedPlaylist?
     @State private var renameText = ""
 
-    init(viewModel: YTPlaylistViewModel) {
+    init(viewModel: AlohaViewModel) {
         self.viewModel = viewModel
         _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
     }
@@ -1190,7 +1190,7 @@ private struct PlaylistShelfCard: View {
 /// plain list (cover thumb, title, count, date) opening the same
 /// TrackListView the shelf cards open.
 struct MyPlaylistsView: View {
-    @ObservedObject var viewModel: YTPlaylistViewModel
+    @ObservedObject var viewModel: AlohaViewModel
     /// The list being renamed (1.0.13): the alert edits its name.
     @State private var renamingPlaylist: SavedPlaylist?
     @State private var renameText = ""
@@ -1283,7 +1283,7 @@ struct MyPlaylistsView: View {
 /// The full recent list (up to the store's 50), with per-entry
 /// delete. Reached from the home "View all" row.
 struct HistoryAllView: View {
-    @ObservedObject var viewModel: YTPlaylistViewModel
+    @ObservedObject var viewModel: AlohaViewModel
     @State private var entries: [PlaybackHistoryEntry] = []
 
     var body: some View {
@@ -1371,13 +1371,13 @@ func formatTrackDuration(_ seconds: Double) -> String {
 
 struct TrackListView: View {
     let playlist: SavedPlaylist
-    @ObservedObject var viewModel: YTPlaylistViewModel
+    @ObservedObject var viewModel: AlohaViewModel
     /// The player is observed directly, like in the home view: the
     /// playing indicator (waveform / resolving spinner) must update
     /// when the player changes, not only when the list re-renders.
     @ObservedObject private var player: PlayerViewModel
 
-    init(playlist: SavedPlaylist, viewModel: YTPlaylistViewModel) {
+    init(playlist: SavedPlaylist, viewModel: AlohaViewModel) {
         self.playlist = playlist
         self.viewModel = viewModel
         _player = ObservedObject(wrappedValue: viewModel.player)
@@ -1544,7 +1544,7 @@ struct TrackListView: View {
 // (back in 1.0.20 — 1.0.19 removed it to rely on the host's
 // floating bar, but on Jack's device that bar never appeared,
 // so there was no mini player at all; the host bar is now
-// deliberately off, see YTPlaylistModule). It observes the
+// deliberately off, see AlohaModule). It observes the
 // player itself, so it appears the moment a track starts.
 // Compact width shows the 56pt capsule bar; regular width
 // (the unfolded inner screen) shows Yingxia's
@@ -1602,7 +1602,7 @@ struct PlayerStrip: View {
 /// `makeRootView`, after the host body had already evaluated
 /// the presenter branch, so the presenter was never mounted
 /// when the bar was first tappable. 1.0.19 registers at
-/// plugin load (see YTPlaylistModule / YTPlaylistPluginEntry),
+/// plugin load (see AlohaModule / AlohaPluginEntry),
 /// before the host's first body evaluation, so this presenter
 /// is mounted from launch. The strip itself carries no covers
 /// any more — one presenter, one place.

@@ -93,14 +93,14 @@ import GnoixPluginKit
 // without a restart.
 
 @MainActor
-public final class YTPlaylistModule: GnoixModule, ObservableObject {
+public final class AlohaModule: GnoixModule, ObservableObject {
 
     public static let descriptor = GnoixModuleDescriptor(
         id: "aloha",
         title: "Aloha",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.31"
+        version: "1.0.32"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -161,7 +161,7 @@ public final class YTPlaylistModule: GnoixModule, ObservableObject {
     /// provider hands out at load (before any context exists)
     /// re-render the moment this appears (see
     /// `prepareHostNowPlaying`).
-    @Published private(set) var sharedViewModel: YTPlaylistViewModel?
+    @Published private(set) var sharedViewModel: AlohaViewModel?
 
     public init() {}
 
@@ -222,12 +222,12 @@ public final class YTPlaylistModule: GnoixModule, ObservableObject {
     /// the shared stores; every root view observes this same
     /// instance, so switching tabs and coming back keeps the
     /// current track, the mini player, and the playback.
-    private func sharedViewModel(context: GnoixModuleContext) -> YTPlaylistViewModel {
+    private func sharedViewModel(context: GnoixModuleContext) -> AlohaViewModel {
         if let viewModel = sharedViewModel {
             return viewModel
         }
         let (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore) = sharedStores(context: context)
-        let viewModel = YTPlaylistViewModel(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, historyStore: historyStore, lyricsStore: lyricsStore)
+        let viewModel = AlohaViewModel(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, historyStore: historyStore, lyricsStore: lyricsStore)
         sharedViewModel = viewModel
         // No track feed into `trackSubject` (1.0.20): the
         // host bar stays off — see the provider-state note
@@ -266,9 +266,9 @@ public final class YTPlaylistModule: GnoixModule, ObservableObject {
                     try fm.copyItem(at: item, to: dest)
                 }
             }
-            context.logger.log("Migrated legacy ytplaylist data to aloha", level: .info, tag: "YTPlaylistPlugin")
+            context.logger.log("Migrated legacy ytplaylist data to aloha", level: .info, tag: "AlohaPlugin")
         } catch {
-            context.logger.log("Legacy data migration failed: \(error.localizedDescription)", level: .warn, tag: "YTPlaylistPlugin")
+            context.logger.log("Legacy data migration failed: \(error.localizedDescription)", level: .warn, tag: "AlohaPlugin")
         }
     }
 
@@ -331,7 +331,7 @@ public final class YTPlaylistModule: GnoixModule, ObservableObject {
         // per-view view model would die with it — mini player
         // and playback included.
         _ = sharedViewModel(context: context)
-        return AnyView(YTPlaylistRootView(viewModel: sharedViewModel(context: context)))
+        return AnyView(AlohaRootView(viewModel: sharedViewModel(context: context)))
     }
 
     /// Settings page: audio quality, player style, auto-sync
@@ -345,15 +345,15 @@ public final class YTPlaylistModule: GnoixModule, ObservableObject {
     }
 
     public func moduleDidActivate() {
-        lastContext?.logger.log("Aloha module activated", level: .info, tag: "YTPlaylistPlugin")
+        lastContext?.logger.log("Aloha module activated", level: .info, tag: "AlohaPlugin")
     }
 
     public func moduleDidDeactivate() {
-        lastContext?.logger.log("Aloha module deactivated", level: .info, tag: "YTPlaylistPlugin")
+        lastContext?.logger.log("Aloha module deactivated", level: .info, tag: "AlohaPlugin")
     }
 
     public func moduleWillUnload() {
-        lastContext?.logger.log("Aloha module unloading", level: .info, tag: "YTPlaylistPlugin")
+        lastContext?.logger.log("Aloha module unloading", level: .info, tag: "AlohaPlugin")
         if ModuleRegistry.shared.nowPlaying === self {
             ModuleRegistry.shared.nowPlaying = nil
         }
@@ -399,7 +399,7 @@ public final class YTPlaylistModule: GnoixModule, ObservableObject {
 // this on its own body evaluations, and nothing guarantees
 // one happens right after the view model appears.)
 
-extension YTPlaylistModule: GnoixNowPlayingProviding {
+extension AlohaModule: GnoixNowPlayingProviding {
     /// Mirrors the track subject (deliberately `false` while
     /// the host bar is off), not the player's current track —
     /// so a host body re-evaluation can never resurrect the
@@ -427,7 +427,7 @@ extension YTPlaylistModule: GnoixNowPlayingProviding {
 /// ever diagnosed, this renders the real strip the moment
 /// the shared view model exists.
 private struct NowPlayingMiniHost: View {
-    @ObservedObject var module: YTPlaylistModule
+    @ObservedObject var module: AlohaModule
 
     var body: some View {
         if let viewModel = module.sharedViewModel {
@@ -444,7 +444,7 @@ private struct NowPlayingMiniHost: View {
 /// launch, so the covers it presents get the host window
 /// as their container.
 private struct NowPlayingPresenterHost: View {
-    @ObservedObject var module: YTPlaylistModule
+    @ObservedObject var module: AlohaModule
 
     var body: some View {
         if let viewModel = module.sharedViewModel {

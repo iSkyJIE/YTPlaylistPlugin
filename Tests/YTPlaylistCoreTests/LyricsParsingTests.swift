@@ -1,5 +1,5 @@
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // LRC parsing + lyric mirror storage (Phase 4). Pure functions
 // and local files only — no network.

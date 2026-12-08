@@ -31,7 +31,7 @@ private enum PluginBundle {
     static let bundle: Bundle = {
         // The framework's own bundle. Falls back to main only if the
         // framework bundle cannot be located (should not happen in the host).
-        Bundle(for: YTPlaylistModule.self)
+        Bundle(for: AlohaModule.self)
     }()
 
     static func localizedBundle(for language: String) -> Bundle? {

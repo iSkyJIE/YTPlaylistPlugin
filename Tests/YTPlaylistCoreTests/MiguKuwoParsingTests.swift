@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Migu + Kuwo search parsing (pure functions, no network): MD5
 // vectors, the Migu signature, and both catalogs' response shapes.

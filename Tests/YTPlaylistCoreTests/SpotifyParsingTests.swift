@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Spotify parsing: embed token extraction, track mapping, input
 // parsing, and the InnerTube search-result picker (pure, no network).

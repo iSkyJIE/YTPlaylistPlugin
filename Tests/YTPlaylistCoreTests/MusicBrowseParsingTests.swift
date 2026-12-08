@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Browse shelf parsing (pure functions, no network): QQ and
 // NetEase browse answers, and the cross-catalog shelf merge.

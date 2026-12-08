@@ -15,7 +15,7 @@ import SwiftUI
 
 struct AppleMusicAlbumView: View {
     let metadata: AppleMusicMetadata
-    @ObservedObject var viewModel: YTPlaylistViewModel
+    @ObservedObject var viewModel: AlohaViewModel
     @State private var tracks: [AppleMusicMetadata] = []
     @State private var isLoading = false
     @State private var loadFailed = false

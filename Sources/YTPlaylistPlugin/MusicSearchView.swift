@@ -61,7 +61,7 @@ private enum SearchLanguage: String, CaseIterable {
 }
 
 struct MusicSearchView: View {
-    @ObservedObject var viewModel: YTPlaylistViewModel
+    @ObservedObject var viewModel: AlohaViewModel
     @State private var query = ""
     @State private var selectedKind: SearchKind = .songs
     @State private var results: [PlaylistTrack] = []
@@ -87,7 +87,7 @@ struct MusicSearchView: View {
     /// The track offered to "Add to playlist".
     @State private var addToPlaylistTrack: PlaylistTrack?
 
-    init(viewModel: YTPlaylistViewModel, initialQuery: String = "") {
+    init(viewModel: AlohaViewModel, initialQuery: String = "") {
         self.viewModel = viewModel
         _query = State(initialValue: initialQuery)
     }
@@ -997,7 +997,7 @@ struct MusicSearchView: View {
 
 struct MusicTrackRow: View {
     let track: PlaylistTrack
-    let viewModel: YTPlaylistViewModel
+    let viewModel: AlohaViewModel
     /// When set, the row shows this track number instead of the
     /// cover (collection pages).
     var index: Int? = nil
@@ -1005,7 +1005,7 @@ struct MusicTrackRow: View {
     var showsLikeButton: Bool = false
     @ObservedObject private var player: PlayerViewModel
 
-    init(track: PlaylistTrack, viewModel: YTPlaylistViewModel, index: Int? = nil, showsLikeButton: Bool = false) {
+    init(track: PlaylistTrack, viewModel: AlohaViewModel, index: Int? = nil, showsLikeButton: Bool = false) {
         self.track = track
         self.viewModel = viewModel
         self.index = index
@@ -1125,7 +1125,7 @@ struct MusicTrackRow: View {
 /// save stays open with a message.
 struct AddToPlaylistSheet: View {
     let track: PlaylistTrack
-    @ObservedObject var viewModel: YTPlaylistViewModel
+    @ObservedObject var viewModel: AlohaViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var messageKey: String?
 

@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // LX source header parsing, quality selection, musicInfo building,
 // and the checksum — all pure logic, no JavaScriptCore.

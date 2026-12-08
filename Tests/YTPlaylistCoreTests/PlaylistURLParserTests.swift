@@ -1,5 +1,5 @@
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // All ids below are synthetic (not real playlists) — the parser must not
 // depend on any particular list.

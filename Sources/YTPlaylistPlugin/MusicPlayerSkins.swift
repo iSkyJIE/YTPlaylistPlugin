@@ -1228,7 +1228,7 @@ private struct StudioTurntableView: View {
     /// (Yingxia's `layer`, verbatim except the image lookup:
     /// Yingxia's `Image(name)` reads the app bundle, but this
     /// plugin is a framework, so the PNG is looked up in
-    /// `YTPlaylistPluginEntry`'s bundle — see `vinylImage`.)
+    /// `AlohaPluginEntry`'s bundle — see `vinylImage`.)
     @ViewBuilder private func layer(_ name: String, placed: Bool = true) -> some View {
         let box = Self.layers[name] ?? CGRect(x: 0, y: 0, width: 1, height: 1)
         let width = Self.canvas.width * scale, height = Self.canvas.height * scale
@@ -1244,12 +1244,12 @@ private struct StudioTurntableView: View {
     }
 
     /// A Figma layer PNG from this framework's bundle (the PNGs
-    /// are loose Resources in `YTPlaylistPlugin.framework`,
+    /// are loose Resources in `AlohaPlugin.framework`,
     /// added in 1.0.27). A missing asset falls back to the plain
     /// `Image(name)` (main bundle), which draws nothing instead
     /// of crashing.
     private func vinylImage(_ name: String) -> Image {
-        if let uiImage = UIImage(named: name, in: Bundle(for: YTPlaylistPluginEntry.self), compatibleWith: nil) {
+        if let uiImage = UIImage(named: name, in: Bundle(for: AlohaPluginEntry.self), compatibleWith: nil) {
             return Image(uiImage: uiImage)
         }
         return Image(name)

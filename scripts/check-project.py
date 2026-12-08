@@ -271,9 +271,9 @@ check(re.search(r"<key>GnoixPluginID</key>\s*<string>%s</string>" % re.escape(ma
       "plist GnoixPluginID matches manifest id")
 check(re.search(r"<key>GnoixPluginEntryClass</key>\s*<string>%s</string>" % re.escape(manifest["entryClass"]), plist) is not None,
       "plist GnoixPluginEntryClass matches manifest entryClass")
-entry_src = open(os.path.join(ROOT, "Sources/YTPlaylistPlugin/YTPlaylistPluginEntry.swift")).read()
+entry_src = open(os.path.join(ROOT, "Sources/YTPlaylistPlugin/AlohaPluginEntry.swift")).read()
 check('@objc(%s)' % manifest["entryClass"] in entry_src, "@objc entry class matches manifest entryClass")
-check(manifest["binaryPath"] == "YTPlaylistPlugin.framework/YTPlaylistPlugin", "manifest binaryPath is the framework binary")
+check(manifest["binaryPath"] == "AlohaPlugin.framework/AlohaPlugin", "manifest binaryPath is the framework binary")
 check(re.search(r"<key>CFBundleIdentifier</key>\s*<string>com\.gnoix\.plugin\.aloha</string>", plist) is not None,
       "plist bundle id is com.gnoix.plugin.aloha")
 
@@ -307,7 +307,7 @@ for path in swift_files:
     check(text.count("(") == text.count(")"), f"parens balanced in {rel}")
 
 # 6. Single-module rule for the Xcode target: core + plugin sources
-# compile into ONE module, so plugin files must NOT import YTPlaylistCore
+# compile into ONE module, so plugin files must NOT import AlohaCore
 # (core symbols are visible without an import — importing it is the exact
 # bug that broke the template's run #35). Plugin files that use host
 # types must import GnoixPluginKit instead.
@@ -315,9 +315,9 @@ for name in os.listdir(os.path.join(ROOT, "Sources/YTPlaylistPlugin")):
     if not name.endswith(".swift"):
         continue
     text = open(os.path.join(ROOT, "Sources/YTPlaylistPlugin", name)).read()
-    check("import YTPlaylistCore" not in text, f"no import YTPlaylistCore in plugin file {name}")
-home = open(os.path.join(ROOT, "Sources/YTPlaylistPlugin/YTPlaylistHomeView.swift")).read()
-check("import GnoixPluginKit" in home, "YTPlaylistHomeView imports GnoixPluginKit (GnoixModuleContext)")
+    check("import AlohaCore" not in text, f"no import AlohaCore in plugin file {name}")
+home = open(os.path.join(ROOT, "Sources/YTPlaylistPlugin/AlohaHomeView.swift")).read()
+check("import GnoixPluginKit" in home, "AlohaHomeView imports GnoixPluginKit (GnoixModuleContext)")
 
 print()
 if failures:

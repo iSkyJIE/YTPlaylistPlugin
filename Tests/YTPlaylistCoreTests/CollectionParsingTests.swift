@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Collection parsing (pure functions, no network): QQ album /
 // playlist search and tracks, NetEase album / playlist search and

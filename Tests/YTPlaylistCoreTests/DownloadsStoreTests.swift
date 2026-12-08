@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Downloads store: save / refresh / delete / file URLs, all on a
 // caller-supplied directory. Network is never touched here: the

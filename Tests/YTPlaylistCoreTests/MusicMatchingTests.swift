@@ -1,5 +1,5 @@
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Music matching (Phase 4): normalize / version tags /
 // sameRecording / merge / rank. Pure functions, no network.

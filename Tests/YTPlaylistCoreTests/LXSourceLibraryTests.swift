@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // The LX source library: metadata + script persistence in a
 // directory, no JavaScriptCore involved. Uses a fresh temp
