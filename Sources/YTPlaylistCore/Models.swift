@@ -143,6 +143,12 @@ public struct SavedPlaylist: Identifiable, Hashable, Codable, Sendable {
 
     public let playlistId: String
     public let title: String
+    /// A user-chosen name for the list (rename). Nil means "use
+    /// the upstream title". Stored separately from `title` so a
+    /// manual refresh / auto-sync — which replaces `title` with
+    /// the fresh upstream name — never silently undoes a rename.
+    /// Old saves predate the field and decode it as nil.
+    public let customTitle: String?
     /// The exact text the user pasted (URL or bare id). Kept so the list
     /// can be re-fetched later.
     public let sourceInput: String
@@ -171,6 +177,7 @@ public struct SavedPlaylist: Identifiable, Hashable, Codable, Sendable {
     public init(
         playlistId: String,
         title: String,
+        customTitle: String? = nil,
         sourceInput: String,
         declaredTotalCount: Int? = nil,
         isComplete: Bool,
@@ -181,6 +188,7 @@ public struct SavedPlaylist: Identifiable, Hashable, Codable, Sendable {
     ) {
         self.playlistId = playlistId
         self.title = title
+        self.customTitle = customTitle
         self.sourceInput = sourceInput
         self.declaredTotalCount = declaredTotalCount
         self.isComplete = isComplete
@@ -188,6 +196,28 @@ public struct SavedPlaylist: Identifiable, Hashable, Codable, Sendable {
         self.savedDate = savedDate
         self.lastSyncAt = lastSyncAt
         self.source = source
+    }
+
+    /// The name the UI shows: the rename when there is one, else
+    /// the upstream title.
+    public var displayTitle: String { customTitle ?? title }
+
+    /// A copy of this list with a new user-chosen name. The
+    /// upstream title is untouched, so a later refresh keeps the
+    /// rename (see `customTitle`).
+    public func renamed(to newTitle: String) -> SavedPlaylist {
+        SavedPlaylist(
+            playlistId: playlistId,
+            title: title,
+            customTitle: newTitle,
+            sourceInput: sourceInput,
+            declaredTotalCount: declaredTotalCount,
+            isComplete: isComplete,
+            tracks: tracks,
+            savedDate: savedDate,
+            lastSyncAt: lastSyncAt,
+            source: source
+        )
     }
 
     /// The last sync, or the save date for lists never synced.
@@ -209,12 +239,15 @@ public struct SavedPlaylist: Identifiable, Hashable, Codable, Sendable {
     /// Merge a fresh upstream fetch into this saved list: the fresh
     /// track list replaces the old one in upstream order (new tracks
     /// appear, removed tracks drop, metadata updates), the original
-    /// save date is kept, and the sync time is stamped. Pure, so
-    /// tests can cover it without the store.
+    /// save date is kept, and the sync time is stamped. The rename
+    /// survives: `title` takes the fresh upstream name, but
+    /// `customTitle` carries over, so `displayTitle` is unchanged.
+    /// Pure, so tests can cover it without the store.
     public func merged(with fresh: SavedPlaylist, now: Date = Date()) -> SavedPlaylist {
         SavedPlaylist(
             playlistId: playlistId,
             title: fresh.title,
+            customTitle: customTitle,
             sourceInput: sourceInput,
             declaredTotalCount: fresh.declaredTotalCount,
             isComplete: fresh.isComplete,

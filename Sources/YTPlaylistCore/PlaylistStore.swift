@@ -54,6 +54,20 @@ public actor PlaylistStore {
         return all
     }
 
+    /// Rename a saved playlist (the shelf / list context menu).
+    /// Only the user-chosen name changes: the upstream title,
+    /// tracks and sync state are untouched, and a later refresh
+    /// keeps the rename (see `SavedPlaylist.customTitle`).
+    /// Renaming an unknown id is a no-op returning the list.
+    @discardableResult
+    public func rename(playlistId: String, newTitle: String) throws -> [SavedPlaylist] {
+        var all = loadAll()
+        guard let index = all.firstIndex(where: { $0.playlistId == playlistId }) else { return all }
+        all[index] = all[index].renamed(to: newTitle)
+        try save(all)
+        return all
+    }
+
     /// Re-fetch bookkeeping: replace the track list of a saved playlist
     /// (keeps its original save date ordering by re-inserting at top).
     @discardableResult
