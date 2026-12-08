@@ -617,8 +617,8 @@ private struct StudioTimeView: View {
 
     var body: some View {
         let total = Int(max(0, seconds.isFinite ? seconds : 0).rounded(.down))
-        (Text("\(total / 60)").foregroundStyle(Color(white: 0.07))
-            + Text(String(format: ":%02d", total % 60)).foregroundStyle(Color(white: 0.6)))
+        (Text("\(total / 60)").foregroundColor(Color(white: 0.07))
+            + Text(String(format: ":%02d", total % 60)).foregroundColor(Color(white: 0.6)))
             .font(.system(size: size, weight: .semibold))
             .monospacedDigit()
             .tracking(-size * 0.045)
