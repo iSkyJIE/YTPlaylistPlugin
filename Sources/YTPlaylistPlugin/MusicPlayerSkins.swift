@@ -88,6 +88,8 @@ private func skinStyleName(_ style: PlayerStyle) -> String {
 /// repeat — none of that is Yingxia's glass.)
 struct GlassSkinView: View {
     @ObservedObject var player: PlayerViewModel
+    /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
+    let menu: AnyView
     @State private var showsQueue = false
 
     /// Yingxia's `MusicGlassPhone.card(in:insets:)` (GPL-3.0),
@@ -239,7 +241,7 @@ struct GlassSkinView: View {
                     .tracking(1.6)
                     .foregroundStyle(.white.opacity(0.7))
                 Spacer()
-                glassMenu
+                menu
                     .frame(width: 34, height: 34)
                     .contentShape(.rect)
                     .offset(y: -8)
@@ -304,33 +306,6 @@ struct GlassSkinView: View {
                 .font(.system(size: 14))
                 .lineLimit(1)
         }
-    }
-
-    /// The "..." menu (Yingxia's `menu` in the song pane): the
-    /// core actions available on the player.
-    private var glassMenu: some View {
-        Menu {
-            Button { player.toggleLikeCurrentTrack() } label: {
-                Label(L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"), systemImage: player.isCurrentTrackLiked ? "heart.fill" : "heart")
-            }
-            if player.showsVideoAction {
-                Button { player.videoPresented = true } label: {
-                    Label(L.string("nowplaying.menu.openInVideoPlayer"), systemImage: "play.rectangle")
-                }
-            }
-            if let track = player.currentTrack {
-                Button { Task { await player.download(track: track) } } label: {
-                    Label(L.string("nowplaying.menu.download"), systemImage: "arrow.down.circle")
-                }
-            }
-            Button(role: .destructive) { player.stop() } label: {
-                Label(L.string("player.stop"), systemImage: "xmark")
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 20, weight: .bold))
-        }
-        .accessibilityLabel(L.string("player.more"))
     }
 
     /// The dark panel (Yingxia `MusicGlassPhone.controlPane`).
@@ -509,6 +484,8 @@ struct GlassSkinView: View {
 /// audio-level tap in the plugin).
 struct StudioSkinView: View {
     @ObservedObject var player: PlayerViewModel
+    /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
+    let menu: AnyView
     @State private var showingQueue = false
     /// The system volume, after Yingxia's `MusicStudioPhone`
     /// verbatim: a `@State` level plus the shared hidden
@@ -610,7 +587,11 @@ struct StudioSkinView: View {
             .popover(isPresented: $showingQueue, arrowEdge: .top) {
                 StudioQueueView(player: player)
             }
-            menuKnob
+            // The passed-in menu in its 36pt knob, like the other knobs on this row.
+            menu
+                .frame(width: 36, height: 36)
+                .background { StudioKnobView(diameter: 36) }
+                .contentShape(Circle())
         }
         .frame(height: 40)
     }
@@ -632,33 +613,6 @@ struct StudioSkinView: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-    }
-
-    /// The song's menu, in a 36pt knob (like / stop).
-    private var menuKnob: some View {
-        Menu {
-            if player.currentTrack != nil {
-                Button {
-                    player.toggleLikeCurrentTrack()
-                } label: {
-                    Label(
-                        L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"),
-                        systemImage: player.isCurrentTrackLiked ? "heart.fill" : "heart")
-                }
-            }
-            Button(role: .destructive) {
-                player.stop()
-            } label: {
-                Label(L.string("player.stop"), systemImage: "xmark")
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 16))
-                .foregroundStyle(ink)
-                .frame(width: 36, height: 36)
-                .background { StudioKnobView(diameter: 36) }
-                .contentShape(Circle())
-        }
     }
 
     // MARK: Time
@@ -1469,6 +1423,8 @@ private struct TurntableSync: Equatable {
 
 struct TurntableSkinView: View {
     @ObservedObject var player: PlayerViewModel
+    /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
+    let menu: AnyView
     /// Yingxia's `TurntableDirector` panel state: records and
     /// lyrics are mutually exclusive, both off = deck only.
     /// Default records (Yingxia: `browsing = true`).
@@ -1622,7 +1578,7 @@ struct TurntableSkinView: View {
             headerToggleButton(symbol: panelState == "records" ? "square.stack.3d.down.forward.fill" : "square.stack.3d.down.forward", label: L.string("turntable.panel.rack")) {
                 withAnimation { panelState = panelState == "records" ? "deck" : "records" }
             }
-            turntableMenu
+            menu
                 .frame(width: 40, height: 40)
                 .glassSurface(.regular, in: Circle())
         }
@@ -1643,34 +1599,6 @@ struct TurntableSkinView: View {
         .buttonStyle(.plain)
         .glassSurface(.regular, in: Circle())
         .accessibilityLabel(label)
-    }
-
-    /// The "..." menu (Yingxia's `menu`, passed in from the
-    /// parent in Yingxia; here the core actions, as in the
-    /// glass skin).
-    private var turntableMenu: some View {
-        Menu {
-            Button { player.toggleLikeCurrentTrack() } label: {
-                Label(L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"), systemImage: player.isCurrentTrackLiked ? "heart.fill" : "heart")
-            }
-            if player.showsVideoAction {
-                Button { player.videoPresented = true } label: {
-                    Label(L.string("nowplaying.menu.openInVideoPlayer"), systemImage: "play.rectangle")
-                }
-            }
-            if let track = player.currentTrack {
-                Button { Task { await player.download(track: track) } } label: {
-                    Label(L.string("nowplaying.menu.download"), systemImage: "arrow.down.circle")
-                }
-            }
-            Button(role: .destructive) { player.stop() } label: {
-                Label(L.string("player.stop"), systemImage: "xmark")
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 20, weight: .bold))
-        }
-        .accessibilityLabel(L.string("player.more"))
     }
 
     // MARK: Stage (2D)

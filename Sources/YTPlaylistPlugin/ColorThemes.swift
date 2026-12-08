@@ -70,7 +70,11 @@ enum ColorTheme: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// The theme's colours, made once (Custom's whenever its colours change).
-    var palette: ThemePalette { ThemePalette.all[self]! }
+    /// Custom has no entry in `all` — its palette is the live custom one, so this falls back to the
+    /// uncustomised colours (Violet's, via `ThemePalette.custom`) rather than crashing. The picker
+    /// renders a tile for every theme including Custom, so this must never be nil (1.0.34: tapping
+    /// Settings › Color Theme crashed here on the Custom tile's force unwrap).
+    var palette: ThemePalette { self == .custom ? ThemePalette.custom([:]) : ThemePalette.all[self]! }
 }
 
 /// One theme's colours, light and dark (Yingxia `ThemePalette`,
@@ -443,7 +447,7 @@ struct ColorThemeSettingsView: View {
                                 settingsStore.chooseColorTheme(theme)
                             }
                         } label: {
-                            ColorThemeTile(theme: theme, selected: settingsStore.settings.theme == theme)
+                            ColorThemeTile(theme: theme, palette: theme == .custom ? settingsStore.settings.themePalette : theme.palette, selected: settingsStore.settings.theme == theme)
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("colorTheme.\(theme.rawValue)")
@@ -556,16 +560,19 @@ struct ColorThemeSwatch: View {
 }
 
 /// One theme in the picker: dark and light swatches, its name, and a check under the one in use.
+/// The palette is passed in because Custom's tile shows the live custom palette (the settings' one),
+/// not the uncustomised fallback `ColorTheme.palette` returns for `.custom` (1.0.34).
 private struct ColorThemeTile: View {
     static let width: CGFloat = 100
     let theme: ColorTheme
+    let palette: ThemePalette
     let selected: Bool
 
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 0) {
-                ColorThemeSwatch(palette: theme.palette, dark: true)
-                ColorThemeSwatch(palette: theme.palette, dark: false)
+                ColorThemeSwatch(palette: palette, dark: true)
+                ColorThemeSwatch(palette: palette, dark: false)
             }
             .frame(width: Self.width - 12, height: (Self.width - 12) * 0.62)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
