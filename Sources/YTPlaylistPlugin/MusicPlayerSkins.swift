@@ -1317,23 +1317,36 @@ struct TurntableSkinView: View {
                         .padding(.top, geo.safeAreaInsets.top + 8)
                     panelSwitcher
                         .padding(.top, 12)
-                    if geo.size.width > geo.size.height {
-                        HStack(alignment: .center, spacing: 20) {
-                            disc(maxSize: min(geo.size.height * 0.52, geo.size.width * 0.5))
-                            panelArea(maxWidth: geo.size.width * 0.42, maxHeight: geo.size.height * 0.52)
+                    // The middle (disc + rack/lyrics) takes
+                    // only what is left after the fixed chrome
+                    // (top bar, switcher, glass panel). The
+                    // 1.0.23 screenshots proved the old
+                    // fractions (disc 0.38H + panel 0.26H +
+                    // ~350pt fixed chrome) overflowed every
+                    // outer/inner container (outer portrait
+                    // 466x644, outer landscape 678x432, inner
+                    // 951x635 / 669x835), so the transport was
+                    // pushed off-screen in all four. The nested
+                    // reader measures the real remainder, so
+                    // nothing here can overflow vertically.
+                    GeometryReader { mid in
+                        if mid.size.width > mid.size.height {
+                            HStack(alignment: .center, spacing: 20) {
+                                disc(maxSize: min(mid.size.height, mid.size.width * 0.5))
+                                panelArea(maxWidth: mid.size.width * 0.42, maxHeight: mid.size.height)
+                            }
+                        } else {
+                            VStack(spacing: 8) {
+                                disc(maxSize: min(mid.size.width - 40, mid.size.height * 0.58))
+                                panelArea(maxWidth: mid.size.width - 40, maxHeight: mid.size.height * 0.38)
+                            }
                         }
-                        .padding(.top, 12)
-                    } else {
-                        disc(maxSize: min(geo.size.width - 40, geo.size.height * 0.38))
-                            .padding(.top, 12)
-                        panelArea(maxWidth: geo.size.width - 40, maxHeight: geo.size.height * 0.26)
-                            .padding(.top, 12)
                     }
+                    .frame(maxHeight: .infinity)
                     glassPanel
                         .padding(.horizontal, 20)
                         .padding(.top, 16)
                         .padding(.bottom, geo.safeAreaInsets.bottom + 12)
-                    Spacer(minLength: 0)
                 }
             }
         }
@@ -1415,7 +1428,10 @@ struct TurntableSkinView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     ForEach(tracks, id: \.index) { entry in
-                        sleeve(entry.track, index: entry.index)
+                        // Sleeves shrink to the panel instead of
+                        // clipping: the panel is only ~0.38 of
+                        // the middle remainder on outer portrait.
+                        sleeve(entry.track, index: entry.index, side: max(80, min(120, maxHeight - 16)))
                     }
                 }
                 .padding(.vertical, 8)
@@ -1432,7 +1448,7 @@ struct TurntableSkinView: View {
         return ordered.map { (index: $0, track: queue.tracks[$0]) }
     }
 
-    private func sleeve(_ track: PlaylistTrack, index: Int) -> some View {
+    private func sleeve(_ track: PlaylistTrack, index: Int, side: CGFloat) -> some View {
         let isFront = frontSleeve == index
         return Button {
             if isFront {
@@ -1462,7 +1478,7 @@ struct TurntableSkinView: View {
                     .lineLimit(1)
                     .padding(6)
             }
-            .frame(width: 120, height: 120)
+            .frame(width: side, height: side)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .rotationEffect(.degrees(isFront ? 0 : (index % 2 == 0 ? -2 : 2)))
             .scaleEffect(isFront ? 1.12 : 1)
