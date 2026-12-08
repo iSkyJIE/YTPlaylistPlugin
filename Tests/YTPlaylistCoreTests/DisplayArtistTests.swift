@@ -37,4 +37,14 @@ final class DisplayArtistTests: XCTestCase {
         let track = DownloadedTrack(id: "v1", title: "Song", artist: "Vivian Koo", fileName: "v1.m4a", size: 10, date: Date())
         XCTAssertEqual(track.displayArtist, "Vivian Koo")
     }
+
+    func testAppleMetadataBlankArtistIsUnknown() {
+        let track = AppleMusicMetadata(kind: .song, title: "Song", artist: "")
+        XCTAssertNil(track.displayArtist)
+    }
+
+    func testAppleMetadataArtistPassesThrough() {
+        let track = AppleMusicMetadata(kind: .song, title: "Song", artist: "Jay Chou")
+        XCTAssertEqual(track.displayArtist, "Jay Chou")
+    }
 }
