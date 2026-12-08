@@ -1082,14 +1082,23 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
             posed[index] = pose
             node.simdTransform = shelfTransform(d, lean: lean[record.id] ?? 0)
             // The cover print is unlit (dress): a little dimmer as it folds away. The card is lit by the shelf's lights.
-            let face = CGColor(gray: CGFloat(1 - 0.16 * min(1, abs(d)) - 0.03 * max(0, abs(d) - 1)), alpha: 1)
+            // Split into explicit Float steps: the one-line nested min/max/abs with mixed
+            // literals timed out the type checker (Xcode: "unable to type-check this
+            // expression in reasonable time", Build #224).
+            let fold: Float = min(1, abs(d))
+            let foldBeyond: Float = max(0, abs(d) - 1)
+            let brightness: Float = 1 - 0.16 * fold - 0.03 * foldBeyond
+            let face = CGColor(gray: CGFloat(brightness), alpha: 1)
             node.enumerateHierarchy { item, _ in
                 if let material = item.geometry?.firstMaterial, material.name == "Sleeve front print" {
                     material.multiply.contents = face
                 }
             }
-            // Far sleeves fade into the dark.
-            node.opacity = CGFloat(max(0, min(1, 1.4 - abs(d) / Float(window) * 1.5)))
+            // Far sleeves fade into the dark. Same split as above: the nested
+            // min/max with mixed literals timed out the type checker.
+            let fadeDistance: Float = abs(d) / Float(window) * 1.5
+            let fade: Float = max(0, min(1, 1.4 - fadeDistance))
+            node.opacity = CGFloat(fade)
         }
         appliedCovers = coversVersion
     }
