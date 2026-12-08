@@ -88,55 +88,65 @@ private func skinStyleName(_ style: PlayerStyle) -> String {
 /// repeat — none of that is Yingxia's glass.)
 struct GlassSkinView: View {
     @ObservedObject var player: PlayerViewModel
-    /// The player root's measured container and safe insets
-    /// (1.0.25 — the root's numbers are the DBG-proven correct
-    /// area; the skin's own GeometryReader measured a wider,
-    /// wrong area on Jack's device, so the card is laid out
-    /// from these and its own reader is only the fallback).
-    let containerSize: CGSize?
-    let safeInsets: EdgeInsets
     @State private var showsQueue = false
 
-    /// Yingxia's `MusicGlassPhone.card(in:insets:)` (GPL-3.0).
+    /// Yingxia's `MusicGlassPhone.card(in:insets:)` (GPL-3.0),
+    /// verbatim: width min(560, canvas - 24); bottom =
+    /// canvas.height - max(bottom inset, 12) - 2; height =
+    /// min(620, max(420, canvas.height - top inset - 230)).
+    /// NO available-space cap: 1.0.25 added one because the
+    /// canvas it used was the safe-area size (outer landscape
+    /// 678x432: only 396 available, so the 420 floor cut the
+    /// song pane off). Yingxia's canvas is the FULL window —
+    /// the inner GeometryReader ignores the safe area — so
+    /// the 420 floor always fits (outer landscape 678x466:
+    /// height 420, y 10..430).
     private static func card(in canvas: CGSize, insets: EdgeInsets) -> CGRect {
         let width = min(560, canvas.width - 24)
         let bottom = canvas.height - max(insets.bottom, 12) - 2
-        // 1.0.25: also cap the height by the space actually
-        // available — Yingxia's 420 floor overflows the top
-        // when the canvas is short (outer landscape 678x432:
-        // only 396 available, so the song pane was cut off).
-        let height = min(
-            620,
-            max(420, canvas.height - insets.top - 230),
-            canvas.height - insets.top - max(insets.bottom, 12) - 8
-        )
+        let height = min(620, max(420, canvas.height - insets.top - 230))
         return CGRect(x: ((canvas.width - width) / 2).rounded(), y: (bottom - height).rounded(), width: width, height: height)
     }
 
     var body: some View {
-        GeometryReader { geo in
-            let size = containerSize ?? geo.size
-            let insets = containerSize == nil ? geo.safeAreaInsets : safeInsets
-            let card = Self.card(in: size, insets: insets)
-            ZStack(alignment: .topLeading) {
-                scene
-                VStack(spacing: 0) {
-                    songPane(roomy: card.height > 560)
-                        .frame(height: card.height * 0.38)
-                    controlPane
+        // Yingxia's `MusicGlassPhone.body`, verbatim in
+        // structure: an OUTER GeometryReader reads the safe
+        // area, an INNER one reads the canvas and ignores the
+        // safe area — the canvas is the full window, and the
+        // card is laid out on it. 1.0.25 used a single reader
+        // on the safe-area size plus a root-passed container
+        // and a height cap; the card's horizontal extent came
+        // out wrong in portrait (visible 0–204pt instead of
+        // 54–614) while its height/y matched exactly. No
+        // TimelineView / liquidGlass / ripples here: the lens
+        // needs Yingxia's LiquidGlass sampler (not ported);
+        // `glassSurface` stands in for `liquidGlass`.
+        GeometryReader { outer in
+            let insets = outer.safeAreaInsets
+            GeometryReader { proxy in
+                let canvas = proxy.size
+                let card = Self.card(in: canvas, insets: insets)
+                ZStack(alignment: .topLeading) {
+                    scene(canvas: canvas)
+                        .frame(width: canvas.width, height: canvas.height)
+                    VStack(spacing: 0) {
+                        songPane(roomy: card.height > 560)
+                            .frame(height: card.height * 0.38)
+                        controlPane
+                    }
+                    .frame(width: card.width, height: card.height)
+                    .glassSurface(lensTint, in: RoundedRectangle(cornerRadius: 34, style: .circular))
+                    .offset(x: card.minX, y: card.minY)
+                    topBar
+                        .padding(.horizontal, 16)
+                        .padding(.top, insets.top + 6)
                 }
-                .frame(width: card.width, height: card.height)
-                .glassSurface(lensTint, in: RoundedRectangle(cornerRadius: 34, style: .circular))
-                .offset(x: card.minX, y: card.minY)
-                topBar
-                    .padding(.horizontal, 16)
-                    .padding(.top, insets.top + 6)
+                .frame(width: canvas.width, height: canvas.height)
             }
-            .frame(width: size.width, height: size.height)
+            .ignoresSafeArea()
         }
         .preferredColorScheme(.dark)
         .foregroundStyle(.white)
-        .ignoresSafeArea()
         .sheet(isPresented: $showsQueue) {
             UpNextPanelView(player: player)
                 .padding(.horizontal, 28)
@@ -147,24 +157,40 @@ struct GlassSkinView: View {
         }
     }
 
-    /// The scene behind the slab: the cover blurred to fill the
-    /// screen (Yingxia draws it once as `GlassPhoneScene`); a
-    /// dark gradient before the cover arrives.
-    private var scene: some View {
-        Group {
+    /// The scene behind the slab (Yingxia's `GlassPhoneScene`,
+    /// drawn once per cover and screen size): the cover blurred
+    /// to fill the screen, and the cover itself across the top
+    /// fading into it (opaque to 55%, gone at the foot). Ours
+    /// is drawn live with AsyncImage + blur instead of
+    /// CoreImage; a dark gradient before the cover arrives.
+    private func scene(canvas: CGSize) -> some View {
+        ZStack(alignment: .top) {
+            Group {
+                if let cover = player.currentTrack?.coverURL {
+                    AsyncImage(url: cover) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color(.systemGray6)
+                    }
+                    .blur(radius: 60)
+                    .scaleEffect(1.4)
+                } else {
+                    LinearGradient(colors: [Color(white: 0.28), Color(white: 0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let cover = player.currentTrack?.coverURL {
                 AsyncImage(url: cover) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
-                    Color(.systemGray6)
+                    Color.clear
                 }
-                .blur(radius: 60)
-                .scaleEffect(1.4)
-            } else {
-                LinearGradient(colors: [Color(white: 0.28), Color(white: 0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .frame(width: canvas.width, height: canvas.width)
+                .mask {
+                    LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55), .init(color: .black.opacity(0.5), location: 0.78), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+                }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// Close on the left, AirPlay on the right, over the cover
@@ -323,7 +349,7 @@ struct GlassSkinView: View {
                 Image(systemName: "speaker.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.6))
-                VolumeBar()
+                VolumeBar(showIcons: false)
                 Image(systemName: "speaker.wave.3.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.6))
@@ -352,6 +378,8 @@ struct GlassSkinView: View {
                 .mask {
                     LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.5), location: 0.16), .init(color: .black, location: 0.32)], startPoint: .top, endPoint: .bottom)
                 }
+                .padding(.top, -60)
+                .allowsHitTesting(false)
         }
     }
 
@@ -481,13 +509,6 @@ struct GlassSkinView: View {
 /// audio-level tap in the plugin).
 struct StudioSkinView: View {
     @ObservedObject var player: PlayerViewModel
-    /// The player root's measured container (1.0.25 — the
-    /// root's numbers are the DBG-proven correct area; the
-    /// skin's own GeometryReader measured a wider, wrong area
-    /// on Jack's device, so the whole 390x812 design was
-    /// centred in the wrong area and the content sat off the
-    /// right edge, almost invisible in portrait).
-    let containerSize: CGSize?
     @State private var showingQueue = false
     @StateObject private var volumeBridge = VolumeBridge()
 
@@ -508,43 +529,48 @@ struct StudioSkinView: View {
     }
 
     var body: some View {
+        // Yingxia's `MusicStudioPhone.body`, verbatim: one
+        // GeometryReader, scale = min(1.15, width/390,
+        // height/812), the 390x812 design framed and scaled,
+        // then framed to the reader's size. No root-passed
+        // container, no ZStack, no ignoresSafeArea on the
+        // skin — 1.0.25 centred the design from the root's
+        // container inside a ZStack with ignoresSafeArea, and
+        // portrait sat off the right edge, almost invisible.
+        // The backdrop and the hidden volume view are
+        // `.background`s, as in Yingxia.
         GeometryReader { proxy in
-            // 1.0.25: scale and centre from the root's measured
-            // container, not this reader's own size — the reader
-            // measured a wider area on device, so the design
-            // was centred off the right edge (Jack 2026-12-08
-            // 01:55 HST: portrait almost invisible).
-            let size = containerSize ?? proxy.size
-            let scale = min(1.15, size.width / Self.designWidth, size.height / Self.designHeight)
-            ZStack {
-                StudioBackdropView()
-                VStack(spacing: 0) {
-                    header
-                    StudioTurntableView(player: player, volume: volumeBinding, side: Self.deck)
-                        .padding(.top, 14)
-                    timeRow
-                        .padding(.top, 12)
-                    StudioWaveformView(player: player)
-                        .frame(height: 178)
-                        .padding(.top, 8)
-                    transport
-                        .padding(.top, 14)
-                    modes
-                        .padding(.top, 14)
-                }
-                .padding(.horizontal, 16)
-                .frame(width: Self.designWidth, height: Self.designHeight, alignment: .top)
-                .scaleEffect(scale)
-                .frame(width: size.width, height: size.height)
-                HiddenVolumeView(bridge: volumeBridge)
-                    .frame(width: 1, height: 1)
-                    .opacity(0.01)
+            let scale = min(1.15, proxy.size.width / Self.designWidth, proxy.size.height / Self.designHeight)
+            VStack(spacing: 0) {
+                header
+                StudioTurntableView(player: player, volume: volumeBinding, side: Self.deck)
+                    .padding(.top, 14)
+                timeRow
+                    .padding(.top, 12)
+                StudioWaveformView(player: player)
+                    .frame(height: 178)
+                    .padding(.top, 8)
+                transport
+                    .padding(.top, 14)
+                modes
+                    .padding(.top, 14)
             }
+            .padding(.horizontal, 16)
+            .frame(width: Self.designWidth, height: Self.designHeight, alignment: .top)
+            .scaleEffect(scale)
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .foregroundStyle(ink)
         .tint(studioRed)
+        .background { StudioBackdropView() }
+        .background { HiddenVolumeView(bridge: volumeBridge).frame(width: 1, height: 1).opacity(0.01) }
+        .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)) { volume in
+            volumeBridge.syncVolume(volume)
+        }
+        .environment(\.colorScheme, .light)
+        // The root forces dark (see NowPlayingView); the light
+        // skin needs its own preferred scheme, as before.
         .preferredColorScheme(.light)
-        .ignoresSafeArea()
     }
 
     // MARK: Header
@@ -1324,138 +1350,443 @@ private struct StudioTurntableView: View {
 
 // MARK: - Turntable skin (free, 2D)
 
-/// Yingxia's turntable, as a 2D approximation: a spinning disc
-/// (cover as the label) + the queue as a record-sleeve rack +
-/// a glass panel below with song / position / transport. The
-/// panel has three states (rack / lyrics / hidden), remembered
-/// in AppStorage.
+/// Yingxia's `MusicTurntableNowPlaying` (GPL-3.0), as close as
+/// a 2D plugin gets: the chrome is Yingxia's verbatim — the
+/// header (close + lyrics/records toggles + menu), the bottom
+/// panel in portrait (title 21 bold, scrubber, transport
+/// 26/72, route picker + repeat, gradient, NO glass) and the
+/// single glass bar in landscape (68pt, radius 24, title
+/// column 150, transport 17/44, scrubber, repeat, route
+/// picker), the backdrop (near-black + tint radial + bottom
+/// fade), the lyrics panel (left column wide, full-screen
+/// scrim portrait), the records/lyrics/deck switch in the
+/// header (mutually exclusive, remembered in
+/// `music.turntable.panel`). The 3D stage itself cannot be
+/// ported (SceneKit + `turntable.glb` + TurntableStage): the
+/// middle holds our 2D disc (cover as the label, spinning)
+/// and the sleeve rack instead. `wide` is the CONTAINER's
+/// aspect (`size.width > size.height`) — 1.0.25 branched on
+/// the MIDDLE remainder's aspect, which is wide-and-short in
+/// portrait, so portrait showed the landscape layout; and the
+/// disc was sized to the remainder after ~350pt of fixed
+/// chrome, so it came out ~30pt in landscape.
 struct TurntableSkinView: View {
     @ObservedObject var player: PlayerViewModel
-    /// The player root's measured container and safe insets
-    /// (1.0.25 — the root's numbers are the DBG-proven correct
-    /// area; the skin's own GeometryReader measured a wider,
-    /// wrong area on Jack's device, so the VStack is pinned to
-    /// these and the nested reader measures the remainder of
-    /// the correct area, not of the wrong one).
-    let containerSize: CGSize?
-    let safeInsets: EdgeInsets
-    @AppStorage("aloha.turntablePanel") private var panelState = "rack"
+    /// Yingxia's `TurntableDirector` panel state: records and
+    /// lyrics are mutually exclusive, both off = deck only.
+    /// Default records (Yingxia: `browsing = true`).
+    @AppStorage("music.turntable.panel") private var panelState = "records"
     @State private var discAngle = 0.0
     /// The sleeve brought forward; tapping it again plays it.
     @State private var frontSleeve: Int?
+    /// The cover's average colour, for the backdrop tint
+    /// (Yingxia: `PosterPalette.average`, animated 0.8s).
+    @StateObject private var averageColor = CoverAverageColor()
+    /// The header/footer heights, measured from the chrome
+    /// itself (Yingxia's `measure`): the lyrics panel's
+    /// top/bottom padding.
+    @State private var topInset: CGFloat = 0
+    @State private var bottomInset: CGFloat = 0
 
     var body: some View {
-        GeometryReader { geo in
-            let size = containerSize ?? geo.size
-            let insets = containerSize == nil ? geo.safeAreaInsets : safeInsets
-            ZStack(alignment: .topLeading) {
-                Color.black
-                VStack(spacing: 0) {
-                    topBar
-                        .padding(.horizontal, 20)
-                        .padding(.top, insets.top + 8)
-                    panelSwitcher
-                        .padding(.top, 12)
-                    // The middle (disc + rack/lyrics) takes
-                    // only what is left after the fixed chrome
-                    // (top bar, switcher, glass panel). The
-                    // 1.0.23 screenshots proved the old
-                    // fractions (disc 0.38H + panel 0.26H +
-                    // ~350pt fixed chrome) overflowed every
-                    // outer/inner container (outer portrait
-                    // 466x644, outer landscape 678x432, inner
-                    // 951x635 / 669x835), so the transport was
-                    // pushed off-screen in all four. The nested
-                    // reader measures the real remainder, so
-                    // nothing here can overflow vertically.
-                    GeometryReader { mid in
-                        if mid.size.width > mid.size.height {
-                            HStack(alignment: .center, spacing: 20) {
-                                disc(maxSize: min(mid.size.height, mid.size.width * 0.5))
-                                panelArea(maxWidth: mid.size.width * 0.42, maxHeight: mid.size.height)
-                            }
-                        } else {
-                            VStack(spacing: 8) {
-                                disc(maxSize: min(mid.size.width - 40, mid.size.height * 0.58))
-                                panelArea(maxWidth: mid.size.width - 40, maxHeight: mid.size.height * 0.38)
-                            }
-                        }
-                    }
-                    .frame(maxHeight: .infinity)
-                    glassPanel
-                        .padding(.horizontal, 20)
-                        .padding(.top, 16)
-                        .padding(.bottom, insets.bottom + 12)
+        GeometryReader { proxy in
+            let size = proxy.size
+            // Yingxia: `wide = size.width > size.height` on the
+            // outer reader's size — the CONTAINER, never the
+            // middle remainder (1.0.25's bug).
+            let wide = size.width > size.height
+            ZStack {
+                backdrop
+                if panelState == "lyrics" && !wide {
+                    lyricsOverlay(top: topInset, bottom: bottomInset)
                 }
-                .frame(width: size.width, height: size.height)
+                VStack(spacing: 0) {
+                    phoneHeader(wide: wide)
+                        .measure($topInset, extra: 0, includesSafeArea: true)
+                    stageContent(wide: wide, size: size)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if wide {
+                        phoneBar
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 6)
+                            .measure($bottomInset, extra: 6, includesSafeArea: true)
+                    } else {
+                        phonePanel
+                            .measure($bottomInset, extra: 0, includesSafeArea: true)
+                    }
+                }
             }
         }
-        .preferredColorScheme(.dark)
         .foregroundStyle(.white)
-        .ignoresSafeArea()
+        .tint(.white)
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(.dark)
+        .onAppear {
+            averageColor.load(url: player.currentTrack?.coverURL)
+        }
+        .onChange(of: player.currentTrack?.videoId) { _ in
+            averageColor.load(url: player.currentTrack?.coverURL)
+        }
         .onReceive(Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()) { _ in
             if player.isPlaying { discAngle += 1.5 }
         }
     }
 
-    private var topBar: some View {
-        HStack {
-            Button {
-                player.closeNowPlaying()
-            } label: {
+    // MARK: Backdrop
+
+    /// Yingxia's backdrop: near-black, the cover tint radial
+    /// (centre 0.62, 0.32, to 900) and a black fade at the
+    /// foot. The dot grid (`TurntableDots`) needs Yingxia's
+    /// HeroDotGrid — not ported.
+    private var backdrop: some View {
+        ZStack {
+            Color(white: 0.04)
+            RadialGradient(
+                colors: [tint.opacity(0.55), tint.opacity(0.16), .clear],
+                center: UnitPoint(x: 0.62, y: 0.32),
+                startRadius: 0, endRadius: 900
+            )
+            LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
+        }
+        .ignoresSafeArea()
+    }
+
+    private var tint: Color { averageColor.color }
+
+    // MARK: Header
+
+    /// Yingxia's `phoneHeader`: close, lyrics + records
+    /// toggles, menu — 40pt glass circles (the toggle glyphs
+    /// sit in 32pt frames). Padding horizontal wide ? 12 : 18,
+    /// top wide ? 4 : 8.
+    private func phoneHeader(wide: Bool) -> some View {
+        HStack(spacing: 12) {
+            Button { player.closeNowPlaying() } label: {
                 Image(systemName: "chevron.down")
-                    .font(.title3)
-                    .foregroundStyle(.white)
+                    .font(.system(size: 17, weight: .semibold))
                     .frame(width: 40, height: 40)
-                    .background(.white.opacity(0.14), in: Circle())
+                    .glassSurface(.regular, in: Circle())
+                    .contentShape(Circle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel(L.string("player.close"))
             Spacer()
-            Text(skinStyleName(.turntable))
-                .font(.headline)
-                .foregroundStyle(.white)
-            Spacer()
-            AirPlayButton()
+            headerToggleButton(symbol: panelState == "lyrics" ? "quote.bubble.fill" : "quote.bubble", label: L.string("lyrics.title")) {
+                withAnimation { panelState = panelState == "lyrics" ? "deck" : "lyrics" }
+            }
+            headerToggleButton(symbol: panelState == "records" ? "square.stack.3d.down.forward.fill" : "square.stack.3d.down.forward", label: L.string("turntable.panel.rack")) {
+                withAnimation { panelState = panelState == "records" ? "deck" : "records" }
+            }
+            turntableMenu
                 .frame(width: 40, height: 40)
-                .accessibilityLabel(L.string("nowplaying.airPlay"))
+                .glassSurface(.regular, in: Circle())
         }
+        .padding(.horizontal, wide ? 12 : 18)
+        .padding(.top, wide ? 4 : 8)
     }
 
-    /// Rack / lyrics / hidden, remembered.
-    private var panelSwitcher: some View {
-        Picker(L.string("turntable.panel"), selection: $panelState) {
-            Text(L.string("turntable.panel.rack")).tag("rack")
-            Text(L.string("turntable.panel.lyrics")).tag("lyrics")
-            Text(L.string("turntable.panel.none")).tag("none")
+    /// Yingxia's shared small header button: the glyph at
+    /// 16pt in a 32pt frame, the glass circle on the button
+    /// itself.
+    private func headerToggleButton(symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .medium))
+                .frame(width: 32, height: 32)
+                .contentShape(.rect)
         }
-        .pickerStyle(.segmented)
-        .frame(maxWidth: 320)
+        .buttonStyle(.plain)
+        .glassSurface(.regular, in: Circle())
+        .accessibilityLabel(label)
     }
 
+    /// The "..." menu (Yingxia's `menu`, passed in from the
+    /// parent in Yingxia; here the core actions, as in the
+    /// glass skin).
+    private var turntableMenu: some View {
+        Menu {
+            Button { player.toggleLikeCurrentTrack() } label: {
+                Label(L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"), systemImage: player.isCurrentTrackLiked ? "heart.fill" : "heart")
+            }
+            if player.showsVideoAction {
+                Button { player.videoPresented = true } label: {
+                    Label(L.string("nowplaying.menu.openInVideoPlayer"), systemImage: "play.rectangle")
+                }
+            }
+            if let track = player.currentTrack {
+                Button { Task { await player.download(track: track) } } label: {
+                    Label(L.string("nowplaying.menu.download"), systemImage: "arrow.down.circle")
+                }
+            }
+            Button(role: .destructive) { player.stop() } label: {
+                Label(L.string("player.stop"), systemImage: "xmark")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 20, weight: .bold))
+        }
+        .accessibilityLabel(L.string("player.more"))
+    }
+
+    // MARK: Stage (2D)
+
+    /// The middle between header and bottom panel: the disc,
+    /// the rack, or — wide with lyrics — the lyrics column
+    /// beside the disc. Portrait lyrics is a full-screen
+    /// overlay instead (see `lyricsOverlay`).
     @ViewBuilder
-    private func panelArea(maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
-        switch panelState {
-        case "lyrics":
+    private func stageContent(wide: Bool, size: CGSize) -> some View {
+        if panelState == "lyrics" && wide {
+            HStack(spacing: 0) {
+                lyricsView
+                    .frame(width: min(560, size.width * 0.4))
+                    .padding(.leading, max(28, size.width * 0.05))
+                    .padding(.top, topInset)
+                    .padding(.bottom, bottomInset)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+                discArea(wide: wide)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else if panelState == "records" {
+            rackArea
+        } else {
+            discArea(wide: wide)
+        }
+    }
+
+    /// The disc, centred in the stage, with Yingxia's caption
+    /// floating under it. The disc fills the stage's short
+    /// side — there is no Yingxia number for a 2D disc (the
+    /// 3D stage sizes it), so the stage itself is the size.
+    private func discArea(wide: Bool) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .bottom) {
+                disc(maxSize: min(geo.size.width, geo.size.height))
+                caption(wide: wide, stageWidth: geo.size.width)
+                    .padding(.bottom, 8)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+
+    /// The rack: the queue as record sleeves (Yingxia has no
+    /// SwiftUI rack — the shelf lives in the 3D stage; this
+    /// is the 2D stand-in). Tap to bring forward, tap again
+    /// to play.
+    private var rackArea: some View {
+        GeometryReader { geo in
+            rack(maxWidth: geo.size.width, maxHeight: geo.size.height)
+        }
+    }
+
+    /// Yingxia's caption, under the front sleeve: title,
+    /// artist, and the status — the waveform + "Now Playing"
+    /// while playing, the queue position otherwise. (Yingxia
+    /// also says "Tap to play"; there is no localised string
+    /// for it yet, so the position stands alone. A tap on the
+    /// caption toggles play.)
+    private func caption(wide: Bool, stageWidth: CGFloat) -> some View {
+        let width = max(120, min(stageWidth * 0.4, stageWidth))
+        let position = queuePosition
+        return VStack(spacing: 3) {
+            Text(player.currentTrack?.title ?? "")
+                .font(.system(size: wide ? 15 : 14, weight: .semibold))
+                .lineLimit(1)
+            Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.65))
+                .lineLimit(1)
+            HStack(spacing: 5) {
+                if player.isPlaying {
+                    Image(systemName: "waveform")
+                    Text(L.string("nowplaying.playingNow"))
+                } else if position.count > 0 {
+                    Text("\(position.index) / \(position.count)")
+                }
+            }
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.white.opacity(0.5))
+            .padding(.top, 2)
+        }
+        .multilineTextAlignment(.center)
+        .frame(width: width)
+        .contentShape(.rect)
+        .onTapGesture { player.togglePlayPause() }
+    }
+
+    /// The current track's place in the play order (1-based)
+    /// and the queue length, for the caption.
+    private var queuePosition: (index: Int, count: Int) {
+        guard let queue = player.queue else { return (0, 0) }
+        let position = queue.order.firstIndex(of: queue.currentIndex) ?? 0
+        return (position + 1, queue.order.count)
+    }
+
+    /// The lyrics lines (Yingxia's `MusicNowPlayingLyrics`).
+    private var lyricsView: some View {
+        Group {
             if let store = player.lyricsStore, player.currentTrack != nil {
                 LyricsPanelView(store: store, player: player, fontSize: 22)
-                    .frame(maxWidth: maxWidth, maxHeight: maxHeight)
             } else {
                 Text(L.string("lyrics.none"))
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.6))
-                    .frame(maxWidth: maxWidth, maxHeight: maxHeight)
             }
-        case "none":
-            Color.clear
-                .frame(maxWidth: maxWidth, maxHeight: maxHeight)
-        default:
-            rack(maxWidth: maxWidth, maxHeight: maxHeight)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// Yingxia's tall lyrics panel: a full-screen overlay
+    /// with a black 0.62 scrim, clearing the header and the
+    /// bottom panel by their measured heights.
+    private func lyricsOverlay(top: CGFloat, bottom: CGFloat) -> some View {
+        lyricsView
+            .padding(.horizontal, 24)
+            .padding(.top, top)
+            .padding(.bottom, bottom)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background { Color.black.opacity(0.62).ignoresSafeArea() }
+            .transition(.opacity)
+    }
+
+    // MARK: Bottom — portrait panel / landscape bar
+
+    /// Yingxia's `phonePanel`: upright, NO glass — a gradient
+    /// only. Title 21 bold / byline 15, scrubber, transport
+    /// 26/72, route picker + repeat.
+    private var phonePanel: some View {
+        VStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(player.currentTrack?.title ?? "")
+                    .font(.system(size: 21, weight: .bold))
+                    .lineLimit(1)
+                Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
+                    .font(.system(size: 15))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            SeekBar(player: player)
+            transport(size: 26, play: 72)
+            HStack {
+                AirPlayButton()
+                    .frame(width: 36, height: 36)
+                    .accessibilityLabel(L.string("nowplaying.airPlay"))
+                Spacer()
+                repeatButton
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 18)
+        .padding(.bottom, 12)
+        .background {
+            LinearGradient(colors: [.clear, .black.opacity(0.45), .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
         }
     }
 
+    /// Yingxia's `phoneBar`: one glass bar, 68pt, radius 24.
+    /// Title column 150, transport 17/44, scrubber, repeat,
+    /// route picker.
+    private var phoneBar: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(player.currentTrack?.title ?? "")
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+                Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(width: 150, alignment: .leading)
+            transport(size: 17, play: 44)
+            SeekBar(player: player)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 14)
+            repeatButton
+            AirPlayButton()
+                .frame(width: 32, height: 32)
+                .accessibilityLabel(L.string("nowplaying.airPlay"))
+        }
+        .padding(.horizontal, 18)
+        .frame(height: 68)
+        .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    /// Yingxia's `transport`: spacing size * 0.9, prev/next
+    /// in size * 1.6 frames, the play button at `play`.
+    private func transport(size: CGFloat, play: CGFloat) -> some View {
+        HStack(spacing: size * 0.9) {
+            Button { player.previousTrack() } label: {
+                Image(systemName: "backward.fill")
+                    .font(.system(size: size))
+                    .frame(width: size * 1.6, height: size * 1.6)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(player.currentTrack == nil)
+            .accessibilityLabel(L.string("player.previous"))
+            playButton(diameter: play)
+            Button { player.nextTrack() } label: {
+                Image(systemName: "forward.fill")
+                    .font(.system(size: size))
+                    .frame(width: size * 1.6, height: size * 1.6)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(player.queue?.hasNext != true)
+            .accessibilityLabel(L.string("player.next"))
+        }
+    }
+
+    /// Yingxia's `MusicSkinPlayButton`: white fill, black ink.
+    /// The glyph is 0.44 of the diameter (our glass button's
+    /// ratio: 28pt in a 64pt circle).
+    private func playButton(diameter: CGFloat) -> some View {
+        Button {
+            if player.errorKey != nil {
+                player.retryCurrentTrack()
+            } else {
+                player.togglePlayPause()
+            }
+        } label: {
+            Group {
+                if player.isResolving {
+                    ProgressView()
+                        .tint(.black)
+                } else {
+                    Image(systemName: player.errorKey != nil ? "arrow.clockwise" : (player.isPlaying ? "pause.fill" : "play.fill"))
+                        .font(.system(size: diameter * 0.44, weight: .semibold))
+                        .foregroundStyle(.black)
+                }
+            }
+            .frame(width: diameter, height: diameter)
+            .background(.white, in: Circle())
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L.string(player.isPlaying ? "player.pause" : "player.play"))
+    }
+
+    /// Yingxia's repeat button: 16pt semibold, white (0.55
+    /// when off), 36pt frame.
+    private var repeatButton: some View {
+        Button { player.cycleRepeatMode() } label: {
+            Image(systemName: player.queue?.repeatMode == .one ? "repeat.1" : "repeat")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle((player.queue?.repeatMode ?? .off) == .off ? .white.opacity(0.55) : .white)
+                .frame(width: 36, height: 36)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L.string("nowplaying.menu.repeat"))
+    }
+
+    // MARK: Rack / disc (2D stand-ins for the 3D stage)
+
     /// The queue as record sleeves: tap to bring forward, tap
-    /// again to play. Wide screens rack vertically, narrow ones
-    /// horizontally.
+    /// again to play.
     @ViewBuilder
     private func rack(maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
         let tracks = rackTracks
@@ -1468,9 +1799,8 @@ struct TurntableSkinView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     ForEach(tracks, id: \.index) { entry in
-                        // Sleeves shrink to the panel instead of
-                        // clipping: the panel is only ~0.38 of
-                        // the middle remainder on outer portrait.
+                        // Sleeves shrink to the stage instead of
+                        // clipping.
                         sleeve(entry.track, index: entry.index, side: max(80, min(120, maxHeight - 16)))
                     }
                 }
@@ -1568,71 +1898,21 @@ struct TurntableSkinView: View {
             .shadow(color: .black.opacity(0.6), radius: 16, y: 8)
         }
     }
+}
 
-    /// Glass panel below: song / position / transport.
-    private var glassPanel: some View {
-        VStack(spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(player.currentTrack?.title ?? "")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
-                        .lineLimit(1)
-                }
-                Spacer()
-                if let errorKey = player.errorKey {
-                    Text(L.string(errorKey))
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .lineLimit(1)
-                }
-            }
-            SeekBar(player: player)
-            HStack {
-                Button {
-                    player.previousTrack()
-                } label: {
-                    Image(systemName: "backward.fill")
-                        .font(.title2)
-                        .foregroundStyle(.white)
-                }
-                Spacer()
-                Button {
-                    if player.errorKey != nil {
-                        player.retryCurrentTrack()
-                    } else {
-                        player.togglePlayPause()
-                    }
-                } label: {
-                    if player.errorKey != nil {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 36))
-                            .foregroundStyle(.white)
-                    } else if player.isResolving {
-                        ProgressView()
-                            .scaleEffect(1.4)
-                            .tint(.white)
-                    } else {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 36))
-                            .foregroundStyle(.white)
-                    }
-                }
-                Spacer()
-                Button {
-                    player.nextTrack()
-                } label: {
-                    Image(systemName: "forward.fill")
-                        .font(.title2)
-                        .foregroundStyle(.white)
-                }
+/// Yingxia's `measure`: report a view's height (+ `extra`, +
+/// its safe-area insets when asked) into a binding, so the
+/// lyrics panel knows how much room the chrome leaves.
+private extension View {
+    func measure(_ height: Binding<CGFloat>, extra: CGFloat, includesSafeArea: Bool) -> some View {
+        background {
+            GeometryReader { proxy in
+                let value = proxy.size.height + extra + (includesSafeArea ? proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom : 0)
+                Color.clear
+                    .onAppear { height.wrappedValue = value }
+                    .onChange(of: value) { height.wrappedValue = $0 }
             }
         }
-        .padding(16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
     }
 }
+

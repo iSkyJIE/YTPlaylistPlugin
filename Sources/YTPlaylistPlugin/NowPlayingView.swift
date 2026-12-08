@@ -1,65 +1,74 @@
-// MARK: - Full-screen Now Playing (1.0.9 rewrite, Yingxia §3)
+// MARK: - Full-screen Now Playing (1.0.26 faithful port)
 //
-// Standard page after Yingxia `MusicNowPlayingScreen` (GPL-3.0 —
-// structure studied and adapted; this plugin is AGPL-3.0):
-//   - Full-screen presentation via `fullScreenCover` (no iOS 26
-//     zoom transition — deployment target is iOS 16).
-//   - Portrait, 28pt side margins, top to bottom: the cover
-//     is Yingxia's flexible square placeholder
-//     (`Color.clear.aspectRatio(1)`) with the artwork drawn
-//     over the page by matched geometry (1.0.22 restores
-//     Yingxia's mechanism — the 1.0.16 overlay-on-placeholder
-//     rendered the artwork wide on device); title row (title .title3 bold +
-//     artist .title3 grey, heart + "..." menu right); thin
-//     scrubber (7pt, 12pt while dragging); fixed 26pt status
-//     row (failure amber / "finding best channel" / sleep
-//     badge + repeat button, Off = two hand-drawn right
-//     arrows); 84pt transport row; 40pt volume row (hidden
-//     1x1 MPVolumeView really changes the system volume);
-//     50pt bottom bar (lyrics / AirPlay / Up Next, three
-//     equal parts). The close chevron + grabber live in a
-//     top overlay, NOT in the VStack; page padding is the
-//     fixed Yingxia numbers (horizontal 28, top 56
-//     sideways-or-panel / 30, bottom 6) with NO
-//     safeAreaInsets — the 1.0.9 page computed a fixed
-//     cover box and padded by safeAreaInsets, and clipped
-//     on short Duo screens (1.0.10 fix, per Jack's device
-//     report). Lyrics / Up Next panels replace the cover
-//     position; the cover shrinks to the title row.
-//     Landscape (`verticalSizeClass == .compact`) is two
-//     columns: cover full height left, title + controls
-//     right, panels in the right column.
-//   - Background: blurred cover, slow breathing, average-cover
-//     colour gradient (black mix 0.2 top → 0.62 bottom). The whole
-//     page is forced dark with white foreground.
+// The standard page is a line-for-line port of Yingxia's
+// `MusicNowPlayingScreen.standard` (GPL-3.0, jo32/tvbox-silicon;
+// this plugin is AGPL-3.0), not a redraw: the same Group, the
+// same overlay order, the same numbers. 1.0.9–1.0.25 each redrew
+// the layout and Jack rejected all fifteen on device, so 1.0.26
+// copies Yingxia's code and adapts only type names (Yingxia's
+// store -> PlayerViewModel), unavailable APIs, and Jack's rule
+// that glass/studio stay themselves sideways (Yingxia forces
+// standard sideways except turntable; Jack explicitly rejects
+// that for Aloha).
+//
+// Yingxia's structure, in order:
+//   - `sideways` is `verticalSizeClass == .compact` from the
+//     environment — no GeometryReader, no container frame, no
+//     passed sizes, no safe-area ignore on the page. The page
+//     is laid out by the presentation itself.
+//   - Portrait: VStack(spacing: 0) { panel ? compact header +
+//     panel : Spacer(12) + EMPTY square placeholder + Spacer(12)
+//     + full header; controls }. Landscape: HStack(spacing: 28)
+//     { placeholder | right column; panel ? left column +
+//     panel }.
+//   - The cover is an EMPTY `Color.clear.aspectRatio(1, .fit)`
+//     placeholder holding the matched-geometry source; the
+//     artwork is drawn ONCE in a Group-level `.overlay`, before
+//     padding, with `matchedGeometryEffect(isSource: false)`.
+//     No image ever lives inside a box: 1.0.25 put the
+//     AsyncImage inside the square box and the loaded image's
+//     intrinsic 16:9 drove the layout on device
+//     (place 490x274 / 530x297 / 832x465 / 774x433).
+//   - Padding: horizontal 28, top 56 sideways-or-panel / 30,
+//     bottom 6. Close chevron + grabber in a top overlay (16
+//     horizontal, 8 top; grabber itself +8 top). Background:
+//     blurred cover + average-colour gradient (black 0.2 top
+//     -> 0.62 bottom), ignoresSafeArea. Forced dark, white
+//     foreground/tint. `.presentationDragIndicator(.visible)`.
+//     (Yingxia's `.presentationBackground` is sheet-only and
+//     dead in our fullScreenCover; the gradient is already the
+//     page background.)
+//   - Controls in Yingxia's order/paddings: scrubber top 16,
+//     status row (26pt fixed, top 2), transport (84pt, 72pt
+//     control frames), volume top 4, bottom bar 50pt.
+//   - The opening is Yingxia's `MusicNowPlayingOpening` +
+//     `PresentationLanded`: the player is built only once the
+//     presented screen has come to rest (transition
+//     coordinator / display link following the window layer to
+//     within 1.5pt of full size / viewDidAppear / 1s fallback),
+//     never after a fixed sleep. 1.0.25 built after a fixed
+//     0.25s sleep — mid-transition, at a half-way size.
+//   - The DBG readout stays ON (1.0.26): it is read by
+//     non-layout background GeometryReaders only. It never
+//     feeds layout — 1.0.25's root GeometryReader +
+//     containerSize state + explicit frames + passed sizes
+//     were themselves a deviation from Yingxia and did not
+//     control the layout on device (standard shifted ~+300pt
+//     right, glass left, studio right, all with a correct
+//     DBG container).
 //   - Skins (glass / studio / turntable) live in
-//     MusicPlayerSkins.swift; this file keeps the standard page
-//     plus the shared subviews the skins reuse (SeekBar,
-//     VolumeBar, AirPlayButton, UpNextPanelView).
+//     MusicPlayerSkins.swift, ported the same way; this file
+//     keeps the standard page plus the shared subviews the
+//     skins reuse (SeekBar, VolumeBar, AirPlayButton,
+//     UpNextPanelView).
 //
-// Sizing is Yingxia's flexible layout again (1.0.19 — the
-// 1.0.18 explicit frames were the wrong fix: Jack 2026-12-07
-// 23:08 HST, both orientations still the wrong size, and the
-// "..." menu back to not scrolling). The container was NOT
-// the problem after all: 1.0.21 proved it — the host-root
-// presenter mounted (strip tap worked) and the sizes were
-// still wrong, so the bug is in this layout itself. What
-// 1.0.21's screenshots measured (2026-12-08 01:05 HST):
-// cover 437x280 instead of square, title cut at the left,
-// pause 42pt off-centre (opposite ways in the two
-// orientations), portrait stack laid out in a landscape
-// screen. 1.0.22 restores Yingxia's exact cover mechanism
-// (matched geometry — the 1.0.16 overlay-on-placeholder is
-// what rendered the artwork wide), reads sideways from the
-// container's real size (the live traits went stale just
-// like the environment ones), and ignores the horizontal
-// safe area (the rows laid out as if the container were
-// 84pt narrower than the screen, on a side that flips
-// with orientation). The covers live on the host-root
-// presenter (always mounted, from plugin load), and the
-// unfold orientation re-evaluation lives at the root view
-// (Yingxia RootView #3094, real refresh — see
-// LiveScene.swift). PlayerViewModel stays the single
+// Known gaps vs Yingxia (not claimed): no crossfade in the
+// artwork (AsyncImage, no MusicLargeArtwork fades); no zoom
+// transition from the mini player; no lyrics timing bar in
+// the panel; the volume row is our VolumeBridge slider, not
+// Yingxia's MusicVolumeSlider SystemSlider (same behaviour);
+// the wait screen uses a large ProgressView, not Yingxia's
+// BreathingField dots. PlayerViewModel stays the single
 // source of truth; this view only reads and sends commands.
 
 import SwiftUI
@@ -84,37 +93,43 @@ struct NowPlayingView: View {
     @State private var showingSongInfo = false
     @State private var breathing = false
     @StateObject private var averageColor = CoverAverageColor()
-    /// Yingxia's `sideways`: `verticalSizeClass == .compact`.
-    /// Read from the container's real size (1.0.22 —
-    /// GeometryReader, width > height): after unfolding Duo,
-    /// SwiftUI's `@Environment` on a view can still hold the
-    /// outer display's compact class (#1967, #1528, #2103),
-    /// and 1.0.21 proved the live scene traits go stale the
-    /// same way (portrait stack in a landscape screen). The
-    /// inherited class is only the fallback before the first
-    /// geometry report.
-    @Environment(\.verticalSizeClass) private var inheritedVertical
-    /// The container's real size, from a GeometryReader
-    /// (1.0.22). `sideways` is the container being wider
-    /// than tall — ground truth, immune to the stale size
-    /// classes that made 1.0.21 lay the portrait stack out
-    /// in a landscape screen.
-    @State private var containerSize: CGSize?
-    /// Temporary diagnostic readout (1.0.23): the container's
-    /// safe-area insets and the cover placeholder's real
-    /// size, read off a screenshot. Fourteen versions
-    /// (1.0.9–1.0.22) guessed the layout and all failed on
-    /// device — this build measures instead of guessing.
+    /// Yingxia's matched-geometry namespace for the cover:
+    /// the empty placeholder (and the 64pt compact slot)
+    /// are the source, the page-level artwork overlay is
+    /// `isSource: false`.
+    @Namespace private var cover
+    /// Yingxia's `sideways`, verbatim: the environment
+    /// vertical size class. 1.0.21/1.0.22 read it from a
+    /// GeometryReader / live traits instead, on the theory
+    /// the environment class goes stale on Duo after
+    /// unfolding — but the container-geometry sideways was
+    /// itself a deviation, and 1.0.25 (which used it, plus a
+    /// root GeometryReader, explicit frames and passed sizes)
+    /// still failed on device in every morphology. 1.0.26
+    /// copies Yingxia: the environment class, nothing else.
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    private var sideways: Bool { verticalSizeClass == .compact }
+
+    /// The page is always presented full-screen here, so
+    /// Yingxia's `coversScreen` is true.
+    private var coversScreen: Bool { true }
+
+    /// Temporary diagnostic readout (1.0.23, kept ON for
+    /// 1.0.26): the container's size and safe-area insets
+    /// and the cover placeholder's real size, read off a
+    /// screenshot. These are filled ONLY by non-layout
+    /// background GeometryReaders (see `body` and
+    /// `coverPlaceholder`) and NEVER feed layout — the
+    /// 1.0.25 root GeometryReader + containerSize state +
+    /// explicit frames + passed sizes were a deviation from
+    /// Yingxia that did not control the layout on device.
     /// Remove once the layout is proven.
+    @State private var containerSize: CGSize?
     @State private var safeInsets = EdgeInsets()
     @State private var placeholderSize: CGSize?
     @Environment(\.displayScale) private var displayScale
     @Environment(\.horizontalSizeClass) private var inheritedHorizontal
-
-    private var sideways: Bool {
-        if let containerSize { return containerSize.width > containerSize.height }
-        return inheritedVertical == .compact
-    }
 
     /// Temporary 1.0.23 diagnostic readout: container size,
     /// safe-area insets, size classes, the sideways decision
@@ -134,7 +149,7 @@ struct NowPlayingView: View {
         }
         return VStack(alignment: .leading, spacing: 2) {
             Text("DBG \(Int(size.width))x\(Int(size.height)) safe L\(Int(safeInsets.leading)) R\(Int(safeInsets.trailing)) T\(Int(safeInsets.top)) B\(Int(safeInsets.bottom))")
-            Text("DBG V:\(label(inheritedVertical)) H:\(label(inheritedHorizontal)) side:\(sideways ? "Y" : "N") x\(displayScale) place:\(Int(place.width))x\(Int(place.height))")
+            Text("DBG V:\(label(verticalSizeClass)) H:\(label(inheritedHorizontal)) side:\(sideways ? "Y" : "N") x\(displayScale) place:\(Int(place.width))x\(Int(place.height))")
         }
         .font(.system(size: 11, weight: .bold, design: .monospaced))
         .foregroundStyle(.yellow)
@@ -143,44 +158,29 @@ struct NowPlayingView: View {
     }
 
     var body: some View {
-        // 1.0.19: the page is presented from the host-root
-        // presenter (see YTPlaylistModule), so its container
-        // is the host window and Yingxia's flexible layout
-        // holds — the 1.0.18 explicit frames were the wrong
-        // fix (Jack 2026-12-07 23:08: both orientations still
-        // the wrong size, "..." menu back to not scrolling).
-        // Portrait/landscape comes from the container's real
-        // size (GeometryReader, 1.0.22), never from size
-        // classes: 1.0.21 laid the portrait stack out in a
-        // landscape screen, so the live traits are stale
-        // here just like the environment ones (Yingxia
-        // #1967). The page also ignores the horizontal safe
-        // area (1.0.22): on Jack's device the rows laid out
-        // as if the container were 84pt narrower than the
-        // screen, on a side that flips with orientation
-        // (pause 42pt off-centre, opposite ways) — the
-        // outer screen's side inset is not opaque (the cover
-        // shows at x=0), so the full window width is the
-        // right layout width; the fixed 28pt padding still
-        // keeps content off the physical edges, and the
-        // vertical safe area stays respected (close button
-        // under the island would be worse).
-        GeometryReader { proxy in
-            ZStack {
-                standardBackground
-                content()
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onAppear {
-                containerSize = proxy.size
-                safeInsets = proxy.safeAreaInsets
-            }
-            .onChange(of: proxy.size) { newSize in
-                containerSize = newSize
-                safeInsets = proxy.safeAreaInsets
+        // 1.0.26: Yingxia's page has NO root GeometryReader,
+        // no explicit container frame and no safe-area ignore
+        // — the page is laid out by the presentation itself
+        // (host-root fullScreenCover, see YTPlaylistModule).
+        // The 1.0.25 root GeometryReader + containerSize state
+        // + explicit frames + passed sizes were a deviation
+        // that did not control the layout on device. The only
+        // GeometryReader left here is in `.background` below:
+        // it fills the DBG readout and never feeds layout.
+        content()
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear {
+                        containerSize = proxy.size
+                        safeInsets = proxy.safeAreaInsets
+                    }
+                    .onChange(of: proxy.size) { newSize in
+                        containerSize = newSize
+                        safeInsets = proxy.safeAreaInsets
+                    }
             }
         }
-        .ignoresSafeArea(edges: .horizontal)
         .overlay(alignment: .top) {
             // Temporary 1.0.23 diagnostic readout (see the
             // state above): the real numbers on screen, so a
@@ -220,65 +220,43 @@ struct NowPlayingView: View {
 
     @ViewBuilder
     private func content() -> some View {
-        // 1.0.25: no more forcing the standard layout when
-        // sideways. Yingxia does force it
-        // (MusicNowPlayingScreen `shown`: sideways &&
-        // skin != .turntable ? .standard), but Jack wants the
+        // 1.0.26: no forcing, no pinning. Yingxia forces the
+        // standard layout sideways except turntable
+        // (MusicNowPlayingScreen `shown`), but Jack wants the
         // chosen skin to stay itself in landscape — glass and
         // studio turning into standard on rotate is the bug he
         // reported (2026-12-08 01:53 / 01:55 HST). Each skin
-        // lays out in both orientations now.
-        // The page and skins are also pinned to the root's
-        // measured container (the DBG numbers: outer 466x644 /
-        // 678x432, inner 951x635 / 669x835). The 1.0.23
-        // screenshots proved the player was NOT in the correct
-        // area: the glass card sat at x≈260 in a 466 container,
-        // the studio content was pushed off the right edge, the
-        // standard cover sat on a stale frame — each skin was
-        // laying out in a wider, wrong area. So the correct
-        // area is passed down from the root (which the DBG
-        // proves right) instead of trusting each skin's own
-        // GeometryReader.
+        // lays out in both orientations, from its own
+        // GeometryReader where Yingxia has one, and nothing is
+        // passed down: the 1.0.25 pinning (root containerSize
+        // + explicit frames + passed sizes) was a deviation
+        // from Yingxia and did not control the layout.
         switch player.presentedStyle {
         case .standard:
             standardPage
-                .frame(width: containerSize?.width, height: containerSize?.height)
         case .glass:
-            GlassSkinView(player: player, containerSize: containerSize, safeInsets: safeInsets)
+            GlassSkinView(player: player)
         case .studio:
-            StudioSkinView(player: player, containerSize: containerSize)
+            StudioSkinView(player: player)
         case .turntable:
-            TurntableSkinView(player: player, containerSize: containerSize, safeInsets: safeInsets)
+            TurntableSkinView(player: player)
         }
     }
 
-    // MARK: - Standard page (Yingxia `standard`, 1.0.10)
+    // MARK: - Standard page (Yingxia `standard`, 1.0.26)
 
-    /// Yingxia's exact structure: portrait / landscape stack,
-    /// the cover as a flexible square box with the artwork
-    /// drawn INSIDE it (1.0.25 — the 1.0.22 page-level overlay
-    /// + matched geometry put the cover on a stale frame:
-    /// Jack's 1.0.23 screenshots showed the cover shifted
-    /// right and cut at the edge while the rows were in the
-    /// right place, and the inner-portrait placeholder read
-    /// 704x704 in a 669 container, which no live layout can
-    /// produce. The box's frame comes from the layout itself
-    /// — `aspectRatio(1, .fit)` in the padded column — and the
-    /// image fills it, clipped, so no cross-view frame cache
-    /// can ever move it again. The shrink-to-the-64pt-slot
-    /// animation is gone (it was the reason for matched
-    /// geometry); the cover simply appears in the slot when a
-    /// panel opens), fixed page padding (horizontal 28, top 56
-    /// sideways-or-panel / 30, bottom 6 — horizontal safe area
-    /// ignored, 1.0.22, vertical respected), and the close
-    /// chevron + grabber in a top overlay, never inside the
-    /// VStack. The page is always presented full-screen here,
-    /// so Yingxia's `coversScreen` is true. (1.0.16 inlined
-    /// the artwork itself, and the loaded image's pixel size
-    /// drove the layout — sideways it pushed the controls off
-    /// the screen, leaving only the cover. The image now lives
-    /// inside the box with an explicit frame and clipping, so
-    /// its pixel size cannot drive anything.)
+    /// Yingxia's `standard(music)`, verbatim in structure
+    /// and numbers: the portrait/landscape stack in a Group,
+    /// the artwork drawn ONCE in a Group-level overlay BEFORE
+    /// padding, fixed padding (horizontal 28, top 56
+    /// sideways-or-panel / 30, bottom 6), white foreground
+    /// and tint, the close chevron + grabber in a top overlay
+    /// (only when coversScreen — always true here), the
+    /// blurred-cover background ignoring the safe area,
+    /// forced dark, `.presentationDragIndicator(.visible)`.
+    /// Yingxia's `.presentationBackground` is sheet-only and
+    /// dead in our fullScreenCover; the same gradient is
+    /// already the page background (see `standardBackground`).
     private var standardPage: some View {
         Group {
             if sideways {
@@ -287,44 +265,61 @@ struct NowPlayingView: View {
                 portraitContent
             }
         }
+        .overlay { artworkOverlay }
+        // The full-screen close button sits in the top overlay
+        // (8pt + 40pt). A sideways cover, or the small cover
+        // beside the title with a panel open, starts at the
+        // very top of the content, so both must clear that row:
+        // otherwise the button lands on the artwork (#4532).
         .padding(.horizontal, 28)
-        .padding(.top, sideways || panel != .none ? 56 : 30)
+        .padding(.top, coversScreen && (sideways || panel != .none) ? 56 : 30)
         .padding(.bottom, 6)
+        .foregroundStyle(.white)
+        .tint(.white)
         .overlay(alignment: .top) {
-            HStack {
-                Button {
-                    player.closeNowPlaying()
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(width: 40, height: 40)
-                        .background(.white.opacity(0.14), in: Circle())
+            if coversScreen {
+                HStack {
+                    Button {
+                        player.closeNowPlaying()
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(width: 40, height: 40)
+                            .background(.white.opacity(0.14), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L.string("player.close"))
+                    Spacer(minLength: 0)
+                    grabber
+                    Spacer(minLength: 0)
+                    Color.clear.frame(width: 40, height: 40)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L.string("player.close"))
-                Spacer(minLength: 0)
-                grabber
-                Spacer(minLength: 0)
-                Color.clear.frame(width: 40, height: 40)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
         }
+        .background { standardBackground.ignoresSafeArea() }
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(coversScreen ? .dark : nil)
+        .presentationDragIndicator(.visible)
     }
 
-    /// The centred grabber capsule in the top overlay row.
+    /// The centred grabber capsule in the top overlay row
+    /// (Yingxia: white 0.35, 36x5, +8pt top of its own).
     private var grabber: some View {
         Capsule()
             .fill(.white.opacity(0.35))
             .frame(width: 36, height: 5)
+            .padding(.top, 8)
+            .accessibilityHidden(true)
     }
 
     // MARK: - Standard portrait
 
-    /// Yingxia portrait: no panel — the flexible square
-    /// cover placeholder between two spacers, then the full
-    /// header, then the controls. Panel open — the compact
-    /// header first, then the panel in the cover's place.
+    /// Yingxia portrait: no panel — the EMPTY square cover
+    /// placeholder between two spacers, then the full header,
+    /// then the controls. Panel open — the compact header
+    /// first, then the panel in the cover's place.
     private var portraitContent: some View {
         VStack(spacing: 0) {
             if panel != .none {
@@ -332,7 +327,7 @@ struct NowPlayingView: View {
                 panelView
             } else {
                 Spacer(minLength: 12)
-                coverBox
+                coverPlaceholder
                 Spacer(minLength: 12)
                 header(compact: false)
             }
@@ -343,9 +338,9 @@ struct NowPlayingView: View {
     // MARK: - Standard landscape
 
     /// Yingxia landscape: two columns, 28pt apart. No panel —
-    /// the flexible square cover placeholder on the left,
-    /// title + controls on the right. Panel open — compact
-    /// header + controls on the left, the panel on the right.
+    /// the EMPTY square cover placeholder on the left, title
+    /// + controls on the right. Panel open — compact header +
+    /// controls on the left, the panel on the right.
     private var landscapeContent: some View {
         HStack(spacing: 28) {
             if panel != .none {
@@ -357,7 +352,7 @@ struct NowPlayingView: View {
                 .frame(maxWidth: .infinity)
                 panelView
             } else {
-                coverBox
+                coverPlaceholder
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     header(compact: false)
@@ -414,48 +409,48 @@ struct NowPlayingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// The cover as a flexible square box (Yingxia's cover
-    /// area): the box's frame comes from the layout —
-    /// `aspectRatio(1, .fit)` in the padded column — and the
-    /// image fills it, clipped, so its pixel size cannot drive
-    /// the layout and no cross-view frame cache can move it
-    /// (1.0.25; see `standardPage`). The image steps back to
-    /// 0.84x while paused on a spring, inside the box. The
-    /// background GeometryReader only reports the box's size
-    /// for the 1.0.23 diagnostic readout; it does not affect
-    /// layout.
-    private var coverBox: some View {
-        ZStack {
-            Color.secondary.opacity(0.2)
-            coverImage
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .scaleEffect(player.isPlaying || player.isResolving ? 1 : 0.84)
-                .animation(.spring(response: 0.5, dampingFraction: 0.72), value: player.isPlaying)
-        }
-        .aspectRatio(1, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .shadow(color: .black.opacity(0.35), radius: 16, y: 14)
-        .background {
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { placeholderSize = proxy.size }
-                    .onChange(of: proxy.size) { newSize in placeholderSize = newSize }
+    /// Yingxia's cover slot: EMPTY. `Color.clear` with a 1:1
+    /// aspect holds the matched-geometry source; the artwork
+    /// is drawn by `artworkOverlay` over the whole page and
+    /// lands here by matched geometry. Nothing in this slot
+    /// has an image in it, so a loaded image's intrinsic
+    /// size can never drive the layout — 1.0.25 put the
+    /// AsyncImage inside the box and the 16:9 intrinsic size
+    /// drove it on device (place 490x274 / 530x297 /
+    /// 832x465 / 774x433). The background GeometryReader only
+    /// reports the slot's size for the DBG readout; it does
+    /// not affect layout.
+    private var coverPlaceholder: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .matchedGeometryEffect(id: "cover", in: cover)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { placeholderSize = proxy.size }
+                        .onChange(of: proxy.size) { newSize in placeholderSize = newSize }
+                }
             }
-        }
-        .allowsHitTesting(false)
     }
 
-    /// The cover image itself (no frame of its own — the
-    /// caller gives it one), used inside `coverBox` and
-    /// `coverThumb`.
-    private var coverImage: some View {
-        Group {
-            if let cover = player.currentTrack?.coverURL {
-                AsyncImage(url: cover) { image in
+    /// Yingxia's `artwork(music)`: the cover, drawn once over
+    /// the page at the place laid out for it — large above the
+    /// title, or small beside it while a panel is open. Large
+    /// = no panel: corner radius 12, shadow black 0.35 / r16 /
+    /// y14; small: 8, 0.3 / r8 / y5. The large cover steps
+    /// back to 0.84x while paused, on a spring (response 0.5,
+    /// damping 0.72). It stays opaque and keeps its image
+    /// while it moves between the two places. No crossfade:
+    /// Yingxia's MusicLargeArtwork fades between lookups and
+    /// we have no equivalent — AsyncImage swaps in place.
+    private var artworkOverlay: some View {
+        let large = panel == .none
+        return Group {
+            if let coverURL = player.currentTrack?.coverURL {
+                AsyncImage(url: coverURL) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
-                    Color.secondary.opacity(0.2)
+                    Color.clear
                 }
             } else {
                 Image(systemName: "music.note")
@@ -463,20 +458,12 @@ struct NowPlayingView: View {
                     .foregroundStyle(.white.opacity(0.7))
             }
         }
-    }
-
-    /// The 64pt cover slot shown in the compact header when a
-    /// panel is open: the image fills the fixed frame, clipped
-    /// (1.0.25 — the 1.0.22 matched-geometry slot is gone with
-    /// the rest of the namespace; the cover simply appears
-    /// here when a panel opens).
-    private var coverThumb: some View {
-        coverImage
-            .frame(width: 64, height: 64)
-            .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .shadow(color: .black.opacity(0.3), radius: 8, y: 5)
-            .allowsHitTesting(false)
+        .clipShape(RoundedRectangle(cornerRadius: large ? 12 : 8))
+        .shadow(color: .black.opacity(large ? 0.35 : 0.3), radius: large ? 16 : 8, y: large ? 14 : 5)
+        .scaleEffect(!large || player.isPlaying || player.isResolving ? 1 : 0.84)
+        .animation(.spring(response: 0.5, dampingFraction: 0.72), value: player.isPlaying)
+        .matchedGeometryEffect(id: "cover", in: cover, isSource: false)
+        .allowsHitTesting(false)
     }
 
     // MARK: - Background
@@ -519,13 +506,14 @@ struct NowPlayingView: View {
     /// 14pt bottom padding. Full: title `.title3` bold,
     /// artist `.title3` secondary, heart 24pt, menu glyph 22pt.
     /// The "..." button is a 40pt circle (white 0.16) in both.
-    /// 1.0.25: the small slot is the artwork itself in an
-    /// explicit 64x64 frame (`coverThumb`) — the 1.0.22
-    /// matched-geometry slot is gone with the namespace.
+    /// 1.0.26: the small slot is an EMPTY 64x64 clear frame
+    /// holding the matched-geometry source (Yingxia verbatim)
+    /// — the artwork overlay lands here while a panel is open.
     private func header(compact: Bool) -> some View {
         HStack(spacing: 14) {
             if compact {
-                coverThumb
+                Color.clear.frame(width: 64, height: 64)
+                    .matchedGeometryEffect(id: "cover", in: cover)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.currentTrack?.title ?? "")
@@ -687,46 +675,64 @@ struct NowPlayingView: View {
 
     // MARK: - Status row
 
-    /// Fixed 26pt: failure text (amber) / "finding the best
-    /// channel…" / sleep timer badge; repeat button on the right
+    /// Yingxia's `playbackStatus`: a fixed 26pt row (the
+    /// repeat button's 44pt tap area overhangs it instead of
+    /// pushing the transport down). Failure amber / "finding
+    /// the best channel…" / a 20pt clear space when there is
+    /// nothing to say; sleep timer badge; repeat on the right
     /// (Off = two hand-drawn right arrows, All / One = system
-    /// symbols), tapping cycles Off → All → One.
+    /// symbols 15pt semibold, all white), tapping cycles
+    /// Off → All → One. Hidden while Up Next is open — the
+    /// queue has its own repeat button there.
     private var statusRow: some View {
-        HStack {
+        HStack(spacing: 8) {
             statusText
-            Spacer()
-            Button {
-                player.cycleRepeatMode()
-            } label: {
-                repeatButtonLabel
+            sleepBadge
+            Spacer(minLength: 0)
+            if panel != .upNext {
+                Button {
+                    player.cycleRepeatMode()
+                } label: {
+                    repeatButtonLabel
+                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.string("nowplaying.menu.repeat"))
             }
-            .accessibilityLabel(L.string("nowplaying.menu.repeat"))
         }
-        .frame(height: 26)
+        .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26, alignment: .leading)
+        .padding(.top, 2)
     }
 
     @ViewBuilder
     private var statusText: some View {
-        if let errorKey = player.errorKey {
-            Text(L.string(errorKey))
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.orange)
-                .lineLimit(1)
-        } else if player.isResolving {
-            Text(L.string("nowplaying.resolving"))
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.7))
-                .lineLimit(1)
-        } else if let remaining = player.sleepTimerRemaining {
+        Group {
+            if let errorKey = player.errorKey {
+                Text(L.string(errorKey))
+                    .foregroundStyle(.orange)
+            } else if player.isResolving {
+                Text(L.string("nowplaying.resolving"))
+                    .foregroundStyle(.secondary)
+            } else {
+                Color.clear.frame(width: 20)
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .monospacedDigit()
+        .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private var sleepBadge: some View {
+        if let remaining = player.sleepTimerRemaining {
             Label(formatSleep(remaining), systemImage: "moon.zzz.fill")
-                .font(.caption2.weight(.semibold))
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2)
                 .background(.white.opacity(0.16), in: Capsule())
                 .monospacedDigit()
-        } else {
-            Text("")
         }
     }
 
@@ -735,13 +741,15 @@ struct NowPlayingView: View {
         switch player.queue?.repeatMode ?? .off {
         case .off:
             RepeatOffIcon()
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(.white)
         case .all:
             Image(systemName: "repeat")
-                .foregroundStyle(Color.accentColor)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
         case .one:
             Image(systemName: "repeat.1")
-                .foregroundStyle(Color.accentColor)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
         }
     }
 
@@ -751,60 +759,69 @@ struct NowPlayingView: View {
 
     // MARK: - Transport row
 
-    /// 84pt: previous 30pt / play-pause 44pt in a 72pt frame /
-    /// next 30pt. On failure the middle becomes retry; while
-    /// resolving it becomes a large spinner.
+    /// Yingxia's `transport`: 84pt, Spacers at both ends
+    /// and between. Previous 30pt / play-pause 44pt / next
+    /// 30pt, each in a 72pt frame (taps only near the glyph).
+    /// On failure the middle becomes retry 36pt; while
+    /// resolving it becomes a large spinner in a 72pt frame.
     private var transportRow: some View {
         HStack {
-            Button {
+            Spacer()
+            transportControl("backward.fill", size: 30, label: L.string("player.previous")) {
                 player.previousTrack()
-            } label: {
-                Image(systemName: "backward.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(.white)
             }
             .disabled(player.currentTrack == nil)
             Spacer()
-            Button {
+            Group {
                 if player.errorKey != nil {
-                    player.retryCurrentTrack()
-                } else {
-                    player.togglePlayPause()
-                }
-            } label: {
-                if player.errorKey != nil {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 40))
-                        .foregroundStyle(.white)
+                    transportControl("arrow.clockwise", size: 36, label: L.string("player.retry")) {
+                        player.retryCurrentTrack()
+                    }
                 } else if player.isResolving {
                     ProgressView()
-                        .scaleEffect(1.6)
+                        .controlSize(.large)
                         .tint(.white)
+                        .frame(width: 72, height: 72)
                 } else {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 44))
-                        .foregroundStyle(.white)
+                    transportControl(player.isPlaying ? "pause.fill" : "play.fill", size: 44, label: L.string(player.isPlaying ? "player.pause" : "player.play")) {
+                        player.togglePlayPause()
+                    }
+                    .playPauseSymbolTransition()
                 }
             }
-            .frame(width: 72, height: 72)
             .disabled(player.currentTrack == nil)
             Spacer()
-            Button {
+            transportControl("forward.fill", size: 30, label: L.string("player.next")) {
                 player.nextTrack()
-            } label: {
-                Image(systemName: "forward.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(.white)
             }
             .disabled(player.currentTrack == nil)
+            Spacer()
         }
         .frame(height: 84)
+    }
+
+    /// Yingxia's `control`: a 72pt frame for even spacing,
+    /// but taps land only near the glyph — a full-frame hit
+    /// area fired when viewers tapped well away from the
+    /// button (#4064).
+    private func transportControl(_ symbol: String, size: CGFloat, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size))
+                .foregroundStyle(.white)
+                .frame(width: 72, height: 72)
+                .contentShape(Rectangle().inset(by: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     // MARK: - Bottom bar
 
     /// 50pt, three equal parts: lyrics / AirPlay / Up Next.
-    /// Selected: white 0.9 circle + coloured icon.
+    /// Selected: white 0.9 circle + the average cover colour
+    /// darkened by 0.4 (Yingxia's `toggle`); unselected:
+    /// secondary. Glyph `.body` semibold in a 40pt frame.
     private var bottomBar: some View {
         HStack(spacing: 0) {
             bottomBarButton(
@@ -846,8 +863,8 @@ struct NowPlayingView: View {
                         .frame(width: 40, height: 40)
                 }
                 Image(systemName: systemName)
-                    .font(.title3)
-                    .foregroundStyle(isSelected ? Color.accentColor : .white.opacity(0.6))
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(isSelected ? averageColor.color.darkened(by: 0.4) : .secondary)
             }
             .frame(maxWidth: .infinity)
         }
@@ -858,52 +875,202 @@ struct NowPlayingView: View {
 
 }
 
-// MARK: - Now Playing opening (1.0.14)
+// MARK: - Now Playing opening (1.0.26)
 //
-// The full-screen player while it opens, after Yingxia's
-// `MusicNowPlayingOpening`: the page is built only once the
-// cover has landed, so it is never laid out mid-transition at
-// a half-way size. Until then the dark ground, a close button
-// and the loading dots — the user is never stuck on a blank
-// screen. The 0.25s matches the fade Yingxia uses.
+// Yingxia's `MusicNowPlayingOpening` + `PresentationLanded`,
+// ported verbatim where the platform allows: the player is
+// built only once the presented screen has come to rest, so
+// it is never laid out mid-transition at a half-way size.
+// Until then the skin's own ground with a loading spinner —
+// the user is never stuck on a blank screen. 1.0.25 built
+// after a fixed 0.25s `Task.sleep`, i.e. mid-transition, at
+// a half-way size — a concrete candidate for the stale/wrong
+// frames on device. Two adaptations: `withAnimation
+// (completion:)` is iOS 17+, so on iOS 16 the fade-out is
+// timed by hand (0.25s); the wait screen uses a large
+// ProgressView, not Yingxia's BreathingField dots (we have
+// no dot field). No zoom transition from the mini player
+// (iOS 26, no namespace wired here).
 struct NowPlayingOpening: View {
     @ObservedObject var player: PlayerViewModel
-    @State private var landed = false
+    @State private var phase = Phase.opening
+    @StateObject private var averageColor = CoverAverageColor()
+
+    /// The dots alone, then the player fading in over them,
+    /// then the player alone (the spinner and its clock gone).
+    private enum Phase { case opening, fading, open }
 
     var body: some View {
         ZStack {
-            if landed {
+            if phase != .open {
+                NowPlayingWait(player: player, tint: averageColor.color)
+            }
+            if phase != .opening {
                 NowPlayingView(player: player)
                     .transition(.opacity)
-            } else {
-                Color.black.ignoresSafeArea()
-                VStack {
-                    HStack {
-                        Button { player.closeNowPlaying() } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 16, weight: .semibold))
-                                .frame(width: 40, height: 40)
-                                .background(.white.opacity(0.14), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.white)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    Spacer()
-                    ProgressView()
-                        .tint(.white)
-                    Spacer()
+            }
+        }
+        .background {
+            PresentationLanded {
+                guard phase == .opening else { return }
+                withAnimation(.easeOut(duration: 0.25)) { phase = .fading }
+                Task {
+                    try? await Task.sleep(for: .seconds(0.25))
+                    if phase == .fading { phase = .open }
                 }
             }
         }
-        .animation(.easeOut(duration: 0.25), value: landed)
         .onAppear {
-            Task {
-                try? await Task.sleep(for: .seconds(0.25))
-                landed = true
+            averageColor.load(url: player.currentTrack?.coverURL)
+        }
+        .onChange(of: player.currentTrack?.videoId) { _ in
+            averageColor.load(url: player.currentTrack?.coverURL)
+        }
+    }
+}
+
+/// The loading spinner on the ground the style draws on:
+/// the cover's colour for Standard, black for Glass and
+/// Turntable, Studio's light grey (Yingxia's
+/// `MusicNowPlayingWait`, ground per `shown`). Jack's rule
+/// (a): glass and studio stay themselves sideways, so the
+/// ground follows the skin, not the sideways-forced standard.
+private struct NowPlayingWait: View {
+    @ObservedObject var player: PlayerViewModel
+    let tint: Color
+
+    private var light: Bool { player.presentedStyle == .studio }
+
+    var body: some View {
+        ZStack {
+            ground.ignoresSafeArea()
+            ProgressView()
+                .controlSize(.large)
+                .tint(light ? .black : .white)
+        }
+        .preferredColorScheme(light ? .light : .dark)
+        .accessibilityElement()
+        .accessibilityLabel(L.string("nowplaying.playingNow"))
+    }
+
+    @ViewBuilder private var ground: some View {
+        switch player.presentedStyle {
+        case .studio:
+            Color(red: 0.925, green: 0.925, blue: 0.94)
+        case .glass, .turntable:
+            Color.black
+        case .standard:
+            LinearGradient(colors: [tint.darkened(by: 0.2), tint.darkened(by: 0.62)], startPoint: .top, endPoint: .bottom)
+        }
+    }
+}
+
+/// Calls `landed` once the screen it is in has come to rest.
+/// The zoom out of the mini player takes about a second to
+/// report itself finished, but its last 0.6 s or so move the
+/// screen by less than a point. So while it runs, a display
+/// link follows the shape the screen is drawn in (the window's
+/// layer whose size is being animated up to the whole window)
+/// and calls as soon as that shape is within a point or two of
+/// full screen. UIKit's end of the presentation (sheets; a zoom
+/// drawn some other way), a screen that came on with no
+/// animation, or a second's wait cover the rest.
+/// (Yingxia `PresentationLanded`, GPL-3.0, verbatim.)
+private struct PresentationLanded: UIViewControllerRepresentable {
+    let landed: @MainActor () -> Void
+
+    func makeUIViewController(context: Context) -> Controller { Controller(landed: landed) }
+    func updateUIViewController(_ controller: Controller, context: Context) { controller.landed = landed }
+
+    final class Controller: UIViewController {
+        var landed: @MainActor () -> Void
+        private var link: CADisplayLink?
+        private weak var shape: CALayer?
+        private var searchDeadline: CFTimeInterval = 0
+        private var fallback: Task<Void, Never>?
+
+        init(landed: @escaping @MainActor () -> Void) {
+            self.landed = landed
+            super.init(nibName: nil, bundle: nil)
+        }
+        required init?(coder: NSCoder) { nil }
+
+        override func loadView() {
+            view = UIView()
+            view.isUserInteractionEnabled = false
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            // UIKit finds the presentation's coordinator from this child.
+            if let coordinator = transitionCoordinator {
+                coordinator.animate(alongsideTransition: nil) { [weak self] context in
+                    if !context.isCancelled { self?.land() }
+                }
+                link?.invalidate()
+                let link = CADisplayLink(target: self, selector: #selector(follow))
+                link.add(to: .main, forMode: .common)
+                self.link = link
+                searchDeadline = 0
             }
+            fallback?.cancel()
+            fallback = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                self?.land()
+            }
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            land()
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            stop()
+        }
+
+        @objc private func follow() {
+            guard let window = view.window else { return }
+            let full = window.layer.bounds.size
+            if shape == nil {
+                // Looked for briefly as the zoom gets going; not found, UIKit's end decides.
+                if searchDeadline == 0 { searchDeadline = CACurrentMediaTime() + 0.35 }
+                guard CACurrentMediaTime() < searchDeadline else { return }
+                shape = Self.growing(in: window.layer, to: full)
+            }
+            guard let drawn = shape?.presentation()?.bounds.size else { return }
+            if drawn.width >= full.width - 1.5, drawn.height >= full.height - 1.5 {
+                land()
+            }
+        }
+
+        /// The layer whose size is being animated, now at least a third of the window but not yet all of it.
+        private static func growing(in layer: CALayer, to full: CGSize) -> CALayer? {
+            // The zoom animates a "match-bounds" key, and that layer's own bounds stay zero while it runs (iOS 27
+            // simulator): match the key's end, and don't ask for the model size to be full screen.
+            if let keys = layer.animationKeys(), keys.contains(where: { $0.hasSuffix("bounds") || $0.hasPrefix("bounds.size") }),
+               let size = layer.presentation()?.bounds.size,
+               size.width > full.width / 3, size.height > full.height / 3,
+               size.width < full.width - 1.5 || size.height < full.height - 1.5 {
+                return layer
+            }
+            for sublayer in layer.sublayers ?? [] {
+                if let found = growing(in: sublayer, to: full) { return found }
+            }
+            return nil
+        }
+
+        private func land() {
+            stop()
+            landed()
+        }
+
+        private func stop() {
+            link?.invalidate()
+            link = nil
+            fallback?.cancel()
         }
     }
 }
@@ -927,7 +1094,7 @@ struct RepeatOffIcon: View {
             path.addLine(to: CGPoint(x: 6, y: 6))
             path.addLine(to: CGPoint(x: 1, y: 11))
         }
-        .stroke(.white.opacity(0.7), lineWidth: 2)
+        .stroke(.white, lineWidth: 2)
         .frame(width: 7, height: 12)
     }
 }
@@ -953,6 +1120,12 @@ struct AirPlayButton: UIViewRepresentable {
 final class VolumeBridge: ObservableObject {
     weak var systemSlider: UISlider?
     @Published var volume: Float = AVAudioSession.sharedInstance().outputVolume
+
+    /// Follow the hardware volume buttons / Control Center:
+    /// update the displayed level without driving the slider.
+    func syncVolume(_ value: Float) {
+        volume = min(1, max(0, value))
+    }
 
     func setVolume(_ value: Float) {
         volume = min(1, max(0, value))
@@ -1003,10 +1176,21 @@ struct VolumeBar: View {
     @StateObject private var bridge = VolumeBridge()
     @State private var dragging: Double?
 
+    /// `showIcons: false` for the glass skin: Yingxia's glass
+    /// volume row draws the two speaker icons itself around
+    /// the slider, so the bar must not draw its own (1.0.25
+    /// doubled them).
+    private let showIcons: Bool
+
+    init(showIcons: Bool = true) {
+        self.showIcons = showIcons
+    }
+
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "speaker.fill")
-                .foregroundStyle(.white.opacity(0.8))
+            if showIcons {
+                Image(systemName: "speaker.fill")
+            }
             GeometryReader { proxy in
                 let fraction = dragging ?? Double(bridge.volume)
                 ZStack(alignment: .leading) {
@@ -1030,13 +1214,19 @@ struct VolumeBar: View {
                 .animation(.easeOut(duration: 0.15), value: dragging == nil)
             }
             .frame(height: 22)
-            Image(systemName: "speaker.wave.3.fill")
-                .foregroundStyle(.white.opacity(0.8))
+            if showIcons {
+                Image(systemName: "speaker.wave.3.fill")
+            }
             HiddenVolumeView(bridge: bridge)
                 .frame(width: 1, height: 1)
                 .opacity(0)
         }
+        .font(.caption)
+        .foregroundStyle(.secondary)
         .frame(height: 40)
+        .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)) { volume in
+            if dragging == nil { bridge.syncVolume(volume) }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.string("player.volume"))
         .accessibilityValue("\(Int(bridge.volume * 100))%")
