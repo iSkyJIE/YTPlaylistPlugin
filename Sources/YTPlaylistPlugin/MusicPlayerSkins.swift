@@ -363,7 +363,7 @@ struct GlassSkinView: View {
                 .frame(width: frame, height: frame)
                 .background(Color.white.opacity(on ? 0.16 : 0), in: Circle())
                 .contentShape(Circle())
-                .contentTransition(.symbolEffect(.replace))
+                .playPauseSymbolTransition()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
