@@ -135,6 +135,10 @@ public final class PlayerViewModel: ObservableObject {
 
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    /// Audio-session interruption observer (1.0.12): re-activate
+    /// the session when an interruption ends, so the status bar
+    /// does not stay empty after a call.
+    private var interruptionObserver: NSObjectProtocol?
     private var consecutiveFailures = 0
     private static let maxConsecutiveFailures = 3
 
@@ -259,12 +263,39 @@ public final class PlayerViewModel: ObservableObject {
                 await self.handleTrackEnded()
             }
         }
+        // Audio-session interruptions (phone call, Siri, alarm):
+        // when the interruption ends and the system says resume,
+        // re-activate the session and re-push the Now Playing
+        // info — otherwise the status bar / Dynamic Island can
+        // stay empty after the call even though playback resumes.
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let self else { return }
+            Task { @MainActor in
+                guard let userInfo = notification.userInfo,
+                      let typeValue = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      let type = AVAudioSession.InterruptionType(rawValue: typeValue),
+                      type == .ended else { return }
+                let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
+                guard options.contains(.shouldResume) else { return }
+                try? AVAudioSession.sharedInstance().setActive(true)
+                self.updateNowPlaying()
+            }
+        }
+        // The legacy remote-control registration the upstream
+        // MusicPlugin also calls: make this app the remote-event
+        // receiver alongside MPRemoteCommandCenter below.
+        UIApplication.shared.beginReceivingRemoteControlEvents()
         registerRemoteCommands()
     }
 
     deinit {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
         for (command, token) in remoteCommandTokens {
             command.removeTarget(token)
         }
@@ -1012,14 +1043,17 @@ public final class PlayerViewModel: ObservableObject {
     /// MusicPlugin: playback category + default mode, activated so the
     /// system treats this as media playback (background audio + Now
     /// Playing surface). A failure only logs — playback itself must
-    /// never crash because the session refused.
+    /// never crash because the session refused. The configured flag
+    /// is set only on success (1.0.12): setting it before the try
+    /// meant one failed activation (e.g. a call holding the
+    /// session) silently disabled every later retry.
     private func configureAudioSession() {
         guard !audioSessionConfigured else { return }
-        audioSessionConfigured = true
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default)
             try session.setActive(true)
+            audioSessionConfigured = true
             log("Audio session configured: playback category")
         } catch {
             log("Audio session setup failed: \(error.localizedDescription)")
@@ -1045,7 +1079,13 @@ public final class PlayerViewModel: ObservableObject {
             for: infoTrack,
             albumTitle: playlist?.title,
             elapsedSeconds: currentTime,
-            playbackRate: isPlaying ? 1.0 : 0.0
+            // The island / status bar follows the rate: report
+            // playing while the player is buffering the next
+            // stretch (`waitingToPlayAtSpecifiedRate`) as well as
+            // while it is actually playing — a buffering stall
+            // must not end the Now Playing activity (1.0.12).
+            // A real pause still reports 0.
+            playbackRate: (isPlaying || player.timeControlStatus == .waitingToPlayAtSpecifiedRate) ? 1.0 : 0.0
         )
         if let artwork = artworkCache[track.videoId] {
             info[NowPlayingInfoKey.artwork] = artwork
@@ -1217,6 +1257,16 @@ public final class PlayerViewModel: ObservableObject {
     private func registerRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
 
+        // Enabled explicitly (1.0.12): the system only treats the
+        // app as the Now Playing app while at least one command
+        // is enabled; relying on the addTarget default is what
+        // the upstream MusicPlugin avoids by registering the
+        // same way.
+        center.playCommand.isEnabled = true
+        center.pauseCommand.isEnabled = true
+        center.nextTrackCommand.isEnabled = true
+        center.previousTrackCommand.isEnabled = true
+        center.changePlaybackPositionCommand.isEnabled = true
         remoteCommandTokens.append((center.playCommand, center.playCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
             Task { @MainActor in self.resume() }

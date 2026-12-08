@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import GnoixPluginKit
 
 // MARK: - Aloha module
@@ -16,8 +17,20 @@ import GnoixPluginKit
 // by the module itself — a Gnoix module CAN host its own player UI:
 // its root view is a SwiftUI view like any other module (the YT-DLP
 // template hosts its resolve/download UI the same way), and AVPlayer
-// is a plain iOS framework. No host player surface is needed for
-// audio-only playback.
+// is a plain iOS framework.
+//
+// The host's Now Playing surface (1.0.12): the host renders its own
+// floating mini music bar above the tab bar and mounts a full-player
+// presenter, but only for the module registered as
+// `ModuleRegistry.shared.nowPlaying` (`GnoixNowPlayingProviding`).
+// This module registers itself there (see below), so the host bar —
+// not an in-tab bar — is the single mini player on every tab, and
+// the full player is presented from the host-mounted presenter.
+// The upstream MusicPlugin does exactly this; before 1.0.12 this
+// plugin never registered, so the host never knew it was playing
+// (the status-bar / Dynamic Island report) even though the lock
+// screen and Control Center — driven by MPNowPlayingInfoCenter
+// directly — worked.
 //
 // The settings store and the channel subscription are created once
 // from the first context and shared by the root view and the
@@ -32,7 +45,7 @@ public final class YTPlaylistModule: GnoixModule {
         title: "Aloha",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.11"
+        version: "1.0.12"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -91,6 +104,16 @@ public final class YTPlaylistModule: GnoixModule {
     /// mini player and the playback with it. Cleared on unload.
     private var sharedViewModel: YTPlaylistViewModel?
 
+    /// Host Now Playing registration (1.0.12): whether a track
+    /// exists, as a current-value subject — the host subscribes
+    /// late (when its body re-evaluates after this module is
+    /// registered) and still gets the current value on subscribe.
+    /// Fed from the player view model's `$currentTrack` when the
+    /// shared view model is created.
+    private let trackSubject = CurrentValueSubject<Bool, Never>(false)
+    private var trackCancellable: AnyCancellable?
+    private var nowPlayingRegistered = false
+
     public init() {}
 
     /// The single shared view model (1.0.10). Created once from
@@ -104,6 +127,13 @@ public final class YTPlaylistModule: GnoixModule {
         let (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore) = sharedStores(context: context)
         let viewModel = YTPlaylistViewModel(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, historyStore: historyStore, lyricsStore: lyricsStore)
         sharedViewModel = viewModel
+        // Feed the host's Now Playing publisher from the player:
+        // every track change (including clearing on stop) reaches
+        // the host's floating mini bar.
+        trackSubject.send(viewModel.player.currentTrack != nil)
+        trackCancellable = viewModel.player.$currentTrack
+            .map { $0 != nil }
+            .sink { [weak self] hasTrack in self?.trackSubject.send(hasTrack) }
         return viewModel
     }
 
@@ -138,7 +168,21 @@ public final class YTPlaylistModule: GnoixModule {
         // host rebuilds the root view when tabs change, and a
         // per-view view model would die with it — mini player
         // and playback included.
+        _ = sharedViewModel(context: context)
+        registerNowPlaying()
         return AnyView(YTPlaylistRootView(viewModel: sharedViewModel(context: context)))
+    }
+
+    /// Register this module as the host's Now Playing provider
+    /// (1.0.12). The host only renders its floating mini bar and
+    /// mounts the full-player presenter for the registered
+    /// provider; `ModuleRegistry.nowPlaying` is weak, and the
+    /// registry holds this module instance strongly, so the
+    /// reference stays valid for the module's lifetime.
+    private func registerNowPlaying() {
+        guard !nowPlayingRegistered else { return }
+        nowPlayingRegistered = true
+        ModuleRegistry.shared.nowPlaying = self
     }
 
     /// Settings page: audio quality, player style, auto-sync
@@ -161,6 +205,13 @@ public final class YTPlaylistModule: GnoixModule {
 
     public func moduleWillUnload() {
         lastContext?.logger.log("Aloha module unloading", level: .info, tag: "YTPlaylistPlugin")
+        if ModuleRegistry.shared.nowPlaying === self {
+            ModuleRegistry.shared.nowPlaying = nil
+        }
+        nowPlayingRegistered = false
+        trackCancellable?.cancel()
+        trackCancellable = nil
+        trackSubject.send(false)
         lastContext = nil
         sharedSettingsStore = nil
         sharedSubscription = nil
@@ -170,5 +221,57 @@ public final class YTPlaylistModule: GnoixModule {
         sharedHistoryStore = nil
         sharedLyricsStore = nil
         sharedViewModel = nil
+    }
+}
+
+// MARK: - Host Now Playing provider (1.0.12)
+//
+// The host renders its floating mini music bar above the tab bar
+// and mounts the full-player presenter only for the registered
+// provider. The upstream MusicPlugin registers; this plugin did
+// not until 1.0.12, so the host never knew it was playing. The
+// mini bar here is the host's bar (the single mini player on
+// every tab) — the root view no longer pins its own PlayerBar,
+// and the full-screen covers live on the presenter, not on the
+// bar, so they can open even when the bar is hidden (custom web
+// fullscreen / hidden tab bar).
+extension YTPlaylistModule: GnoixNowPlayingProviding {
+    public var hasTrack: Bool { trackSubject.value }
+
+    public var trackChangedPublisher: AnyPublisher<Bool, Never> {
+        trackSubject.eraseToAnyPublisher()
+    }
+
+    public func makeMiniPlayerView() -> AnyView {
+        guard let player = sharedViewModel?.player else {
+            return AnyView(EmptyView())
+        }
+        return AnyView(PlayerBar(player: player))
+    }
+
+    public func makeFullPlayerPresenter() -> AnyView {
+        guard let player = sharedViewModel?.player else {
+            return AnyView(EmptyView())
+        }
+        return AnyView(NowPlayingPresenter(player: player))
+    }
+}
+
+/// Host-mounted full-player presenter (1.0.12): an invisible view
+/// that owns the two full-screen presentations, so they open from
+/// the host root whether or not the mini bar is visible. The two
+/// covers never overlap: opening the video closes Now Playing
+/// first (see PlayerViewModel's video-open delay).
+private struct NowPlayingPresenter: View {
+    @ObservedObject var player: PlayerViewModel
+
+    var body: some View {
+        Color.clear
+            .fullScreenCover(isPresented: $player.nowPlayingPresented) {
+                NowPlayingView(player: player)
+            }
+            .fullScreenCover(isPresented: $player.videoPresented) {
+                VideoPlayerView(player: player)
+            }
     }
 }

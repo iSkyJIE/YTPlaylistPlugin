@@ -82,25 +82,25 @@ struct MusicArtistView: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .listRowSeparator(.hidden)
                 HStack(spacing: 12) {
                     Button {
                         playSongs(from: 0)
                     } label: {
                         Label(L.string("collection.play"), systemImage: "play.fill")
-                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(GlassButtonStyle(prominent: true, tint: .purple))
                     .disabled(songs.isEmpty)
                     Button {
                         playSongs(from: 0)
                         viewModel.player.toggleShuffle()
                     } label: {
                         Label(L.string("collection.shuffle"), systemImage: "shuffle")
-                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(GlassButtonStyle())
                     .disabled(songs.isEmpty)
                 }
+                .listRowSeparator(.hidden)
             }
 
             if !songs.isEmpty {
@@ -189,6 +189,13 @@ struct MusicArtistView: View {
                 }
             }
         }
+        // Same no-card treatment as the collection page
+        // (1.0.12): Yingxia's artist page lays its header,
+        // actions and tracks straight on the page background.
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Color(.systemGroupedBackground))
+        .listRowBackground(Color.clear)
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .task {

@@ -377,7 +377,7 @@ struct NowPlayingView: View {
                 Text(player.currentTrack?.title ?? "")
                     .font(compact ? .headline : .title3.weight(.bold))
                     .lineLimit(1)
-                Text(player.currentTrack?.artist ?? L.string("player.unknownArtist"))
+                Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
                     .font(compact ? .subheadline : .title3)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -1027,7 +1027,7 @@ struct UpNextPanelView: View {
                         .font(.subheadline)
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                    if let artist = track.artist {
+                    if let artist = track.displayArtist {
                         Text(artist)
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.5))
@@ -1067,7 +1067,7 @@ struct SongInfoSheet: View {
             List {
                 if let track = player.currentTrack {
                     infoRow(L.string("nowplaying.info.title"), value: track.title)
-                    if let artist = track.artist {
+                    if let artist = track.displayArtist {
                         infoRow(L.string("nowplaying.info.artist"), value: artist)
                     }
                     if let album = track.album {
@@ -1227,6 +1227,16 @@ struct PlayerLayerView: UIViewRepresentable {
 // instead. Falls back to the reader's own window; reports
 // nothing until a window exists, and the page then uses the
 // container size, exactly as before.
+//
+// 1.0.12: the 1.0.11 reader only reported on layout / trait
+// events, which never fire inside the stale cover container
+// after a fold — so it reported the presentation-time size once
+// and never updated, and Jack's 1.0.11 test still showed all
+// four skins enlarged. This version also observes the window's
+// bounds with KVO, which fires on a window resize even when no
+// SwiftUI layout pass runs, and reads the view's OWN window
+// first: on the Duo the key window can belong to the other
+// display, so it is only a fallback now.
 private struct WindowSizeReader: UIViewRepresentable {
     @Binding var size: CGSize
 
@@ -1235,13 +1245,20 @@ private struct WindowSizeReader: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: ReaderView, context: Context) {
-        uiView.coordinator = context.coordinator
+        // The coordinator normally survives for the view's life;
+        // if SwiftUI hands us a fresh one, re-attach the window
+        // observation to it so resizes keep reporting.
+        if uiView.coordinator !== context.coordinator {
+            uiView.coordinator = context.coordinator
+            uiView.coordinator.observe(uiView.window)
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     final class Coordinator: NSObject {
         var parent: WindowSizeReader
+        private var boundsObservation: NSKeyValueObservation?
         init(parent: WindowSizeReader) { self.parent = parent }
 
         func report(_ size: CGSize) {
@@ -1250,6 +1267,21 @@ private struct WindowSizeReader: UIViewRepresentable {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 if newSize != self.parent.size { self.parent.size = newSize }
+            }
+        }
+
+        /// Watch a window's bounds. KVO fires when the window
+        /// resizes on fold / rotate even if no SwiftUI layout
+        /// pass runs inside the (stale) cover container — the
+        /// 1.0.11 reader missed exactly those resizes. `.initial`
+        /// reports the current size at attach, so a fresh
+        /// observation also covers the presentation-time size.
+        func observe(_ window: UIWindow?) {
+            boundsObservation?.invalidate()
+            boundsObservation = nil
+            guard let window else { return }
+            boundsObservation = window.observe(\.bounds, options: [.initial, .new]) { [weak self] window, _ in
+                self?.report(window.bounds.size)
             }
         }
     }
@@ -1266,18 +1298,32 @@ private struct WindowSizeReader: UIViewRepresentable {
 
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-        override func didMoveToWindow() { super.didMoveToWindow(); report() }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            // The view moved to a (possibly different) window:
+            // observe the new one — a fold can replace the window
+            // instead of resizing it.
+            coordinator.observe(window)
+            report()
+        }
         override func layoutSubviews() { super.layoutSubviews(); report() }
         override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
             super.traitCollectionDidChange(previousTraitCollection); report()
         }
 
         private func report() {
+            // Own window first: it is the window actually showing
+            // this content. On the Duo the key window can belong
+            // to the other display, so it is only a fallback now.
+            if let own = window?.bounds.size, own.width > 0, own.height > 0 {
+                coordinator.report(own)
+                return
+            }
             let keySize = UIApplication.shared.connectedScenes
                 .compactMap { $0 as? UIWindowScene }
                 .flatMap(\.windows)
                 .first(where: \.isKeyWindow)?.bounds.size
-            coordinator.report(keySize ?? window?.bounds.size ?? .zero)
+            coordinator.report(keySize ?? .zero)
         }
     }
 }

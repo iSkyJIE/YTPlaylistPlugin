@@ -444,14 +444,16 @@ final class YTPlaylistViewModel: ObservableObject {
 // MARK: - Module root view
 //
 // Owns the view model (and therefore the PlayerViewModel) for the
-// whole module and pins the mini player (PlayerBar) to the bottom
-// of the module with safeAreaInset — ABOVE the NavigationStack,
-// not inside it. The 1.0.2 bug: the bar lived inside
-// YTPlaylistHomeView's NavigationStack ZStack, so pushing any page
-// (e.g. a track list) replaced it and the bar vanished while the
-// music kept playing. Here it survives every navigation push, and
-// the Now Playing fullScreenCover attached to it does too. The
-// inset also keeps list content from scrolling underneath the bar.
+// whole module. The mini player is NOT pinned here any more
+// (1.0.12): the host renders its floating mini bar above the tab
+// bar for the registered Now Playing provider (see
+// YTPlaylistModule's GnoixNowPlayingProviding conformance), so
+// there is a single mini player on every tab — the 1.0.2 bug (bar
+// inside the NavigationStack, vanishing on push) and the 1.0.9
+// bug (bar vanishing on tab switch) are both gone by
+// construction, because the bar no longer lives in any tab's
+// view hierarchy. The full-screen covers live on the host
+// presenter for the same reason.
 struct YTPlaylistRootView: View {
     /// The module-shared view model (1.0.10): this view only
     /// observes it, it never creates one — the host rebuilds
@@ -460,30 +462,15 @@ struct YTPlaylistRootView: View {
     /// and the playback with it.
     @ObservedObject var viewModel: YTPlaylistViewModel
     @StateObject private var language = LanguageRefresh()
-    /// The player is observed directly: its @Published changes
-    /// (currentTrack, isPlaying, …) must re-render this view, or
-    /// the mini player only appears after an unrelated re-render
-    /// (e.g. tapping refresh) — the 1.0.1 bug.
-    @ObservedObject private var player: PlayerViewModel
-
-    init(viewModel: YTPlaylistViewModel) {
-        self.viewModel = viewModel
-        _player = ObservedObject(wrappedValue: viewModel.player)
-    }
 
     var body: some View {
         // The language identity lives on the home view only
         // (1.0.10): on the root view it destroyed the whole root
         // (and, before the shared view model, the player) on
         // every language change. Now only the home content
-        // re-renders; the mini player inset and the sheet survive.
+        // re-renders.
         YTPlaylistHomeView(viewModel: viewModel)
             .id(language.tick)
-            .safeAreaInset(edge: .bottom) {
-                if player.currentTrack != nil {
-                    PlayerBar(player: player)
-                }
-            }
             .sheet(item: $viewModel.addToPlaylistTrack) { track in
                 AddToPlaylistSheet(track: track, viewModel: viewModel)
             }
@@ -566,6 +553,8 @@ struct YTPlaylistHomeView: View {
                         showSettings = true
                     } label: {
                         Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
+                            .labelStyle(.iconOnly)
+                            .glassCircleButton()
                     }
                     .accessibilityLabel(L.string("home.musicSettings"))
                 }
@@ -633,6 +622,8 @@ struct YTPlaylistHomeView: View {
             }
         } label: {
             Label(L.string("settings.playerStyle"), systemImage: "paintpalette")
+                .labelStyle(.iconOnly)
+                .glassCircleButton()
         }
     }
 
@@ -671,20 +662,17 @@ struct YTPlaylistHomeView: View {
 
     private var recentSearchChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(viewModel.recentSearches.queries, id: \.self) { query in
-                    Button {
-                        searchQuery = query
-                        submitHomeSearch()
-                    } label: {
-                        Text(query)
-                            .font(.subheadline)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Color.secondary.opacity(0.15))
-                            .clipShape(Capsule())
+            GlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(viewModel.recentSearches.queries, id: \.self) { query in
+                        Button {
+                            searchQuery = query
+                            submitHomeSearch()
+                        } label: {
+                            Text(query)
+                        }
+                        .buttonStyle(GlassChipStyle(selected: false))
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -781,17 +769,7 @@ struct YTPlaylistHomeView: View {
             }
         case .playlists:
             if !viewModel.playlists.isEmpty {
-                Button {
-                    showMyPlaylists = true
-                } label: {
-                    homeLinkRow(
-                        systemImage: "music.note.list",
-                        gradient: [Color.purple, Color.indigo],
-                        title: L.string("home.myPlaylists"),
-                        subtitle: String(format: L.string("home.playlistsCount"), viewModel.playlists.count)
-                    )
-                }
-                .buttonStyle(.plain)
+                playlistsShelf
             }
         case .downloads:
             if downloadsStore.hasDownloads {
@@ -815,6 +793,56 @@ struct YTPlaylistHomeView: View {
             }
         case .empty:
             emptyState
+        }
+    }
+
+    /// "我的歌单" as a horizontal shelf (1.0.12): Jack asked for
+    /// the saved playlists to be laid out like the other home
+    /// categories (the browse shelves), not hidden behind a single
+    /// link row. Same shelf metrics as the browse shelves (148pt
+    /// covers, 14pt spacing, title row with chevron opening the
+    /// full list page). Tap a card opens that playlist;
+    /// long-press refreshes or deletes it, as on the list page.
+    private var playlistsShelf: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                showMyPlaylists = true
+            } label: {
+                HStack(spacing: 4) {
+                    Text(L.string("home.myPlaylists"))
+                        .font(.title3.bold())
+                    Image(systemName: "chevron.right")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(viewModel.playlists) { playlist in
+                        NavigationLink {
+                            TrackListView(playlist: playlist, viewModel: viewModel)
+                        } label: {
+                            PlaylistShelfCard(playlist: playlist)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button {
+                                Task { await viewModel.refresh(playlist) }
+                            } label: {
+                                Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
+                            }
+                            Button(role: .destructive) {
+                                viewModel.delete(playlist)
+                            } label: {
+                                Label(L.string("home.delete"), systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 2)
+                .padding(.vertical, 2)
+            }
         }
     }
 
@@ -876,7 +904,7 @@ struct YTPlaylistHomeView: View {
                     Text(track.title)
                         .font(.headline)
                         .lineLimit(1)
-                    Text("\(track.artist ?? L.string("player.unknownArtist")) · \(sourceName(for: track)) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(entry.lastPositionSeconds)))")
+                    Text("\(track.displayArtist ?? L.string("player.unknownArtist")) · \(sourceName(for: track)) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(entry.lastPositionSeconds)))")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -887,8 +915,7 @@ struct YTPlaylistHomeView: View {
                     .foregroundStyle(.purple)
             }
             .padding(14)
-            .background(Color.secondary.opacity(0.12))
-            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .contentPanel(cornerRadius: 20)
         }
         .buttonStyle(.plain)
     }
@@ -905,7 +932,7 @@ struct YTPlaylistHomeView: View {
                 Button(L.string("home.clear")) {
                     Task { await viewModel.clearHistory() }
                 }
-                .font(.subheadline)
+                .buttonStyle(GlassButtonStyle())
             }
             ForEach(viewModel.recentHistory, id: \.track) { entry in
                 historyRow(entry)
@@ -960,7 +987,7 @@ struct YTPlaylistHomeView: View {
                 Text(track.title)
                     .font(.subheadline)
                     .lineLimit(1)
-                Text("\(track.artist ?? L.string("player.unknownArtist")) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(entry.lastPositionSeconds)))")
+                Text("\(track.displayArtist ?? L.string("player.unknownArtist")) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(entry.lastPositionSeconds)))")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -997,7 +1024,7 @@ struct YTPlaylistHomeView: View {
             Button(L.string("home.musicSettings")) {
                 showSettings = true
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(GlassButtonStyle())
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 32)
@@ -1015,6 +1042,46 @@ struct YTPlaylistHomeView: View {
         case .migu: return L.platformName(.migu)
         case .ext: return L.platformName(.ext)
         }
+    }
+}
+
+/// A saved-playlist card for the home shelf (1.0.12): first
+/// track's cover (Yingxia's rule for playlist covers), title,
+/// "N 首歌曲". Same 148pt metrics as the browse shelf cards.
+private struct PlaylistShelfCard: View {
+    let playlist: SavedPlaylist
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let cover = playlist.tracks.first?.coverURL {
+                AsyncImage(url: cover) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.2)
+                }
+                .frame(width: 148, height: 148)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            } else {
+                Image(systemName: "music.note.list")
+                    .font(.title)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 148, height: 148)
+                    .background(Color.secondary.opacity(0.2))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(playlist.title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 2)
+        }
+        .frame(width: 148, alignment: .top)
     }
 }
 
@@ -1117,7 +1184,7 @@ struct HistoryAllView: View {
                         Text(entry.track.title)
                             .font(.subheadline)
                             .lineLimit(1)
-                        Text("\(entry.track.artist ?? L.string("player.unknownArtist")) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(entry.lastPositionSeconds)))")
+                        Text("\(entry.track.displayArtist ?? L.string("player.unknownArtist")) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(entry.lastPositionSeconds)))")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -1271,6 +1338,8 @@ struct TrackListView: View {
                     Task { await viewModel.refresh(currentPlaylist) }
                 } label: {
                     Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
+                        .labelStyle(.iconOnly)
+                        .glassCircleButton()
                 }
             }
             ToolbarItem(placement: .primaryAction) {
@@ -1278,6 +1347,8 @@ struct TrackListView: View {
                     player.play(playlist: currentPlaylist, at: 0)
                 } label: {
                     Label(L.string("tracklist.playAll"), systemImage: "play.fill")
+                        .labelStyle(.iconOnly)
+                        .glassCircleButton()
                 }
             }
         }
@@ -1391,7 +1462,7 @@ struct PlayerBar: View {
                             .foregroundStyle(.orange)
                             .lineLimit(1)
                     } else {
-                        Text(player.currentTrack?.artist ?? L.string("player.unknownArtist"))
+                        Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -1500,12 +1571,6 @@ struct PlayerBar: View {
         }
         .accessibilityAction(named: Text(L.string("player.stop"))) {
             player.stop()
-        }
-        .fullScreenCover(isPresented: $player.nowPlayingPresented) {
-            NowPlayingView(player: player)
-        }
-        .fullScreenCover(isPresented: $player.videoPresented) {
-            VideoPlayerView(player: player)
         }
     }
 }

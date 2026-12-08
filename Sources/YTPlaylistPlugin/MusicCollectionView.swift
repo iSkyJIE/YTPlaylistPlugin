@@ -77,39 +77,41 @@ struct MusicCollectionView: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .listRowSeparator(.hidden)
                 HStack(spacing: 12) {
                     Button {
                         playAll()
                     } label: {
                         Label(L.string("collection.play"), systemImage: "play.fill")
-                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(GlassButtonStyle(prominent: true, tint: .purple))
                     .disabled(tracks.isEmpty)
                     Button {
                         playShuffled()
                     } label: {
                         Label(L.string("collection.shuffle"), systemImage: "shuffle")
-                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(GlassButtonStyle())
                     .disabled(tracks.isEmpty)
                     Button {
                         downloadAll()
                     } label: {
-                        Label(L.string("collection.download"), systemImage: "arrow.down.to.line")
+                        Image(systemName: "arrow.down.to.line")
+                            .glassCircleButton()
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.plain)
                     .disabled(tracks.isEmpty || isDownloading)
                     Button {
                         Task { await viewModel.toggleLike(collection: collection) }
                     } label: {
                         Image(systemName: viewModel.isLikedSync(collection: collection) ? "heart.fill" : "heart")
+                            .glassCircleButton()
                             .foregroundStyle(viewModel.isLikedSync(collection: collection) ? .red : .primary)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.plain)
                     .accessibilityLabel(L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"))
                 }
+                .listRowSeparator(.hidden)
                 Button {
                     Task { await saveToShelf() }
                 } label: {
@@ -117,10 +119,12 @@ struct MusicCollectionView: View {
                         .font(.footnote)
                 }
                 .disabled(tracks.isEmpty)
+                .listRowSeparator(.hidden)
                 if let saveMessageKey {
                     Text(L.string(saveMessageKey))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                        .listRowSeparator(.hidden)
                 }
             }
 
@@ -197,6 +201,14 @@ struct MusicCollectionView: View {
                 }
             }
         }
+        // No section cards (1.0.12): Yingxia's collection page
+        // lays the header, actions and tracks straight on the
+        // page background — the default inset-grouped List drew
+        // the header as a white rounded card.
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Color(.systemGroupedBackground))
+        .listRowBackground(Color.clear)
         .navigationTitle(collection.title)
         .navigationBarTitleDisplayMode(.inline)
         .task {

@@ -135,7 +135,7 @@ struct GlassSkinView: View {
                     .font(.system(size: 26, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                Text(player.currentTrack?.artist ?? L.string("player.unknownArtist"))
+                Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
                     .font(.system(size: 16))
                     .foregroundStyle(.white.opacity(0.7))
                     .lineLimit(1)
@@ -397,7 +397,7 @@ struct StudioSkinView: View {
 
     private var studioSubtitle: String {
         var parts: [String] = []
-        if let artist = player.currentTrack?.artist { parts.append(artist) }
+        if let artist = player.currentTrack?.displayArtist { parts.append(artist) }
         if let album = player.currentTrack?.album { parts.append(album) }
         return parts.joined(separator: " — ")
     }
@@ -953,7 +953,7 @@ private struct StudioQueueView: View {
                         .font(.system(size: 14, weight: now ? .semibold : .regular))
                         .foregroundStyle(now ? Color(red: 0.93, green: 0.2, blue: 0.2) : Color(white: 0.07))
                         .lineLimit(1)
-                    Text(track.artist ?? L.string("player.unknownArtist"))
+                    Text(track.displayArtist ?? L.string("player.unknownArtist"))
                         .font(.system(size: 12))
                         .foregroundStyle(Color(white: 0.55))
                         .lineLimit(1)
@@ -1440,7 +1440,7 @@ struct TurntableSkinView: View {
                         .font(.headline)
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                    Text(player.currentTrack?.artist ?? L.string("player.unknownArtist"))
+                    Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.6))
                         .lineLimit(1)

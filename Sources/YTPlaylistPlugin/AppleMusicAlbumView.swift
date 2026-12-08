@@ -88,6 +88,7 @@ struct AppleMusicAlbumView: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .listRowSeparator(.hidden)
             }
 
             if isLoading, tracks.isEmpty {
@@ -114,7 +115,7 @@ struct AppleMusicAlbumView: View {
                                 Text(track.title)
                                     .font(.subheadline)
                                     .lineLimit(1)
-                                if let artist = track.artist {
+                                if let artist = track.displayArtist {
                                     Text(artist)
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
@@ -134,6 +135,13 @@ struct AppleMusicAlbumView: View {
                 }
             }
         }
+        // Same no-card treatment as the collection page
+        // (1.0.12): Yingxia's album page lays its header and
+        // tracks straight on the page background.
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Color(.systemGroupedBackground))
+        .listRowBackground(Color.clear)
         .navigationTitle(metadata.title)
         .navigationBarTitleDisplayMode(.inline)
         .task {

@@ -224,20 +224,17 @@ struct MusicSearchView: View {
                !viewModel.recentSearches.queries.isEmpty {
                 Section {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(viewModel.recentSearches.queries, id: \.self) { recent in
-                                Button {
-                                    query = recent
-                                    submitSearch()
-                                } label: {
-                                    Text(recent)
-                                        .font(.subheadline)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(Color.secondary.opacity(0.15))
-                                        .clipShape(Capsule())
+                        GlassGroup(spacing: 8) {
+                            HStack(spacing: 8) {
+                                ForEach(viewModel.recentSearches.queries, id: \.self) { recent in
+                                    Button {
+                                        query = recent
+                                        submitSearch()
+                                    } label: {
+                                        Text(recent)
+                                    }
+                                    .buttonStyle(GlassChipStyle(selected: false))
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -360,20 +357,16 @@ struct MusicSearchView: View {
     private var kindChipsSection: some View {
         Section {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(SearchKind.allCases, id: \.self) { kind in
-                        Button {
-                            selectedKind = kind
-                        } label: {
-                            Text(kind.title())
-                                .font(.subheadline)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(selectedKind == kind ? Color.accentColor : Color.secondary.opacity(0.15))
-                                .foregroundStyle(selectedKind == kind ? .white : .primary)
-                                .clipShape(Capsule())
+                GlassGroup(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ForEach(SearchKind.allCases, id: \.self) { kind in
+                            Button {
+                                selectedKind = kind
+                            } label: {
+                                Text(kind.title())
+                            }
+                            .buttonStyle(GlassChipStyle(selected: selectedKind == kind))
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -386,25 +379,21 @@ struct MusicSearchView: View {
     private var filterSection: some View {
         Section {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach([MusicPlatform.qq, .netease, .kuwo, .migu], id: \.self) { platform in
-                        Button {
-                            if selectedPlatforms.contains(platform) {
-                                selectedPlatforms.remove(platform)
-                            } else {
-                                selectedPlatforms.insert(platform)
+                GlassGroup(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ForEach([MusicPlatform.qq, .netease, .kuwo, .migu], id: \.self) { platform in
+                            Button {
+                                if selectedPlatforms.contains(platform) {
+                                    selectedPlatforms.remove(platform)
+                                } else {
+                                    selectedPlatforms.insert(platform)
+                                }
+                                Task { await runSearch() }
+                            } label: {
+                                Text(L.platformName(platform))
                             }
-                            Task { await runSearch() }
-                        } label: {
-                            Text(L.platformName(platform))
-                                .font(.subheadline)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(selectedPlatforms.contains(platform) ? Color.accentColor : Color.secondary.opacity(0.15))
-                                .foregroundStyle(selectedPlatforms.contains(platform) ? .white : .primary)
-                                .clipShape(Capsule())
+                            .buttonStyle(GlassChipStyle(selected: selectedPlatforms.contains(platform)))
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -454,8 +443,9 @@ struct MusicSearchView: View {
                     Button {
                         clearFilters()
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
+                        Image(systemName: "xmark")
+                            .frame(width: 38, height: 38)
+                            .glassSurface(.regular, in: Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(L.string("search.filter.clearAll"))
@@ -470,12 +460,12 @@ struct MusicSearchView: View {
     /// once one is picked.
     private func filterMenuLabel(title: String, selected: String?) -> some View {
         Text(selected ?? title)
-            .font(.subheadline)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(selected == nil ? .primary : .white)
             .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(selected == nil ? Color.secondary.opacity(0.15) : Color.accentColor.opacity(0.15))
-            .foregroundStyle(selected == nil ? .primary : Color.accentColor)
-            .clipShape(Capsule())
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .glassSurface(selected == nil ? .regular.interactive() : .regular.tint(.accentColor).interactive(), in: Capsule())
     }
 
     // MARK: Result sections
@@ -1027,15 +1017,34 @@ struct MusicTrackRow: View {
         player.currentTrack?.videoId == track.videoId
     }
 
-    /// "artist · album", or the platform name when neither is known.
+    /// Artist only (1.0.12): Yingxia's track row shows the
+    /// artist under the title, never "artist · album". A blank
+    /// artist reads as no subtitle instead of an empty line.
     private var subtitleText: String? {
-        let parts = [track.artist, track.album].compactMap { $0 }.filter { !$0.isEmpty }
-        if parts.isEmpty { return nil }
-        return parts.joined(separator: " · ")
+        track.displayArtist
     }
 
+    /// Version pills, shown in Chinese like Yingxia's
+    /// ("现场" / "混音") instead of the matcher's raw English
+    /// words ("live" / "remix"). Chinese tags pass through.
     private var versionTags: [String] {
-        Array(MusicVersionTag.tags(in: track.title).sorted().prefix(2))
+        Array(MusicVersionTag.tags(in: track.title).sorted().prefix(2)).map { Self.displayVersionTag($0) }
+    }
+
+    private static func displayVersionTag(_ tag: String) -> String {
+        switch tag {
+        case "live", "live版": return "现场"
+        case "remix": return "混音"
+        case "dj": return "DJ"
+        case "instrumental": return "伴奏"
+        case "acoustic": return "原声"
+        case "cover": return "翻唱"
+        case "unplugged": return "不插电"
+        case "remaster", "remastered": return "重制"
+        case "demo": return "小样"
+        case "ktv": return "KTV"
+        default: return tag
+        }
     }
 
     var body: some View {

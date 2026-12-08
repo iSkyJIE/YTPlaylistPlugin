@@ -51,7 +51,7 @@ struct MusicDownloadsView: View {
                                 Text(track.title)
                                     .font(.subheadline)
                                     .lineLimit(1)
-                                Text(track.artist)
+                                Text(track.displayArtist ?? L.string("player.unknownArtist"))
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)

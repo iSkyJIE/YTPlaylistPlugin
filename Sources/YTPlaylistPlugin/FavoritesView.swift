@@ -46,18 +46,16 @@ struct FavoritesView: View {
                         playFiltered(from: 0)
                     } label: {
                         Label(L.string("collection.play"), systemImage: "play.fill")
-                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(GlassButtonStyle(prominent: true, tint: .purple))
                     .disabled(filteredTracks.isEmpty)
                     Button {
                         playFiltered(from: 0)
                         viewModel.player.toggleShuffle()
                     } label: {
                         Label(L.string("collection.shuffle"), systemImage: "shuffle")
-                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(GlassButtonStyle())
                     .disabled(filteredTracks.isEmpty)
                 }
             }
