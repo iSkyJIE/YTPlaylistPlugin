@@ -271,6 +271,9 @@
 "player.openNowPlaying" = "正在播放";
 "player.next" = "下一首";
 "player.previous" = "上一首";
+"player.pause" = "暂停";
+"player.play" = "播放";
+"player.retry" = "重试";
 "search.playNext" = "下一首播放";
 "search.enqueue" = "添加到待播清单";
 "player.close" = "关闭";
