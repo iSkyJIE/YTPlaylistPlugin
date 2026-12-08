@@ -16,8 +16,8 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "100000000000000000000002"
-               BuildableName = "YTPlaylistPlugin.framework"
-               BlueprintName = "YTPlaylistPlugin"
+               BuildableName = "AlohaPlugin.framework"
+               BlueprintName = "AlohaPlugin"
                ReferencedContainer = "container:YTPlaylistPlugin.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -43,8 +43,8 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "100000000000000000000002"
-            BuildableName = "YTPlaylistPlugin.framework"
-            BlueprintName = "YTPlaylistPlugin"
+            BuildableName = "AlohaPlugin.framework"
+            BlueprintName = "AlohaPlugin"
             ReferencedContainer = "container:YTPlaylistPlugin.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
@@ -59,8 +59,8 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "100000000000000000000002"
-            BuildableName = "YTPlaylistPlugin.framework"
-            BlueprintName = "YTPlaylistPlugin"
+            BuildableName = "AlohaPlugin.framework"
+            BlueprintName = "AlohaPlugin"
             ReferencedContainer = "container:YTPlaylistPlugin.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
