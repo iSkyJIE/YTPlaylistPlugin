@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the YTPlaylistPlugin framework with Xcode and assemble a
+# Build the AlohaPlugin framework with Xcode and assemble a
 # Aloha.gnoixplugin directory (manifest.json + framework),
 # then zip it for installation into Gnoix (Documents/Plugins).
 #
@@ -45,10 +45,10 @@ PLUGIN_DIR="$BUILD_DIR/Aloha.gnoixplugin"
 rm -rf "$BUILD_DIR"
 mkdir -p "$PLUGIN_DIR"
 
-echo "==> Building YTPlaylistPlugin.framework (iOS, generic)..."
+echo "==> Building AlohaPlugin.framework (iOS, generic)..."
 xcodebuild \
   -project YTPlaylistPlugin.xcodeproj \
-  -scheme YTPlaylistPlugin \
+  -scheme AlohaPlugin \
   -configuration Release \
   -destination "generic/platform=iOS" \
   -derivedDataPath "$BUILD_DIR/DerivedData" \
@@ -56,7 +56,7 @@ xcodebuild \
   GNOIX_PATH="$GNOIX_PATH" \
   build
 
-FRAMEWORK="$BUILD_DIR/DerivedData/Build/Products/Release-iphoneos/YTPlaylistPlugin.framework"
+FRAMEWORK="$BUILD_DIR/DerivedData/Build/Products/Release-iphoneos/AlohaPlugin.framework"
 if [[ ! -d "$FRAMEWORK" ]]; then
   echo "error: framework not produced at $FRAMEWORK" >&2
   exit 1
@@ -67,7 +67,7 @@ cp -R "$FRAMEWORK" "$PLUGIN_DIR/"
 cp manifest.json "$PLUGIN_DIR/"
 # The framework's own Info.plist is the embedded-manifest source; make sure
 # the GnoixPlugin* keys from GnoixPlugin-Info.plist are the ones shipped.
-cp GnoixPlugin-Info.plist "$PLUGIN_DIR/YTPlaylistPlugin.framework/Info.plist"
+cp GnoixPlugin-Info.plist "$PLUGIN_DIR/AlohaPlugin.framework/Info.plist"
 
 # Sanity checks on the packaged plugin (fail loudly instead of shipping
 # a broken .gnoixplugin).
@@ -75,11 +75,11 @@ python3 scripts/check-project.py
 python3 -c "
 import json, plistlib
 m = json.load(open('$PLUGIN_DIR/manifest.json'))
-assert m['id'] == 'aloha' and m['entryClass'] == 'YTPlaylistPluginEntry', m
-with open('$PLUGIN_DIR/YTPlaylistPlugin.framework/Info.plist', 'rb') as f:
+assert m['id'] == 'aloha' and m['entryClass'] == 'AlohaPluginEntry', m
+with open('$PLUGIN_DIR/AlohaPlugin.framework/Info.plist', 'rb') as f:
     info = plistlib.load(f)
 assert info['GnoixPluginID'] == 'aloha', info
-assert info['GnoixPluginEntryClass'] == 'YTPlaylistPluginEntry', info
+assert info['GnoixPluginEntryClass'] == 'AlohaPluginEntry', info
 print('packaged manifest + embedded Info.plist agree')
 "
 

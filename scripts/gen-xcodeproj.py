@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 """Generate YTPlaylistPlugin.xcodeproj/project.pbxproj.
 
+NOTE: the project/target/product is AlohaPlugin; only the directory
+and project-file names keep the legacy YTPlaylistPlugin name (the
+full directory rename was dropped: uploading 100+ file deletions
+through the GitHub web UI is not feasible, and the load-visible
+identity — framework, binary, entry class — is fully AlohaPlugin).
+
 The structure mirrors the proven YTDLPPlugin.xcodeproj from the Gnoix
 template (same object layout, same build settings, same 24-hex id
 scheme) with only names, file lists and the bundle id changed. Run
@@ -53,9 +59,9 @@ CORE_FILES = [
     "MusicHomeSections.swift",
 ]
 PLUGIN_FILES = [
-    "YTPlaylistPluginEntry.swift",
-    "YTPlaylistModule.swift",
-    "YTPlaylistHomeView.swift",
+    "AlohaPluginEntry.swift",
+    "AlohaModule.swift",
+    "AlohaHomeView.swift",
     "PlayerViewModel.swift",
     "Localization.swift",
     "NowPlayingView.swift",
@@ -85,6 +91,8 @@ PLUGIN_FILES = [
     "MusicPlayerSkins.swift",
     "GlassKit.swift",
     "LiveScene.swift",
+    "TurntableStage.swift",
+    "ColorThemes.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
@@ -117,6 +125,23 @@ STRINGS_ZH = "300000000000000000000022"
 STRINGS_EN = "300000000000000000000023"
 PLIST_REF = "300000000000000000000024"
 
+# Loose Resources bundled into the framework (1.0.27): the studio
+# turntable's Figma layers and the 3D stage model. They were
+# hand-added to the pbxproj in 1.0.27 and the generator never knew
+# them — regenerating silently dropped them from the framework, so
+# the turntable stage rendered nothing. They live here now with
+# their original ids 080..085.
+RESOURCE_FILES = [
+    ("VinylBase.png", "image.png"),
+    ("VinylArm.png", "image.png"),
+    ("VinylOverlay.png", "image.png"),
+    ("VinylSpindle.png", "image.png"),
+    ("VinylNoise.png", "image.png"),
+    ("turntable.glb", "file"),
+]
+RESOURCE_IDS = ["3000000000000000000000%02X" % (0x80 + i) for i in range(len(RESOURCE_FILES))]
+RESOURCE_BUILDS = ["2000000000000000000000%02X" % (0x80 + i) for i in range(len(RESOURCE_FILES))]
+
 # Every generated id must be unique and exactly 24 hex chars: a
 # duplicate makes Xcode silently drop a file from the build (see the
 # 30../40.. collision above), and an overflowed id corrupts the
@@ -125,6 +150,7 @@ _all_ids = (
     list(core_refs.values()) + list(plugin_refs.values())
     + list(core_builds.values()) + list(plugin_builds.values())
     + [KIT_REF, KIT_BUILD, STRINGS_VARIANT, STRINGS_ZH, STRINGS_EN, PLIST_REF]
+    + RESOURCE_IDS + RESOURCE_BUILDS
 )
 assert len(_all_ids) == len(set(_all_ids)), \
     "duplicate xcodeproj id: %s" % sorted({i for i in _all_ids if _all_ids.count(i) > 1})
@@ -155,6 +181,9 @@ build_files += (
 build_files += (
     "\n\t\t%s /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = %s /* Localizable.strings */; };"
     % ("200000000000000000000021", STRINGS_VARIANT))
+build_files += "\n" + "\n".join(
+    "\t\t%s /* %s in Resources */ = {isa = PBXBuildFile; fileRef = %s /* %s */; };"
+    % (RESOURCE_BUILDS[i], name, RESOURCE_IDS[i], name) for i, (name, _) in enumerate(RESOURCE_FILES))
 
 file_refs = "\n".join(
     "\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = %s; sourceTree = \"<group>\"; };"
@@ -171,6 +200,9 @@ file_refs += (
 file_refs += (
     "\n\t\t%s /* GnoixPlugin-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = \"GnoixPlugin-Info.plist\"; sourceTree = \"<group>\"; };"
     % PLIST_REF)
+file_refs += "\n" + "\n".join(
+    "\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = %s; path = %s; sourceTree = \"<group>\"; };"
+    % (RESOURCE_IDS[i], name, kind, name) for i, (name, kind) in enumerate(RESOURCE_FILES))
 
 # NOTE: items carry NO trailing comma — ",\n".join() supplies the
 # separators. A trailing comma here produced `,,` between items, which
@@ -182,6 +214,17 @@ plugin_children = ",\n".join(
     "\t\t\t\t%s /* %s */" % (ref(f), f) for f in PLUGIN_FILES)
 sources_files = ",\n".join(
     "\t\t\t\t%s /* %s in Sources */" % (build(f), f) for f in ALL_SWIFT)
+
+# The Resources group children and the Resources build phase
+# files: the strings variant first, then the six loose resources.
+# The first item carries no leading tabs here — the template
+# supplies them — the rest do.
+resources_group_children = ",\n".join(
+    ["%s /* Localizable.strings */" % STRINGS_VARIANT] +
+    ["\t\t\t\t%s /* %s */" % (RESOURCE_IDS[i], name) for i, (name, _) in enumerate(RESOURCE_FILES)])
+resources_phase_files = ",\n".join(
+    ["200000000000000000000021 /* Localizable.strings in Resources */"] +
+    ["\t\t\t\t%s /* %s in Resources */" % (RESOURCE_BUILDS[i], name) for i, (name, _) in enumerate(RESOURCE_FILES)])
 
 pbxproj = """// !$*UTF8*$!
 {
@@ -196,7 +239,7 @@ pbxproj = """// !$*UTF8*$!
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-\t\t%s /* YTPlaylistPlugin.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = YTPlaylistPlugin.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+\t\t%s /* AlohaPlugin.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = AlohaPlugin.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 %s
 /* End PBXFileReference section */
 
@@ -226,13 +269,13 @@ pbxproj = """// !$*UTF8*$!
 \t\t100000000000000000000007 /* Sources */ = {
 \t\t\tisa = PBXGroup;
 \t\t\tchildren = (
-\t\t\t\t100000000000000000000008 /* YTPlaylistCore */,
-\t\t\t\t100000000000000000000009 /* YTPlaylistPlugin */,
+\t\t\t\t100000000000000000000008 /* AlohaCore */,
+\t\t\t\t100000000000000000000009 /* AlohaPlugin */,
 \t\t\t);
 \t\t\tpath = Sources;
 \t\t\tsourceTree = "<group>";
 \t\t};
-\t\t100000000000000000000008 /* YTPlaylistCore */ = {
+\t\t100000000000000000000008 /* AlohaCore */ = {
 \t\t\tisa = PBXGroup;
 \t\t\tchildren = (
 %s
@@ -240,7 +283,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\tpath = YTPlaylistCore;
 \t\t\tsourceTree = "<group>";
 \t\t};
-\t\t100000000000000000000009 /* YTPlaylistPlugin */ = {
+\t\t100000000000000000000009 /* AlohaPlugin */ = {
 \t\t\tisa = PBXGroup;
 \t\t\tchildren = (
 %s
@@ -251,7 +294,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t10000000000000000000000A /* Resources */ = {
 \t\t\tisa = PBXGroup;
 \t\t\tchildren = (
-\t\t\t\t%s /* Localizable.strings */,
+\t\t\t\t%s,
 \t\t\t);
 \t\t\tpath = Resources;
 \t\t\tsourceTree = "<group>";
@@ -267,7 +310,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t10000000000000000000000C /* Products */ = {
 \t\t\tisa = PBXGroup;
 \t\t\tchildren = (
-\t\t\t\t%s /* YTPlaylistPlugin.framework */,
+\t\t\t\t%s /* AlohaPlugin.framework */,
 \t\t\t);
 \t\t\tname = Products;
 \t\t\tsourceTree = "<group>";
@@ -275,9 +318,9 @@ pbxproj = """// !$*UTF8*$!
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-\t\t100000000000000000000002 /* YTPlaylistPlugin */ = {
+\t\t100000000000000000000002 /* AlohaPlugin */ = {
 \t\t\tisa = PBXNativeTarget;
-\t\t\tbuildConfigurationList = 100000000000000000000011 /* Build configuration list for PBXNativeTarget "YTPlaylistPlugin" */;
+\t\t\tbuildConfigurationList = 100000000000000000000011 /* Build configuration list for PBXNativeTarget "AlohaPlugin" */;
 \t\t\tbuildPhases = (
 \t\t\t\t100000000000000000000003 /* Sources */,
 \t\t\t\t100000000000000000000004 /* Frameworks */,
@@ -287,9 +330,9 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t);
 \t\t\tdependencies = (
 \t\t\t);
-\t\t\tname = YTPlaylistPlugin;
-\t\t\tproductName = YTPlaylistPlugin;
-\t\t\tproductReference = %s /* YTPlaylistPlugin.framework */;
+\t\t\tname = AlohaPlugin;
+\t\t\tproductName = AlohaPlugin;
+\t\t\tproductReference = %s /* AlohaPlugin.framework */;
 \t\t\tproductType = "com.apple.product-type.framework";
 \t\t};
 /* End PBXNativeTarget section */
@@ -301,12 +344,12 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\tBuildIndependentTargetsInParallel = 1;
 \t\t\t\tLastUpgradeCheck = 1500;
 \t\t\t\tTargetAttributes = {
-\t\t\t\t\t100000000000000000000002 /* YTPlaylistPlugin */ = {
+\t\t\t\t\t100000000000000000000002 /* AlohaPlugin */ = {
 \t\t\t\t\t\tCreatedOnToolsVersion = 15.0;
 \t\t\t\t\t};
 \t\t\t\t};
 \t\t\t};
-\t\t\tbuildConfigurationList = 100000000000000000000010 /* Build configuration list for PBXProject "YTPlaylistPlugin" */;
+\t\t\tbuildConfigurationList = 100000000000000000000010 /* Build configuration list for PBXProject "AlohaPlugin" */;
 \t\t\tcompatibilityVersion = "Xcode 14.0";
 \t\t\tdevelopmentRegion = zh-Hans;
 \t\t\thasScannedForEncodings = 0;
@@ -320,7 +363,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\tprojectDirPath = "";
 \t\t\tprojectRoot = "";
 \t\t\ttargets = (
-\t\t\t\t100000000000000000000002 /* YTPlaylistPlugin */,
+\t\t\t\t100000000000000000000002 /* AlohaPlugin */,
 \t\t\t);
 \t\t};
 /* End PBXProject section */
@@ -330,7 +373,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\tisa = PBXResourcesBuildPhase;
 \t\t\tbuildActionMask = 2147483647;
 \t\t\tfiles = (
-\t\t\t\t200000000000000000000021 /* Localizable.strings in Resources */,
+\t\t\t\t%s,
 \t\t\t);
 \t\t\trunOnlyForDeploymentPostprocessing = 0;
 \t\t};
@@ -478,7 +521,7 @@ pbxproj = """// !$*UTF8*$!
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-\t\t100000000000000000000010 /* Build configuration list for PBXProject "YTPlaylistPlugin" */ = {
+\t\t100000000000000000000010 /* Build configuration list for PBXProject "AlohaPlugin" */ = {
 \t\t\tisa = XCConfigurationList;
 \t\t\tbuildConfigurations = (
 \t\t\t\t100000000000000000000012 /* Debug */,
@@ -487,7 +530,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\tdefaultConfigurationIsVisible = 0;
 \t\t\tdefaultConfigurationName = Release;
 \t\t};
-\t\t100000000000000000000011 /* Build configuration list for PBXNativeTarget "YTPlaylistPlugin" */ = {
+\t\t100000000000000000000011 /* Build configuration list for PBXNativeTarget "AlohaPlugin" */ = {
 \t\t\tisa = XCConfigurationList;
 \t\t\tbuildConfigurations = (
 \t\t\t\t100000000000000000000014 /* Debug */,
@@ -508,10 +551,11 @@ pbxproj = """// !$*UTF8*$!
     PLIST_REF,
     core_children,
     plugin_children,
-    STRINGS_VARIANT,
+    resources_group_children,
     KIT_REF,
     FRAMEWORK_PRODUCT,
     FRAMEWORK_PRODUCT,
+    resources_phase_files,
     sources_files,
     STRINGS_VARIANT,
     STRINGS_ZH,
