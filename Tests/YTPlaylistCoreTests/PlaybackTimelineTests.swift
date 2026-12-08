@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Timeline reconciliation (pure, no network): the parsed/true
 // duration governs the display; a stretched item (empty-stts itag

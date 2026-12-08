@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Now Playing dictionary (1.0.1): the lock screen / Control Center /
 // Dynamic Island info. The builder is a pure function in the core so

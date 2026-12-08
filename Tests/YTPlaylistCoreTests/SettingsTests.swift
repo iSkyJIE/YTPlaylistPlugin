@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Settings: defaults, Codable round-trip, lenient decode of old /
 // partial / unknown values, and the derived quality + sync values.

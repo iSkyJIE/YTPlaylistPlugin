@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // HLS master rendition choice: `losslessFirst` / `losslessOnly` /
 // `high` prefer the LC-AAC rendition (itag 234 in the URI),

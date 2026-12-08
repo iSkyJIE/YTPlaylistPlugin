@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Keyword-search lyric fallback (1.0.10). Stubbed catalogs + stubbed
 // lyric fetch — no network. Pure functions and local files only.

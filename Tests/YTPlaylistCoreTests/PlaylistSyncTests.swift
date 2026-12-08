@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Auto-sync throttle + merge + queue replacement (pure, no network).
 final class PlaylistSyncTests: XCTestCase {

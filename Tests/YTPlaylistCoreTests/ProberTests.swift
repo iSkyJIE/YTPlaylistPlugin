@@ -1,5 +1,5 @@
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Stream prober (Phase 4): container sniffing is pure — a
 // Range read that answers HTML, JSON, or an empty body is not
