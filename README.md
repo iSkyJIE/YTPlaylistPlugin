@@ -4,7 +4,7 @@
 
 > Paste **any** public YouTube playlist link to read it and play its YouTube audio directly — or search QQ Music, NetEase Cloud Music, Kuwo and Migu and play results through the source channels. The YouTube playlist feature stays: **no matching to other music sources** for YouTube lists — the videos in the list are the tracks, Spotify tracks play by matching to YouTube.
 
-**状态 / Status：1.0.18，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.18 当作已验证可用的发布。全量移植全部阶段已完成（Phase 1–4，见 [docs/YINGXIA-FULL-PORT-PLAN.md](docs/YINGXIA-FULL-PORT-PLAN.md) §9），1.0.9 按映匣界面原样重做（见 §10）。
+**状态 / Status：1.0.19，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.19 当作已验证可用的发布。全量移植全部阶段已完成（Phase 1–4，见 [docs/YINGXIA-FULL-PORT-PLAN.md](docs/YINGXIA-FULL-PORT-PLAN.md) §9），1.0.9 按映匣界面原样重做（见 §10）。
 
 ---
 
@@ -33,12 +33,12 @@
 
 ## 安装 / Install
 
-1. 用下面的构建步骤产出 `Aloha-1.0.18.gnoixplugin.zip`，解压得到 `Aloha.gnoixplugin` 目录。
+1. 用下面的构建步骤产出 `Aloha-1.0.19.gnoixplugin.zip`，解压得到 `Aloha.gnoixplugin` 目录。
 2. 把该目录放进 Gnoix 的插件目录：**文件 App → Gnoix → Plugins**（或用宿主的插件导入功能导入 zip）。
 3. **重启 Gnoix**。宿主启动时扫描 `Documents/Plugins`，用宿主证书递归重签后 `dlopen` 加载；入口类注册成功后模块出现在 Tab 栏。
 4. 插件管理页可单独启用 / 禁用本插件（改动需重启生效）。
 
-插件清单 `manifest.json`：id `aloha`，apiVersion `1`，入口类 `YTPlaylistPluginEntry`，版本 `1.0.18`。
+插件清单 `manifest.json`：id `aloha`，apiVersion `1`，入口类 `YTPlaylistPluginEntry`，版本 `1.0.19`。
 
 > 注意：1.0.8 的 manifest 里**没有 `updateURL`**（也没有对应的 Info.plist 键）。原因是这个插件还没有发布仓库，没有可指向的 Release。发布时再补上指向 Releases 的地址，宿主的 `PluginUpdateService` 才会检查更新。不要填一个不存在的地址。
 
@@ -94,7 +94,7 @@ xcodebuild -project ~/workspace/Gnoix/Gnoix.xcodeproj -target GnoixPluginKit \
 
 # 2. 把 GNOIX_PATH 指向包含 GnoixPluginKit.framework 的目录，打包插件
 GNOIX_PATH=<含 GnoixPluginKit.framework 的目录> bash scripts/package-plugin.sh
-# 产物：build/Aloha.gnoixplugin/ 与 build/Aloha-1.0.18.gnoixplugin.zip
+# 产物：build/Aloha.gnoixplugin/ 与 build/Aloha-1.0.19.gnoixplugin.zip
 ```
 
 构建产物**不签名**（`CODE_SIGNING_ALLOWED=NO`）；宿主加载外部插件时会用宿主证书重签，这是宿主 `ModulePluginLoader` 的既有行为。

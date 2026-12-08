@@ -934,3 +934,20 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - 修法：页面根 GeometryReader 量自己的容器；竖横屏按容器长宽比（不信尺寸类）；外屏按已知尺寸收紧（466×678 / 678×466）；封面改显式正方形盒子 + 裁剪（竖屏 318、横屏 334、右栏 260pt）；行给显式宽度；transport/bottomBar 的 Spacer 排法是映匣原样，不动。
 - 版本三处一致 1.0.18（manifest / plist / module）；字符串 334 键/语言。
 - 诚实限度：插件目标编译、外屏封面正方形、行不超宽、transport 居中只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装直接覆盖，不用再卸载。
+
+## 27. 1.0.19 — 加载时注册宿主正在播放 + 盖子挂宿主根 + 竖横屏读 live scene（2026-12-07，本地未推送）
+
+- 触发（Jack 2026-12-07 23:08 HST）：“不行，播放器的更多列表又回到不能滚动，横屏竖屏界面都是尺寸不对”。1.0.18 的显式 frame 证明是错方向：问题在容器不在尺寸。
+- 根因已从两个公开仓库查实（/tmp/yx-src、/tmp/gnoix-src，2026-12-07 23:0x HST）：
+  - 映匣 `WatchPage.isLargeDisplay`（SitesView.swift）明确写着：展开 Duo 后 SwiftUI 的 `@Environment` 尺寸类会 stale（还拿着外屏的 compact，#1967/#1528/#2103），须直接读 live window scene 的 traitCollection。我们全程用的 `@Environment`——这就是同样布局在映匣能跑、在我们这儿不行的原因。
+  - 映匣 `PlayerOrientation.refresh()`（PlayerView.swift）是从 scene keyWindow 根控制器整条链 `setNeedsUpdateOfSupportedInterfaceOrientations()`，不是 `attemptRotationToDeviceOrientation()`。
+  - Gnoix 宿主 ContentView 在根 ZStack 挂 `nowPlaying.makeFullPlayerPresenter()`（line 155）+ 悬浮迷你条（line 340）；插件加载在 SceneDelegate（`loadAll()`）窗口出现前。1.0.14 在 `makeRootView` 里注册已太晚；1.0.15 删注册是错方向。
+- 修法：
+  - 新文件 `LiveScene.swift`：抄映匣 `appWindowScene`（role 为 windowApplication 的场景，优先 foregroundActive）+ `LiveTraitsReader`（读自己窗口的 live scene traits，didMoveToWindow / traitCollectionDidChange 上报）+ `DuoOrientationRefresh.refresh()`（整条控制器链失效）。
+  - 入口 `register()` 里立即 `instance(for: "aloha")` 并调 `prepareHostNowPlaying()`：用 `ShellModuleContextStore.shared.context(for: "aloha")` 造共享 viewModel，`player.$currentTrack` 喂 `trackSubject`，`ModuleRegistry.shared.nowPlaying = self`，同时注册设置入口。宿主第一次 body 求值就看到 provider，presenter 从启动就挂着。
+  - `NowPlayingPresenter`（宿主根挂载点）：两个 fullScreenCover 从这儿弹出，容器即宿主窗口——映匣在 App 根弹正在播放页的同款位置。PlayerStrip 不再带盖子；根视图删页内 `.safeAreaInset` 条子（宿主自己渲悬浮条并留 62pt 底边），不再双条。
+  - 标准页回到映匣弹性布局（删 1.0.18 的 `coverBox`/`layoutSize`/显式宽度）；竖横屏改按 live scene 的 vertical class 定（`liveVertical`，继承类只作首次上报前的 fallback）。
+  - 根视图展开 watcher 改调 `DuoOrientationRefresh.refresh()`。
+  - “...”菜单按钮加映匣的 `.contentShape(.rect)`，整个圆钮可点；菜单本身仍是原生 Menu，紧凑形态靠正确容器/尺寸类恢复（1.0.13 的 iPad 弹窗是 tab 容器下 regular 尺寸类的产物）。
+- 版本三处一致 1.0.19（manifest / plist / module）；字符串 334 键/语言（无新增文案）。
+- 诚实限度：插件目标编译、宿主根挂载、live traits、展开刷新只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.19.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。

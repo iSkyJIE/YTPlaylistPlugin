@@ -683,3 +683,19 @@ behaviour.
   - 玻璃/录音室/黑胶皮肤不动（各自有自己的 GeometryReader）；transport、bottomBar 的 Spacer 排法不动（映匣原样）。
 - 版本三处一致 1.0.18（manifest / plist / module）；字符串仍 334 键/语言（无新增文案）。
 - 诚实限度：插件目标编译、外屏竖横屏封面正方形、行不超宽、transport 居中只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.18.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
+
+## 1.0.19 — 加载时注册宿主正在播放 + 盖子挂宿主根 + 竖横屏读 live scene（2026-12-07，本地未推送）
+
+- 触发：Jack 2026-12-07 23:08 HST：1.0.18 外屏竖横屏仍尺寸不对，“...”菜单又不能滚动。1.0.18 显式 frame 证伪：问题在容器不在尺寸。
+- 两仓库查实（映匣 jo32/tvbox-silicon、Gnoix iSkyJIE/Gnoix，均为公开源码，/tmp/yx-src 与 /tmp/gnoix-src）：
+  - 映匣 `WatchPage.isLargeDisplay`：`@Environment` 尺寸类在 Duo 展开后会 stale（#1967/#1528/#2103），须读 live window scene 的 traitCollection。
+  - 映匣 `PlayerOrientation.refresh()`：从 scene keyWindow 根控制器整条链失效，不是 `attemptRotationToDeviceOrientation()`。
+  - Gnoix ContentView 根 ZStack 挂 presenter（line 155）、悬浮迷你条（line 340）；插件加载在 SceneDelegate、窗口出现前。
+- 改动：
+  - 新 `Sources/YTPlaylistPlugin/LiveScene.swift`：`UIApplication.appWindowScene`（抄映匣 ExternalDisplay）、`LiveTraitsReader`（UIViewRepresentable，读自己窗口的 live scene traits）、`DuoOrientationRefresh.refresh()`（抄映匣 refresh）。
+  - `YTPlaylistPluginEntry.register()`：注册描述符后立即 `instance(for: "aloha")` + `prepareHostNowPlaying()`。
+  - `YTPlaylistModule`：新增 `prepareHostNowPlaying()`（context store 取 context、造共享 viewModel、`$currentTrack` 喂 `trackSubject`、`nowPlaying = self`、注册设置入口）+ `GnoixNowPlayingProviding` 扩展（`makeMiniPlayerView` → PlayerStrip，`makeFullPlayerPresenter` → NowPlayingPresenter）；`moduleWillUnload` 清理注册与订阅。
+  - `YTPlaylistHomeView`：删根视图页内 `.safeAreaInset` 条子；展开 watcher 改调 `DuoOrientationRefresh.refresh()`；PlayerStrip 去 `private`、删两个 fullScreenCover；新增 `NowPlayingPresenter`（Color.clear + 两个 fullScreenCover）。
+  - `NowPlayingView`：删 1.0.18 全部显式几何（`coverBox`/`layoutSize`/`portraitCoverSide`/`landscapeCoverSide`/`landscapeColumnWidth`/`containerSize`/`isLandscape`），回到映匣弹性占位 + overlay；`sideways` 改按 `liveVertical`（live scene），继承类只作 fallback；“...”菜单按钮加 `.contentShape(.rect)`。
+- 版本三处一致 1.0.19（manifest / plist / module）；字符串仍 334 键/语言（无新增文案）。
+- 诚实限度：插件目标编译、宿主根挂载、live traits、展开刷新只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.19.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
