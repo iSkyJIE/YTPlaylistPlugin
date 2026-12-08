@@ -881,3 +881,12 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - 第四轮 CI 失败（run 47979664775，HEAD 020b31a）：三元修复已过，plugin-ios 在 Package plugin 步骤 exit 65，仅 2 条 Swift 错误都在 `AppleMusicAlbumView.swift`——`ForEach(tracks)` 在 Swift 6.2 下被解析成 Binding 版重载，@State 数组无法转成 Binding。修法：`ForEach(tracks, id: \.id)` 钉死值版重载；同 pattern 的其余 3 处 @State 裸 ForEach（MusicArtistView albums/appleAlbums、MusicSearchView artists）一并钉死。教训：xcodebuild 在首个失败后取消其余编译，每轮日志只露一个文件的错，其余文件的同类错要主动排查，不能等下一轮。本地复验 330 测 0 失败。
 - 第五轮 CI 失败（run 47981125528，HEAD 2653134）：ForEach 修复无效，plugin-ios 在 Package plugin 步骤 exit 65，还是 AppleMusicAlbumView.swift:106/115 那 2 条错——Binding 版 ForEach 同样有 id 参数，`ForEach(tracks, id: \.id)` 钉不住值版重载。正确修法：`ForEach(Array(tracks.enumerated()), id: \.element.id) { _, track in`，先把 @State 数组快照成普通值（本项目已在 4 处用的写法）；4 处同 pattern 站点全部改成 enumerated 快照写法。本地复验 330 测 0 失败。
 - 第六轮 CI 失败（run 47982446408，HEAD 11fd4be）：ForEach 快照修复生效，plugin-ios 在 Package plugin 步骤 exit 65，仅 1 条 Swift 错误——`AppleMusicAlbumView.swift:118:55`，`AppleMusicMetadata` 缺少 `displayArtist`。根因是 1.0.12 的疏漏：只给 PlaylistTrack/DownloadedTrack 加了 displayArtist，专辑页却用了它；前面几轮在 106 行就停了，118 行的错一直没露出来。修法：给 AppleMusicMetadata 补 displayArtist（同规则），全量核对其余用处无同类缺失，补 2 个测试。core-linux 同轮失败是 YouTube 403，非代码错。本地复验 332 测 0 失败。
+
+## 21. 1.0.13 — 迷你条恢复 + 收藏歌单改名 + id 改 aloha + 四皮肤放大根治（2026-12-07，本地未推送）
+
+- 迷你条恢复：根视图 `.safeAreaInset(edge: .bottom)` 自挂 PlayerBar（1.0.10/1.0.11 的行为），covers 移回 PlayerBar；宿主注册保留，presenter 只剩空壳。根因是宿主 `.onReceive` 在模块注册前就订阅了 `Empty` 回退发布者，永不收到曲目状态。
+- 收藏歌单改名：`SavedPlaylist.customTitle` + `displayTitle`，`PlaylistStore.rename`，横架与列表页长按菜单“重命名”，改名经同步不丢失；新增测试 3 个。
+- id 改 aloha：manifest / 描述 / 设置注册 / plist（GnoixPluginID、bundle id、CFBundleName）/ 打包脚本 / gen-xcodeproj（重生成 pbxproj）/ check-project.py / CI artifact 名全部改成 aloha；首次打开自动迁移旧 `ytplaylist` 数据目录（只拷不删），设置恢复默认。
+- 四皮肤放大根治：删掉 `WindowSizeReader`、`windowSize`、`pageWidth`/`pageHeight` 与显式 frame，页面改回映匣的纯弹性布局；录音室 scale 补 `max(0.6, scale)` 下限。1.0.11/1.0.12 两轮修的是数值冻结问题——这次修的是冻结机制本身。
+- 版本三处一致 1.0.13（manifest / plist / module）；字符串 331 键/语言。
+- 诚实限度：插件目标编译、四皮肤不放大、迷你条恢复、改名、id 迁移只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装须先卸载旧 `ytplaylist` 再装 Aloha。

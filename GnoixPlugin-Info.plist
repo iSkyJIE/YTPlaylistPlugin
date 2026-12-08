@@ -9,15 +9,15 @@
 	<key>CFBundleExecutable</key>
 	<string>YTPlaylistPlugin</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.gnoix.plugin.ytplaylist</string>
+	<string>com.gnoix.plugin.aloha</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>YTPlaylistPlugin</string>
+	<string>Aloha</string>
 	<key>CFBundlePackageType</key>
 	<string>FMWK</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.12</string>
+	<string>1.0.13</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>MinimumOSVersion</key>
@@ -25,7 +25,7 @@
 	<!-- Gnoix host contract (read by ModulePluginLoader.readEmbeddedManifest):
 	     an embedded framework is recognised by these GnoixPlugin* keys. -->
 	<key>GnoixPluginID</key>
-	<string>ytplaylist</string>
+	<string>aloha</string>
 	<key>GnoixPluginEntryClass</key>
 	<string>YTPlaylistPluginEntry</string>
 	<key>GnoixPluginName</key>
