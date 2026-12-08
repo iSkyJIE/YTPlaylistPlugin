@@ -638,3 +638,21 @@ behaviour.
   - 录音室皮肤的 `max(0.6, scale)` 下限不动：已核对映匣 `MusicStudioSkin.swift:29/47` 原样就是 `min(1.25, (w-80)/1020, (h-120)/608)` 再 `max(0.6, scale)`；外屏上 0.6 下限本来就占主导（466 宽算出来 0.378，626 宽算出来 0.535，都被抬到 0.6），收窄不改变录音室的实际比例。
 - 版本三处一致 1.0.15（manifest / plist / module）；字符串仍 334 键/语言（无新增文案）。
 - 诚实限度：插件目标编译、点按打开、双条消除、六形态不超宽、菜单可滚只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.15.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
+
+## 1.0.16 — 删实时尺寸代码 + 封面 inline + 盖子搬到 PlayerStrip + 根视图展开重算方向（2026-12-07，本地未推送）
+
+- 1.0.15 真机验收未过（Jack 2026-12-07 20:22–20:26 HST，连报 4 条）：① 外屏竖屏和横屏仍然错误（两张截图）；② 展开屏幕还被锁死横屏；③ 展开屏幕的迷你播放条点击不能进入播放器界面；④ “越修改越多问题了”“代码也是越加越多，插件文件都 2.7mb 了”“播放器界面就从来没做对过修好过”。1.0.9–1.0.15 七版都没修好播放器，每版都在上面堆代码——这版反过来：删代码，不加码。
+- 外屏截图量过（grounding 实测，1398×2034 外屏竖屏）：封面 [221, 497]×[40, 316]（276×276，右边缘被切），标题/进度/上一曲全部从 411pt 起——封面和行差了约 190pt。同一 VStack 里封面和行共用一列，封面左缘不可能比行左缘还靠右 190pt，唯一解释是封面根本不在那一列：`artwork` 的 matchedGeometryEffect 对着一个旧帧解析（折叠/展开、0.25s 开场门、转场过程中的旧布局），封面和行各走各的位置。1.0.15 的实时尺寸也是错源：前台活动场景的屏幕报的是另一块屏的尺寸（内屏 626×890），所谓“实时宽度”就是错的那块屏——尺寸读得再勤也没用，源头就是错的。
+- 展开屏点面板无反应：盖子挂在 PlayerBar 上，而 PlayerStrip 在 regular 宽度下显示的是 NowPlayingPanel、根本不挂 PlayerBar——面板的点按把 `nowPlayingPresented` 翻成 true，却没有任何盖子可弹。1.0.15 只修了外屏的点按，内屏的点按死路一条。
+- 展开屏锁死横屏：1.0.15 的方向重算（`attemptRotationToDeviceOrientation()`）放在播放页里、只在实时尺寸变化时触发——展开发生在首页，播放页没打开时根本不跑；而且实时尺寸是旧的，尺寸不变就不触发。映匣的做法是根视图监听尺寸类别（`RootView.swift:285-289`）：变 regular/regular 就调 `PlayerOrientation.refresh()`。
+- 修法（1.0.16，净删代码，NowPlayingView 1437 → 1281 行）：
+  - 删掉 `LiveDisplaySizeReader` 整个 struct、`liveSize` 状态、实时尺寸类别注入、`contentWidth` 的 min 宽 frame——页面回到映匣的纯弹性布局（ZStack + maxWidth/maxHeight infinity），不读任何尺寸、不注入任何尺寸类别；`sideways` 改回映匣原规则（继承的 `verticalSizeClass == .compact`）。
+  - 删掉封面的 matched geometry（4 处：纵/横占位、64pt 小槽、artwork 自身、`coverNamespace`）：封面直接排进 VStack（纵/横占位处 `artwork.aspectRatio(1)`、64pt 小槽处 `artwork.frame(64, 64)`），`standardPage` 的 `.overlay { artwork }` 删掉——封面和行共用一列是结构保证，不再靠几何匹配。面板打开时封面缩放动画没了（0.84 收缩保留在 artwork 自身的 scaleEffect 上），正确优先于动画。
+  - 两个盖子（正在播放 + 视频）从 PlayerBar 搬到 `PlayerStrip`（Group 包一层再挂盖子）：条子有曲目时一定已挂载，compact 与 regular 两个宽度都挂载——外屏点胶囊、内屏点面板都能弹。插件仍不注册成宿主的正在播放模块，无宿主条、无 presenter、无双条。
+  - `content()` 按映匣规则分流：横屏（sideways）时除黑胶唱机外强制标准布局——之前不管横竖都按所选皮肤分流，玻璃/录音室在外屏横屏上还走自己的几何。
+  - 根视图 `YTPlaylistRootView` 加展开监听：尺寸类别对变成 regular/regular 时调 `UIViewController.attemptRotationToDeviceOrientation()`（映匣 RootView #3094 的做法，放在展开发生的地方——首页，不是播放页）。
+- 2.7MB 说明：内层 zip 2.7MB 里 9.7MB（未压缩）是编译出的 framework 二进制（全部功能：六通道、LX 引擎、四皮肤、下载、歌词……），swiftmodule 1.3MB；二进制已 strip，无调试符号可再砍。新增的播放器补丁只有几 KB——包大不是补丁堆出来的，是功能全集编译出来的；但失败的尺寸代码照样删，不再往上堆。
+- 四套主题不是对着映匣做的（Jack 2026-12-07 20:34 HST 报）：逐行对过映匣 `App/MusicPlayerSkins.swift`（`MusicGlassPhone`）——我们的玻璃皮肤根本不是玻璃：面板是黑 0.85 纯色填充 + 36pt 播放字形，没有随机/重复键，没有“...”菜单，没有 Up Next 行，没有图标信息行，时间红是错的色值（0.93/0.2/0.2），歌词全是 subheadline 且暗 0.45，卡片高是 `高×0.58` 的自创公式。修法：按 `MusicGlassPhone` 重做 `GlassSkinView`——卡片公式改映匣原值（宽 min(560, 屏宽-24)，高 min(620, max(420, 屏高-顶距-230))，底贴 home indicator 上方 2pt）；卡片改真玻璃透镜（`.glassSurface`，iOS 26 Liquid Glass、以下 ultraThinMaterial，色温设置做淡色洗）；歌单格：“NOW PLAYING” 11pt semibold tracking 1.6、“...”菜单 34pt（喜欢/播视频/下载/停止）、标题 26 bold（卡片高>560 时 2 行）、歌手 16、图标信息行（失败/解析中/专辑/格式，图标 13pt 文 14pt）、Up Next 行（list.bullet + 标题 + 下一首 + chevron，点开 Up Next sheet）；控制格：40pt 红时间改映匣色值（0.96/0.26/0.19）+ numericText、去掉自创的“/ 总时长”，transport 补随机 38/上一曲 50/64pt 白底黑字播放键/下一曲 50/重复 38，音量行 12pt 双喇叭，歌词 4 行（15pt、当前 18pt、暗 0.68）+ 底部渐隐。点按涟漪没做：要映匣的 LiquidGlassLook/采样器整套，没移植——透镜、尺寸与行是真的。
+- 标准皮肤：封面 inline + 横屏强制标准布局（除黑胶）已在上面；录音室皮肤 1.0.11 已按映匣 1020×608 双栏重做（deck 440、右栏 516、下栏 150、scale 公式 + 0.6 下限都对过），只剩文档里写明的简化（关闭钮、无线音频钮缺失、点波代替音频电平、形状画唱机）；黑胶皮肤结构对着映匣（唱盘 + 唱片架/歌词面板 + 底部玻璃条），3D 舞台没做——要 SceneKit + turntable.glb 模型，是另一次重做，这版仍是 2D，不装作已做。
+- 版本三处一致 1.0.16（manifest / plist / module）；字符串仍 334 键/语言（无新增文案）。
+- 诚实限度：插件目标编译、点按打开（内外屏）、展开不锁横屏、六形态不超宽、菜单可滚只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.16.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
