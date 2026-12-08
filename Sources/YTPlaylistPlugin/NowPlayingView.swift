@@ -236,11 +236,20 @@ struct NowPlayingView: View {
         case .standard:
             standardPage
         case .glass:
-            GlassSkinView(player: player)
+            // Yingxia passes the same `moreMenu` in with the skin's own label (17pt in 34pt).
+            GlassSkinView(player: player, menu: AnyView(moreMenu {
+                Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
+            }))
         case .studio:
-            StudioSkinView(player: player)
+            // Yingxia passes the same `moreMenu` in with the skin's own label (15pt in 36pt).
+            StudioSkinView(player: player, menu: AnyView(moreMenu {
+                Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
+            }))
         case .turntable:
-            TurntableSkinView(player: player)
+            // Yingxia passes the same `moreMenu` in with the skin's own label (17pt in 40pt).
+            TurntableSkinView(player: player, menu: AnyView(moreMenu {
+                Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
+            }))
         }
     }
 
@@ -535,9 +544,7 @@ struct NowPlayingView: View {
             }
             .disabled(player.currentTrack == nil)
             .accessibilityLabel(L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"))
-            Menu {
-                moreMenuContent
-            } label: {
+            moreMenu {
                 Image(systemName: "ellipsis")
                     .font(.system(size: compact ? 20 : 22, weight: .bold))
                     .frame(width: 40, height: 40)
@@ -546,9 +553,21 @@ struct NowPlayingView: View {
                     // tappable with an explicit content shape.
                     .contentShape(.rect)
             }
-            .accessibilityLabel(L.string("player.more"))
         }
         .padding(.bottom, compact ? 14 : 0)
+    }
+
+    /// Yingxia's `moreMenu(music)`: ONE menu for every skin — the standard page uses it inline here, and the
+    /// glass, studio and turntable skins take it passed in (1.0.34: the three skins used to carry their own
+    /// short menus — glass 4 items, studio like/stop only, turntable 4 items — so options were missing
+    /// there, Jack 2026-12-08 13:37 HST). Each skin keeps only its own "..." button look (Yingxia's sizes).
+    private func moreMenu<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        Menu {
+            moreMenuContent
+        } label: {
+            label()
+        }
+        .accessibilityLabel(L.string("player.more"))
     }
 
     /// The "..." menu: like, song info, add to playlist, view
