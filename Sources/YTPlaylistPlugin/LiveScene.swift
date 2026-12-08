@@ -91,10 +91,28 @@ struct LiveTraitsReader: UIViewRepresentable {
 
         private func report() {
             guard let traits = window?.windowScene?.traitCollection else { return }
-            let pair = (traits.horizontalSizeClass, traits.verticalSizeClass)
+            let pair: (UserInterfaceSizeClass?, UserInterfaceSizeClass?) = (
+                sizeClass(traits.horizontalSizeClass),
+                sizeClass(traits.verticalSizeClass)
+            )
             if last != pair {
                 last = pair
                 onTraits?(pair.0, pair.1)
+            }
+        }
+
+        /// UIKit and SwiftUI size classes are different types
+        /// (`UIUserInterfaceSizeClass` vs `UserInterfaceSizeClass`) —
+        /// map explicitly; `.unspecified` means "no value yet", which
+        /// the caller treats like the pre-report state (fall back to
+        /// `@Environment`). (1.0.19 build #201: the direct assignment
+        /// failed to compile — 5 errors on these lines.)
+        private func sizeClass(_ value: UIUserInterfaceSizeClass) -> UserInterfaceSizeClass? {
+            switch value {
+            case .compact: return .compact
+            case .regular: return .regular
+            case .unspecified: return nil
+            @unknown default: return nil
             }
         }
     }
