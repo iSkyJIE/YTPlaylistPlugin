@@ -56,13 +56,21 @@ import GnoixPluginKit
 // and status bar are driven by MPNowPlayingInfoCenter and
 // the audio session directly, as before.
 //
+// One correction (build #204): the provider registers at
+// load WITHOUT a view model. There is no context at load —
+// the host injects it per call, and the store that builds
+// one (`ShellModuleContextStore`) is host-app-only, invisible
+// to plugins. The provider views observe the module and
+// render the real player once the first `makeRootView`
+// supplies a context (see `prepareHostNowPlaying`).
+//
 // The settings store and the channel subscription are created once
 // from the first context and shared by the root view and the
 // settings view, so a toggle flipped in settings reaches the player
 // without a restart.
 
 @MainActor
-public final class YTPlaylistModule: GnoixModule {
+public final class YTPlaylistModule: GnoixModule, ObservableObject {
 
     public static let descriptor = GnoixModuleDescriptor(
         id: "aloha",
@@ -126,7 +134,11 @@ public final class YTPlaylistModule: GnoixModule {
     /// host calls `makeRootView` on every body evaluation, and a
     /// view model created per root view dies with it, taking the
     /// mini player and the playback with it. Cleared on unload.
-    private var sharedViewModel: YTPlaylistViewModel?
+    /// `@Published` so the host-root presenter/mini views the
+    /// provider hands out at load (before any context exists)
+    /// re-render the moment this appears (see
+    /// `prepareHostNowPlaying`).
+    @Published private(set) var sharedViewModel: YTPlaylistViewModel?
 
     public init() {}
 
@@ -144,22 +156,31 @@ public final class YTPlaylistModule: GnoixModule {
     /// appears — so the host's first body evaluation already
     /// sees the provider and mounts the presenter (the 1.0.14
     /// failure was registering in `makeRootView`, after that
-    /// evaluation). Builds the shared view model from the
-    /// context store, so playback state exists before the tab
-    /// is ever opened; also registers the settings entry, so
-    /// the settings page works before the first tab open too.
+    /// evaluation). Also registers the settings entry, so the
+    /// settings page exists before the first tab open too
+    /// (its destination still needs a context, which arrives
+    /// with the first `makeRootView` — see `lastContext`).
+    ///
+    /// The shared view model is NOT built here: there is no
+    /// context at load. The host contract injects
+    /// `GnoixModuleContext` per call (`makeRootView` /
+    /// `makeSettingsView`) and forbids host singletons, and
+    /// the store that builds a context
+    /// (`ShellModuleContextStore`, Gnoix/ModuleKit/Shell) lives
+    /// in the host app target — invisible to plugins, which
+    /// link only PluginKit (build #204 failed on exactly this
+    /// reference). So the provider registers "empty": the host
+    /// subscribes to `trackChangedPublisher` from launch, and
+    /// the presenter/mini views the provider hands out observe
+    /// this module and render the real player the moment the
+    /// first `makeRootView` supplies a context and the shared
+    /// view model appears (see `NowPlayingPresenterHost` /
+    /// `NowPlayingMiniHost` below and the wiring in
+    /// `sharedViewModel(context:)`).
     public func prepareHostNowPlaying() {
         guard !nowPlayingRegistered else { return }
         nowPlayingRegistered = true
-        let context = ShellModuleContextStore.shared.context(for: "aloha")
-        lastContext = context
         registerSettingsEntry()
-        let viewModel = sharedViewModel(context: context)
-        trackCancellable = viewModel.player.$currentTrack
-            .map { $0 != nil }
-            .removeDuplicates()
-            .sink { [weak self] hasTrack in self?.trackSubject.send(hasTrack) }
-        trackSubject.send(viewModel.player.currentTrack != nil)
         ModuleRegistry.shared.nowPlaying = self
     }
 
@@ -174,6 +195,17 @@ public final class YTPlaylistModule: GnoixModule {
         let (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore) = sharedStores(context: context)
         let viewModel = YTPlaylistViewModel(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, historyStore: historyStore, lyricsStore: lyricsStore)
         sharedViewModel = viewModel
+        // The host subscribed to `trackChangedPublisher` at
+        // launch (provider registered at plugin load); connect
+        // the player's track feed now that a player exists, so
+        // the host's floating bar appears when playback starts.
+        if nowPlayingRegistered {
+            trackCancellable = viewModel.player.$currentTrack
+                .map { $0 != nil }
+                .removeDuplicates()
+                .sink { [weak self] hasTrack in self?.trackSubject.send(hasTrack) }
+            trackSubject.send(viewModel.player.currentTrack != nil)
+        }
         return viewModel
     }
 
@@ -297,6 +329,18 @@ public final class YTPlaylistModule: GnoixModule {
 // `ModuleRegistry.shared.nowPlaying`. Registration happens at
 // plugin load (see `prepareHostNowPlaying`), before the host's
 // first body evaluation, so both are mounted from launch.
+//
+// The views handed out observe the module (`@Published
+// sharedViewModel`): at load there is no view model yet —
+// the host calls these during its first body evaluation,
+// before any tab has supplied a context — so they render
+// empty, then become the real strip/presenter the moment
+// the first `makeRootView` creates the shared view model,
+// without waiting for another host body pass. (Returning a
+// one-shot `guard let … else EmptyView` here would freeze
+// the empty view in the host tree: the host only re-calls
+// these on its own body evaluations, and nothing guarantees
+// one happens right after the view model appears.)
 
 extension YTPlaylistModule: GnoixNowPlayingProviding {
     public var hasTrack: Bool {
@@ -308,12 +352,41 @@ extension YTPlaylistModule: GnoixNowPlayingProviding {
     }
 
     public func makeMiniPlayerView() -> AnyView {
-        guard let viewModel = sharedViewModel else { return AnyView(EmptyView()) }
-        return AnyView(PlayerStrip(player: viewModel.player))
+        AnyView(NowPlayingMiniHost(module: self))
     }
 
     public func makeFullPlayerPresenter() -> AnyView {
-        guard let viewModel = sharedViewModel else { return AnyView(Color.clear) }
-        return AnyView(NowPlayingPresenter(player: viewModel.player))
+        AnyView(NowPlayingPresenterHost(module: self))
+    }
+}
+
+/// Mini-bar host: empty until the shared view model exists,
+/// then the real strip (see the provider note above).
+private struct NowPlayingMiniHost: View {
+    @ObservedObject var module: YTPlaylistModule
+
+    var body: some View {
+        if let viewModel = module.sharedViewModel {
+            PlayerStrip(player: viewModel.player)
+        } else {
+            EmptyView()
+        }
+    }
+}
+
+/// Full-player host: clear until the shared view model
+/// exists, then the real presenter (see the provider note
+/// above). Mounted by the host in its root ZStack from
+/// launch, so the covers it presents get the host window
+/// as their container.
+private struct NowPlayingPresenterHost: View {
+    @ObservedObject var module: YTPlaylistModule
+
+    var body: some View {
+        if let viewModel = module.sharedViewModel {
+            NowPlayingPresenter(player: viewModel.player)
+        } else {
+            Color.clear
+        }
     }
 }
