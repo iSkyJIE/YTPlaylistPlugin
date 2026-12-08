@@ -95,7 +95,10 @@ struct LiveTraitsReader: UIViewRepresentable {
                 sizeClass(traits.horizontalSizeClass),
                 sizeClass(traits.verticalSizeClass)
             )
-            if last != pair {
+            // `last` is an optional tuple, `pair` is not — Swift does
+            // not auto-lift a tuple for `!=`, so wrap explicitly.
+            // (1.0.19 build #202: plain `last != pair` failed here.)
+            if last != Optional(pair) {
                 last = pair
                 onTraits?(pair.0, pair.1)
             }
