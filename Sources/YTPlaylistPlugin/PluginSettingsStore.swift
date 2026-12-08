@@ -21,12 +21,11 @@ final class PluginSettingsStore: ObservableObject {
     static let disabledChannelsKey = "aloha.disabledChannels"
     static let hywKeyKey = "aloha.hywKey"
     /// 1.0.9: glass tint (0...1), online TTML switch, TTML
-    /// mirror template, per-skin free-trial counts. Persisted
-    /// like the rest so a restart never resets trials.
+    /// mirror template. Persisted like the rest so a restart
+    /// never resets them.
     static let glassTintKey = "aloha.glassTint"
     static let onlineTTMLLyricsKey = "aloha.onlineTTMLLyrics"
     static let ttmlMirrorURLKey = "aloha.ttmlMirrorURL"
-    static let skinFreeTriesUsedKey = "aloha.skinFreeTriesUsed"
 
     @Published var settings: PluginSettings {
         didSet { persist() }
@@ -69,9 +68,6 @@ final class PluginSettingsStore: ObservableObject {
         if let mirror = preferences.string(forKey: ttmlMirrorURLKey), !mirror.isEmpty {
             settings.ttmlMirrorURL = mirror
         }
-        if let tries = preferences.object(forKey: skinFreeTriesUsedKey) as? [String: NSNumber] {
-            settings.skinFreeTriesUsed = tries.mapValues { $0.intValue }
-        }
         return settings
     }
 
@@ -96,7 +92,6 @@ final class PluginSettingsStore: ObservableObject {
         } else {
             preferences.removeObject(forKey: Self.ttmlMirrorURLKey)
         }
-        preferences.set(settings.skinFreeTriesUsed.mapValues { NSNumber(value: $0) }, forKey: Self.skinFreeTriesUsedKey)
     }
 
     // MARK: Convenience
