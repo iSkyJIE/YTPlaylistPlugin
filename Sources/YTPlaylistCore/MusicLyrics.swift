@@ -1001,24 +1001,80 @@ public struct LyricsLoader {
         return nil
     }
 
-    /// Keyword-search fallback (1.0.10): "title artist" on the
-    /// catalogs, first page only, first few candidates. QQ first
+    /// Keyword-search fallback: the cleaned primary title alone
+    /// first, then title + singer when a usable singer is known.
+    /// Never the raw messy title, never the channel name. QQ first
     /// when the track's own source is QQ, else NetEase first. Any
     /// search failure just means no lyric; a candidate that is not
     /// the same recording never lends its lyric.
     private func keywordFallback(track: PlaylistTrack) async -> Lyrics? {
-        guard !MusicMatching.normalize(track.title).isEmpty else { return nil }
-        let artist = track.artist.map { MusicMatching.normalize($0) } ?? ""
-        let query = artist.isEmpty ? track.title : "\(track.title) \(track.artist!)"
-        for catalog in orderedFallbackCatalogs(for: track) {
-            guard let results = try? await catalog.search(query, page: 1) else { continue }
-            for candidate in results.prefix(5) {
-                guard Self.isLyricMatch(track: track, candidate: candidate) else { continue }
-                guard let songID = candidate.songID(for: catalog.platform) else { continue }
-                if let lyrics = try? await lyricFetch(catalog.platform, songID) {
+        let primary = Self.primaryTitle(for: track.title)
+        guard !MusicMatching.normalize(primary).isEmpty else { return nil }
+        for query in Self.searchQueries(for: track, primaryTitle: primary) {
+            for catalog in orderedFallbackCatalogs(for: track) {
+                guard let results = try? await catalog.search(query, page: 1) else { continue }
+                if let lyrics = await bestMatch(from: Array(results.prefix(5)), track: track, catalog: catalog) {
                     return lyrics
                 }
             }
+        }
+        return nil
+    }
+
+    /// The best lyric among one search page's candidates. Title
+    /// and version tags must match; then a usable artist signal
+    /// takes the first artist-matching candidate with a close
+    /// duration, while no artist signal takes the nearest by
+    /// duration within 45 s — versions of one song run long or
+    /// short, and the 3 s veto would kill them all. Nil when
+    /// nothing qualifies.
+    private func bestMatch(from candidates: [PlaylistTrack], track: PlaylistTrack, catalog: any MusicCatalogSource) async -> Lyrics? {
+        let gated = candidates.filter { Self.titleAndVersionMatch(track: track, candidate: $0) }
+        guard !gated.isEmpty else { return nil }
+        if Self.artistSignal(for: track).hasSignal {
+            for candidate in gated where Self.isLyricMatch(track: track, candidate: candidate) {
+                guard let songID = candidate.songID(for: catalog.platform) else { continue }
+                if let lyrics = try? await lyricFetch(catalog.platform, songID) { return lyrics }
+            }
+            return nil
+        }
+        let ranked = gated.compactMap { candidate -> (PlaylistTrack, Double)? in
+            guard let trackDuration = track.durationSeconds,
+                  let candidateDuration = candidate.durationSeconds else { return nil }
+            return (candidate, abs(trackDuration - candidateDuration))
+        }.sorted { $0.1 < $1.1 }
+        guard let (best, diff) = ranked.first, diff <= 45 else { return nil }
+        guard let songID = best.songID(for: catalog.platform) else { return nil }
+        return try? await lyricFetch(catalog.platform, songID)
+    }
+
+    /// Search queries, cleanest first: the cleaned primary title
+    /// alone, then title + singer when a usable singer is known.
+    /// Never the raw messy title, never the channel name.
+    private static func searchQueries(for track: PlaylistTrack, primaryTitle: String) -> [String] {
+        var queries = [primaryTitle]
+        if let singer = usableSinger(for: track) {
+            let combined = "\(primaryTitle) \(singer)"
+            if combined != primaryTitle { queries.append(combined) }
+        }
+        return queries
+    }
+
+    /// The singer to refine a search with: the artist split out of
+    /// an "Artist - Title" title, or the artist field when the title
+    /// did not come from 《》 and the track is not YouTube-originated
+    /// (a YouTube artist field is the channel/uploader, not the
+    /// singer). Nil when there is no usable singer.
+    private static func usableSinger(for track: PlaylistTrack) -> String? {
+        if extractBookTitle(from: track.title) != nil { return nil }
+        let stripped = stripVideoSuffix(from: track.title)
+        if let split = splitArtistTitle(from: stripped) {
+            let artist = split.artist.trimmingCharacters(in: .whitespaces)
+            if !artist.isEmpty { return artist }
+        }
+        if track.effectiveSource != .youtube,
+           let artist = track.artist?.trimmingCharacters(in: .whitespaces), !artist.isEmpty {
+            return artist
         }
         return nil
     }
@@ -1039,51 +1095,129 @@ public struct LyricsLoader {
     /// Whether a search candidate may lend its lyric to the track.
     ///
     /// Title: the candidate's normalized title must equal one of
-    /// the track's title forms — the raw title, the title with a
-    /// trailing video tag stripped ("晴天 (Official Video)" →
-    /// "晴天"), or the song title split out of an "Artist - Title"
-    /// YouTube title ("周杰伦 - 晴天" → "晴天"). Artist: the
-    /// candidate's artist must equal the track's artist or the
-    /// artist split out of the title — a YouTube track's artist
-    /// field is the channel/uploader, not the singer. When the
-    /// track names no artist at all (no artist field, no split),
-    /// equal durations are the only evidence and they suffice. A
-    /// named artist that differs is a contradiction, not a missing
-    /// signal: a different singer's version never lends its lyric,
-    /// even when the durations coincide (hence no bare
-    /// artist-OR-duration rule — it would accept a cover). Strong
-    /// version tags must agree; durations within 3 s when both are
-    /// known (a wider gap vetoes, even when the artist matches).
+    /// the track's title forms — the 《》 song title, the first
+    /// " | " segment, the song title split out of an
+    /// "Artist - Title" YouTube title, or the raw title with
+    /// video/quality tags stripped. Artist: when the track carries
+    /// a usable artist signal (its artist field or a split-out
+    /// artist, and the title did not come from 《》), the
+    /// candidate's artist must equal it — a named artist that
+    /// differs is a contradiction, not a missing signal, and no
+    /// duration rescues it. When the title came from 《》, the
+    /// artist field is the uploader channel, not a singer, so
+    /// there is no artist signal at all: versions of the same
+    /// song run long or short, so the closest duration within
+    /// 45 s counts (the 3 s veto would kill them all). Strong
+    /// version tags must agree; with a real artist signal the
+    /// durations must still agree within 3 s.
     static func isLyricMatch(track: PlaylistTrack, candidate: PlaylistTrack) -> Bool {
-        let stripped = stripVideoSuffix(from: track.title)
-        let split = splitArtistTitle(from: stripped)
-        var titleForms = [MusicMatching.normalize(track.title), MusicMatching.normalize(stripped)]
-        if let split { titleForms.append(MusicMatching.normalize(split.title)) }
-        let candidateTitle = MusicMatching.normalize(candidate.title)
-        guard !candidateTitle.isEmpty, titleForms.contains(candidateTitle) else { return false }
-        let trackArtist = MusicMatching.normalize(track.artist ?? "")
-        let splitArtist = split.map { MusicMatching.normalize($0.artist) } ?? ""
+        guard titleAndVersionMatch(track: track, candidate: candidate) else { return false }
+        let signal = artistSignal(for: track)
         let candidateArtist = MusicMatching.normalize(candidate.artist ?? "")
-        let artistMatches = !candidateArtist.isEmpty
-            && (candidateArtist == trackArtist || candidateArtist == splitArtist)
-        let durationsClose: Bool = {
-            guard let da = track.durationSeconds, let db = candidate.durationSeconds else { return false }
-            return abs(da - db) <= 3
+        // The equality is still tried (a candidate naming the
+        // channel or the split artist counts), but it never gates
+        // the match when there is no usable signal.
+        let artistMatches = !candidateArtist.isEmpty && signal.names.contains(candidateArtist)
+        let durationDiff: Double? = {
+            guard let da = track.durationSeconds, let db = candidate.durationSeconds else { return nil }
+            return abs(da - db)
         }()
-        // No artist signal at all: durations are the only evidence.
-        // A named artist that differs is a contradiction — the
-        // duration path must not rescue it.
-        let noArtistSignal = trackArtist.isEmpty && splitArtist.isEmpty
-        guard artistMatches || (noArtistSignal && durationsClose) else { return false }
+        if signal.hasSignal {
+            guard artistMatches else { return false }
+            if let diff = durationDiff, diff > 3 { return false }
+            return true
+        }
+        // No usable artist signal: durations are the only
+        // evidence, and both must be known.
+        guard let diff = durationDiff, diff <= 45 else { return false }
+        return true
+    }
+
+    /// Title + version gate shared by the matcher and the ranker:
+    /// the candidate's normalized title must equal one of the
+    /// track's title forms, and strong version tags must agree.
+    /// Pure.
+    static func titleAndVersionMatch(track: PlaylistTrack, candidate: PlaylistTrack) -> Bool {
+        let candidateTitle = MusicMatching.normalize(candidate.title)
+        guard !candidateTitle.isEmpty,
+              titleCandidates(for: track.title).contains(where: { MusicMatching.normalize($0) == candidateTitle }) else { return false }
         let tagsA = MusicVersionTag.tags(in: track.title)
         let tagsB = MusicVersionTag.tags(in: candidate.title)
         if tagsA.intersection(MusicVersionTag.strong) != tagsB.intersection(MusicVersionTag.strong) { return false }
         if !tagsA.isEmpty, !tagsB.isEmpty, tagsA != tagsB { return false }
-        if let da = track.durationSeconds, let db = candidate.durationSeconds,
-           abs(da - db) > 3 {
-            return false
-        }
         return true
+    }
+
+    /// The artist evidence for a track: whether the artist field
+    /// or a split-out artist is a usable singer signal, and the
+    /// normalized names to compare against. A 《》 title means the
+    /// artist field is the uploader channel and the split is
+    /// description punctuation, not a singer — no signal. Pure.
+    private static func artistSignal(for track: PlaylistTrack) -> (hasSignal: Bool, names: [String]) {
+        let trackArtist = MusicMatching.normalize(track.artist ?? "")
+        let splitArtist = splitArtistTitle(from: stripVideoSuffix(from: track.title))
+            .map { MusicMatching.normalize($0.artist) } ?? ""
+        let names = [trackArtist, splitArtist].filter { !$0.isEmpty }
+        let hasSignal = extractBookTitle(from: track.title) == nil && !names.isEmpty
+        return (hasSignal, names)
+    }
+
+    /// The song title inside 《...》 in a Chinese video title
+    /// ("《不能成情人》- 深情粤语女声翻唱 | …" → "不能成情人").
+    /// Chinese uploaders put the song name in 《》; the rest is
+    /// description, singer notes and quality tags. Pure.
+    private static func extractBookTitle(from title: String) -> String? {
+        guard let open = title.firstIndex(of: "《"),
+              let close = title[open...].firstIndex(of: "》"),
+              close > title.index(after: open) else { return nil }
+        let inner = title[title.index(after: open)..<close].trimmingCharacters(in: .whitespaces)
+        return inner.isEmpty ? nil : inner
+    }
+
+    /// The cleaned primary title to search with: the 《》 song
+    /// title first; else the song part of the first " | " segment
+    /// (or that segment itself); else the song title split out of
+    /// an "Artist - Title" title; else the raw title with
+    /// video/quality tags stripped. Pure.
+    private static func primaryTitle(for title: String) -> String {
+        if let book = extractBookTitle(from: title) { return book }
+        let stripped = stripVideoSuffix(from: title)
+        if stripped.contains(" | ") {
+            let first = stripped.components(separatedBy: " | ").first?
+                .trimmingCharacters(in: .whitespaces) ?? ""
+            if let split = splitArtistTitle(from: first) { return split.title }
+            return first
+        }
+        if let split = splitArtistTitle(from: stripped) { return split.title }
+        return stripped
+    }
+
+    /// The track's title forms, in order, deduped by normalized
+    /// form, empties dropped: the 《》 song title; the first
+    /// " | " segment with trailing video/quality tags stripped;
+    /// the song title split out of an "Artist - Title" title;
+    /// the raw title with trailing video/quality tags stripped.
+    /// A candidate matches when its normalized title equals any
+    /// of these. Pure.
+    private static func titleCandidates(for title: String) -> [String] {
+        var forms: [String] = []
+        func add(_ form: String) {
+            let trimmed = form.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { return }
+            let normalized = MusicMatching.normalize(trimmed)
+            guard !normalized.isEmpty else { return }
+            guard !forms.contains(where: { MusicMatching.normalize($0) == normalized }) else { return }
+            forms.append(trimmed)
+        }
+        if let book = extractBookTitle(from: title) { add(book) }
+        if title.contains(" | ") {
+            let first = title.components(separatedBy: " | ").first ?? ""
+            add(stripVideoSuffix(from: first))
+        }
+        let stripped = stripVideoSuffix(from: title)
+        if let split = splitArtistTitle(from: stripped) { add(split.title) }
+        add(stripped)
+        return forms
     }
 
     /// Bracketed video tags at the end of a YouTube title
@@ -1096,8 +1230,24 @@ public struct LyricsLoader {
         "music video", "lyrics", "lyric video", "audio",
     ]
 
-    /// The title with trailing video tags removed, repeatedly
-    /// ("晴天 (Official Video)" → "晴天"). Pure.
+    /// Quality/format tokens that mark a trailing bracket group
+    /// as a tag, not a title ("(High-Quality Audio)", "(4K)",
+    /// "(HD)"). Short tokens match as whole words, so
+    /// "(Childhood)" or "(Behind the Scenes)" does not strip;
+    /// the "high-quality" phrase matches as a substring.
+    private static let qualityTokens: Set<String> = ["hq", "4k", "8k", "hd", "uhd"]
+
+    /// Whether a lowercased bracket inner text is a quality /
+    /// format tag. Pure.
+    private static func isQualityTag(_ inner: String) -> Bool {
+        if inner.contains("high-quality") || inner.contains("high quality") { return true }
+        let words = inner.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        return words.contains { qualityTokens.contains(String($0)) }
+    }
+
+    /// The title with trailing video/quality tags removed,
+    /// repeatedly ("晴天 (Official Video)" → "晴天",
+    /// "晴天 (High-Quality Audio)" → "晴天"). Pure.
     private static func stripVideoSuffix(from title: String) -> String {
         var text = title.trimmingCharacters(in: .whitespaces)
         while let stripped = stripOneTrailingVideoTag(from: text) {
@@ -1107,8 +1257,9 @@ public struct LyricsLoader {
     }
 
     /// One trailing bracketed group removed when its inner text is
-    /// a video tag; nil when the title does not end in a bracketed
-    /// group or the group is not a video tag. Pure.
+    /// a video tag or a quality/format tag; nil when the title
+    /// does not end in a bracketed group or the group is not a
+    /// tag. Pure.
     private static func stripOneTrailingVideoTag(from title: String) -> String? {
         let text = title.trimmingCharacters(in: .whitespaces)
         guard let last = text.unicodeScalars.last, MusicBrackets.isCloser(last) else { return nil }
@@ -1132,7 +1283,7 @@ public struct LyricsLoader {
         let inner = text[text.index(after: opener)..<text.index(before: text.endIndex)]
             .trimmingCharacters(in: .whitespaces)
             .lowercased()
-        guard videoSuffixTags.contains(inner) else { return nil }
+        guard videoSuffixTags.contains(inner) || isQualityTag(inner) else { return nil }
         return text[..<opener].trimmingCharacters(in: .whitespaces)
     }
 
