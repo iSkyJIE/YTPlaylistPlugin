@@ -246,7 +246,7 @@ struct NowPlayingView: View {
         case .glass:
             GlassSkinView(player: player, containerSize: containerSize, safeInsets: safeInsets)
         case .studio:
-            StudioSkinView(player: player, containerSize: containerSize, safeInsets: safeInsets)
+            StudioSkinView(player: player, containerSize: containerSize)
         case .turntable:
             TurntableSkinView(player: player, containerSize: containerSize, safeInsets: safeInsets)
         }
