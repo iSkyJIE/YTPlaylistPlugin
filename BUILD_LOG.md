@@ -699,3 +699,10 @@ behaviour.
   - `NowPlayingView`：删 1.0.18 全部显式几何（`coverBox`/`layoutSize`/`portraitCoverSide`/`landscapeCoverSide`/`landscapeColumnWidth`/`containerSize`/`isLandscape`），回到映匣弹性占位 + overlay；`sideways` 改按 `liveVertical`（live scene），继承类只作 fallback；“...”菜单按钮加 `.contentShape(.rect)`。
 - 版本三处一致 1.0.19（manifest / plist / module）；字符串仍 334 键/语言（无新增文案）。
 - 诚实限度：插件目标编译、宿主根挂载、live traits、展开刷新只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.19.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
+
+## 1.0.20 — 恢复页内迷你条 + 宿主条子有意关掉（2026-12-08，本地未推送）
+- 触发：Jack 2026-12-08 00:13 HST 报告 1.0.19 真机“迷你播放器消失了，无法进播放器界面”。
+- 查实：宿主链源码上全对——loadAll 在 ContentView 之前调 entry.register()，register 顺序正确，tab 与 entry 共用同一 cached module 实例，包里没有内嵌 PluginKit（单例共享），host bar 条件只剩 hasActiveMusicTrack。真机上宿主条就是没出现，原因未确诊（onReceive 订阅语义 / 宿主安装版本与 /tmp 克隆的 ContentView 不一致等可能都无法从源码排除）。
+- 改法：页内 PlayerStrip 经 root view 的 safeAreaInset 恢复（1.0.15–1.0.18 已证明会出现）；点条子经 openNowPlaying → host-root presenter 出盖子，1.0.19 的容器修复保留。宿主条有意关掉：trackSubject 恒 false，hasTrack 镜像 subject（不是播放器），moduleWillUnload 不再有 trackCancellable；provider 注册保留（presenter 挂载需要 nowPlaying != nil）。NowPlayingMiniHost 休眠。
+- 版本三处一致 1.0.20（manifest / plist / module）；字符串仍 334 键/语言（无新增文案）。
+- 诚实限度：宿主条不出现的原因未确诊，1.0.20 是绕过去不是修根因；真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.20.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。

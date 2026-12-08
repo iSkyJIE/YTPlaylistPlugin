@@ -951,3 +951,10 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
   - “...”菜单按钮加映匣的 `.contentShape(.rect)`，整个圆钮可点；菜单本身仍是原生 Menu，紧凑形态靠正确容器/尺寸类恢复（1.0.13 的 iPad 弹窗是 tab 容器下 regular 尺寸类的产物）。
 - 版本三处一致 1.0.19（manifest / plist / module）；字符串 334 键/语言（无新增文案）。
 - 诚实限度：插件目标编译、宿主根挂载、live traits、展开刷新只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.19.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
+
+## 28. 1.0.20 — 恢复页内迷你条 + 宿主条子有意关掉（2026-12-08，本地未推送）
+- 触发：Jack 2026-12-08 00:13 HST 报告 1.0.19 真机迷你条消失、进不去播放器。
+- 查实：宿主链源码全对（loadAll 先于 ContentView、register 顺序正确、tab 与 entry 同一 cached 实例、无内嵌 PluginKit、bar 条件只剩 hasActiveMusicTrack），真机仍无宿主条，原因未确诊。
+- 改法：页内 PlayerStrip 经 safeAreaInset 恢复；点条子经 host-root presenter 出盖子（1.0.19 容器修复保留）；trackSubject 恒 false、hasTrack 镜像 subject，宿主条永不出现，杜绝双条；provider 注册保留。
+- 版本三处一致 1.0.20（manifest / plist / module）；字符串 334 键/语言（无新增文案）。
+- 诚实限度：插件目标编译、宿主根挂载只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.20.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
