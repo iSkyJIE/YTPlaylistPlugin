@@ -26,6 +26,7 @@
 "tracklist.spotifyNote" = "Spotify 歌单：每首歌在播放时通过 YouTube 匹配播放。";
 
 "player.unknownArtist" = "未知频道";
+"play.error" = "播放失败，请点重试。";
 "player.resolving" = "正在取音频…";
 "player.stop" = "停止";
 "player.more" = "更多";
