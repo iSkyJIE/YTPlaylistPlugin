@@ -162,17 +162,7 @@ struct SettingsView: View {
         } header: {
             Text(L.string("settings.playerStyle"))
         } footer: {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(L.string("settings.styleFootnote"))
-                Text(L.string("settings.proNote"))
-                ForEach([PlayerStyle.glass, .studio], id: \.self) { style in
-                    Text(String(
-                        format: L.string("settings.skinTriesLeft"),
-                        playerStyleLabel(style),
-                        MusicSkinAccess.triesRemaining(for: style, used: settingsStore.settings.skinFreeTriesUsed)
-                    ))
-                }
-            }
+            Text(L.string("settings.styleFootnote"))
         }
     }
 
@@ -258,9 +248,6 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(channel.displayName(languageCode: languageCode))
                         .font(.subheadline)
-                    Text(channel.platforms.map { L.platformName($0) }.joined(separator: " · "))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                     let detail = channel.detail(languageCode: languageCode)
                     if !detail.isEmpty {
                         Text(detail)
