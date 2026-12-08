@@ -23,6 +23,10 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.glassTint, 0.5)
         XCTAssertFalse(settings.onlineTTMLLyrics)
         XCTAssertNil(settings.ttmlMirrorURL)
+        // Colour theme (1.0.31): Classic by default, no Custom
+        // colours picked yet.
+        XCTAssertEqual(settings.colorTheme, "Classic")
+        XCTAssertTrue(settings.customThemeColors.isEmpty)
         XCTAssertTrue(settings.shouldAutoSync(lastSync: Date().addingTimeInterval(-31 * 60)))
         XCTAssertFalse(settings.shouldAutoSync(lastSync: Date().addingTimeInterval(-10 * 60)))
     }
@@ -76,6 +80,8 @@ final class SettingsTests: XCTestCase {
         settings.glassTint = 0.75
         settings.onlineTTMLLyrics = true
         settings.ttmlMirrorURL = "https://mirror.example.com/%s?platform=%p"
+        settings.colorTheme = "Ocean"
+        settings.customThemeColors = ["highlight": "0.07 0.45 0.86", "panel": "0.9 0.9 0.95"]
         let data = try JSONEncoder().encode(settings)
         let decoded = try JSONDecoder().decode(PluginSettings.self, from: data)
         XCTAssertEqual(decoded.audioQuality, .losslessOnly)
@@ -87,6 +93,27 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(decoded.onlineTTMLLyrics)
         XCTAssertEqual(decoded.ttmlMirrorURL, "https://mirror.example.com/%s?platform=%p")
         XCTAssertTrue(decoded.requiresLossless)
+        XCTAssertEqual(decoded.colorTheme, "Ocean")
+        XCTAssertEqual(decoded.customThemeColors, ["highlight": "0.07 0.45 0.86", "panel": "0.9 0.9 0.95"])
+    }
+
+    func testColorThemeLenientDecode() throws {
+        // Missing keys decode to Classic + no Custom colours;
+        // a wrong-typed theme / colours map falls back too.
+        let missing = try JSONDecoder().decode(
+            PluginSettings.self,
+            from: "{}".data(using: .utf8)!
+        )
+        XCTAssertEqual(missing.colorTheme, "Classic")
+        XCTAssertTrue(missing.customThemeColors.isEmpty)
+        let wrong = try JSONDecoder().decode(
+            PluginSettings.self,
+            from: """
+            {"colorTheme": 42, "customThemeColors": "not-a-map"}
+            """.data(using: .utf8)!
+        )
+        XCTAssertEqual(wrong.colorTheme, "Classic")
+        XCTAssertTrue(wrong.customThemeColors.isEmpty)
     }
 
     func testLenientDecodeMissingKeys() throws {
