@@ -74,23 +74,16 @@ public final class PlayerViewModel: ObservableObject {
     public var onViewArtist: ((PlaylistTrack) -> Void)?
     public var onViewAlbum: ((PlaylistTrack) -> Void)?
     public var onAddToPlaylist: ((PlaylistTrack) -> Void)?
-    /// The style actually shown this presentation (1.0.9): the
-    /// settings style, unless a Pro style's free tries ran out and
-    /// it fell back to standard (see `applyPlayerStyle`).
+    /// The style actually shown this presentation: the settings
+    /// style. All four styles are free (1.0.10: the Yingxia Pro
+    /// trial is removed — this plugin has no Pro membership, so
+    /// the 3-try limit only locked the user out with no way to pay).
     @Published public private(set) var presentedStyle: PlayerStyle = .standard
-    /// The Pro style that was just refused (1.0.9): Now Playing
-    /// shows the refusal toast while this is non-nil; it clears
-    /// itself after 3.5 s.
-    @Published public private(set) var skinRefusalStyle: PlayerStyle?
     /// Sleep timer countdown in seconds (1.0.9); nil = no timer.
     /// Hits zero → `stop()` and back to nil.
     @Published public private(set) var sleepTimerRemaining: Int?
     /// A download is in progress (1.0.9).
     @Published public private(set) var isDownloading = false
-    /// Pro styles already counted in this Now Playing presentation
-    /// (1.0.9): switching back to one of them does not count again.
-    private var countedSkinStyles: Set<PlayerStyle> = []
-    private var refusalDismissTask: Task<Void, Never>?
     private var sleepTimerTask: Task<Void, Never>?
     /// Prefetched resolution for the next track (Phase 4): the
     /// audio is resolved while the current track plays, so the
@@ -842,67 +835,20 @@ public final class PlayerViewModel: ObservableObject {
         settingsStore?.settings.glassTint ?? 0.5
     }
 
-    /// Open the full-screen Now Playing view (1.0.9): the Pro
-    /// trial is counted here — one use per Pro style per
-    /// presentation (see `applyPlayerStyle`).
+    /// Open the full-screen Now Playing view. All four styles
+    /// are free (1.0.10: no Pro trial, no counting, no refusal).
     public func openNowPlaying() {
-        countedSkinStyles = []
-        applyPlayerStyle(settingsStore?.settings.playerStyle ?? .standard)
+        presentedStyle = settingsStore?.settings.playerStyle ?? .standard
         nowPlayingPresented = true
     }
 
-    /// Switch the Now Playing style (1.0.9): from the settings
-    /// Picker, the home toolbar palette menu, or the track "more"
-    /// menu. While Now Playing is open the trial rules apply at
-    /// once (a fresh Pro style in this presentation counts one
-    /// use; an exhausted one falls back to standard with the
-    /// refusal toast); otherwise the choice just waits for the
-    /// next open.
+    /// Switch the Now Playing style: from the settings Picker,
+    /// the home toolbar palette menu, or the track "more" menu.
+    /// Applies at once while Now Playing is open; otherwise the
+    /// choice waits for the next open.
     public func setPlayerStyle(_ style: PlayerStyle) {
         settingsStore?.settings.playerStyle = style
-        applyPlayerStyle(style)
-    }
-
-    /// Apply a style for this presentation with the Pro trial
-    /// rules (1.0.9, Yingxia `MusicSkinAccess`): free styles show
-    /// as-is and never count; a Pro style with tries left counts
-    /// one use (once per style per presentation — switching back
-    /// to an already-counted style does not count again); a Pro
-    /// style with no tries left falls back to standard, resets
-    /// the setting to standard, and raises the refusal toast for
-    /// 3.5 s.
-    private func applyPlayerStyle(_ style: PlayerStyle) {
-        guard MusicSkinAccess.isProStyle(style) else {
-            presentedStyle = style
-            return
-        }
-        guard let store = settingsStore else {
-            presentedStyle = style
-            return
-        }
-        if countedSkinStyles.contains(style) {
-            presentedStyle = style
-            return
-        }
-        let used = store.settings.skinFreeTriesUsed
-        let remaining = MusicSkinAccess.triesRemaining(for: style, used: used)
-        if remaining > 0 {
-            if let updated = MusicSkinAccess.recordUse(for: style, used: used) {
-                store.settings.skinFreeTriesUsed = updated
-            }
-            countedSkinStyles.insert(style)
-            presentedStyle = style
-            return
-        }
-        presentedStyle = .standard
-        store.settings.playerStyle = .standard
-        skinRefusalStyle = style
-        refusalDismissTask?.cancel()
-        refusalDismissTask = Task {
-            try? await Task.sleep(for: .milliseconds(3500))
-            guard !Task.isCancelled else { return }
-            skinRefusalStyle = nil
-        }
+        presentedStyle = style
     }
 
     /// Whether the lyrics toggle shows in Now Playing (Phase 4).
