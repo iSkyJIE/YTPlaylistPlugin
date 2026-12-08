@@ -109,10 +109,46 @@ struct NowPlayingView: View {
     /// classes that made 1.0.21 lay the portrait stack out
     /// in a landscape screen.
     @State private var containerSize: CGSize?
+    /// Temporary diagnostic readout (1.0.23): the container's
+    /// safe-area insets and the cover placeholder's real
+    /// size, read off a screenshot. Fourteen versions
+    /// (1.0.9–1.0.22) guessed the layout and all failed on
+    /// device — this build measures instead of guessing.
+    /// Remove once the layout is proven.
+    @State private var safeInsets = EdgeInsets()
+    @State private var placeholderSize: CGSize?
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.horizontalSizeClass) private var inheritedHorizontal
 
     private var sideways: Bool {
         if let containerSize { return containerSize.width > containerSize.height }
         return inheritedVertical == .compact
+    }
+
+    /// Temporary 1.0.23 diagnostic readout: container size,
+    /// safe-area insets, size classes, the sideways decision
+    /// and the cover placeholder's real size, in yellow mono
+    /// on black at the top of the player (all four skins —
+    /// it sits on the root, above `content()`). Read it off
+    /// a screenshot; delete it once the layout is proven.
+    private var diagnosticsOverlay: some View {
+        let size = containerSize ?? .zero
+        let place = placeholderSize ?? .zero
+        let label: (UserInterfaceSizeClass?) -> String = {
+            switch $0 {
+            case .compact: return "c"
+            case .regular: return "r"
+            default: return "?"
+            }
+        }
+        return VStack(alignment: .leading, spacing: 2) {
+            Text("DBG \(Int(size.width))x\(Int(size.height)) safe L\(Int(safeInsets.leading)) R\(Int(safeInsets.trailing)) T\(Int(safeInsets.top)) B\(Int(safeInsets.bottom))")
+            Text("DBG V:\(label(inheritedVertical)) H:\(label(inheritedHorizontal)) side:\(sideways ? "Y" : "N") x\(displayScale) place:\(Int(place.width))x\(Int(place.height))")
+        }
+        .font(.system(size: 11, weight: .bold, design: .monospaced))
+        .foregroundStyle(.yellow)
+        .padding(6)
+        .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
     }
 
     var body: some View {
@@ -144,10 +180,24 @@ struct NowPlayingView: View {
                 content()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onAppear { containerSize = proxy.size }
-            .onChange(of: proxy.size) { newSize in containerSize = newSize }
+            .onAppear {
+                containerSize = proxy.size
+                safeInsets = proxy.safeAreaInsets
+            }
+            .onChange(of: proxy.size) { newSize in
+                containerSize = newSize
+                safeInsets = proxy.safeAreaInsets
+            }
         }
         .ignoresSafeArea(edges: .horizontal)
+        .overlay(alignment: .top) {
+            // Temporary 1.0.23 diagnostic readout (see the
+            // state above): the real numbers on screen, so a
+            // screenshot settles the container/safe-area
+            // question instead of another guessed layout.
+            diagnosticsOverlay
+                .padding(.top, 56)
+        }
         .preferredColorScheme(.dark)
         .foregroundStyle(.white)
         .interactiveDismissDisabled(player.presentedStyle == .turntable)
@@ -285,6 +335,13 @@ struct NowPlayingView: View {
                 Color.clear
                     .aspectRatio(1, contentMode: .fit)
                     .matchedGeometryEffect(id: "cover", in: coverNamespace)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear
+                                .onAppear { placeholderSize = proxy.size }
+                                .onChange(of: proxy.size) { newSize in placeholderSize = newSize }
+                        }
+                    }
                 Spacer(minLength: 12)
                 header(compact: false)
             }
@@ -312,6 +369,13 @@ struct NowPlayingView: View {
                 Color.clear
                     .aspectRatio(1, contentMode: .fit)
                     .matchedGeometryEffect(id: "cover", in: coverNamespace)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear
+                                .onAppear { placeholderSize = proxy.size }
+                                .onChange(of: proxy.size) { newSize in placeholderSize = newSize }
+                        }
+                    }
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     header(compact: false)
