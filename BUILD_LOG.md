@@ -623,3 +623,18 @@ behaviour.
 - 大屏面板（Jack 2026-12-07 19:05 HST 报映匣大屏上还有一个迷你播放器）：按映匣 `MusicNowPlaying`（`App/MusicPlayerViews.swift:67-330`）移植 `NowPlayingPanel`：52pt 封面、标题 headline、歌手 · 队列位置（`queuePositionText`）、当前歌词行（有时间轴时才显示，点开正在播放）、8pt 胶囊拖动进度条（从起点拖 + 点按跳转，与 `SeekBar` 同手势）、格式行（`audioSourceLabel`：HLS / itag 140 / 通道名；解析中 / 失败文案）；控制行：上一曲/播放-暂停（失败时重试）/下一曲（多首时才出现）、歌词、视频（有视频时才出现）、停止；全部用 `GlassButtonStyle`（即映匣 `ContentControlStyle`）；内边距 14、`contentPanel(cornerRadius: 20)`、maxWidth 1240（`Layout.maxWidth`）、外层横向 16、底部 10。无独立频道弹层（频道切换在设置页），有视频时不显示频道钮；歌词行与歌词钮点开正在播放。
 - 版本三处一致 1.0.14（manifest / plist / module）；字符串 331 → 334 键/语言（新增 player.pause / player.play / player.retry）。
 - 诚实限度：插件目标编译、宿主根挂载点容器、迷你条即现、胶囊真玻璃、大屏面板只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.14.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
+
+## 1.0.15 — 撤回 presenter 搬移 + 正在播放改按实时屏幕尺寸排（2026-12-07，本地未推送）
+
+- 1.0.14 真机验收未过（Jack 2026-12-07 19:59–20:04 HST，连报 6 条，全记下了）：① 点迷你条不能进入播放器界面；② 出现双重迷你播放条；③ 播放器界面仍然未修好；④ “更多”列表仍然不能滚动，“全都没修改过修复过”（新截图：菜单仍是 iPad 式 popover，超高不能滚）；⑤ 只有迷你播放条胶囊改了外观（真玻璃生效）；⑥ “我说的你都能记着吗，播放器界面重点修复”。1.0.14 只改对了胶囊条表面。
+- 根因找清了（三条，都是 1.0.14 的 presenter 搬移惹的 + 一个旧根因）：
+  - 点按无反应：宿主 `ContentView` 的 body 先算 presenter 分支（`if let nowPlaying = ModuleRegistry.shared.nowPlaying`），后算 tab 内容里的 `makeRootView` 注册；且 `ModuleRegistry.nowPlaying` 是普通 weak var、无任何可观察状态，注册不会触发宿主 body 重算——所以点按时 presenter 根本没挂上，`nowPlayingPresented` 翻成 true 也没盖子可弹。等宿主 body 后来因切页重算，presenter 才挂上。
+  - 双重迷你条：同一次宿主 body 重算后，`.onReceive(nowPlayingTrackPublisher)` 订阅到了真发布者（不再是启动时订的 `Empty`），曲目一播 `hasActiveMusicTrack` 变 true，宿主悬浮条出现，与页内条子重叠。1.0.13 的“双条风险只是理论上”在 1.0.14 成真了。
+  - 播放页仍超宽、菜单仍 popover：presenter 挂上后打开的播放页仍然超宽——挂载点不是（唯一）根因。真根因在映匣源码里找到了：映匣 `RootView` 注释原话“Unfolding iPhone Duo moves the app to the inner display; UIKit can keep the outer screen's orientation there until a relaunch, with or without a player open. Ask it to re-evaluate (#3094)”——折叠/展开后 UIKit 会一直拿着另一块屏的方向/尺寸，直到被要求重算；映匣在尺寸类别变 regular/regular 时调 `PlayerOrientation.refresh()` 要求重算。我们的盖子容器拿的就是这个旧尺寸，1.0.11/1.0.12 读 key window/自己窗口读的也是这个旧窗口，所以两轮都修错了方向。
+- 修法（1.0.15）：
+  - 盖子搬回 PlayerBar（条子可点时一定已挂载，点按一定能弹）；`NowPlayingPresenter` 与 `GnoixNowPlayingProviding` 注册整个删掉（`trackSubject`、`registerNowPlaying`、`makeMiniPlayerView`/`makeFullPlayerPresenter`、`import Combine` 一并清掉），插件不再注册成宿主的正在播放模块——宿主条与 presenter 从此不出现，双条根除。锁屏/控制中心/状态栏走 MPNowPlayingInfoCenter 与音频会话，与注册无关，不受影响。
+  - 正在播放页新增 `LiveDisplaySizeReader`（`NowPlayingView.swift`）：读前台活动场景（foregroundActive）的屏幕尺寸（`LCDuoGeometry` 的做法：双场景时优先前台活动的那个），在布局/尺寸类别变化/场景激活（折叠/展开）时重读；尺寸一变就调 `UIViewController.attemptRotationToDeviceOrientation()` 要求 UIKit 重算方向（映匣 #3094 的做法），旧窗口是被纠正而不是只被观测。1.0.11/1.0.12 读的是 key window/自己窗口——那个窗口本身就是旧的。
+  - 页面内容按实时宽度收窄：`contentWidth = min(容器宽, 实时屏宽)`，ZStack 居中（宽于屏幕的容器按 1.0.13 截图证据是居中的：暂停键在屏幕约 48% 处，即宽容器的中心）；背景仍铺满整个容器。实时尺寸类别也注入页面 environment（横向 ≥600pt 为 regular，否则 compact；纵向宽>高为 compact）——“...”菜单在外屏上按 compact 渲染，不再是 iPad popover。`sideways` 改从实时尺寸取（宽>高为横屏），不再读继承的尺寸类别。
+  - 录音室皮肤的 `max(0.6, scale)` 下限不动：已核对映匣 `MusicStudioSkin.swift:29/47` 原样就是 `min(1.25, (w-80)/1020, (h-120)/608)` 再 `max(0.6, scale)`；外屏上 0.6 下限本来就占主导（466 宽算出来 0.378，626 宽算出来 0.535，都被抬到 0.6），收窄不改变录音室的实际比例。
+- 版本三处一致 1.0.15（manifest / plist / module）；字符串仍 334 键/语言（无新增文案）。
+- 诚实限度：插件目标编译、点按打开、双条消除、六形态不超宽、菜单可滚只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.15.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。

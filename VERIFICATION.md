@@ -899,3 +899,11 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - 大屏面板：按映匣 `MusicNowPlaying` 移植 `NowPlayingPanel`（52pt 封面、歌词行、8pt 进度条、格式行、控制行），`Layout.gutter` 16 / `Layout.maxWidth` 1240 已从映匣 `GlassKit.swift:619` 核实。
 - 版本三处一致 1.0.14（manifest / plist / module）；字符串 334 键/语言。
 - 诚实限度：插件目标编译、容器、迷你条、玻璃、面板只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装直接覆盖，不用再卸载。
+
+## 23. 1.0.15 — 撤回 presenter 搬移 + 正在播放改按实时屏幕尺寸排（2026-12-07，本地未推送）
+
+- 点按无反应：盖子搬回 PlayerBar（条子可点时一定已挂载）；`NowPlayingPresenter` 与 `GnoixNowPlayingProviding` 注册整个删掉，插件不再注册成宿主的正在播放模块。
+- 双重迷你条：删注册后宿主悬浮条不再出现；页内条子是唯一迷你条。
+- 播放页超宽 + “...”菜单不能滚：新增 `LiveDisplaySizeReader`（前台活动场景的屏幕尺寸，布局/尺寸类别/场景激活时重读，尺寸变化时调 `attemptRotationToDeviceOrientation()` 要求 UIKit 重算，映匣 #3094）；页面内容收窄到 `min(容器宽, 实时屏宽)` 并居中；实时尺寸类别注入页面 environment，菜单在外屏上按 compact 渲染；`sideways` 改从实时尺寸取。
+- 版本三处一致 1.0.15（manifest / plist / module）；字符串 334 键/语言。
+- 诚实限度：插件目标编译、点按打开、双条消除、六形态不超宽、菜单可滚只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装直接覆盖，不用再卸载。
