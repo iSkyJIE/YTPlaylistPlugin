@@ -478,9 +478,17 @@
 				DYLIB_COMPATIBILITY_VERSION = 1;
 				DYLIB_CURRENT_VERSION = 1;
 				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				// Kingfisher is a GnoixPluginKit dependency; Xcode 26
+				// puts its framework in a Kingfisher/ subfolder of the
+				// products dir, and Swift 6.2's dependency scanner
+				// refuses to build without it on the search path
+				// ("unable to resolve module dependency:
+				// 'Kingfisher'"). A missing dir is ignored, so this
+				// stays harmless on older Xcodes.
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(GNOIX_PATH)",
+					"$(GNOIX_PATH)/Kingfisher",
 				);
 				INFOPLIST_FILE = "GnoixPlugin-Info.plist";
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
@@ -511,9 +519,17 @@
 				DYLIB_COMPATIBILITY_VERSION = 1;
 				DYLIB_CURRENT_VERSION = 1;
 				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				// Kingfisher is a GnoixPluginKit dependency; Xcode 26
+				// puts its framework in a Kingfisher/ subfolder of the
+				// products dir, and Swift 6.2's dependency scanner
+				// refuses to build without it on the search path
+				// ("unable to resolve module dependency:
+				// 'Kingfisher'"). A missing dir is ignored, so this
+				// stays harmless on older Xcodes.
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(GNOIX_PATH)",
+					"$(GNOIX_PATH)/Kingfisher",
 				);
 				INFOPLIST_FILE = "GnoixPlugin-Info.plist";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
