@@ -4,7 +4,7 @@
 
 > Paste **any** public YouTube playlist link to read it and play its YouTube audio directly — or search QQ Music, NetEase Cloud Music, Kuwo and Migu and play results through the source channels. The YouTube playlist feature stays: **no matching to other music sources** for YouTube lists — the videos in the list are the tracks, Spotify tracks play by matching to YouTube.
 
-**状态 / Status：1.0.9，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.9 当作已验证可用的发布。全量移植全部阶段已完成（Phase 1–4，见 [docs/YINGXIA-FULL-PORT-PLAN.md](docs/YINGXIA-FULL-PORT-PLAN.md) §9），1.0.9 按映匣界面原样重做（见 §10）。
+**状态 / Status：1.0.11，核心已在 Linux 上验证通过；iOS framework 与真机验证待做**（本机无 Xcode，见 [VERIFICATION.md](VERIFICATION.md)）。在真机验证完成前，不要把 1.0.11 当作已验证可用的发布。全量移植全部阶段已完成（Phase 1–4，见 [docs/YINGXIA-FULL-PORT-PLAN.md](docs/YINGXIA-FULL-PORT-PLAN.md) §9），1.0.9 按映匣界面原样重做（见 §10）。
 
 ---
 
@@ -14,7 +14,7 @@
 - **播放**：点一首就播，播完自动下一首（顺序/随机/循环，进度条可拖）。音频在播放时现取：InnerTube `/player`（VISIONOS 客户端 + visitorData）拿 itag 140（m4a AAC，AVPlayer 可播）的直链，交给 AVPlayer。直链约 6 小时过期且绑定 IP，所以**从不存进歌单**，每次播放都现取。1.0.1 起，播放时锁屏 / 控制中心 / 灵动岛显示当前曲目（标题、频道、歌单、进度），并支持锁屏和耳机线控的播放/暂停/上下首/快进。
 - **搜索（1.0.5，1.0.7 扩到四平台）**：首页搜 QQ 音乐、网易云音乐、酷我与咪咕，点结果通过音源通道播放（vkeys / GD Studio / 念心 / 星海 / HYW / 咪咕，按 Yingxia 公开订阅的顺序解析），可保存为来源歌单进收藏歌单。来源歌单永不同步——没有上游列表可重取。搜索页还给专辑/歌单、艺人、Apple Music 元数据（仅显示曲目信息，不能播放）各一区。
 - **发现与收藏（1.0.7）**：发现页（排行榜、推荐歌单、新专辑，QQ + 网易）；专辑页与艺人页（点专辑/艺人行或曲目长按菜单进）；喜欢页（收藏的歌曲与专辑/歌单，存在 `favorites.json`，与歌单文件同目录）。
-- **设置（1.0.5，1.0.9 按映匣重做）**：音质四档（无损优先/仅无损/高 320/标准 128）、播放器样式（标准/玻璃/录音室/黑胶唱机，玻璃与录音室各 3 次免费试用，用完回落标准）、自动同步间隔、逐通道开关、HYW 密钥、在线 TTML 歌词（AMLL 官方服务或自定义镜像）、洛雪音乐自定义源、音乐扩展管理。设置页在宿主的插件设置里（插件向宿主注册入口），首页工具栏滑块按钮也可打开。
+- **设置（1.0.5，1.0.9 按映匣重做）**：音质四档（无损优先/仅无损/高 320/标准 128）、播放器样式（标准/玻璃/录音室/黑胶唱机，四款全部免费，1.0.10 起不再有试用次数限制）、自动同步间隔、逐通道开关、HYW 密钥、在线 TTML 歌词（AMLL 官方服务或自定义镜像）、洛雪音乐自定义源、音乐扩展管理。设置页在宿主的插件设置里（插件向宿主注册入口），首页工具栏滑块按钮也可打开。
 - **LX 源（1.0.6）**：设置页可导入 LX Music 格式的 `.js` 源脚本（URL / 粘贴 / 文件），源列表支持开关、置顶、更新、删除；导入的源作为解析链的后备（六通道先问，LX 后问），搜索结果打不开时自动兜底。仓库不内置任何第三方源脚本，只跑用户明确导入的源。
 - **歌词（1.0.8，1.0.9 加 TTML）**：Now Playing 可切歌词面板（QQ/网易/酷我在线歌词，逐行滚动、当前行与词级高亮、点行跳转），也可粘贴/修正歌词存本地镜像（镜像优先于在线歌词）。在线 TTML 歌词走 AMLL TTML DB（官方服务或自定义镜像），逐字歌词，未找到时回落 LRC。
 - **下载（1.0.9 基础版）**：曲目行菜单或专辑页可下载直链音频到插件数据目录 Downloads，下载页列出、可删除、可导出、点按播放本地文件；只有 HLS 流的曲目暂不支持下载。
