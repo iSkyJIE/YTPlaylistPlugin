@@ -496,15 +496,21 @@ struct YTPlaylistRootView: View {
             .sheet(item: $viewModel.addToPlaylistTrack) { track in
                 AddToPlaylistSheet(track: track, viewModel: viewModel)
             }
-            // No in-tab strip any more (1.0.19): the host
-            // renders the floating bar itself from
-            // `makeMiniPlayerView()` — ContentView mounts it
-            // above the tab bar and reserves the 62pt bottom
-            // inset when a track is active — and the module
-            // registers as the host's Now Playing provider at
-            // plugin load (see YTPlaylistModule). An in-tab
-            // strip next to the host bar was the 1.0.14
-            // double mini bar.
+            // In-tab strip is back (1.0.20): 1.0.19 removed it
+            // and relied on the host's floating bar — but on
+            // Jack's device the host bar never appeared at all
+            // (2026-12-08 00:13 HST), so there was no mini
+            // player and no way into Now Playing. The strip
+            // observes the player itself and appears the moment
+            // a track starts, exactly as in 1.0.15–1.0.18. The
+            // host bar is deliberately off (the module's track
+            // subject stays false), so there is no second bar.
+            // The strip tap opens the player through the
+            // host-root presenter (`NowPlayingPresenter`), so
+            // the covers still get the host window — the 1.0.19
+            // container fix is kept, only the entry point
+            // changed.
+            .safeAreaInset(edge: .bottom) { PlayerStrip(player: viewModel.player) }
             .onChange(of: DuoSizeClasses(horizontal: horizontalSizeClass, vertical: verticalSizeClass)) { now in
                 // Yingxia RootView #3094 (1.0.16): unfolding Duo
                 // moves the app to the inner display; UIKit can
@@ -1518,15 +1524,17 @@ struct TrackListView: View {
 
 // MARK: - Bottom strip (1.0.14)
 //
-// The strip the HOST pins above its tab bar (1.0.19 — it used
-// to be pinned in-tab by the root view's `.safeAreaInset`,
-// but the host already renders `makeMiniPlayerView()` there
-// and reserves the 62pt bottom inset; an in-tab strip next
-// to it was the 1.0.14 double mini bar). It observes the
+// The strip pinned in-tab by the root view's `.safeAreaInset`
+// (back in 1.0.20 — 1.0.19 removed it to rely on the host's
+// floating bar, but on Jack's device that bar never appeared,
+// so there was no mini player at all; the host bar is now
+// deliberately off, see YTPlaylistModule). It observes the
 // player itself, so it appears the moment a track starts.
 // Compact width shows the 56pt capsule bar; regular width
 // (the unfolded inner screen) shows Yingxia's
 // `MusicNowPlaying` panel instead (MusicPlayerViews.swift).
+// Tapping it opens Now Playing through the host-root
+// presenter, so the covers still get the host window.
 struct PlayerStrip: View {
     @ObservedObject var player: PlayerViewModel
     @Environment(\.horizontalSizeClass) private var sizeClass

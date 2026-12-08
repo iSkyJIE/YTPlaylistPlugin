@@ -22,19 +22,25 @@ public final class YTPlaylistPluginEntry: NSObject, GnoixPluginEntryPoint {
             makeModule: { YTPlaylistModule() }
         ))
         // Eager Now Playing registration (1.0.19): the host
-        // mounts the full-player presenter and subscribes to
-        // the track publisher on its FIRST body evaluation, and
-        // Gnoix loads all plugins in `SceneDelegate` before
-        // the window appears — so the module must already be
-        // the registered provider by then. Registering in
-        // `makeRootView` (1.0.12–1.0.14) was too late: the
-        // presenter branch had already evaluated, the
-        // presenter was never mounted when the bar was first
-        // tappable, and the host bar later appeared next to
-        // the in-tab bar. Instantiating here is safe: the
-        // module init is empty, and `prepareHostNowPlaying`
-        // builds the shared stores/view model from the
-        // context store (the same work `makeRootView` did).
+        // mounts the full-player presenter on its FIRST body
+        // evaluation, and Gnoix loads all plugins in
+        // `SceneDelegate` before the window appears — so the
+        // module must already be the registered provider by
+        // then. Registering in `makeRootView` (1.0.12–1.0.14)
+        // was too late: the presenter branch had already
+        // evaluated, the presenter was never mounted when the
+        // bar was first tappable, and the host bar later
+        // appeared next to the in-tab bar. Instantiating here
+        // is safe: the module init is empty, and
+        // `prepareHostNowPlaying` only registers the provider
+        // (and the settings entry) — it does NOT build a view
+        // model, because there is no context at load; the
+        // shared view model is created later by the first
+        // `makeRootView` (see YTPlaylistModule). The host bar
+        // itself is off by design in 1.0.20 (the track subject
+        // stays false — 1.0.19's host bar never appeared on
+        // device); the registration stays because the
+        // host-root presenter mount needs it.
         if let module = ModuleRegistry.shared.instance(for: "aloha") as? YTPlaylistModule {
             module.prepareHostNowPlaying()
         }

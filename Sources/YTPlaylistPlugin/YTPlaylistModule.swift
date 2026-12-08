@@ -51,10 +51,22 @@ import GnoixPluginKit
 // plugins before the window appears), so it eagerly creates
 // the module and calls `prepareHostNowPlaying()` — the
 // presenter branch sees the provider on the host's FIRST
-// body evaluation. There is no in-tab strip any more, so
-// there is no second bar. The lock screen, Control Center
+// body evaluation. The lock screen, Control Center
 // and status bar are driven by MPNowPlayingInfoCenter and
 // the audio session directly, as before.
+//
+// 1.0.20 correction: the host's floating bar never appeared
+// on Jack's device (2026-12-08 00:13 HST: mini player gone,
+// no way into Now Playing) even though the 1.0.19 chain
+// reads correct in source — registration at load, host
+// subscribes at launch, subject fires on track start. The
+// cause is undiagnosed, so the host bar is deliberately OFF
+// (the track subject stays false; see the provider-state
+// note below) and the in-tab strip is back as the single
+// bar. The provider registration stays: the host-root
+// presenter mount needs `nowPlaying != nil`, and the strip
+// tap opens the player through that presenter — so the
+// covers still get the host window as their container.
 //
 // One correction (build #204): the provider registers at
 // load WITHOUT a view model. There is no context at load —
@@ -77,7 +89,7 @@ public final class YTPlaylistModule: GnoixModule, ObservableObject {
         title: "Aloha",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.19"
+        version: "1.0.20"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -142,12 +154,22 @@ public final class YTPlaylistModule: GnoixModule, ObservableObject {
 
     public init() {}
 
-    /// Host Now Playing provider state (1.0.19): the host
-    /// subscribes to `trackChangedPublisher` to show/hide its
-    /// floating bar, so the subject must track the player's
-    /// current track from plugin load on.
+    /// Host Now Playing provider state (1.0.19–1.0.20): the
+    /// subject deliberately stays `false` — the host's
+    /// floating bar is OFF. 1.0.19 wired the player's track
+    /// feed into it, but on Jack's device the host bar never
+    /// appeared at all (2026-12-08 00:13 HST: no mini player,
+    /// no way into Now Playing), even though the chain reads
+    /// correct in source (registration at load, host subscribes
+    /// at launch, subject fires on track start). The cause is
+    /// undiagnosed; until it is, the bar must not be the only
+    /// way in. The in-tab strip is the single bar (1.0.20),
+    /// and the provider registration stays because the
+    /// host-root presenter mount needs `nowPlaying != nil`.
+    /// `hasTrack` mirrors this subject, not the player — so a
+    /// host body re-evaluation can never resurrect the host
+    /// bar mid-playback and make a double bar.
     private var trackSubject = CurrentValueSubject<Bool, Never>(false)
-    private var trackCancellable: AnyCancellable?
     private var nowPlayingRegistered = false
 
     /// Register as the host's Now Playing provider at plugin
@@ -169,14 +191,15 @@ public final class YTPlaylistModule: GnoixModule, ObservableObject {
     /// (`ShellModuleContextStore`, Gnoix/ModuleKit/Shell) lives
     /// in the host app target — invisible to plugins, which
     /// link only PluginKit (build #204 failed on exactly this
-    /// reference). So the provider registers "empty": the host
-    /// subscribes to `trackChangedPublisher` from launch, and
-    /// the presenter/mini views the provider hands out observe
-    /// this module and render the real player the moment the
-    /// first `makeRootView` supplies a context and the shared
-    /// view model appears (see `NowPlayingPresenterHost` /
-    /// `NowPlayingMiniHost` below and the wiring in
-    /// `sharedViewModel(context:)`).
+    /// reference). So the provider registers "empty": the
+    /// host-root presenter view the provider hands out
+    /// observes this module and renders the real presenter
+    /// the moment the first `makeRootView` supplies a context
+    /// and the shared view model appears (see
+    /// `NowPlayingPresenterHost` below). The host bar itself
+    /// is off by design in 1.0.20 — the track subject never
+    /// fires, so the host never shows its floating bar and
+    /// the in-tab strip is the single bar.
     public func prepareHostNowPlaying() {
         guard !nowPlayingRegistered else { return }
         nowPlayingRegistered = true
@@ -195,17 +218,11 @@ public final class YTPlaylistModule: GnoixModule, ObservableObject {
         let (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore) = sharedStores(context: context)
         let viewModel = YTPlaylistViewModel(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, historyStore: historyStore, lyricsStore: lyricsStore)
         sharedViewModel = viewModel
-        // The host subscribed to `trackChangedPublisher` at
-        // launch (provider registered at plugin load); connect
-        // the player's track feed now that a player exists, so
-        // the host's floating bar appears when playback starts.
-        if nowPlayingRegistered {
-            trackCancellable = viewModel.player.$currentTrack
-                .map { $0 != nil }
-                .removeDuplicates()
-                .sink { [weak self] hasTrack in self?.trackSubject.send(hasTrack) }
-            trackSubject.send(viewModel.player.currentTrack != nil)
-        }
+        // No track feed into `trackSubject` (1.0.20): the
+        // host bar stays off — see the provider-state note
+        // above. The in-tab strip observes the player
+        // directly, and the host-root presenter observes this
+        // module's shared view model.
         return viewModel
     }
 
@@ -306,8 +323,6 @@ public final class YTPlaylistModule: GnoixModule, ObservableObject {
         if ModuleRegistry.shared.nowPlaying === self {
             ModuleRegistry.shared.nowPlaying = nil
         }
-        trackCancellable?.cancel()
-        trackCancellable = nil
         nowPlayingRegistered = false
         lastContext = nil
         sharedSettingsStore = nil
@@ -321,30 +336,42 @@ public final class YTPlaylistModule: GnoixModule, ObservableObject {
     }
 }
 
-// MARK: - Host Now Playing provider (1.0.19)
+// MARK: - Host Now Playing provider (1.0.19, bar off in 1.0.20)
 //
-// The host renders `makeMiniPlayerView()` floating above its
-// tab bar and mounts `makeFullPlayerPresenter()` in its root
-// ZStack — but only for the module in
-// `ModuleRegistry.shared.nowPlaying`. Registration happens at
-// plugin load (see `prepareHostNowPlaying`), before the host's
-// first body evaluation, so both are mounted from launch.
+// The host mounts `makeFullPlayerPresenter()` in its root
+// ZStack for the module in `ModuleRegistry.shared.nowPlaying`.
+// Registration happens at plugin load (see
+// `prepareHostNowPlaying`), before the host's first body
+// evaluation, so the presenter is mounted from launch.
 //
-// The views handed out observe the module (`@Published
-// sharedViewModel`): at load there is no view model yet —
-// the host calls these during its first body evaluation,
-// before any tab has supplied a context — so they render
-// empty, then become the real strip/presenter the moment
+// The host's floating bar is deliberately OFF (1.0.20): the
+// track subject never fires, so `hasActiveMusicTrack` never
+// becomes true and the host never shows its bar — on Jack's
+// device 1.0.19's wired-up host bar never appeared at all,
+// and a missing bar meant no way into Now Playing. The
+// single bar is the in-tab strip, which observes the player
+// directly. `makeMiniPlayerView()` still has to exist for
+// the protocol; while the host bar is off it is dormant.
+//
+// The presenter view handed out observes the module
+// (`@Published sharedViewModel`): at load there is no view
+// model yet — the host calls this during its first body
+// evaluation, before any tab has supplied a context — so it
+// renders clear, then becomes the real presenter the moment
 // the first `makeRootView` creates the shared view model,
 // without waiting for another host body pass. (Returning a
-// one-shot `guard let … else EmptyView` here would freeze
+// one-shot `guard let … else Color.clear` here would freeze
 // the empty view in the host tree: the host only re-calls
-// these on its own body evaluations, and nothing guarantees
+// this on its own body evaluations, and nothing guarantees
 // one happens right after the view model appears.)
 
 extension YTPlaylistModule: GnoixNowPlayingProviding {
+    /// Mirrors the track subject (deliberately `false` while
+    /// the host bar is off), not the player's current track —
+    /// so a host body re-evaluation can never resurrect the
+    /// host bar mid-playback and make a double bar.
     public var hasTrack: Bool {
-        sharedViewModel?.player.currentTrack != nil
+        trackSubject.value
     }
 
     public var trackChangedPublisher: AnyPublisher<Bool, Never> {
@@ -360,8 +387,11 @@ extension YTPlaylistModule: GnoixNowPlayingProviding {
     }
 }
 
-/// Mini-bar host: empty until the shared view model exists,
-/// then the real strip (see the provider note above).
+/// Mini-bar host: dormant while the host bar is off (1.0.20)
+/// — the host never calls this while the subject stays
+/// false. Kept for the protocol; if the host-bar no-show is
+/// ever diagnosed, this renders the real strip the moment
+/// the shared view model exists.
 private struct NowPlayingMiniHost: View {
     @ObservedObject var module: YTPlaylistModule
 
