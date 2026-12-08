@@ -65,4 +65,49 @@ final class PlaylistStoreTests: XCTestCase {
         XCTAssertEqual(all.first?.playlistId, "PLTESTSTORE00000000000002")
         try FileManager.default.removeItem(at: dir)
     }
+
+    func testRenamePersistsAndKeepsUpstreamTitle() async throws {
+        let (store, dir) = makeStore()
+        _ = try await store.add(samplePlaylist())
+        let renamed = try await store.rename(playlistId: samplePlaylist().playlistId, newTitle: "My Renamed List")
+        XCTAssertEqual(renamed.count, 1)
+        XCTAssertEqual(renamed[0].displayTitle, "My Renamed List")
+        // The upstream title is untouched — the rename lives in
+        // customTitle, so a later refresh cannot undo it.
+        XCTAssertEqual(renamed[0].title, "Test List")
+        let loaded = await store.loadAll()
+        XCTAssertEqual(loaded[0].displayTitle, "My Renamed List")
+        XCTAssertEqual(loaded[0].customTitle, "My Renamed List")
+        try FileManager.default.removeItem(at: dir)
+    }
+
+    func testRenameMissingIdIsNoop() async throws {
+        let (store, dir) = makeStore()
+        _ = try await store.add(samplePlaylist())
+        let unchanged = try await store.rename(playlistId: "PLTESTSTORE00000000000099", newTitle: "Nope")
+        XCTAssertEqual(unchanged.count, 1)
+        XCTAssertEqual(unchanged[0].displayTitle, "Test List")
+        try FileManager.default.removeItem(at: dir)
+    }
+
+    func testRenameSurvivesMergeWithFreshUpstream() async throws {
+        let (store, dir) = makeStore()
+        _ = try await store.add(samplePlaylist())
+        _ = try await store.rename(playlistId: samplePlaylist().playlistId, newTitle: "My Renamed List")
+        let saved = await store.loadAll()
+        // A refresh brings a new upstream title and track list…
+        let fresh = samplePlaylist()
+        let merged = saved[0].merged(with: SavedPlaylist(
+            playlistId: fresh.playlistId,
+            title: "Upstream New Name",
+            sourceInput: fresh.sourceInput,
+            declaredTotalCount: fresh.declaredTotalCount,
+            isComplete: fresh.isComplete,
+            tracks: fresh.tracks))
+        // …but the display name stays the rename.
+        XCTAssertEqual(merged.title, "Upstream New Name")
+        XCTAssertEqual(merged.displayTitle, "My Renamed List")
+        XCTAssertEqual(merged.customTitle, "My Renamed List")
+        try FileManager.default.removeItem(at: dir)
+    }
 }
