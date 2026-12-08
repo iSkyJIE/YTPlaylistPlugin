@@ -875,3 +875,4 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - 歌单页按映匣截图重做：播放/随机改玻璃胶囊（播放紫色 prominent）、下载/喜欢改 44pt 玻璃圆，删 `maxWidth: .infinity`（竖排文字根因）；List 改 plain、无滚动背景、分组背景色、行背景透明，删白卡；曲目行副标题只显示艺人；版本标签改中文（现场/混音等）。同款修到艺人页、专辑页、喜欢页。
 - 版本三处一致 1.0.12（manifest / plist / module）；字符串仍 327 键/语言。
 - 诚实限度：插件目标编译、状态栏/宿主迷你条、六形态正在播放不放大、玻璃真机效果、歌单页真机对照只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。
+- 首轮 CI 失败（run 47974542449，HEAD f086eea）：plugin-ios exit 65，唯一 error 是 `GlassKit.swift:48:16: cannot find type 'Glass' in scope`——CI 默认 Xcode 16.4（iOS 18 SDK）没有 iOS 26 的 `Glass` 类型，`@available` 挡不住编译期缺失。修法：GlassKit 三处 iOS 26 符号加 `#if compiler(>=6.2)` 开关；CI 增加 Select Xcode 26 步骤（runner 自带 Xcode 26.0.1–26.3），编出的包在 iOS 26 真机上用真 Liquid Glass。本地复验 330 测 0 失败；iOS 26 分支只由 CI 证明。
