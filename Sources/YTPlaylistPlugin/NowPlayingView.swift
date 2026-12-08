@@ -65,11 +65,12 @@
 // Known gaps vs Yingxia (not claimed): no crossfade in the
 // artwork (AsyncImage, no MusicLargeArtwork fades); no zoom
 // transition from the mini player; no lyrics timing bar in
-// the panel; the volume row is our VolumeBridge slider, not
-// Yingxia's MusicVolumeSlider SystemSlider (same behaviour);
-// the wait screen uses a large ProgressView, not Yingxia's
-// BreathingField dots. PlayerViewModel stays the single
-// source of truth; this view only reads and sends commands.
+// the panel; no audio-level tap for the studio wave (an HLS
+// stream reads nothing through Yingxia's tap either, so the
+// wave's middling motion matches); the wait screen uses a
+// large ProgressView, not Yingxia's BreathingField dots.
+// PlayerViewModel stays the single source of truth; this view
+// only reads and sends commands.
 
 import SwiftUI
 import UIKit
@@ -1115,56 +1116,45 @@ struct AirPlayButton: UIViewRepresentable {
 
 // MARK: - Volume
 
-/// Bridge to the hidden MPVolumeView's slider: the visible
-/// custom bar drives the real system volume through it.
-final class VolumeBridge: ObservableObject {
-    weak var systemSlider: UISlider?
-    @Published var volume: Float = AVAudioSession.sharedInstance().outputVolume
-
-    /// Follow the hardware volume buttons / Control Center:
-    /// update the displayed level without driving the slider.
-    func syncVolume(_ value: Float) {
-        volume = min(1, max(0, value))
+/// The device volume, after Yingxia's `MusicVolumeSlider`
+/// (GPL-3.0), verbatim in mechanism: the system's own slider
+/// lives in a hidden MPVolumeView and carries the changes, as
+/// players do, and while it is on screen the system's volume
+/// overlay stays away. 1.0.26's `VolumeBridge` wrapped the
+/// MPVolumeView in a host UIView and looked its slider up in
+/// `layoutSubviews`; that wrapper is gone — the representable
+/// returns the MPVolumeView itself, and the slider is taken in
+/// `makeUIView` (and again in `updateUIView` if it was nil).
+/// The studio skin mounts this on every switch to the style,
+/// so the mechanism is Yingxia's proven one, not a local
+/// reconstruction.
+enum MusicVolumeSlider {
+    /// The system slider inside the hidden volume view, once it exists.
+    @MainActor final class SystemSlider {
+        weak var slider: UISlider?
+        func set(_ value: Double) {
+            guard let slider else { return }
+            slider.setValue(Float(min(1, max(0, value))), animated: false)
+            slider.sendActions(for: .valueChanged)
+        }
     }
 
-    func setVolume(_ value: Float) {
-        volume = min(1, max(0, value))
-        guard let slider = systemSlider else { return }
-        slider.setValue(volume, animated: false)
-        slider.sendActions(for: .valueChanged)
-    }
-}
+    /// A 1x1 MPVolumeView, hidden: its internal slider is what
+    /// really changes the system volume.
+    struct HiddenVolumeView: UIViewRepresentable {
+        let system: SystemSlider
 
-/// A 1x1 MPVolumeView, hidden: its internal slider is what
-/// really changes the system volume.
-struct HiddenVolumeView: UIViewRepresentable {
-    let bridge: VolumeBridge
-
-    func makeUIView(context: Context) -> VolumeHostView {
-        VolumeHostView(bridge: bridge)
-    }
-
-    func updateUIView(_ uiView: VolumeHostView, context: Context) {}
-
-    final class VolumeHostView: UIView {
-        let bridge: VolumeBridge
-        private let volumeView = MPVolumeView()
-
-        init(bridge: VolumeBridge) {
-            self.bridge = bridge
-            super.init(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-            volumeView.showsRouteButton = false
-            volumeView.frame = bounds
-            addSubview(volumeView)
+        func makeUIView(context: Context) -> MPVolumeView {
+            let view = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            // Since iOS 26 the slider's knob is Liquid Glass, which shows through the near-zero opacity as a faint
+            // capsule while the volume changes: in the middle of the player on every slide up or down. No knob, no capsule.
+            view.setVolumeThumbImage(UIImage(), for: .normal)
+            system.slider = view.subviews.compactMap { $0 as? UISlider }.first
+            return view
         }
 
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            if bridge.systemSlider == nil {
-                bridge.systemSlider = volumeView.subviews.compactMap { $0 as? UISlider }.first
-            }
+        func updateUIView(_ view: MPVolumeView, context: Context) {
+            if system.slider == nil { system.slider = view.subviews.compactMap { $0 as? UISlider }.first }
         }
     }
 }
@@ -1172,8 +1162,12 @@ struct HiddenVolumeView: UIViewRepresentable {
 /// Volume row, 40pt: speaker.fill + thin bar (7pt, 12pt while
 /// dragging) + speaker.wave.3.fill. Dragging sets the volume
 /// through the hidden MPVolumeView; tapping jumps to the point.
+/// The plumbing is Yingxia's `MusicVolumeSlider`: a `@State`
+/// level plus its `SystemSlider` (1.0.27; the old
+/// `VolumeBridge` ObservableObject is gone).
 struct VolumeBar: View {
-    @StateObject private var bridge = VolumeBridge()
+    @State private var level = Double(AVAudioSession.sharedInstance().outputVolume)
+    @State private var system = MusicVolumeSlider.SystemSlider()
     @State private var dragging: Double?
 
     /// `showIcons: false` for the glass skin: Yingxia's glass
@@ -1192,7 +1186,7 @@ struct VolumeBar: View {
                 Image(systemName: "speaker.fill")
             }
             GeometryReader { proxy in
-                let fraction = dragging ?? Double(bridge.volume)
+                let fraction = dragging ?? level
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.22))
                     Rectangle().fill(.white.opacity(dragging == nil ? 0.78 : 1))
@@ -1208,7 +1202,8 @@ struct VolumeBar: View {
                         guard width > 0 else { return }
                         let fraction = min(1, max(0, Double(value.location.x / width)))
                         dragging = fraction
-                        bridge.setVolume(Float(fraction))
+                        level = fraction
+                        system.set(fraction)
                     }
                     .onEnded { _ in dragging = nil })
                 .animation(.easeOut(duration: 0.15), value: dragging == nil)
@@ -1217,7 +1212,7 @@ struct VolumeBar: View {
             if showIcons {
                 Image(systemName: "speaker.wave.3.fill")
             }
-            HiddenVolumeView(bridge: bridge)
+            MusicVolumeSlider.HiddenVolumeView(system: system)
                 .frame(width: 1, height: 1)
                 .opacity(0)
         }
@@ -1225,13 +1220,14 @@ struct VolumeBar: View {
         .foregroundStyle(.secondary)
         .frame(height: 40)
         .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)) { volume in
-            if dragging == nil { bridge.syncVolume(volume) }
+            if dragging == nil { level = Double(volume) }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.string("player.volume"))
-        .accessibilityValue("\(Int(bridge.volume * 100))%")
+        .accessibilityValue("\(Int(level * 100))%")
         .accessibilityAdjustableAction { direction in
-            bridge.setVolume(bridge.volume + (direction == .increment ? 0.1 : -0.1))
+            level = min(1, max(0, level + (direction == .increment ? 0.1 : -0.1)))
+            system.set(level)
         }
     }
 }

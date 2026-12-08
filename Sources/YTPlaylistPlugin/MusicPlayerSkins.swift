@@ -510,7 +510,17 @@ struct GlassSkinView: View {
 struct StudioSkinView: View {
     @ObservedObject var player: PlayerViewModel
     @State private var showingQueue = false
-    @StateObject private var volumeBridge = VolumeBridge()
+    /// The system volume, after Yingxia's `MusicStudioPhone`
+    /// verbatim: a `@State` level plus the shared hidden
+    /// volume view's `SystemSlider` (1.0.27; the old
+    /// `VolumeBridge` ObservableObject is gone — the studio
+    /// skin mounts this on every switch to the style, and the
+    /// switch crashed on 1.0.26, so the mechanism is now
+    /// Yingxia's proven one, not a local reconstruction; see
+    /// BUILD_LOG 1.0.27 for what is and is not proven about
+    /// that crash).
+    @State private var system = MusicVolumeSlider.SystemSlider()
+    @State private var level = Double(AVAudioSession.sharedInstance().outputVolume)
 
     /// Yingxia's exact design numbers (`MusicStudioPhone`).
     private static let designWidth: CGFloat = 390
@@ -522,10 +532,9 @@ struct StudioSkinView: View {
     private let studioRed = Color(red: 0.93, green: 0.2, blue: 0.2)
 
     /// The system volume, through the hidden MPVolumeView
-    /// (the same VolumeBridge the standard page's VolumeBar
-    /// uses).
+    /// (Yingxia's `MusicStudioPhone.volume`).
     private var volumeBinding: Binding<Double> {
-        Binding(get: { Double(volumeBridge.volume) }, set: { volumeBridge.setVolume(Float($0)) })
+        Binding(get: { level }, set: { level = $0; system.set($0) })
     }
 
     var body: some View {
@@ -563,10 +572,8 @@ struct StudioSkinView: View {
         .foregroundStyle(ink)
         .tint(studioRed)
         .background { StudioBackdropView() }
-        .background { HiddenVolumeView(bridge: volumeBridge).frame(width: 1, height: 1).opacity(0.01) }
-        .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)) { volume in
-            volumeBridge.syncVolume(volume)
-        }
+        .background { MusicVolumeSlider.HiddenVolumeView(system: system).frame(width: 1, height: 1).opacity(0.01) }
+        .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)) { level = Double($0) }
         .environment(\.colorScheme, .light)
         // The root forces dark (see NowPlayingView); the light
         // skin needs its own preferred scheme, as before.
@@ -910,24 +917,57 @@ private struct StudioSwitchView: View {
     }
 }
 
-/// The song as a wave of dots, lyrics over it, times under
-/// it (Yingxia's `StudioWaveform`: lyric lines 3, lyrics
-/// height 92, current line 19, minimum wave 76, inset 18,
-/// times shown). The dot grid stands in for HeroDotGrid —
-/// the plugin has no audio-level tap — so the wave moves at
-/// a middling height while playing and is a flat line of
-/// dots while paused; dots left of the playhead are ink,
-/// the rest light, and a red NOW line marks the playhead.
-/// Drag across it to seek.
+/// Value noise in four octaves, each at twice the frequency and half the amplitude.
+/// (Yingxia's `HeroNoise`, GPL-3.0, verbatim — the studio wave's
+/// noise, as in `StudioWaveform.wave`.)
+enum HeroNoise {
+    static func fbm(_ x: Float, _ y: Float, _ z: Float) -> Float {
+        var sum: Float = 0, amplitude: Float = 0.5, frequency: Float = 1
+        for octave in 0..<4 {
+            let shift = Float(octave) * 19.19
+            sum += amplitude * value(x * frequency + shift, y * frequency - shift, z * frequency + shift)
+            amplitude *= 0.5
+            frequency *= 2
+        }
+        return sum / 0.9375
+    }
+
+    private static func value(_ x: Float, _ y: Float, _ z: Float) -> Float {
+        let fx = x.rounded(.down), fy = y.rounded(.down), fz = z.rounded(.down)
+        let ix = Int32(fx), iy = Int32(fy), iz = Int32(fz)
+        var tx = x - fx, ty = y - fy, tz = z - fz
+        tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty); tz = tz * tz * (3 - 2 * tz)
+        let a = lattice(ix, iy, iz) + (lattice(ix &+ 1, iy, iz) - lattice(ix, iy, iz)) * tx
+        let b = lattice(ix, iy &+ 1, iz) + (lattice(ix &+ 1, iy &+ 1, iz) - lattice(ix, iy &+ 1, iz)) * tx
+        let c = lattice(ix, iy, iz &+ 1) + (lattice(ix &+ 1, iy, iz &+ 1) - lattice(ix, iy, iz &+ 1)) * tx
+        let d = lattice(ix, iy &+ 1, iz &+ 1) + (lattice(ix &+ 1, iy &+ 1, iz &+ 1) - lattice(ix, iy &+ 1, iz &+ 1)) * tx
+        let near = a + (b - a) * ty, far = c + (d - c) * ty
+        return near + (far - near) * tz
+    }
+
+    /// A steady random number, 0 to 1, for a lattice point.
+    @inline(__always) static func lattice(_ x: Int32, _ y: Int32, _ z: Int32) -> Float {
+        var h = UInt32(bitPattern: x &* 374_761_393) &+ UInt32(bitPattern: y &* 668_265_263) &+ UInt32(bitPattern: z &* 1_440_662_683)
+        h = (h ^ (h >> 13)) &* 1_274_126_177
+        h ^= h >> 16
+        return Float(h & 0xFFFFFF) * (1 / Float(0xFFFFFF))
+    }
+}
+
 /// The song as a wave of dots, lyrics over it
 /// (Yingxia's `StudioWaveform` for the phone: lyric lines
 /// 2, lyrics height 70, current line 16, minimum wave 40,
-/// inset 14, no times row). The dot grid stands in for
-/// HeroDotGrid — the plugin has no audio-level tap — so the
+/// inset 14, no times row). The dots are drawn on a Canvas
+/// with Yingxia's wave math (`HeroNoise.fbm` for the noise,
+/// same taper/ripple/reach) instead of the Metal `heroDots`
+/// shader (iOS 17+ `Shader`, not usable at the iOS 16
+/// deployment target); there is no audio-level tap, so the
 /// wave moves at a middling height while playing and is a
-/// flat line of dots while paused; dots left of the playhead
-/// are ink, the rest light, and a red NOW line marks the
-/// playhead. Drag across it to seek.
+/// flat line of dots while paused — which is also what
+/// Yingxia's wave does for an HLS stream, whose tap reads
+/// nothing. Dots left of the playhead are ink, the rest
+/// light, and a red NOW line marks the playhead. Drag across
+/// it to seek.
 private struct StudioWaveformView: View {
     @ObservedObject var player: PlayerViewModel
     @State private var dragging: Double?
@@ -1006,7 +1046,7 @@ private struct StudioWaveformView: View {
                 for col in 0..<cols {
                     let x = cols > 1 ? Float(col) / Float(cols - 1) : 0.5
                     let taper = powf(sinf(.pi * x), 0.6)
-                    let noise = 0.5 + 0.5 * sinf(x * 25 + time * 0.6) * sinf(x * 9 - time * 0.35)
+                    let noise = HeroNoise.fbm(x * 4, time * 0.6, 0.5)
                     let ripple = 0.5 + 0.5 * sinf(x * 18 - time * 4)
                     let reach = max(0.5, loud * taper * (0.2 + 0.6 * noise + 0.5 * ripple) * (middle + 0.5) * 1.45)
                     for row in 0..<rows {
@@ -1025,6 +1065,23 @@ private struct StudioWaveformView: View {
                 }
             }
             .frame(width: size.width, height: size.height)
+        }
+    }
+}
+
+/// Yingxia's queue popover presentation: a near-white ground
+/// and stay-a-popover on the iPhone (instead of adapting to a
+/// sheet). Both modifiers are iOS 16.4+, so they apply only
+/// where the OS has them; below that the popover keeps its
+/// default presentation.
+private extension View {
+    @ViewBuilder func studioQueuePresentation() -> some View {
+        if #available(iOS 16.4, *) {
+            self
+                .presentationBackground(Color(white: 0.975))
+                .presentationCompactAdaptation(.popover)
+        } else {
+            self
         }
     }
 }
@@ -1069,6 +1126,7 @@ private struct StudioQueueView: View {
         .frame(width: 360, height: 460)
         .foregroundStyle(Color(white: 0.07))
         .environment(\.colorScheme, .light)
+        .studioQueuePresentation()
     }
 
     private func queueRow(_ track: PlaylistTrack, index: Int, current: Int) -> some View {
@@ -1110,32 +1168,39 @@ private struct StudioQueueView: View {
 }
 
 /// The turntable, as the Figma community "Vinyl player
-/// component" draws it (Yingxia's `StudioTurntable`): a white
-/// square body, the song's cover as the record turning once
-/// every 12 s while playing, a white tonearm swinging about
-/// its base from the outer groove to the inner one through
-/// the song, and a volume knob at the lower left. Drag
+/// component" draws it (Yingxia's `StudioTurntable`, GPL-3.0):
+/// a white square body, the song's cover as the record turning
+/// once every 12 s while playing, a white tonearm swinging
+/// about its base from the outer groove to the inner one
+/// through the song, and a volume knob at the lower left. Drag
 /// across it to move through the song.
 ///
-/// The Figma SVG layers (VinylBase / VinylArm / VinylOverlay
-/// / VinylSpindle) are not in this repo, so the body, arm
-/// and grooves are drawn with shapes — but at Yingxia's
-/// exact design coordinates, and the arm's swing uses
-/// Yingxia's exact triangle (pivot / centre / needle).
+/// The Figma layers (VinylBase / VinylArm / VinylOverlay /
+/// VinylSpindle / VinylNoise) are Yingxia's rendered PNGs,
+/// bundled as loose Resources in 1.0.27 and drawn by
+/// `layer()` at Yingxia's exact design coordinates; the arm's
+/// swing uses Yingxia's exact triangle (pivot / centre /
+/// needle) via `turn(reaching:)`.
 private struct StudioTurntableView: View {
     @ObservedObject var player: PlayerViewModel
     @Binding var volume: Double
     let side: CGFloat
     @State private var dragging: Double?
 
-    /// The design's units: the body, the record's centre and
-    /// radius, the arm's pivot and needle where the design
-    /// draws it, and the knob's centre.
-    private static let bodyRect = CGRect(x: 282.829, y: 307.869, width: 563.263, height: 563.263)
+    /// The design's units: the body, the box every rendered
+    /// layer fills (the body and its shadows), the record's
+    /// centre and radius, the arm's pivot and needle where the
+    /// design draws it, and the knob's centre.
+    /// (Yingxia's `StudioTurntable`, verbatim — including the
+    /// Figma layers, which are now bundled PNGs, not shapes:
+    /// see `layer()`.)
+    private static let body = CGRect(x: 282.829, y: 307.869, width: 563.263, height: 563.263)
+    private static let canvas = CGRect(x: 278.376, y: 301.19, width: 574.394, height: 578.847)
     private static let centre = CGPoint(x: 564.461, y: 589.5)
     private static let radius: CGFloat = 147.483
     private static let pivot = CGPoint(x: 761.145, y: 393.65)
     private static let needle = CGPoint(x: 597.536, y: 658.028)
+    private static let noise = CGRect(x: 411.281, y: 425.704, width: 306.832, height: 306.832)
     private static let knobPoint = CGPoint(x: 374.607, y: 793.102)
     /// The needle's way across the record (from its centre):
     /// the outer groove when the song starts, the inner one
@@ -1144,38 +1209,75 @@ private struct StudioTurntableView: View {
     /// Degrees a second the record turns.
     private static let spin = 30.0
 
-    private var scale: CGFloat { side / Self.bodyRect.width }
+    private var scale: CGFloat { side / Self.body.width }
     /// A point of the design in this view.
     private func place(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: (point.x - Self.bodyRect.minX) * scale, y: (point.y - Self.bodyRect.minY) * scale)
+        CGPoint(x: (point.x - Self.body.minX) * scale, y: (point.y - Self.body.minY) * scale)
     }
 
-    /// The needle swings on a circle about the pivot (the
-    /// triangle pivot / centre / needle, as in Yingxia).
-    private static var armLength: CGFloat { hypot(needle.x - pivot.x, needle.y - pivot.y) }
-    private static var span: CGFloat { hypot(centre.x - pivot.x, centre.y - pivot.y) }
-    private static var toCentre: Double { atan2(Double(centre.y - pivot.y), Double(centre.x - pivot.x)) }
+    /// Each layer's picture is cropped to what it draws (Design/vinyl/fit.py): its box, in shares of the canvas. Full-canvas
+    /// layers held ~12 MB each while shown, mostly clear pixels (the spindle was 0.2% of its canvas).
+    private static let layers: [String: CGRect] = [
+        "VinylBase": CGRect(x: 0, y: 0, width: 1, height: 1),
+        "VinylArm": CGRect(x: 0.49419, y: 0.10996, width: 0.40244, height: 0.58780),
+        "VinylOverlay": CGRect(x: 0.23810, y: 0.24122, width: 0.52033, height: 0.51583),
+        "VinylSpindle": CGRect(x: 0.47271, y: 0.47265, width: 0.05110, height: 0.05066),
+    ]
+
+    /// One of the rendered layers, in a frame the size of the design's canvas. The arm's is placed by its caller, after it turns.
+    /// (Yingxia's `layer`, verbatim except the image lookup:
+    /// Yingxia's `Image(name)` reads the app bundle, but this
+    /// plugin is a framework, so the PNG is looked up in
+    /// `YTPlaylistPluginEntry`'s bundle — see `vinylImage`.)
+    @ViewBuilder private func layer(_ name: String, placed: Bool = true) -> some View {
+        let box = Self.layers[name] ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        let width = Self.canvas.width * scale, height = Self.canvas.height * scale
+        let image = vinylImage(name).resizable().interpolation(.high)
+            .frame(width: width * box.width, height: height * box.height)
+            .offset(x: width * box.minX, y: height * box.minY)
+            .frame(width: width, height: height, alignment: .topLeading)
+        if placed {
+            image.offset(x: (Self.canvas.minX - Self.body.minX) * scale, y: (Self.canvas.minY - Self.body.minY) * scale)
+        } else {
+            image
+        }
+    }
+
+    /// A Figma layer PNG from this framework's bundle (the PNGs
+    /// are loose Resources in `YTPlaylistPlugin.framework`,
+    /// added in 1.0.27). A missing asset falls back to the plain
+    /// `Image(name)` (main bundle), which draws nothing instead
+    /// of crashing.
+    private func vinylImage(_ name: String) -> Image {
+        if let uiImage = UIImage(named: name, in: Bundle(for: YTPlaylistPluginEntry.self), compatibleWith: nil) {
+            return Image(uiImage: uiImage)
+        }
+        return Image(name)
+    }
 
     private static func reach(for fraction: Double) -> CGFloat {
         outer - (outer - inner) * CGFloat(min(1, max(0, fraction)))
     }
 
-    /// Where the needle sits with the arm turned to put it
-    /// `reach` from the record's centre.
-    private func needlePoint(reach: CGFloat) -> CGPoint {
-        let cosine = (Self.armLength * Self.armLength + Self.span * Self.span - reach * reach) / (2 * Self.armLength * Self.span)
-        let angle = Self.toCentre - acos(Double(min(1, max(-1, cosine))))
-        let design = CGPoint(x: Self.pivot.x + Self.armLength * CGFloat(cos(angle)),
-                             y: Self.pivot.y + Self.armLength * CGFloat(sin(angle)))
-        return place(design)
+    // The needle swings on a circle about the pivot. Against the line from the pivot to the record's centre, the angle that
+    // puts it `reach` from that centre follows from the triangle pivot, centre, needle.
+    private static var arm: CGFloat { hypot(needle.x - pivot.x, needle.y - pivot.y) }
+    private static var span: CGFloat { hypot(centre.x - pivot.x, centre.y - pivot.y) }
+    private static var toCentre: Double { atan2(Double(centre.y - pivot.y), Double(centre.x - pivot.x)) }
+    private static var drawn: Double { atan2(Double(needle.y - pivot.y), Double(needle.x - pivot.x)) }
+
+    /// The arm's turn from where the design draws it that puts the needle `reach` from the record's centre.
+    private static func turn(reaching reach: CGFloat) -> Double {
+        let cosine = (arm * arm + span * span - reach * reach) / (2 * arm * span)
+        return (toCentre - acos(Double(min(1, max(-1, cosine))))) - drawn
     }
 
     /// Where in the song the needle would land with the arm
     /// turned toward `point` (in this view).
     private func songFraction(at point: CGPoint) -> Double {
-        let design = CGPoint(x: point.x / scale + Self.bodyRect.minX, y: point.y / scale + Self.bodyRect.minY)
+        let design = CGPoint(x: point.x / scale + Self.body.minX, y: point.y / scale + Self.body.minY)
         let off = Self.toCentre - atan2(Double(design.y - Self.pivot.y), Double(design.x - Self.pivot.x))
-        let reach = sqrt(max(0, Double(Self.armLength * Self.armLength + Self.span * Self.span) - 2 * Double(Self.armLength * Self.span) * cos(off)))
+        let reach = sqrt(max(0, Double(Self.arm * Self.arm + Self.span * Self.span) - 2 * Double(Self.arm * Self.span) * cos(off)))
         return min(1, max(0, (Double(Self.outer) - reach) / Double(Self.outer - Self.inner)))
     }
 
@@ -1183,36 +1285,33 @@ private struct StudioTurntableView: View {
         let total = player.duration
         let fraction = dragging ?? (total > 0 ? player.currentTime / total : 0)
         let down = dragging != nil || player.isPlaying || (player.isResolving && player.currentTrack != nil)
-        let needleAt = needlePoint(reach: down ? Self.reach(for: fraction) : Self.rest)
-        let pivotAt = place(Self.pivot)
-        let centreAt = place(Self.centre)
+        let turn = Self.turn(reaching: down ? Self.reach(for: fraction) : Self.rest)
         let diameter = Self.radius * 2 * scale
         ZStack(alignment: .topLeading) {
-            // White body.
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(.white)
-                .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
-            // The record: the cover, turning while playing.
+            layer("VinylBase")
+            // Every clock in the player stops once it closes, or the closing slide never finishes (see MusicGlassNowPlaying).
             TimelineView(.animation(minimumInterval: 1 / 60, paused: !player.isPlaying)) { _ in
                 let seconds = player.player.currentTime().seconds
                 recordArtwork(diameter: diameter)
                     .rotationEffect(.degrees((seconds.isFinite ? seconds : 0) * Self.spin))
             }
             .frame(width: diameter, height: diameter)
-            .offset(x: centreAt.x - diameter / 2, y: centreAt.y - diameter / 2)
-            // Groove rings over the cover (Yingxia's
-            // VinylOverlay, multiply).
-            grooveRings(diameter: diameter)
-                .frame(width: diameter, height: diameter)
-                .offset(x: centreAt.x - diameter / 2, y: centreAt.y - diameter / 2)
-            // Spindle.
-            Circle()
-                .fill(.white)
-                .frame(width: 10, height: 10)
-                .position(x: centreAt.x, y: centreAt.y)
-            // Tonearm.
-            tonearm(pivot: pivotAt, needle: needleAt)
-            // Volume knob.
+            .offset(x: place(Self.centre).x - diameter / 2, y: place(Self.centre).y - diameter / 2)
+            // The grain, over the cover.
+            vinylImage("VinylNoise").resizable()
+                .frame(width: Self.noise.width * scale, height: Self.noise.height * scale)
+                .offset(x: (Self.noise.minX - Self.centre.x + Self.radius) * scale, y: (Self.noise.minY - Self.centre.y + Self.radius) * scale)
+                .frame(width: diameter, height: diameter, alignment: .topLeading)
+                .clipShape(Circle())
+                .opacity(0.35)
+                .blendMode(.plusDarker)
+                .offset(x: place(Self.centre).x - diameter / 2, y: place(Self.centre).y - diameter / 2)
+            layer("VinylOverlay").blendMode(.multiply)
+            layer("VinylSpindle")
+            layer("VinylArm", placed: false)
+                .rotationEffect(.radians(turn), anchor: UnitPoint(x: (Self.pivot.x - Self.canvas.minX) / Self.canvas.width,
+                                                                  y: (Self.pivot.y - Self.canvas.minY) / Self.canvas.height))
+                .offset(x: (Self.canvas.minX - Self.body.minX) * scale, y: (Self.canvas.minY - Self.body.minY) * scale)
             volumeKnob()
             // Where the needle is, in the song, while dragging.
             if let dragging {
@@ -1224,6 +1323,7 @@ private struct StudioTurntableView: View {
             }
         }
         .frame(width: side, height: side, alignment: .topLeading)
+        .compositingGroup()
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 2)
             .onChanged { value in dragging = songFraction(at: value.location) }
@@ -1231,7 +1331,7 @@ private struct StudioTurntableView: View {
                 if total > 0 { player.seek(to: songFraction(at: value.location) * total) }
                 dragging = nil
             })
-        .animation(dragging == nil ? .spring(response: 0.8, dampingFraction: 0.86) : nil, value: needleAt)
+        .animation(dragging == nil ? .spring(response: 0.8, dampingFraction: 0.86) : nil, value: turn)
         .accessibilityElement()
         .accessibilityLabel(L.string("studio.dragToSeek"))
         .accessibilityValue(formatTime(fraction * total))
@@ -1255,58 +1355,17 @@ private struct StudioTurntableView: View {
         .clipShape(Circle())
     }
 
-    private func grooveRings(diameter: CGFloat) -> some View {
-        let ringColor = player.currentTrack?.coverURL == nil ? Color.white.opacity(0.1) : Color.black.opacity(0.15)
-        return ZStack {
-            ForEach([0.62, 0.72, 0.82, 0.92], id: \.self) { fraction in
-                Circle()
-                    .stroke(ringColor, lineWidth: 1)
-                    .scaleEffect(fraction)
-            }
-        }
-        .frame(width: diameter, height: diameter)
-    }
-
-    /// The arm: a white capsule from its base at the pivot
-    /// to the needle, plus the base and the needle tip.
-    private func tonearm(pivot: CGPoint, needle: CGPoint) -> some View {
-        let angle = atan2(needle.y - pivot.y, needle.x - pivot.x)
-        let length = hypot(needle.x - pivot.x, needle.y - pivot.y)
-        return ZStack(alignment: .topLeading) {
-            Circle()
-                .fill(LinearGradient(colors: [Color(white: 1), Color(white: 0.9)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: 34, height: 34)
-                .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
-                .position(x: pivot.x, y: pivot.y)
-            Capsule()
-                .fill(.white)
-                .shadow(color: .black.opacity(0.15), radius: 3, y: 2)
-                .frame(width: length, height: 9)
-                .rotationEffect(.radians(angle))
-                .position(x: (pivot.x + needle.x) / 2, y: (pivot.y + needle.y) / 2)
-            Circle()
-                .fill(Color(white: 0.2))
-                .frame(width: 12, height: 12)
-                .position(x: needle.x, y: needle.y)
-        }
-    }
-
     /// The knob is the volume: its ticks light up to it, a
     /// mark on the cap points at it, and turning it (drag
-    /// around it) sets it. The cap is a reconstruction — the
-    /// Figma base layer is not in this repo — sized to sit
-    /// inside the tick ring (ticks start 40 units out).
+    /// around it) sets it. (Yingxia's `volumeKnob`, verbatim:
+    /// the cap itself is the VinylBase layer, so there is no
+    /// reconstructed cap circle here — 1.0.26 drew one because
+    /// the layer was missing.)
     private func volumeKnob() -> some View {
         let middle = place(Self.knobPoint)
         let level = min(1, max(0, volume))
         let hit = 52 * scale
         return ZStack(alignment: .topLeading) {
-            // The cap.
-            Circle()
-                .fill(LinearGradient(colors: [Color(white: 1), Color(white: 0.92)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: 30, height: 30)
-                .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
-                .position(x: middle.x, y: middle.y)
             Canvas { context, _ in
                 for index in 0...6 {
                     let degrees = Double(index) * 15
@@ -1361,24 +1420,23 @@ private struct StudioTurntableView: View {
 /// fade), the lyrics panel (left column wide, full-screen
 /// scrim portrait), the records/lyrics/deck switch in the
 /// header (mutually exclusive, remembered in
-/// `music.turntable.panel`). The 3D stage itself cannot be
-/// ported (SceneKit + `turntable.glb` + TurntableStage): the
-/// middle holds our 2D disc (cover as the label, spinning)
-/// and the sleeve rack instead. `wide` is the CONTAINER's
-/// aspect (`size.width > size.height`) — 1.0.25 branched on
-/// the MIDDLE remainder's aspect, which is wide-and-short in
-/// portrait, so portrait showed the landscape layout; and the
-/// disc was sized to the remainder after ~350pt of fixed
-/// chrome, so it came out ~30pt in landscape.
+/// `music.turntable.panel`). The 3D stage itself is Yingxia's
+/// `TurntableStage` + `GLBModel` ported verbatim (1.0.27,
+/// `TurntableStage.swift`), with the `turntable.glb` model
+/// bundled as a loose resource; if the model fails to load
+/// the stage renders nothing (never a substitute disc).
+/// `wide` is the CONTAINER's aspect (`size.width >
+/// size.height`) — 1.0.25 branched on the MIDDLE remainder's
+/// aspect, which is wide-and-short in portrait, so portrait
+/// showed the landscape layout; and the disc was sized to the
+/// remainder after ~350pt of fixed chrome, so it came out
+/// ~30pt in landscape.
 struct TurntableSkinView: View {
     @ObservedObject var player: PlayerViewModel
     /// Yingxia's `TurntableDirector` panel state: records and
     /// lyrics are mutually exclusive, both off = deck only.
     /// Default records (Yingxia: `browsing = true`).
     @AppStorage("music.turntable.panel") private var panelState = "records"
-    @State private var discAngle = 0.0
-    /// The sleeve brought forward; tapping it again plays it.
-    @State private var frontSleeve: Int?
     /// The cover's average colour, for the backdrop tint
     /// (Yingxia: `PosterPalette.average`, animated 0.8s).
     @StateObject private var averageColor = CoverAverageColor()
@@ -1397,14 +1455,29 @@ struct TurntableSkinView: View {
             let wide = size.width > size.height
             ZStack {
                 backdrop
+                // Yingxia's 3D stage, full-screen under the
+                // chrome (1.0.27): its aspect/height come from
+                // its own bounds and the deck framing assumes
+                // full-screen bounds, so it must NOT sit in
+                // the middle VStack remainder.
+                TurntableStageView(player: player, panel: panelState, top: topInset, bottom: bottomInset)
+                    .ignoresSafeArea()
                 if panelState == "lyrics" && !wide {
                     lyricsOverlay(top: topInset, bottom: bottomInset)
+                }
+                if panelState == "lyrics" && wide {
+                    lyricsView
+                        .frame(width: min(560, size.width * 0.4))
+                        .padding(.leading, max(28, size.width * 0.05))
+                        .padding(.top, topInset)
+                        .padding(.bottom, bottomInset)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
                 }
                 VStack(spacing: 0) {
                     phoneHeader(wide: wide)
                         .measure($topInset, extra: 0, includesSafeArea: true)
-                    stageContent(wide: wide, size: size)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Spacer(minLength: 0)
                     if wide {
                         phoneBar
                             .padding(.horizontal, 12)
@@ -1426,9 +1499,6 @@ struct TurntableSkinView: View {
         }
         .onChange(of: player.currentTrack?.videoId) { _ in
             averageColor.load(url: player.currentTrack?.coverURL)
-        }
-        .onReceive(Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()) { _ in
-            if player.isPlaying { discAngle += 1.5 }
         }
     }
 
@@ -1535,93 +1605,6 @@ struct TurntableSkinView: View {
     /// beside the disc. Portrait lyrics is a full-screen
     /// overlay instead (see `lyricsOverlay`).
     @ViewBuilder
-    private func stageContent(wide: Bool, size: CGSize) -> some View {
-        if panelState == "lyrics" && wide {
-            HStack(spacing: 0) {
-                lyricsView
-                    .frame(width: min(560, size.width * 0.4))
-                    .padding(.leading, max(28, size.width * 0.05))
-                    .padding(.top, topInset)
-                    .padding(.bottom, bottomInset)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-                discArea(wide: wide)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        } else if panelState == "records" {
-            rackArea
-        } else {
-            discArea(wide: wide)
-        }
-    }
-
-    /// The disc, centred in the stage, with Yingxia's caption
-    /// floating under it. The disc fills the stage's short
-    /// side — there is no Yingxia number for a 2D disc (the
-    /// 3D stage sizes it), so the stage itself is the size.
-    private func discArea(wide: Bool) -> some View {
-        GeometryReader { geo in
-            ZStack(alignment: .bottom) {
-                disc(maxSize: min(geo.size.width, geo.size.height))
-                caption(wide: wide, stageWidth: geo.size.width)
-                    .padding(.bottom, 8)
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-        }
-    }
-
-    /// The rack: the queue as record sleeves (Yingxia has no
-    /// SwiftUI rack — the shelf lives in the 3D stage; this
-    /// is the 2D stand-in). Tap to bring forward, tap again
-    /// to play.
-    private var rackArea: some View {
-        GeometryReader { geo in
-            rack(maxWidth: geo.size.width, maxHeight: geo.size.height)
-        }
-    }
-
-    /// Yingxia's caption, under the front sleeve: title,
-    /// artist, and the status — the waveform + "Now Playing"
-    /// while playing, the queue position otherwise. (Yingxia
-    /// also says "Tap to play"; there is no localised string
-    /// for it yet, so the position stands alone. A tap on the
-    /// caption toggles play.)
-    private func caption(wide: Bool, stageWidth: CGFloat) -> some View {
-        let width = max(120, min(stageWidth * 0.4, stageWidth))
-        let position = queuePosition
-        return VStack(spacing: 3) {
-            Text(player.currentTrack?.title ?? "")
-                .font(.system(size: wide ? 15 : 14, weight: .semibold))
-                .lineLimit(1)
-            Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.65))
-                .lineLimit(1)
-            HStack(spacing: 5) {
-                if player.isPlaying {
-                    Image(systemName: "waveform")
-                    Text(L.string("nowplaying.playingNow"))
-                } else if position.count > 0 {
-                    Text("\(position.index) / \(position.count)")
-                }
-            }
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(.white.opacity(0.5))
-            .padding(.top, 2)
-        }
-        .multilineTextAlignment(.center)
-        .frame(width: width)
-        .contentShape(.rect)
-        .onTapGesture { player.togglePlayPause() }
-    }
-
-    /// The current track's place in the play order (1-based)
-    /// and the queue length, for the caption.
-    private var queuePosition: (index: Int, count: Int) {
-        guard let queue = player.queue else { return (0, 0) }
-        let position = queue.order.firstIndex(of: queue.currentIndex) ?? 0
-        return (position + 1, queue.order.count)
-    }
-
     /// The lyrics lines (Yingxia's `MusicNowPlayingLyrics`).
     private var lyricsView: some View {
         Group {
@@ -1781,122 +1764,6 @@ struct TurntableSkinView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(L.string("nowplaying.menu.repeat"))
-    }
-
-    // MARK: Rack / disc (2D stand-ins for the 3D stage)
-
-    /// The queue as record sleeves: tap to bring forward, tap
-    /// again to play.
-    @ViewBuilder
-    private func rack(maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
-        let tracks = rackTracks
-        if tracks.isEmpty {
-            Text(L.string("nowplaying.upNext.empty"))
-                .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.6))
-                .frame(maxWidth: maxWidth, maxHeight: maxHeight)
-        } else {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(tracks, id: \.index) { entry in
-                        // Sleeves shrink to the stage instead of
-                        // clipping.
-                        sleeve(entry.track, index: entry.index, side: max(80, min(120, maxHeight - 16)))
-                    }
-                }
-                .padding(.vertical, 8)
-            }
-            .frame(maxWidth: maxWidth, maxHeight: maxHeight)
-        }
-    }
-
-    /// All queue tracks in play order, current first.
-    private var rackTracks: [(index: Int, track: PlaylistTrack)] {
-        guard let queue = player.queue else { return [] }
-        let position = queue.order.firstIndex(of: queue.currentIndex) ?? 0
-        let ordered = Array(queue.order.dropFirst(position)) + Array(queue.order.prefix(position))
-        return ordered.map { (index: $0, track: queue.tracks[$0]) }
-    }
-
-    private func sleeve(_ track: PlaylistTrack, index: Int, side: CGFloat) -> some View {
-        let isFront = frontSleeve == index
-        return Button {
-            if isFront {
-                player.playTrack(at: index)
-            } else {
-                frontSleeve = index
-            }
-        } label: {
-            ZStack(alignment: .bottom) {
-                if let cover = track.coverURL {
-                    AsyncImage(url: cover) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Color.secondary.opacity(0.2)
-                    }
-                } else {
-                    Color.secondary.opacity(0.2)
-                }
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.6)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                Text(track.title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .padding(6)
-            }
-            .frame(width: side, height: side)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .rotationEffect(.degrees(isFront ? 0 : (index % 2 == 0 ? -2 : 2)))
-            .scaleEffect(isFront ? 1.12 : 1)
-            .shadow(color: .black.opacity(0.5), radius: isFront ? 16 : 8, y: 6)
-            .animation(.spring(response: 0.3, dampingFraction: 0.75), value: frontSleeve)
-        }
-    }
-
-    /// The vinyl disc: black with groove rings, cover as the
-    /// label, spindle hole in the middle. Rotates while playing
-    /// and stops where it is on pause. Tapping toggles play.
-    private func disc(maxSize: CGFloat) -> some View {
-        Button {
-            player.togglePlayPause()
-        } label: {
-            ZStack {
-                Circle()
-                    .fill(Color.black)
-                    .overlay {
-                        ZStack {
-                            ForEach([0.62, 0.72, 0.82, 0.92], id: \.self) { fraction in
-                                Circle()
-                                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                                    .scaleEffect(fraction)
-                            }
-                        }
-                    }
-                if let cover = player.currentTrack?.coverURL {
-                    AsyncImage(url: cover) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Color.secondary.opacity(0.2)
-                    }
-                    .clipShape(Circle())
-                    .frame(width: maxSize * 0.36, height: maxSize * 0.36)
-                } else {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: maxSize * 0.36, height: maxSize * 0.36)
-                }
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: 8, height: 8)
-            }
-            .frame(width: maxSize, height: maxSize)
-            .rotationEffect(.degrees(discAngle))
-            .shadow(color: .black.opacity(0.6), radius: 16, y: 8)
-        }
     }
 }
 
