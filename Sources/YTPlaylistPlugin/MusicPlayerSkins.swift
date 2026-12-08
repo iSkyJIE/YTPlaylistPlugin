@@ -1424,13 +1424,49 @@ private struct StudioTurntableView: View {
 /// `TurntableStage` + `GLBModel` ported verbatim (1.0.27,
 /// `TurntableStage.swift`), with the `turntable.glb` model
 /// bundled as a loose resource; if the model fails to load
-/// the stage renders nothing (never a substitute disc).
+/// one line of text says so instead of the stage (1.0.33 —
+/// the view is mounted only once the stage exists; never a
+/// substitute disc).
 /// `wide` is the CONTAINER's aspect (`size.width >
 /// size.height`) — 1.0.25 branched on the MIDDLE remainder's
 /// aspect, which is wide-and-short in portrait, so portrait
 /// showed the landscape layout; and the disc was sized to the
 /// remainder after ~350pt of fixed chrome, so it came out
 /// ~30pt in landscape.
+/// What the stage follows: when any of it changes, the stage hears.
+/// (Yingxia's `TurntableSync`, adapted: the player is the plugin's `PlayerViewModel`, the
+/// queue ids are the director's `"offset:videoId"` ids, and the panel is the skin's
+/// `music.turntable.panel` value read as browsing/lyrics.)
+private struct TurntableSync: Equatable {
+    let queue: [String]
+    let index: Int?
+    let playing: Bool
+    let progress: Double
+    let size: CGSize
+    let top: CGFloat
+    let bottom: CGFloat
+    let browsing: Bool
+    let lyrics: Bool
+    /// The stage has been built.
+    let ready: Bool
+
+    @MainActor init(player: PlayerViewModel, size: CGSize, top: CGFloat, bottom: CGFloat, browsing: Bool, lyrics: Bool, ready: Bool) {
+        queue = player.queue?.tracks.enumerated().map { TurntableStageDirector.id($0.offset, $0.element) } ?? []
+        index = player.queue?.currentIndex
+        playing = player.isPlaying
+        // Fine enough for the arm, coarse enough not to sync on every tick.
+        let duration = player.duration
+        let fraction = duration > 0 ? max(0, min(1, player.currentTime / duration)) : 0
+        progress = (fraction * 400).rounded() / 400
+        self.size = size
+        self.top = top
+        self.bottom = bottom
+        self.browsing = browsing
+        self.lyrics = lyrics
+        self.ready = ready
+    }
+}
+
 struct TurntableSkinView: View {
     @ObservedObject var player: PlayerViewModel
     /// Yingxia's `TurntableDirector` panel state: records and
@@ -1440,6 +1476,11 @@ struct TurntableSkinView: View {
     /// The cover's average colour, for the backdrop tint
     /// (Yingxia: `PosterPalette.average`, animated 0.8s).
     @StateObject private var averageColor = CoverAverageColor()
+    /// Yingxia's `TurntableDirector`, owned by the skin (Yingxia's `MusicTurntableNowPlaying`
+    /// holds it in `@State`): the stage is built once the skin appears, and gone with it.
+    /// The 3D view is mounted only once the stage exists — the view never owns a director,
+    /// never starts a load, and never feeds the stage from its own update path (1.0.33).
+    @StateObject private var director = TurntableStageDirector()
     /// The header/footer heights, measured from the chrome
     /// itself (Yingxia's `measure`): the lyrics panel's
     /// top/bottom padding.
@@ -1453,15 +1494,35 @@ struct TurntableSkinView: View {
             // outer reader's size — the CONTAINER, never the
             // middle remainder (1.0.25's bug).
             let wide = size.width > size.height
+            // Yingxia: the scene fills the screen on a phone, under the status bar, the
+            // notch and the home bar: the stage, its caption and the room the controls
+            // leave are all worked out on that whole screen, not the safe area.
+            let insets = proxy.safeAreaInsets
+            let screen = CGSize(width: size.width + insets.leading + insets.trailing,
+                                height: size.height + insets.top + insets.bottom)
             ZStack {
                 backdrop
                 // Yingxia's 3D stage, full-screen under the
                 // chrome (1.0.27): its aspect/height come from
                 // its own bounds and the deck framing assumes
                 // full-screen bounds, so it must NOT sit in
-                // the middle VStack remainder.
-                TurntableStageView(player: player, panel: panelState, top: topInset, bottom: bottomInset)
-                    .ignoresSafeArea()
+                // the middle VStack remainder. Mounted only once
+                // built (1.0.33): while it loads nothing takes
+                // its place; if the model can't be read, one
+                // line of text says so — never a substitute
+                // disc, never a crash.
+                if let stage = director.stage {
+                    TurntableStageView(stage: stage, active: true, pace: director.pace,
+                                       browsing: panelState == "records",
+                                       recordsPerPoint: 1 / max(40, size.height * (wide ? 0.11 : 0.08)),
+                                       scroll: { director.scroll(by: $0) },
+                                       endScroll: { director.endScroll(velocity: $0) },
+                                       tap: { director.tap($0, player: player) })
+                        .ignoresSafeArea()
+                } else if director.failed {
+                    Text(L.string("turntable.load.failed"))
+                        .foregroundStyle(.secondary)
+                }
                 if panelState == "lyrics" && !wide {
                     lyricsOverlay(top: topInset, bottom: bottomInset)
                 }
@@ -1489,11 +1550,25 @@ struct TurntableSkinView: View {
                     }
                 }
             }
+            // Yingxia's `TurntableSync`: the stage hears only when what it follows changes
+            // — never from the representable's own update path (1.0.33).
+            .onChange(of: TurntableSync(player: player, size: screen, top: topInset, bottom: bottomInset,
+                                        browsing: panelState == "records", lyrics: panelState == "lyrics",
+                                        ready: director.stage != nil)) { _ in
+                director.sync(player, size: screen, top: topInset, bottom: bottomInset, panel: panelState)
+            }
+            // `.onChange(of:initial:)` is iOS 17 and the deployment target is iOS 16, so
+            // the first sync runs here instead; `sync` no-ops while the stage is nil, and
+            // the `ready` flip above re-syncs the moment the stage lands.
+            .onAppear {
+                director.sync(player, size: screen, top: topInset, bottom: bottomInset, panel: panelState)
+            }
         }
         .foregroundStyle(.white)
         .tint(.white)
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
+        .task { await director.load() }
         .onAppear {
             averageColor.load(url: player.currentTrack?.coverURL)
         }

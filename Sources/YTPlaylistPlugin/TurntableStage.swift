@@ -16,11 +16,12 @@
 // `PosterPalette`/`MusicCovers` cover loading -> plain URLSession + downscale. Every such
 // adaptation is marked `Aloha A<n>` in place; see the report that delivered this file.
 //
-// FALLBACK: the .glb is loaded at runtime from the plugin framework bundle
-// (`Bundle(for: AlohaPluginEntry.self)`, resource `turntable.glb`). If it is missing or
-// corrupt, the stage is never built, `TurntableStageDirector.failed` is set, and
-// `TurntableStageView` renders NOTHING (a clear, empty SCNView with no scene) — it never
-// crashes and never draws a substitute disc. The parent must bundle `turntable.glb` as a loose
+// FALLBACK (1.0.33, Yingxia's structure): the .glb is loaded at runtime from the plugin
+// framework bundle (`Bundle(for: AlohaPluginEntry.self)`, resource `turntable.glb`). If it
+// is missing or corrupt, the stage is never built, `TurntableStageDirector.failed` is set,
+// and the skin shows one line of text instead of the stage — `TurntableStageView` is never
+// even mounted without a built stage, so there is no empty SCNView at all. It never crashes
+// and never draws a substitute disc. The parent must bundle `turntable.glb` as a loose
 // resource in the target's Resources phase; this file does not embed it.
 //
 // PLACEMENT (Yingxia's layout): the stage fills the WHOLE screen under the chrome
@@ -1713,13 +1714,16 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
 //
 // `TurntableStageDirector` is Yingxia's `TurntableDirector` with Aloha adaptations A2–A7;
 // `TurntableStageView` is Yingxia's `TurntableSceneView` (iOS `UIViewRepresentable` branch)
-// plus the director ownership, so the parent only writes
-// `TurntableStageView(player: player, panel: panelState, top: topInset, bottom: bottomInset)`.
-// `TurntableGestures` and `TurntableSCNView` are Yingxia's iOS versions verbatim except the
-// `degreesPerPoint` owner rename (A10). NOT ported from MusicTurntableSkin.swift: the caption,
-// lyrics panel, transport/header controls, `TurntableDots` backdrop, `TurntableSync`,
+// (1.0.33): it takes the built stage and is mounted by the skin only once the stage exists,
+// so the parent writes `TurntableStageView(stage:stage, active:pace:browsing:recordsPerPoint:
+// scroll:endScroll:tap:)` and the director lives in the skin (`TurntableSkinView`), not in
+// the view. `TurntableGestures` and `TurntableSCNView` are Yingxia's iOS versions verbatim
+// except the `degreesPerPoint` owner rename (A10). NOT ported from MusicTurntableSkin.swift:
+// the caption, lyrics panel, transport/header controls, `TurntableDots` backdrop,
 // `TurntableRoutePicker`, the tvOS/macOS views and the DEBUG qa script — the caption, lyrics
-// and controls already live in `TurntableSkinView`; the dots need Yingxia's HeroDotGrid (gap G2).
+// and controls already live in `TurntableSkinView`; the dots need Yingxia's HeroDotGrid (gap
+// G2). `TurntableSync` IS ported (1.0.33, in `MusicPlayerSkins.swift`, driving the director
+// from the skin).
 
 /// Aloha A2: Yingxia's director was `@MainActor @Observable` (Observation needs iOS 17).
 /// This one is `@MainActor ObservableObject` with `@Published`, the plugin's existing pattern.
@@ -1734,7 +1738,8 @@ final class TurntableStageDirector: ObservableObject {
     /// The stage, built away from the main thread once the view appears, and gone with it.
     /// Nil until then, or if the model can't be read.
     @Published private(set) var stage: TurntableStage?
-    /// The model couldn't be read (missing/corrupt .glb): the view renders nothing (see header).
+    /// The model couldn't be read (missing/corrupt .glb): the skin shows one line of text
+    /// instead of the stage (see header).
     @Published private(set) var failed = false
     /// Whether the stage moves: the view draws while it does, and stops while it's still.
     @Published private(set) var pace = TurntableStage.Pace.moving
@@ -1749,10 +1754,6 @@ final class TurntableStageDirector: ObservableObject {
     /// The record's id in the shelf: a song can be in the queue twice.
     /// Yingxia: `"\(offset):\(track.id)"`; a `PlaylistTrack`'s `id` is its `videoId`.
     static func id(_ offset: Int, _ track: PlaylistTrack) -> String { "\(offset):\(track.videoId)" }
-
-    /// Starts the background model load (idempotent). Called from the view; Yingxia's parent
-    /// view called `load()` from `.task`, which a `UIViewRepresentable` has no equivalent of.
-    func startLoading() { Task { await load() } }
 
     /// Reads the model and builds the stage on another thread.
     /// Aloha A6: `Bundle.main` -> the plugin framework bundle, resolved here on the main
@@ -1904,23 +1905,27 @@ final class TurntableStageDirector: ObservableObject {
 }
 
 /// The stage in a SceneKit view, clear so the backdrop shows through. It draws only while
-/// Now Playing is open. Owns the director, feeds it from the player on every update, and
-/// renders nothing (clear, no scene) until the model loads — or ever, if it fails to load.
-/// Place it full-screen with `.ignoresSafeArea()` behind the header/bottom chrome (see the
-/// file header): its aspect/height come from its own bounds, and `top`/`bottom` are the
-/// chrome's measured heights in points.
+/// Now Playing is open. The stage is passed in built (Yingxia's `TurntableSceneView`): the
+/// skin mounts this view only once `director.stage` exists, loads the stage from `.task`,
+/// and feeds the director from `TurntableSync` on the skin — nothing here starts a load,
+/// owns a director, or syncs the stage. Place it full-screen with `.ignoresSafeArea()`
+/// behind the header/bottom chrome (see the file header): its aspect/height come from its
+/// own bounds, and the deck framing assumes those bounds are the full screen.
 struct TurntableStageView: UIViewRepresentable {
-    @ObservedObject var player: PlayerViewModel
-    /// The `music.turntable.panel` value: "records" / "lyrics" / "deck".
-    var panel: String
-    /// The header's measured height in points (Yingxia's `topInset`).
-    var top: CGFloat
-    /// The bottom panel/bar's measured height in points (Yingxia's `bottomInset`).
-    var bottom: CGFloat
+    /// The built stage (Yingxia's `TurntableSceneView.stage`).
+    let stage: TurntableStage
     /// False while Now Playing is closed: the view stops drawing (Yingxia's `active`).
     var active: Bool = true
-
-    @StateObject private var director = TurntableStageDirector()
+    /// Still, there's nothing new to draw: the view stops until the stage moves again
+    /// (Yingxia's `TurntableSceneView.pace`).
+    let pace: TurntableStage.Pace
+    /// The shelf is out (records panel): taps over the shelf pick sleeves.
+    let browsing: Bool
+    /// Yingxia: 1 / max(40, height * (wide ? 0.11 : 0.08)).
+    let recordsPerPoint: Double
+    let scroll: (Double) -> Void
+    let endScroll: (Double) -> Void
+    let tap: (TurntableStage.Target?) -> Void
 
     func makeUIView(context: Context) -> TurntableSCNView {
         let view = TurntableSCNView(frame: .zero, options: [SCNView.Option.preferredRenderingAPI.rawValue: SCNRenderingAPI.metal.rawValue])
@@ -1945,8 +1950,11 @@ struct TurntableStageView: UIViewRepresentable {
     }
 
     @MainActor private func configure(_ view: SCNView) {
-        // Yingxia's configure also set scene/pointOfView/delegate; here the stage loads
-        // asynchronously, so update() sets those once it exists.
+        // The stage is fixed for this view's life: scene, pointOfView and delegate are set
+        // here, in `configure` (Yingxia), not in `update`.
+        view.scene = stage.scene
+        view.pointOfView = stage.cameraNode
+        view.delegate = stage
         view.backgroundColor = .clear
         // A phone's pixels are small enough that 2x smoothing looks the same as 4x, for half
         // the samples to store and resolve.
@@ -1957,27 +1965,7 @@ struct TurntableStageView: UIViewRepresentable {
     }
 
     @MainActor private func update(_ view: TurntableSCNView) {
-        director.startLoading()
-        guard let stage = director.stage else {
-            // No model yet (still loading) or it failed to load: render nothing, never a
-            // substitute disc, never a crash.
-            view.scene = nil
-            view.isPlaying = false
-            view.rendersContinuously = false
-            view.gestures = nil
-            return
-        }
-        if view.scene !== stage.scene {
-            view.scene = stage.scene
-            view.pointOfView = stage.cameraNode
-            view.delegate = stage
-        }
-        let size = view.bounds.size
-        director.sync(player, size: size, top: top, bottom: bottom, panel: panel)
-        let browsing = panel == "records"
-        let wide = size.width > size.height
-        // Yingxia: 1 / max(40, size.height * (wide ? 0.11 : 0.08)).
-        let recordsPerPoint = 1 / max(40, size.height * (wide ? 0.11 : 0.08))
+        let stage = stage, browsing = browsing, tap = tap
         // The view keeps these: holding the view back weakly, or it never went away (with the
         // stage and its textures, the whole player) and every opening of the player added another.
         func hit(_ point: CGPoint, in view: SCNView) -> TurntableStage.Target? {
@@ -1985,9 +1973,9 @@ struct TurntableStageView: UIViewRepresentable {
             return hits.lazy.compactMap { stage.target(of: $0.node) }.first
         }
         view.gestures = TurntableGestures(
-            recordsPerPoint: recordsPerPoint, scroll: { director.scroll(by: $0) }, endScroll: { director.endScroll(velocity: $0) },
+            recordsPerPoint: recordsPerPoint, scroll: scroll, endScroll: endScroll,
             orbit: { stage.orbit(yaw: $0, pitch: $1) },
-            tap: { [weak view] point in director.tap(view.flatMap { hit(point, in: $0) }, player: player) },
+            tap: { [weak view] point in tap(view.flatMap { hit(point, in: $0) }) },
             onShelf: { [weak view] point in
                 guard browsing, let view else { return false }
                 if case .sleeve = hit(point, in: view) { return true }
@@ -1997,7 +1985,7 @@ struct TurntableStageView: UIViewRepresentable {
         // Drawing at 60 frames a second while anything moves (the platter turns whenever a song
         // plays); not at all while the stage is still (paused and settled) or the player is
         // closed: the picture on screen stays as it is.
-        let running = active && director.pace != .still
+        let running = active && pace != .still
         if view.isPlaying != running {
             view.isPlaying = running
             view.rendersContinuously = running
