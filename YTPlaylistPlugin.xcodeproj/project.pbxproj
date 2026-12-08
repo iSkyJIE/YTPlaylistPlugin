@@ -499,7 +499,7 @@
 					"@loader_path/Frameworks",
 				);
 				MACH_O_TYPE = mh_dylib;
-				PRODUCT_BUNDLE_IDENTIFIER = com.gnoix.plugin.ytplaylist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.gnoix.plugin.aloha;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -541,7 +541,7 @@
 					"@loader_path/Frameworks",
 				);
 				MACH_O_TYPE = mh_dylib;
-				PRODUCT_BUNDLE_IDENTIFIER = com.gnoix.plugin.ytplaylist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.gnoix.plugin.aloha;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
