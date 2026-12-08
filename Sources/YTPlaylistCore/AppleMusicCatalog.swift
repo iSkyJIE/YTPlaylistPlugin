@@ -85,6 +85,14 @@ public struct AppleMusicMetadata: Identifiable, Hashable, Sendable {
         return URL(string: artworkURLString)
     }
 
+    /// Display artist: nil when the artist is missing or blank —
+    /// same rule as `PlaylistTrack.displayArtist`, so rows render
+    /// no subtitle instead of an empty line.
+    public var displayArtist: String? {
+        guard let artist, !artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return artist
+    }
+
     /// "2014" from an ISO release date.
     public var year: String? {
         releaseDate.map { String($0.prefix(4)) }
