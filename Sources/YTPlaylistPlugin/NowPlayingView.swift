@@ -913,7 +913,10 @@ struct NowPlayingOpening: View {
 
     /// The dots alone, then the player fading in over them,
     /// then the player alone (the spinner and its clock gone).
-    private enum Phase { case opening, fading, open }
+    /// Internal (not private): `PhaseStore.phase` is an internal
+    /// @Published property, and Swift requires its type to be at
+    /// least as visible (Build #229 failed on this otherwise).
+    enum Phase { case opening, fading, open }
 
     /// Retained phase holder for the opening gate (see above).
     /// The fade clock lives here too, for the same reason: the
