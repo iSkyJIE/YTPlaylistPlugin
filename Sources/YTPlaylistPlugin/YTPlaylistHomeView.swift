@@ -1923,10 +1923,28 @@ struct PlayerBar: View {
         .accessibilityAction(named: Text(L.string("player.stop"))) {
             player.stop()
         }
-        // The full-screen presentations live on the host-root
-        // presenter (1.0.14), not on this bar: the bar sits
-        // inside the host tab, and on the Duo its cover got a
-        // container wider than the outer screen. See
-        // NowPlayingPresenter.
+        // The full-screen presentations live on this bar again
+        // (1.0.15, back from 1.0.14's host-root presenter): the
+        // bar is always mounted when it can be tapped, so the
+        // tap always presents. The presenter was not mounted
+        // when the bar was first tappable — the host body
+        // evaluates the presenter branch before the tab's
+        // `makeRootView` registers, and
+        // `ModuleRegistry.nowPlaying` is a plain weak var, so
+        // nothing re-triggers the host body — so taps did
+        // nothing; and when the host body later re-evaluated,
+        // its floating bar appeared next to this one (double
+        // mini bar). The plugin no longer registers as the
+        // host's Now Playing provider (see YTPlaylistModule),
+        // so there is no host bar and no presenter. The Duo
+        // container problem is fixed inside the page instead:
+        // NowPlayingView lays out from the live display size
+        // (1.0.15), not from the inherited container.
+        .fullScreenCover(isPresented: $player.nowPlayingPresented) {
+            NowPlayingOpening(player: player)
+        }
+        .fullScreenCover(isPresented: $player.videoPresented) {
+            VideoPlayerView(player: player)
+        }
     }
 }
