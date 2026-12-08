@@ -41,11 +41,11 @@ import GnoixPluginKit
 public final class YTPlaylistModule: GnoixModule {
 
     public static let descriptor = GnoixModuleDescriptor(
-        id: "ytplaylist",
+        id: "aloha",
         title: "Aloha",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.12"
+        version: "1.0.13"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -70,7 +70,7 @@ public final class YTPlaylistModule: GnoixModule {
         guard !settingsEntryRegistered else { return }
         settingsEntryRegistered = true
         ModuleSettingsRegistry.shared.register(ModuleSettingsEntry(
-            moduleID: "ytplaylist",
+            moduleID: "aloha",
             title: "Aloha",
             iconSystemName: "music.note.list",
             tintColor: .purple,
@@ -137,7 +137,46 @@ public final class YTPlaylistModule: GnoixModule {
         return viewModel
     }
 
+    /// One-time data migration for the 1.0.13 id rename
+    /// (`ytplaylist` → `aloha`): the host keys each module's data
+    /// directory by module id, so the new install starts with an
+    /// empty directory while the old one still holds the saved
+    /// playlists, downloads, favorites, history and lyrics mirror.
+    /// On first launch — the new directory still empty — copy the
+    /// old directory's contents over. Copy only, never delete: if
+    /// the old directory is gone there is nothing to do, and after
+    /// a successful copy the new directory is non-empty, so this
+    /// never runs again. Settings live in the host's per-module
+    /// preferences (also keyed by id), so those reset to defaults
+    /// — only the files migrate.
+    private func migrateLegacyDataDirectoryIfNeeded(context: GnoixModuleContext) {
+        let newDir = context.storage.dataDirectory
+        // Only migrate into the directory this id owns; never
+        // guess a sibling layout for another id.
+        guard newDir.lastPathComponent == "aloha" else { return }
+        let fm = FileManager.default
+        if let items = try? fm.contentsOfDirectory(atPath: newDir.path), !items.isEmpty { return }
+        let legacyDir = newDir.deletingLastPathComponent().appendingPathComponent("ytplaylist", isDirectory: true)
+        guard fm.fileExists(atPath: legacyDir.path) else { return }
+        do {
+            try fm.createDirectory(at: newDir, withIntermediateDirectories: true)
+            for item in try fm.contentsOfDirectory(at: legacyDir, includingPropertiesForKeys: nil) {
+                let dest = newDir.appendingPathComponent(item.lastPathComponent)
+                if !fm.fileExists(atPath: dest.path) {
+                    try fm.copyItem(at: item, to: dest)
+                }
+            }
+            context.logger.log("Migrated legacy ytplaylist data to aloha", level: .info, tag: "YTPlaylistPlugin")
+        } catch {
+            context.logger.log("Legacy data migration failed: \(error.localizedDescription)", level: .warn, tag: "YTPlaylistPlugin")
+        }
+    }
+
     private func sharedStores(context: GnoixModuleContext) -> (PluginSettingsStore, CloudMusicSubscription, LXSourceLibraryStore, ExtLibraryStore, SourceHealthStore, PlaybackHistoryStore, LyricsStore) {
+        // One-time data migration for the 1.0.13 id rename
+        // (`ytplaylist` → `aloha`), before any store reads the
+        // directory (see `migrateLegacyDataDirectoryIfNeeded`).
+        migrateLegacyDataDirectoryIfNeeded(context: context)
         if let settingsStore = sharedSettingsStore, let subscription = sharedSubscription,
            let lxSources = sharedLXSources, let extSources = sharedExtSources,
            let healthStore = sharedHealthStore, let historyStore = sharedHistoryStore,
@@ -230,11 +269,11 @@ public final class YTPlaylistModule: GnoixModule {
 // and mounts the full-player presenter only for the registered
 // provider. The upstream MusicPlugin registers; this plugin did
 // not until 1.0.12, so the host never knew it was playing. The
-// mini bar here is the host's bar (the single mini player on
-// every tab) — the root view no longer pins its own PlayerBar,
-// and the full-screen covers live on the presenter, not on the
-// bar, so they can open even when the bar is hidden (custom web
-// fullscreen / hidden tab bar).
+// host floating bar is the single mini player on every tab in
+// theory — in practice it never appears for Jack (see the root
+// view's safeAreaInset note), so the root view pins its own
+// PlayerBar again and the full-screen covers live on the bar,
+// not on the presenter.
 extension YTPlaylistModule: GnoixNowPlayingProviding {
     public var hasTrack: Bool { trackSubject.value }
 
@@ -257,21 +296,16 @@ extension YTPlaylistModule: GnoixNowPlayingProviding {
     }
 }
 
-/// Host-mounted full-player presenter (1.0.12): an invisible view
-/// that owns the two full-screen presentations, so they open from
-/// the host root whether or not the mini bar is visible. The two
-/// covers never overlap: opening the video closes Now Playing
-/// first (see PlayerViewModel's video-open delay).
+/// Host-mounted full-player presenter (1.0.12, covers moved back
+/// to the bar in 1.0.13): an invisible view mounted at the host
+/// root. It owns no presentation any more — the two full-screen
+/// covers live on PlayerBar itself, which is the view that is
+/// always mounted while a track plays. Kept as the presenter's
+/// mount point so the host's Now Playing wiring stays intact.
 private struct NowPlayingPresenter: View {
     @ObservedObject var player: PlayerViewModel
 
     var body: some View {
         Color.clear
-            .fullScreenCover(isPresented: $player.nowPlayingPresented) {
-                NowPlayingView(player: player)
-            }
-            .fullScreenCover(isPresented: $player.videoPresented) {
-                VideoPlayerView(player: player)
-            }
     }
 }

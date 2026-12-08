@@ -342,7 +342,11 @@ struct StudioSkinView: View {
                     }
                 }
                 .frame(width: Self.designWidth, height: Self.designHeight)
-                .scaleEffect(scale)
+                // Yingxia floors the effective scale at 0.6
+                // (`max(0.6, scale)`): on a small screen the
+                // design shrinks but never below 0.6x, so the
+                // deck stays usable instead of shrinking to a dot.
+                .scaleEffect(max(0.6, scale))
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .offset(y: 12)
                 HiddenVolumeView(bridge: volumeBridge)

@@ -269,6 +269,7 @@ final class YTPlaylistViewModel: ObservableObject {
         let updated = SavedPlaylist(
             playlistId: playlist.playlistId,
             title: playlist.title,
+            customTitle: playlist.customTitle,
             sourceInput: playlist.sourceInput,
             declaredTotalCount: playlist.declaredTotalCount,
             isComplete: playlist.isComplete,
@@ -413,6 +414,18 @@ final class YTPlaylistViewModel: ObservableObject {
         }
     }
 
+    /// Rename a saved playlist (the shelf / list context menu).
+    /// A blank name is ignored; the rename survives refreshes
+    /// because it is stored as `customTitle`, not by rewriting
+    /// the upstream title.
+    func rename(_ playlist: SavedPlaylist, to newTitle: String) {
+        let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title != playlist.displayTitle else { return }
+        Task {
+            playlists = (try? await store.rename(playlistId: playlist.playlistId, newTitle: title)) ?? playlists
+        }
+    }
+
     /// Save search results as a sourced playlist in the 收藏歌单
     /// shelf. The source is the first track's platform (mixed
     /// results keep the first one as the list badge; each track
@@ -474,6 +487,20 @@ struct YTPlaylistRootView: View {
             .sheet(item: $viewModel.addToPlaylistTrack) { track in
                 AddToPlaylistSheet(track: track, viewModel: viewModel)
             }
+            // The in-tab mini bar (1.0.10/1.0.11, restored in
+            // 1.0.13): 1.0.12 removed it and delegated to the
+            // host's floating bar, but the host bar never appears
+            // for Jack — ContentView subscribes to the track
+            // publisher before this module registers, so it keeps
+            // listening to the Empty fallback and never learns a
+            // track is playing. The bar lives here again, exactly
+            // as before. The host registration stays as well, in
+            // case it helps the status bar.
+            .safeAreaInset(edge: .bottom) {
+                if viewModel.player.currentTrack != nil {
+                    PlayerBar(player: viewModel.player)
+                }
+            }
             .onAppear {
                 Task { await viewModel.autoSyncAllIfNeeded() }
             }
@@ -494,6 +521,9 @@ struct YTPlaylistHomeView: View {
     @State private var showImport = false
     @State private var showAllHistory = false
     @State private var showMyPlaylists = false
+    /// The list being renamed (1.0.13): the alert edits its name.
+    @State private var renamingPlaylist: SavedPlaylist?
+    @State private var renameText = ""
 
     init(viewModel: YTPlaylistViewModel) {
         self.viewModel = viewModel
@@ -828,6 +858,12 @@ struct YTPlaylistHomeView: View {
                         .buttonStyle(.plain)
                         .contextMenu {
                             Button {
+                                renamingPlaylist = playlist
+                                renameText = playlist.displayTitle
+                            } label: {
+                                Label(L.string("home.rename"), systemImage: "pencil")
+                            }
+                            Button {
                                 Task { await viewModel.refresh(playlist) }
                             } label: {
                                 Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
@@ -842,6 +878,24 @@ struct YTPlaylistHomeView: View {
                 }
                 .padding(.horizontal, 2)
                 .padding(.vertical, 2)
+            }
+        }
+        .alert(
+            L.string("home.renameTitle"),
+            isPresented: Binding(
+                get: { renamingPlaylist != nil },
+                set: { if !$0 { renamingPlaylist = nil } }
+            )
+        ) {
+            TextField(L.string("home.rename"), text: $renameText)
+            Button(L.string("home.renameSave")) {
+                if let playlist = renamingPlaylist {
+                    viewModel.rename(playlist, to: renameText)
+                }
+                renamingPlaylist = nil
+            }
+            Button(L.string("home.renameCancel"), role: .cancel) {
+                renamingPlaylist = nil
             }
         }
     }
@@ -1071,7 +1125,7 @@ private struct PlaylistShelfCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(playlist.title)
+                Text(playlist.displayTitle)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
                 Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
@@ -1094,6 +1148,9 @@ private struct PlaylistShelfCard: View {
 /// TrackListView the shelf cards open.
 struct MyPlaylistsView: View {
     @ObservedObject var viewModel: YTPlaylistViewModel
+    /// The list being renamed (1.0.13): the alert edits its name.
+    @State private var renamingPlaylist: SavedPlaylist?
+    @State private var renameText = ""
 
     var body: some View {
         List {
@@ -1121,7 +1178,7 @@ struct MyPlaylistsView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 6))
                             }
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(playlist.title)
+                                Text(playlist.displayTitle)
                                     .font(.subheadline)
                                     .lineLimit(1)
                                 Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
@@ -1135,6 +1192,12 @@ struct MyPlaylistsView: View {
                         }
                     }
                     .contextMenu {
+                        Button {
+                            renamingPlaylist = playlist
+                            renameText = playlist.displayTitle
+                        } label: {
+                            Label(L.string("home.rename"), systemImage: "pencil")
+                        }
                         Button {
                             Task { await viewModel.refresh(playlist) }
                         } label: {
@@ -1151,6 +1214,24 @@ struct MyPlaylistsView: View {
         }
         .navigationTitle(L.string("home.myPlaylists"))
         .navigationBarTitleDisplayMode(.inline)
+        .alert(
+            L.string("home.renameTitle"),
+            isPresented: Binding(
+                get: { renamingPlaylist != nil },
+                set: { if !$0 { renamingPlaylist = nil } }
+            )
+        ) {
+            TextField(L.string("home.rename"), text: $renameText)
+            Button(L.string("home.renameSave")) {
+                if let playlist = renamingPlaylist {
+                    viewModel.rename(playlist, to: renameText)
+                }
+                renamingPlaylist = nil
+            }
+            Button(L.string("home.renameCancel"), role: .cancel) {
+                renamingPlaylist = nil
+            }
+        }
     }
 }
 
@@ -1330,7 +1411,7 @@ struct TrackListView: View {
                 Text(String(format: L.string("tracklist.header"), currentPlaylist.tracks.count))
             }
         }
-        .navigationTitle(currentPlaylist.title)
+        .navigationTitle(currentPlaylist.displayTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -1571,6 +1652,18 @@ struct PlayerBar: View {
         }
         .accessibilityAction(named: Text(L.string("player.stop"))) {
             player.stop()
+        }
+        // The full-screen presentations live on the bar itself
+        // (1.0.10/1.0.11, restored in 1.0.13): the bar is the
+        // view that is always mounted while a track plays, so
+        // tapping it always opens Now Playing — the 1.0.12
+        // presenter at the host root only mounts after the host
+        // re-evaluates past registration, which may never happen.
+        .fullScreenCover(isPresented: $player.nowPlayingPresented) {
+            NowPlayingView(player: player)
+        }
+        .fullScreenCover(isPresented: $player.videoPresented) {
+            VideoPlayerView(player: player)
         }
     }
 }

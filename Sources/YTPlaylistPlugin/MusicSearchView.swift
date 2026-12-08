@@ -1154,7 +1154,7 @@ struct AddToPlaylistSheet: View {
                         }
                     } label: {
                         HStack {
-                            Text(playlist.title)
+                            Text(playlist.displayTitle)
                                 .lineLimit(1)
                             Spacer()
                             Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))

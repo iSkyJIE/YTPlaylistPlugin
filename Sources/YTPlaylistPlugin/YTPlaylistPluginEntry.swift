@@ -6,7 +6,7 @@ import GnoixPluginKit
 // The host finds this class with `NSClassFromString(manifest.entryClass)`
 // and calls `register()`. The class name must match `manifest.json`
 // `entryClass` ("YTPlaylistPluginEntry") exactly, and the registered module
-// id must match `manifest.json` `id` ("ytplaylist") — the loader verifies
+// id must match `manifest.json` `id` ("aloha") — the loader verifies
 // the module appears in `ModuleRegistry.shared.sortedModules` under that
 // id, otherwise the load is reported as failed.
 
