@@ -353,6 +353,7 @@
 "turntable.panel.rack" = "唱片架";
 "turntable.panel.lyrics" = "歌词";
 "turntable.panel.none" = "隐藏";
+"turntable.load.failed" = "黑胶唱机无法加载。";
 
 /* 配色主题 (1.0.31，映匣 ColorThemes) */
 "Classic" = "经典";
