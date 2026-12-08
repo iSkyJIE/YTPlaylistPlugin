@@ -309,6 +309,7 @@
 "download.failed" = "下载失败";
 "download.hlsUnsupported" = "此音频为流媒体，无法下载";
 "studio.endsIn" = "还剩 %@ 结束";
+"studio.dragToSeek" = "拖动以快进";
 "studio.nextSong" = "下一首：%@";
 "lyrics.source" = "歌词来自 %@";
 "lyrics.timeReset" = "复位";
