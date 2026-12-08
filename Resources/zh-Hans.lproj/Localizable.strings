@@ -15,6 +15,10 @@
 "home.declaredTotal" = "共 %d 首";
 "home.incomplete" = "未读完";
 "home.refresh" = "刷新";
+"home.rename" = "重命名";
+"home.renameTitle" = "重命名歌单";
+"home.renameSave" = "保存";
+"home.renameCancel" = "取消";
 
 "tracklist.header" = "%d 首";
 "tracklist.playAll" = "全部播放";
