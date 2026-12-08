@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Apple Music metadata parsing (pure functions, no network): the
 // iTunes Search / Lookup response shapes for songs, albums and

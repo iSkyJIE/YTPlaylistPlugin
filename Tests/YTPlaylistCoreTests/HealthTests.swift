@@ -1,5 +1,5 @@
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Source health (Phase 4): cooldown math, record persistence,
 // probe outcomes. No network — the probe itself is live-gated

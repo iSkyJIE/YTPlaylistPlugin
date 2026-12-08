@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Home sections (UI spec §1): resume → liked songs → liked
 // collections → playlists → downloads → browse → history, each

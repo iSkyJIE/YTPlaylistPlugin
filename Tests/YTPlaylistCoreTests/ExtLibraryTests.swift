@@ -1,5 +1,5 @@
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Music extensions (Phase 4): header parsing + library CRUD.
 // Local files only — no network, no JavaScript.

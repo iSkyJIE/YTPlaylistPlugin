@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Favorites persistence: like / unlike / toggle, reload from disk,
 // and a corrupt file reading as empty (never crashing the plugin).

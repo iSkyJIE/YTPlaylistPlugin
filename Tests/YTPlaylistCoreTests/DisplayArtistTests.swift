@@ -1,5 +1,5 @@
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 /// `PlaylistTrack.displayArtist` / `DownloadedTrack.displayArtist`
 /// (1.0.12): a blank artist (nil, "" or whitespace-only) reads as

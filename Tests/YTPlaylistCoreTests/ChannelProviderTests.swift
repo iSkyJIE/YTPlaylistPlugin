@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Channel response parsing (pure functions, no network): one
 // fixture per provider, plus the Migu unscramble round-trip, the

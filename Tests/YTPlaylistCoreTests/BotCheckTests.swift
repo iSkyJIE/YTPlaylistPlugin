@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Bot-check classification (CI run 47773729733): YouTube answers
 // datacenter IPs with "Sign in to confirm you're not a bot" instead of

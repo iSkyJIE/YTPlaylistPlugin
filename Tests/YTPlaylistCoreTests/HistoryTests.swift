@@ -1,5 +1,5 @@
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Playback history + resume points (Phase 4). Local files
 // only — no network.

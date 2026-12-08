@@ -1,5 +1,5 @@
 import XCTest
-@testable import YTPlaylistCore
+@testable import AlohaCore
 
 // Parses a trimmed copy of a real browse page-1 response (recorded
 // 2026-12-06 from a public playlist; thumbnail sources reduced to display
