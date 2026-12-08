@@ -1514,7 +1514,7 @@ struct TurntableSkinView: View {
                 if let stage = director.stage {
                     TurntableStageView(stage: stage, active: true, pace: director.pace,
                                        browsing: panelState == "records",
-                                       recordsPerPoint: 1 / max(40, size.height * (wide ? 0.11 : 0.08)),
+                                       recordsPerPoint: 1.0 / Double(max(40, size.height * (wide ? 0.11 : 0.08))),
                                        scroll: { director.scroll(by: $0) },
                                        endScroll: { director.endScroll(velocity: $0) },
                                        tap: { director.tap($0, player: player) })

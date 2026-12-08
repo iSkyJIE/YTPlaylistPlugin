@@ -1032,3 +1032,4 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - Versions agree: manifest 1.0.33, plist CFBundleShortVersionString + CFBundleVersion 1.0.33, module descriptor 1.0.33.
 - Awaiting CI plugin-ios (Linux cannot type-check the iOS SwiftUI code) and Jack device test: turntable skin draws (header/panel/DBG), taps respond, lock-then-unlock keeps playing; other three skins unchanged.
 - Build #237 (1.0.32) red on the scheme name: xcodebuild found no scheme named AlohaPlugin because the shared scheme file was still YTPlaylistPlugin.xcscheme (an .xcscheme has no name attribute — xcodebuild reads the name from the filename). Fixed here by renaming the file to AlohaPlugin.xcscheme, contents unchanged.
+- Build #239 (this version, main 4ff5f6c) red on one Swift error: MusicPlayerSkins.swift:1517:59 ambiguous '/' — `1 / max(40, size.height * ...)` with a Double parameter. Fixed same version: `1.0 / Double(max(...))`; local build/tests/checks green again.
