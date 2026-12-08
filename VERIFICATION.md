@@ -890,3 +890,12 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - 四皮肤放大根治：删掉 `WindowSizeReader`、`windowSize`、`pageWidth`/`pageHeight` 与显式 frame，页面改回映匣的纯弹性布局；录音室 scale 补 `max(0.6, scale)` 下限。1.0.11/1.0.12 两轮修的是数值冻结问题——这次修的是冻结机制本身。
 - 版本三处一致 1.0.13（manifest / plist / module）；字符串 331 键/语言。
 - 诚实限度：插件目标编译、四皮肤不放大、迷你条恢复、改名、id 迁移只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装须先卸载旧 `ytplaylist` 再装 Aloha。
+
+## 22. 1.0.14 — 正在播放搬到宿主根挂载点 + 迷你条点播放即现 + 胶囊条真玻璃 + 大屏面板（2026-12-07，本地未推送）
+
+- 迷你条点播放不出现：`PlayerStrip` 自己观察 player，曲目一到就出现；regular 宽度改大面板，compact 仍是胶囊条。
+- 正在播放超宽 + “...”菜单不能滚：两个盖子搬进宿主根挂载的 `NowPlayingPresenter`；正在播放盖子用 `NowPlayingOpening`，等落定 0.25s 后再建页面。1.0.13 修错了层（只拆冻结尺寸，容器仍错）。
+- 胶囊条真玻璃：`glassSurface(.regular.interactive(), in: Capsule())`，去 shadow，内边距左 14 右 8，外层横向 16，播放键 symbolEffect，停止 X 改 body 字号。
+- 大屏面板：按映匣 `MusicNowPlaying` 移植 `NowPlayingPanel`（52pt 封面、歌词行、8pt 进度条、格式行、控制行），`Layout.gutter` 16 / `Layout.maxWidth` 1240 已从映匣 `GlassKit.swift:619` 核实。
+- 版本三处一致 1.0.14（manifest / plist / module）；字符串 334 键/语言。
+- 诚实限度：插件目标编译、容器、迷你条、玻璃、面板只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装直接覆盖，不用再卸载。
