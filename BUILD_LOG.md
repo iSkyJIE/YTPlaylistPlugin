@@ -720,3 +720,8 @@ behaviour.
 - 根因（对映匣源码逐行比对，/tmp/yx-src，MusicNowPlayingScreen.swift:118/127/257）：① 映匣封面是 matched geometry——占位（Color.clear aspectRatio + matchedGeometryEffect id "cover"）是源，整页 Group 上 `.overlay { artwork }` 里的封面是目标（isSource: false），帧被强制等于占位；我们 1.0.16 删了它、改成占位上的 overlay，实测封面会溢出成宽图。② 横屏右列缺 `.frame(maxWidth: .infinity)`（映匣 landscape 有）。③ sideways 不能信尺寸类。
 - 改法（只改 NowPlayingView.swift）：封面恢复 matched geometry（大占位 + 面板开时 64×64 槽都是源，artwork 加 isSource: false，Group 级 overlay；面板开关时封面会动画缩进小槽——1.0.16 丢掉的过渡也回来了）；sideways 改读 GeometryReader 的容器真实尺寸（宽>高即横屏，@Environment 只做首帧 fallback）；横屏两列补 maxWidth:.infinity；页面加 .ignoresSafeArea(edges: .horizontal)（竖向安全区仍保留，关闭键不顶刘海；外屏侧边不是不透明遮挡，封面在 x=0 可见）。注意：onChange 必须用 iOS 16 单参数形式（双参数是 iOS 17 的，部署目标仍是 iOS 16）。
 - 诚实限度：暂停键偏 42 的完整机理仍未彻底证实（safe area 只是最可能的解释；底部三键与控制行宽度矛盾说明还有没量清的东西），这版把映匣原样机制+几何判定+横向安全区三处一起改了，若真机仍偏，下一版截图里它会被单独隔离出来。安装：直接覆盖装 `Aloha-1.0.22.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
+
+## 1.0.23 — 诊断版，不改布局（2026-12-08，本地未推送）
+- 触发：1.0.22 真机仍失败——Jack 01:34 HST 回报播放器仍然扩大撑大，而且四个主题界面都乱。1.0.22 的四处改动（matched geometry、GeometryReader sideways、maxWidth、横向忽略安全区）全都没修好。这是第 14 个播放器界面失败的版本（1.0.9–1.0.22）。
+- 决定：不再猜布局。这版只加诊断读数，不改任何布局逻辑：NowPlayingView 根部（四个主题共用）顶部叠一层黄色等宽字黑底条，显示容器真实尺寸、safeAreaInsets 四边、继承的尺寸类、sideways 判断、封面占位实际尺寸（占位用 background 里的 GeometryReader 读，不影响布局）。让他截外屏竖横屏各一张，数字会说明容器到底多大、安全区到底多宽、占位到底多大——下次按真实数字一次改对，改完就删掉这层读数。
+- 注意：onChange 仍用 iOS 16 单参数形式；diagnosticsOverlay 在 body 根部 overlay（alignment .top，padding top 56，避开关闭键那一行）。

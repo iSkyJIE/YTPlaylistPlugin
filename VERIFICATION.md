@@ -970,3 +970,9 @@ YTPlaylistModule.swift, GnoixPlugin-Info.plist.
 - 改法：封面恢复映匣 matched geometry（占位是源、整页 overlay 里的封面是目标 isSource: false；64×64 槽同样是源）；sideways 改读 GeometryReader 容器尺寸；横屏两列补 maxWidth:.infinity；页面忽略横向安全区（竖向保留）。
 - 版本三处一致 1.0.22（manifest / plist / module）；字符串 334 键/语言（无新增文案）。
 - 诚实限度：插件目标编译、横竖屏尺寸只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.22.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
+
+## 31. 1.0.23 — 诊断版（2026-12-08，本地未推送）
+- 触发：1.0.22 真机仍失败（播放器仍撑大，四个主题都乱）。
+- 改法：只加诊断读数，不改布局：播放器顶部黄色等宽字显示容器尺寸、安全区四边、尺寸类、sideways、封面占位尺寸（四个主题共用根部）。等 Jack 的截图数字，再按真实数字改。
+- 版本三处一致 1.0.23（manifest / plist / module）；字符串 334 键/语言（无新增文案）。
+- 诚实限度：插件目标编译、横竖屏尺寸只在 iOS 工具链/真机上能验——真正证明靠 CI xcodebuild + Jack 真机。安装：直接覆盖装 `Aloha-1.0.23.gnoixplugin.zip`（id 已是 aloha，不用再卸载）。
