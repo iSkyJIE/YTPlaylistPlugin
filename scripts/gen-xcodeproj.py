@@ -84,6 +84,7 @@ PLUGIN_FILES = [
     "MusicDownloadsView.swift",
     "MusicPlayerSkins.swift",
     "GlassKit.swift",
+    "LiveScene.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
