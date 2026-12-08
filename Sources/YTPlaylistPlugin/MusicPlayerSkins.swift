@@ -63,184 +63,360 @@ private func skinStyleName(_ style: PlayerStyle) -> String {
 
 /// Yingxia's `MusicGlassPhone`: the cover fills the screen
 /// blurred; a thick glass panel floats near the bottom.
+// MARK: - Glass skin
+
+/// Yingxia's `MusicGlassPhone` (GPL-3.0 — structure copied with
+/// attribution; this plugin is AGPL-3.0): the iPhone glass slab.
+/// Card: width min(560, canvas.width - 24); height min(620,
+/// max(420, canvas.height - top inset - 230)); bottom just above
+/// the home indicator (canvas.height - max(bottom inset, 12) - 2),
+/// centred horizontally. Inside, the song pane over the dark
+/// control pane: "NOW PLAYING" 11pt semibold tracking 1.6, menu
+/// 34pt, title 26 bold (2 lines when the card is roomy),
+/// artist 16, icon info rows, Up Next button row opening a
+/// sheet; control pane: 40pt red time, scrubber, transport
+/// (shuffle 38 / prev 50 / 64pt white play / next 50 / repeat
+/// 38), volume, 4 lyric lines (15pt, current 18pt) fading at
+/// the foot. The card is a real glass lens (`.glassSurface`,
+/// iOS 26 Liquid Glass, ultraThinMaterial below); the control
+/// pane is near-black with a gradient fade into the glass
+/// above. No tap ripples: Yingxia's ripple machinery
+/// (LiquidGlassLook / sampler) is not ported — the lens, sizes
+/// and rows are. (1.0.16 rebuild: the old panel was a plain
+/// black 0.85 fill with a 36pt play glyph and no shuffle /
+/// repeat — none of that is Yingxia's glass.)
 struct GlassSkinView: View {
     @ObservedObject var player: PlayerViewModel
-    @State private var tapScale = false
+    @State private var showsQueue = false
+
+    /// Yingxia's `MusicGlassPhone.card(in:insets:)` (GPL-3.0).
+    private static func card(in canvas: CGSize, insets: EdgeInsets) -> CGRect {
+        let width = min(560, canvas.width - 24)
+        let bottom = canvas.height - max(insets.bottom, 12) - 2
+        let height = min(620, max(420, canvas.height - insets.top - 230))
+        return CGRect(x: ((canvas.width - width) / 2).rounded(), y: (bottom - height).rounded(), width: width, height: height)
+    }
 
     var body: some View {
         GeometryReader { geo in
-            ZStack {
-                if let cover = player.currentTrack?.coverURL {
-                    AsyncImage(url: cover) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Color(.systemGray6)
-                    }
-                    .blur(radius: 60)
-                    .scaleEffect(1.4)
-                } else {
-                    Color(.systemGray6)
-                }
-                Color.black.opacity(0.25)
+            let insets = geo.safeAreaInsets
+            let card = Self.card(in: geo.size, insets: insets)
+            ZStack(alignment: .topLeading) {
+                scene
                 VStack(spacing: 0) {
-                    HStack {
-                        Button {
-                            player.closeNowPlaying()
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.title3)
-                                .foregroundStyle(.white)
-                                .frame(width: 40, height: 40)
-                                .background(.white.opacity(0.14), in: Circle())
-                        }
-                        .accessibilityLabel(L.string("player.close"))
-                        Spacer()
-                        AirPlayButton()
-                            .frame(width: 40, height: 40)
-                            .accessibilityLabel(L.string("nowplaying.airPlay"))
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, geo.safeAreaInsets.top + 8)
-                    Spacer()
-                    glassPanel(geo: geo)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, geo.safeAreaInsets.bottom + 12)
-                        .scaleEffect(tapScale ? 0.98 : 1)
-                        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: tapScale)
-                        .onTapGesture {
-                            tapScale = true
-                            Task {
-                                try? await Task.sleep(for: .milliseconds(120))
-                                tapScale = false
-                            }
-                        }
+                    songPane(roomy: card.height > 560)
+                        .frame(height: card.height * 0.38)
+                    controlPane
                 }
+                .frame(width: card.width, height: card.height)
+                .glassSurface(lensTint, in: RoundedRectangle(cornerRadius: 34, style: .circular))
+                .offset(x: card.minX, y: card.minY)
+                topBar
+                    .padding(.horizontal, 16)
+                    .padding(.top, insets.top + 6)
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
         .preferredColorScheme(.dark)
         .foregroundStyle(.white)
         .ignoresSafeArea()
-    }
-
-    /// The thick glass panel: translucent glass on top, near-
-    /// black panel below. Height clamps to 420–620pt.
-    private func glassPanel(geo: GeometryProxy) -> some View {
-        let height = min(620, max(420, geo.size.height * 0.58))
-        return VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L.string("nowplaying.playingNow"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.7))
-                Text(player.currentTrack?.title ?? "")
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
-                    .font(.system(size: 16))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .lineLimit(1)
-                Text(glassInfoLine)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.6))
-                    .lineLimit(2)
-                if let next = player.upNextTracks.first {
-                    Text(String(format: L.string("nowplaying.glass.nextUp"), next.track.title))
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
-            .background(tintOverlay)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(formatTime(player.currentTime))
-                        .font(.system(size: 40, weight: .bold))
-                        .foregroundStyle(Color(red: 0.93, green: 0.2, blue: 0.2))
-                        .monospacedDigit()
-                    Text("/ " + formatTime(player.duration))
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.5))
-                        .monospacedDigit()
-                }
-                SeekBar(player: player)
-                HStack {
-                    Button {
-                        player.previousTrack()
-                    } label: {
-                        Image(systemName: "backward.fill")
-                            .font(.title2)
-                            .foregroundStyle(.white)
-                    }
-                    Spacer()
-                    Button {
-                        if player.errorKey != nil {
-                            player.retryCurrentTrack()
-                        } else {
-                            player.togglePlayPause()
-                        }
-                    } label: {
-                        if player.errorKey != nil {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 36))
-                                .foregroundStyle(.white)
-                        } else if player.isResolving {
-                            ProgressView()
-                                .scaleEffect(1.4)
-                                .tint(.white)
-                        } else {
-                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 36))
-                                .foregroundStyle(.white)
-                        }
-                    }
-                    Spacer()
-                    Button {
-                        player.nextTrack()
-                    } label: {
-                        Image(systemName: "forward.fill")
-                            .font(.title2)
-                            .foregroundStyle(.white)
-                    }
-                }
-                VolumeBar()
-                glassLyrics
-            }
-            .padding(20)
-            .background(Color.black.opacity(0.85))
+        .sheet(isPresented: $showsQueue) {
+            UpNextPanelView(player: player)
+                .padding(.horizontal, 28)
+                .padding(.top, 28)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .preferredColorScheme(.dark)
         }
-        .frame(maxWidth: 560)
-        .frame(height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 34))
     }
 
-    /// The glass tint from settings (0 = light, 1 = dark):
-    /// a light wash below the middle, a dark wash above it.
-    private var tintOverlay: some View {
+    /// The scene behind the slab: the cover blurred to fill the
+    /// screen (Yingxia draws it once as `GlassPhoneScene`); a
+    /// dark gradient before the cover arrives.
+    private var scene: some View {
+        Group {
+            if let cover = player.currentTrack?.coverURL {
+                AsyncImage(url: cover) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color(.systemGray6)
+                }
+                .blur(radius: 60)
+                .scaleEffect(1.4)
+            } else {
+                LinearGradient(colors: [Color(white: 0.28), Color(white: 0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Close on the left, AirPlay on the right, over the cover
+    /// (Yingxia `MusicGlassPhone.topBar`).
+    private var topBar: some View {
+        HStack {
+            Button { player.closeNowPlaying() } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .glassSurface(.regular, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L.string("player.close"))
+            Spacer()
+            AirPlayButton()
+                .frame(width: 40, height: 40)
+                .glassSurface(.regular, in: Circle())
+                .accessibilityLabel(L.string("nowplaying.airPlay"))
+        }
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+    }
+
+    /// The lens tint from settings (0 = light, 1 = dark), as a
+    /// faint wash on the glass (Yingxia `LiquidGlass` tint).
+    private var lensTint: GlassStyle {
         let tint = player.glassTint
         if tint < 0.5 {
-            return AnyView(Color.white.opacity((0.5 - tint) * 0.3))
+            return .regular.tint(Color.white.opacity((0.5 - tint) * 0.3))
         }
-        return AnyView(Color.black.opacity((tint - 0.5) * 0.5))
+        return .regular.tint(Color.black.opacity((tint - 0.5) * 0.5))
     }
 
-    /// Album / quality / failure / channel info line.
-    private var glassInfoLine: String {
-        var parts: [String] = []
-        if let album = player.currentTrack?.album { parts.append(album) }
-        if let errorKey = player.errorKey {
-            parts.append(L.string(errorKey))
-        } else if player.isResolving {
-            parts.append(L.string("nowplaying.resolving"))
-        } else if let quality = player.audioSourceLabel {
-            parts.append(quality)
+    /// The song pane (Yingxia `MusicGlassPhone.songPane`): the
+    /// clear glass over the scene.
+    private func songPane(roomy: Bool) -> some View {
+        let next = player.upNextTracks.first
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(L.string("nowplaying.playingNow"))
+                    .textCase(.uppercase)
+                    .font(.system(size: 11, weight: .semibold))
+                    .tracking(1.6)
+                    .foregroundStyle(.white.opacity(0.7))
+                Spacer()
+                glassMenu
+                    .frame(width: 34, height: 34)
+                    .contentShape(.rect)
+                    .offset(y: -8)
+            }
+            Text(player.currentTrack?.title ?? "")
+                .font(.system(size: 26, weight: .bold))
+                .lineLimit(roomy ? 2 : 1)
+                .minimumScaleFactor(0.7)
+            Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
+                .font(.system(size: 16))
+                .foregroundStyle(.white.opacity(0.7))
+                .lineLimit(1)
+                .padding(.top, 4)
+            VStack(alignment: .leading, spacing: 7) {
+                if let errorKey = player.errorKey {
+                    infoRow("exclamationmark.triangle", L.string(errorKey))
+                } else if player.isResolving {
+                    infoRow("antenna.radiowaves.left.and.right", L.string("nowplaying.resolving"))
+                } else if let album = player.currentTrack?.album, !album.isEmpty, album != player.currentTrack?.title {
+                    infoRow("opticaldisc", album)
+                }
+                if let quality = player.audioSourceLabel {
+                    infoRow("waveform", quality)
+                }
+            }
+            .padding(.top, 12)
+            Spacer(minLength: 8)
+            Button { showsQueue = true } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 18)
+                        .foregroundStyle(.white.opacity(0.7))
+                    Text(L.string("nowplaying.upNext"))
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(next?.track.title ?? L.string("nowplaying.upNext.empty"))
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+                .frame(height: 30)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
         }
-        return parts.joined(separator: " · ")
+        .padding(.horizontal, 24)
+        .padding(.top, 22)
+        .padding(.bottom, 12)
     }
 
-    /// Four lyric lines around the current one (current bright,
-    /// the rest dimmed); empty state when there is no lyric.
+    private func infoRow(_ symbol: String, _ text: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 18)
+                .foregroundStyle(.white.opacity(0.7))
+            Text(text)
+                .font(.system(size: 14))
+                .lineLimit(1)
+        }
+    }
+
+    /// The "..." menu (Yingxia's `menu` in the song pane): the
+    /// core actions available on the player.
+    private var glassMenu: some View {
+        Menu {
+            Button { player.toggleLikeCurrentTrack() } label: {
+                Label(L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"), systemImage: player.isCurrentTrackLiked ? "heart.fill" : "heart")
+            }
+            if player.showsVideoAction {
+                Button { player.videoPresented = true } label: {
+                    Label(L.string("nowplaying.menu.openInVideoPlayer"), systemImage: "play.rectangle")
+                }
+            }
+            if let track = player.currentTrack {
+                Button { Task { await player.download(track: track) } } label: {
+                    Label(L.string("nowplaying.menu.download"), systemImage: "arrow.down.circle")
+                }
+            }
+            Button(role: .destructive) { player.stop() } label: {
+                Label(L.string("player.stop"), systemImage: "xmark")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 20, weight: .bold))
+        }
+        .accessibilityLabel(L.string("player.more"))
+    }
+
+    /// The dark panel (Yingxia `MusicGlassPhone.controlPane`).
+    private var controlPane: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(formatTime(player.currentTime))
+                .font(.system(size: 40, weight: .bold))
+                .monospacedDigit()
+                .foregroundStyle(Color(red: 0.96, green: 0.26, blue: 0.19))
+                .contentTransition(.numericText())
+            SeekBar(player: player)
+                .padding(.top, 4)
+            transport
+                .padding(.top, 8)
+            HStack(spacing: 12) {
+                Image(systemName: "speaker.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.6))
+                VolumeBar()
+                Image(systemName: "speaker.wave.3.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+            .padding(.top, 14)
+            glassLyrics
+                .shadow(color: .black.opacity(0.7), radius: 4)
+                .padding(.top, 16)
+                .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+                .clipped()
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 22)
+        .padding(.bottom, 10)
+        .foregroundStyle(.white)
+        .tint(.white)
+        .environment(\.colorScheme, .dark)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            // Near-black, easing in from the clear glass above
+            // (Yingxia's control-pane background, minus the dot
+            // field, which needs the LiquidGlass sampler).
+            UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 34, bottomTrailingRadius: 34, topTrailingRadius: 0, style: .circular)
+                .fill(Color.black.opacity(0.93))
+                .mask {
+                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.5), location: 0.16), .init(color: .black, location: 0.32)], startPoint: .top, endPoint: .bottom)
+                }
+        }
+    }
+
+    /// Shuffle / prev / 64pt play / next / repeat (Yingxia
+    /// `MusicGlassPhone.transport`).
+    private var transport: some View {
+        HStack(spacing: 0) {
+            roundButton("shuffle", size: 15, frame: 38, on: player.queue?.isShuffling == true, label: L.string("nowplaying.shuffle")) { player.toggleShuffle() }
+                .disabled((player.queue?.tracks.count ?? 0) < 2)
+            Spacer(minLength: 0)
+            roundButton("backward.fill", size: 24, frame: 50, label: L.string("player.previous")) { player.previousTrack() }
+            Spacer(minLength: 0)
+            playButton
+            Spacer(minLength: 0)
+            roundButton("forward.fill", size: 24, frame: 50, label: L.string("player.next")) { player.nextTrack() }
+                .disabled(player.queue?.hasNext != true)
+            Spacer(minLength: 0)
+            roundButton(repeatIcon, size: 15, frame: 38, on: (player.queue?.repeatMode ?? .off) != .off, label: repeatLabel) { player.cycleRepeatMode() }
+        }
+    }
+
+    private func roundButton(_ symbol: String, size: CGFloat, frame: CGFloat, on: Bool = false, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .semibold))
+                .frame(width: frame, height: frame)
+                .background(Color.white.opacity(on ? 0.16 : 0), in: Circle())
+                .contentShape(Circle())
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// The 64pt white play button (Yingxia `MusicSkinPlayButton`
+    /// diameter 64, white fill, black ink).
+    private var playButton: some View {
+        Button {
+            if player.errorKey != nil {
+                player.retryCurrentTrack()
+            } else {
+                player.togglePlayPause()
+            }
+        } label: {
+            Group {
+                if player.isResolving {
+                    ProgressView()
+                        .tint(.black)
+                } else {
+                    Image(systemName: player.errorKey != nil ? "arrow.clockwise" : (player.isPlaying ? "pause.fill" : "play.fill"))
+                        .font(.system(size: 28, weight: .semibold))
+                        .foregroundStyle(.black)
+                }
+            }
+            .frame(width: 64, height: 64)
+            .background(.white, in: Circle())
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L.string(player.isPlaying ? "player.pause" : "player.play"))
+    }
+
+    private var repeatIcon: String {
+        switch player.queue?.repeatMode ?? .off {
+        case .off: return "repeat"
+        case .all: return "repeat"
+        case .one: return "repeat.1"
+        }
+    }
+
+    private var repeatLabel: String {
+        switch player.queue?.repeatMode ?? .off {
+        case .off: return L.string("nowplaying.repeat.off")
+        case .all: return L.string("nowplaying.repeat.all")
+        case .one: return L.string("nowplaying.repeat.one")
+        }
+    }
+
+    /// Four lyric lines around the current one (Yingxia
+    /// `MusicSkinLyrics` lines 4, before 1, size 15, current
+    /// 18); empty state when there is no lyric.
     private var glassLyrics: some View {
         Group {
             if let store = player.lyricsStore,
@@ -251,18 +427,17 @@ struct GlassSkinView: View {
                     ForEach(start..<min(start + 4, lyrics.lines.count), id: \.self) { index in
                         let line = lyrics.lines[index]
                         Text(store.displayText(line.text))
-                            .font(.subheadline)
-                            .foregroundStyle(index == current ? .white : .white.opacity(0.45))
+                            .font(.system(size: index == current ? 18 : 15))
+                            .foregroundStyle(index == current ? .white : .white.opacity(0.68))
                             .lineLimit(1)
                     }
                 }
             } else {
                 Text(L.string("lyrics.none"))
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.45))
+                    .font(.system(size: 15))
+                    .foregroundStyle(.white.opacity(0.68))
             }
         }
-        .frame(height: 88, alignment: .top)
     }
 }
 
