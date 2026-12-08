@@ -15,6 +15,10 @@
 "home.declaredTotal" = "%d total";
 "home.incomplete" = "Incomplete";
 "home.refresh" = "Refresh";
+"home.rename" = "Rename";
+"home.renameTitle" = "Rename playlist";
+"home.renameSave" = "Save";
+"home.renameCancel" = "Cancel";
 
 "tracklist.header" = "%d tracks";
 "tracklist.playAll" = "Play all";
