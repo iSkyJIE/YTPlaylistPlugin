@@ -63,6 +63,23 @@ struct MusicArtistView: View {
                 // (`MusicView.swift:824-845`): kind caption, the
                 // summary, then Play / Shuffle in a row spaced
                 // 10, with 20 below the header.
+                // (1.0.48) Checked against Yingxia
+                // (`MusicView.swift:981-1009`): on iOS the header
+                // has no title/details text of its own — the name
+                // is the navigation title, and the summary is
+                // `MusicAppleArtistSummary` (96pt circle photo +
+                // genres + notes + Apple credit). The photo is
+                // here; genres/notes/credit are NOT — the iTunes
+                // lookup returns no genres or notes, so there is
+                // nothing to show (gap, not invented). The Like
+                // and Select buttons of Yingxia's row are also
+                // absent: this plugin has no artist-like storage
+                // and no picker on this page (gap). NO
+                // `.fixedSize()` on the button row: Yingxia has
+                // it (`:1007`), but this page is a List and
+                // `.fixedSize()` in a List row breaks Glass
+                // button measurement (1.0.44); Play / Shuffle are
+                // short and fit the row.
                 VStack(alignment: .leading, spacing: 14) {
                     Text(L.string("artist.kind"))
                         .font(.caption)

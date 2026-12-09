@@ -6,10 +6,12 @@ import SwiftUI
 // the collection's own catalog (QQ or NetEase). Header (Yingxia
 // `MusicCollectionView.header`, MusicView.swift:868-889): 150pt
 // cover, purple kind word ("Album" / "Playlist"), title
-// .title2.bold (at most 2 lines), a details line (.subheadline,
-// at most 3 lines: subtitle · track count · year · platform),
-// then Play / Shuffle / Download / Like (icon only) in a row
-// spaced 10. Tracks are numbered song rows; when Apple Music has
+// .title2.bold (Yingxia: at most 2 lines — this plugin caps at 3,
+// see the header; a long title needs the third line on the
+// host's narrower column), a details line (.subheadline,
+// Yingxia: at most 3 lines — this plugin caps at 4, same reason:
+// subtitle · track count · year · platform), then Play / Shuffle /
+// Download / Like (icon only) in a row spaced 10. Tracks are numbered song rows; when Apple Music has
 // data for the album, an About section (title + facts) follows.
 // Play All plays them as an ephemeral playlist; Save stores them
 // into the 收藏歌单 shelf (they never auto-sync — there is no
@@ -82,11 +84,24 @@ struct MusicCollectionView: View {
                                 .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
                             Text(collection.title)
                                 .font(.title2.bold())
-                                .lineLimit(2)
+                                // (1.0.48) Cap 3, not Yingxia's 2
+                                // (`MusicView.swift:1106`): Yingxia's
+                                // 2 lines presume its ~264pt text
+                                // column; the plugin's column is
+                                // ~160-180pt (the Duo side bar takes
+                                // ~84pt of the 466pt window), so the
+                                // same long title needs a third line
+                                // to show in full. The cap is a
+                                // maximum, not a forced count — a
+                                // title that fits in 2 still shows 2.
+                                .lineLimit(3)
                             Text(detailsText)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(3)
+                                // (1.0.48) Cap 4, not Yingxia's 3
+                                // (`MusicView.swift:1107`), for the
+                                // same narrow-column reason.
+                                .lineLimit(4)
                         }
                     }
                     HStack(spacing: 10) {
@@ -135,6 +150,16 @@ struct MusicCollectionView: View {
                         .buttonStyle(GlassButtonStyle())
                         .accessibilityLabel(L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"))
                     }
+                    // NO `.fixedSize()` here (1.0.48): Yingxia's
+                    // header (`MusicCollectionView.header`,
+                    // `MusicView.swift:1124`) has it, but this page
+                    // is a List and under `.fixedSize()` in a List
+                    // row the Liquid Glass buttons measure their
+                    // labels at ~zero width (1.0.44, Jack's 1.0.43
+                    // screenshot). Play / Shuffle are short labels
+                    // (~210pt together) and fit the row; the
+                    // liked page's ScrollView header is the one
+                    // that takes `.fixedSize()`.
                     .disabled(tracks.isEmpty)
                 }
                 // (1.0.47) The 24pt below the header that Yingxia's

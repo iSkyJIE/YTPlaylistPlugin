@@ -365,11 +365,185 @@ struct LyricsPanelView: View {
     }
 }
 
-// NOTE (1.0.42): the standalone lyrics page (`MusicLyricsView`) that used to live here is deleted —
+/// The standalone lyrics sheet (1.0.48, restored — Yingxia
+/// `MusicLyricsView`, `MusicPlayerViews.swift:355-398`): the
+/// large panel's lyrics button opens this sheet, not Now Playing
+/// (Yingxia `MusicNowPlaying.controls`, `:258`, sets
+/// `showsLyrics = true`, presented by `:135`; the lyric line
+/// does the same, `:157`). Sheet chrome is Yingxia's
+/// `MusicSheet` on iOS (`:814-828`): a NavigationStack with the
+/// track title and a Done button. Lines are 22pt with a 15pt
+/// translation (`:363-366`); the current line is bold primary,
+/// the rest secondary (0.6 when synced — Yingxia
+/// `MusicLyricSheetRow`, `MusicWordLyrics.swift:92-129`).
+/// The "Choose Lyrics…" picker is not here: Yingxia's
+/// `MusicLyricsPicker` is still unported (1.0.42 gap note).
+struct LyricsSheetView: View {
+    let player: PlayerViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let store = player.lyricsStore {
+                    LyricsSheetContent(store: store, player: player)
+                } else {
+                    LyricsEmptyView()
+                }
+            }
+            .navigationTitle(player.currentTrack?.title ?? L.string("lyrics.title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L.string("settings.done")) { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+/// Yingxia `EmptyResults` (`MusicPlayerViews.swift:379`):
+/// symbol + title + message, filling the sheet.
+private struct LyricsEmptyView: View {
+    var body: some View {
+        VStack(alignment: .center, spacing: 12) {
+            Image(systemName: "quote.bubble")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+            Text(L.string("lyrics.none"))
+                .font(.title2.bold())
+                .multilineTextAlignment(.center)
+            Text(L.string("lyrics.noneMessage"))
+                .font(.system(size: 15))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// The sheet's scrolling lines (Yingxia `MusicLyricLines`,
+/// `MusicPlayerViews.swift:440-501`): 22pt lines, 15pt
+/// translations, spacing `size * 0.8`, auto-scroll keeping the
+/// current line centred, footer "歌词来自 %@" `.caption`
+/// tertiary 12pt below the last line, 24pt horizontal / 40pt
+/// vertical padding. A Divider and the timing adjuster follow
+/// when the lyric is synced (`MusicLyricsView`, `:383-385`).
+private struct LyricsSheetContent: View {
+    @ObservedObject var store: LyricsStore
+    let player: PlayerViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let size: CGFloat = 22
+    private var translationSize: CGFloat { 15 }
+
+    /// The line playing now (Yingxia's `currentLyric`).
+    private var currentIndex: Int? {
+        guard let lyrics = store.lyrics, lyrics.synced else { return nil }
+        return store.lineIndex(at: player.currentTime + store.timeOffset)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Group {
+                if store.isLoading {
+                    // Yingxia (`MusicPlayerViews.swift:373-374`):
+                    // a bare spinner filling the sheet — no label.
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let lyrics = store.lyrics {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: size * 0.8) {
+                                ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
+                                    sheetLine(line, index: index, synced: lyrics.synced)
+                                        .id(index)
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            guard lyrics.synced else { return }
+                                            player.seek(to: line.time - store.timeOffset)
+                                        }
+                                }
+                                Text(String(format: L.string("lyrics.source"), store.sourceLabel))
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.top, 12)
+                            }
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 40)
+                        }
+                        .task {
+                            // Yingxia (`MusicPlayerViews.swift:484-485`):
+                            // settle on the current line once laid out.
+                            try? await Task.sleep(for: .milliseconds(60))
+                            if let index = currentIndex { proxy.scrollTo(index, anchor: .center) }
+                        }
+                        .onChange(of: currentIndex) { _, index in
+                            guard let index else { return }
+                            withAnimation(reduceMotion ? nil : .smooth(duration: 0.45)) {
+                                proxy.scrollTo(index, anchor: .center)
+                            }
+                        }
+                    }
+                } else {
+                    LyricsEmptyView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if store.lyrics?.synced == true {
+                Divider()
+                LyricsTimeAdjustRow(store: store)
+                    .padding(.vertical, 10)
+            }
+        }
+    }
+
+    /// One line (Yingxia `MusicLyricSheetRow`,
+    /// `MusicWordLyrics.swift:92-129`): the current line bold
+    /// primary, the rest semibold secondary (0.6 when synced);
+    /// a translation under it in 15pt regular secondary; a
+    /// word-timed current line highlights its current word.
+    @ViewBuilder
+    private func sheetLine(_ line: LyricLine, index: Int, synced: Bool) -> some View {
+        let isCurrent = currentIndex == index
+        let dimmed = Color.secondary.opacity(synced ? 0.6 : 1)
+        VStack(alignment: .leading, spacing: 4) {
+            if isCurrent, !line.words.isEmpty {
+                HStack(spacing: 0) {
+                    ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
+                        let isWordCurrent = line.words.lastIndex(where: { $0.time <= player.currentTime + store.timeOffset }) == wordIndex
+                        Text(store.displayText(word.text))
+                            .font(.system(size: size, weight: isWordCurrent ? .bold : .semibold))
+                            .foregroundStyle(isWordCurrent ? .primary : dimmed)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
+                    .font(.system(size: size, weight: isCurrent ? .bold : .semibold))
+                    .foregroundStyle(isCurrent ? .primary : dimmed)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let translation = line.translation, !translation.isEmpty {
+                Text(store.displayText(translation))
+                    .font(.system(size: translationSize, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+// NOTE (1.0.42): the standalone lyrics page (`MusicLyricsView`) that used to live here was deleted —
 // it had zero call sites (the lyrics live in the Now Playing panel, `LyricsPanelView`), and its
 // "选择歌词…" button opened the editor under the candidate picker's label while no picker exists
 // (Yingxia `MusicLyricsPicker` is still unported — see the 1.0.42 gap note). The editor stays
 // reachable from the Now Playing "…" menu.
+// (1.0.48) Restored as `LyricsSheetView` above: the large panel's lyrics button opens this sheet
+// (Yingxia `MusicLyricsView`), not Now Playing. The "Choose Lyrics…" button is still absent —
+// the picker remains unported.
 
 // MARK: - Lyric time adjust
 
