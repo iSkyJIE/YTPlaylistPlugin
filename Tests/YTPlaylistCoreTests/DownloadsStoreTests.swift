@@ -207,4 +207,39 @@ final class DownloadsStoreTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - 1.0.75 row covers + album subtitle
+
+    func testSaveStoresCoverAndAlbum() async throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist",
+                                  durationSeconds: 180, coverURLString: "https://example.com/cover.jpg",
+                                  source: .qq, album: "The Album")
+        let saved = try await store.save(track: track, from: try writeSource("a.m4a", bytes: [1]))
+        XCTAssertEqual(saved.coverURLString, "https://example.com/cover.jpg")
+        XCTAssertEqual(saved.coverURL, URL(string: "https://example.com/cover.jpg"))
+        XCTAssertEqual(saved.album, "The Album")
+        // A fresh store on the same directory reads them back.
+        let reopened = DownloadsStore(directory: directory)
+        XCTAssertEqual(reopened.tracks.first?.coverURLString, "https://example.com/cover.jpg")
+        XCTAssertEqual(reopened.tracks.first?.album, "The Album")
+    }
+
+    func testOldIndexWithoutCoverAndAlbumDecodes() throws {
+        // An index written before 1.0.75 has neither key: the
+        // synthesized Codable decode must not drop the entry —
+        // Optional properties decode missing keys as nil.
+        let directory = tempDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data([1, 2]).write(to: directory.appendingPathComponent("old-1.m4a"))
+        let json = """
+        {"tracks":[{"id":"old-1","title":"Old Song","artist":"Old Artist","fileName":"old-1.m4a","size":2,"date":"2026-12-09T00:00:00Z"}]}
+        """
+        try Data(json.utf8).write(to: directory.appendingPathComponent("downloads.json"))
+        let store = DownloadsStore(directory: directory)
+        XCTAssertEqual(store.tracks.count, 1)
+        XCTAssertNil(store.tracks.first?.coverURLString)
+        XCTAssertNil(store.tracks.first?.album)
+    }
 }
