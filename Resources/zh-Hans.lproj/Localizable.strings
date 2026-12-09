@@ -74,7 +74,6 @@
 "settings.subscription" = "订阅";
 "settings.subscriptionNote" = "音源列表来自映匣的公开订阅；离线时用上次缓存，缓存也没有时用内置快照。";
 
-"search.title" = "搜索音乐";
 "search.placeholder" = "搜歌名、歌手或专辑";
 "search.searching" = "搜索中…";
 "search.resultsHeader" = "%lld 个结果";
