@@ -251,7 +251,7 @@ struct MusicSearchView: View {
         return yearValue / 10 * 10 == decade
     }
 
-    private func matchesLanguage(_ metadata: AppleMusicMetadata) -> Bool {
+    private func matchesLanguage(_ track: PlaylistTrack) -> Bool {
         guard let language = languageFilter else { return true }
         let text = [track.title, track.artist].compactMap { $0 }.joined(separator: " ")
         return languageOf(text) == language
