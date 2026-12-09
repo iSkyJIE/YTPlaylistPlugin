@@ -254,4 +254,33 @@ final class HistoryTests: XCTestCase {
         // Empty queue: nothing to resume.
         XCTAssertFalse(PlaybackResumePoint(tracks: [], currentIndex: 0, position: 120).isResumable)
     }
+
+    // (1.0.54, Task H) A saved list records by id, not by song.
+    func testRecordSavedPlaylist() async throws {
+        let store = PlaybackHistoryStore(directory: tempDir())
+        try await store.record(savedPlaylistID: "PL123")
+        let recent = await store.recent()
+        XCTAssertEqual(recent.count, 1)
+        XCTAssertEqual(recent[0].savedPlaylistID, "PL123")
+        XCTAssertNil(recent[0].track)
+        XCTAssertNil(recent[0].collection)
+        XCTAssertEqual(recent[0].id, "saved:PL123")
+        // Re-recording moves it to the front without duplicating.
+        try await store.record(savedPlaylistID: "PL456")
+        try await store.record(savedPlaylistID: "PL123")
+        let reordered = await store.recent()
+        XCTAssertEqual(reordered.count, 2)
+        XCTAssertEqual(reordered[0].savedPlaylistID, "PL123")
+    }
+
+    // (1.0.54, Task H) A file saved before 1.0.54 has no
+    // savedPlaylistID key and still decodes.
+    func testOldHistoryFileDecodesWithoutSavedPlaylistID() throws {
+        let json = "{\"entries\": [{\"lastPositionSeconds\": 0, \"playedAt\": \"2026-12-08T00:00:00Z\"}], \"resumePoint\": null}".data(using: .utf8)!
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(PlaybackHistory.self, from: json)
+        XCTAssertEqual(decoded.entries.count, 1)
+        XCTAssertNil(decoded.entries[0].savedPlaylistID)
+    }
 }
