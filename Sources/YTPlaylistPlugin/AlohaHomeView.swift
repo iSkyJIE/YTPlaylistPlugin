@@ -3,34 +3,6 @@ import UIKit
 import Combine
 import GnoixPluginKit
 
-// MARK: - Home scroll anchor (1.0.62)
-//
-// Each home section reports its frame in the ScrollView's own
-// coordinate space through this key, so the anchor can be armed
-// with the exact section — and the exact point of it — at the
-// viewport top edge when the Continue card leaves or returns.
-
-/// One entry per home section: its frame in the `homeScroll`
-/// coordinate space (minY is relative to the viewport top, so
-/// negative means above it). Written by the section backgrounds
-/// in `AlohaHomeView`, read by `armHomeScrollAnchor`.
-private struct HomeSectionFramesKey: PreferenceKey {
-    static var defaultValue: [HomeSection: CGRect] = [:]
-    static func reduce(value: inout [HomeSection: CGRect], nextValue: () -> [HomeSection: CGRect]) {
-        value.merge(nextValue()) { _, new in new }
-    }
-}
-
-/// Holds the latest frames from `HomeSectionFramesKey`. A plain
-/// box (no `@Published`) on purpose: frames change on every
-/// scroll frame, and re-rendering the home body for each one
-/// would stutter scrolling — the anchor only reads the box at
-/// the moment the Continue card leaves or returns, so nothing
-/// here ever needs to publish.
-private final class HomeSectionFramesBox: ObservableObject {
-    var frames: [HomeSection: CGRect] = [:]
-}
-
 // MARK: - Home view (1.0.9, Yingxia UI spec §1/§2)
 //
 // ScrollView + LazyVStack under a NavigationStack, with the
@@ -746,53 +718,45 @@ struct AlohaHomeView: View {
     /// lives on this page, so the submit travels down as a token
     /// instead of a push.
     @State private var searchSubmitToken = 0
-    /// The home section held at the top of the visible region by
-    /// `.scrollPosition` (1.0.61, Jack 2026-12-09 04:14 HST:
-    /// tapping a song in the home bottom Recently Played pushed
-    /// the content up ~115pt into blank and only a swipe brought
-    /// it back; 1.0.60's live size class did not fix it, and
-    /// 04:18 HST added that it happens on both screens).
-    /// Root cause, code-confirmed: the tap sets `currentTrack`
-    /// synchronously (`PlayerViewModel.playCurrent`), which makes
-    /// `resumablePoint` nil (it guards on `currentTrack == nil`)
-    /// and drops the Continue card — the first section in the
-    /// scrolling LazyVStack, ~95pt card + 20pt padding — out of
-    /// the flow while the ScrollView keeps its numeric offset, so
-    /// everything below jumps up ~115pt and the bottom goes
-    /// blank. Yingxia removes the card exactly the same way
-    /// (`MusicView.swift:355,372` at the official release
-    /// 36053c0) and has NO scroll compensation anywhere on the
-    /// music path, so this anchor is Jack's requirement, not
-    /// Yingxia's.
-    /// (1.0.61) The first anchor never fired: the state below
-    /// was never assigned a non-nil value anywhere in the tree
-    /// (its only assignment was `= nil` when entering search),
-    /// so `.scrollPosition(id:)` was bound to nil and nothing
-    /// was ever anchored — Jack confirmed 04:40 HST that 1.0.61
-    /// still jumps exactly the same way ("就是没刷新回来").
-    /// (1.0.62) The anchor is now armed explicitly, only at the
-    /// moment the card leaves or returns (`armHomeScrollAnchor`,
-    /// driven by `resumablePoint` flipping): it takes the section
-    /// straddling the viewport top edge from the live frames in
-    /// `homeSectionFrames` (never `.resume` — it is the section
-    /// leaving) and the exact point of that section currently at
-    /// the viewport top as `homeScrollAnchor`, so re-aligning
-    /// that point after the card leaves moves the offset by
-    /// exactly the card's height and nothing on screen moves.
-    /// The anchor is not tracked continuously — during normal
-    /// scrolling the binding stays as armed and the scroll view
-    /// behaves exactly as before; the next arming (or entering
-    /// search) replaces or clears it.
-    @State private var homeScrollSection: HomeSection?
-    /// The point of `homeScrollSection` to align with the
-    /// viewport top (1.0.62): the fraction of that section
-    /// currently at the top edge, so the anchor holds the exact
-    /// on-screen position instead of snapping the section's top
-    /// to the edge.
-    @State private var homeScrollAnchor = UnitPoint.top
-    /// The latest per-section frames (1.0.62, see
-    /// `HomeSectionFramesBox`).
-    @StateObject private var homeSectionFrames = HomeSectionFramesBox()
+    /// The tap-to-play jump, and the blank page after it (Jack
+    /// 2026-12-09 04:14 HST: tapping a song in the home bottom
+    /// Recently Played pushed the content up ~115pt into blank
+    /// and only a swipe brought it back; 04:18 HST added that
+    /// it happens on both screens; 05:12 HST added the decisive
+    /// fact — the upstream official release jumps exactly the
+    /// same way and never goes blank, while Aloha goes blank
+    /// directly and only occasionally does not, 05:14 HST).
+    /// So the jump is not the bug — Yingxia jumps too — only
+    /// the blank is. Code-confirmed mechanism: the tap sets
+    /// `currentTrack`, which makes `resumablePoint` nil (it
+    /// guards on `currentTrack == nil`) and drops the Continue
+    /// card — the first section in the scrolling LazyVStack,
+    /// ~95pt card + 20pt padding — out of the flow while the
+    /// ScrollView keeps its numeric offset. Yingxia removes
+    /// the card exactly the same way (`MusicView.swift:355,372`
+    /// at the official release 36053c0) and has NO scroll
+    /// compensation anywhere on the music path — no
+    /// scrollPosition, no scrollTargetBehavior, no
+    /// defaultScrollAnchor, no contentMargins
+    /// (`MusicView.swift:93-95` is bare ScrollView +
+    /// LazyVStack(spacing: 2)).
+    /// (1.0.61/1.0.62) Two rounds chased the jump with a
+    /// `.scrollPosition` anchor instead. 1.0.61's anchor never
+    /// fired (the state was never assigned a non-nil value);
+    /// 1.0.62 armed it from per-section frames, but the arming
+    /// raced the layout — `onChange` and the preference
+    /// delivery have no documented order, so the anchor
+    /// sometimes pinned the already-jumped offset, and that is
+    /// the blank (the runs that won the race are the
+    /// "occasionally not blank" ones). (1.0.64) The anchor is
+    /// gone entirely. The fix is the tap itself, Yingxia's way:
+    /// `PlayerViewModel.play()` stages the track synchronously
+    /// in the tap's transaction, so the card leaving and the
+    /// mini bar appearing are one view update — Yingxia's
+    /// `play(_ queue:)` sets `self.queue` synchronously in the
+    /// tap (`MusicPlaybackSession.swift:900-932`, `:918/:924`)
+    /// and the track is a computed property of the queue
+    /// (`:57`); only the stream lookup runs later.
     @State private var showSettings = false
     @State private var showImport = false
     /// The list being renamed (1.0.13): the alert edits its name.
@@ -827,50 +791,6 @@ struct AlohaHomeView: View {
             historyCount: historyCount,
             browseLoaded: true
         )
-    }
-
-    /// Arm the scroll anchor for the exact moment the Continue
-    /// card leaves the flow (playback starts) or returns to it
-    /// (playback stops): pick the section straddling the viewport
-    /// top edge from the live frames, and the exact point of it
-    /// currently at the top edge, so `.scrollPosition` re-aligning
-    /// that point after the card leaves or returns moves the
-    /// offset by exactly the card's height and nothing on screen
-    /// moves. The card itself (`.resume`) can never anchor — it
-    /// is the section leaving (or not yet back). If no section
-    /// straddles the top edge the user is at the very top, where
-    /// the card leaving cannot push content into blank, so the
-    /// anchor is left off. Only called while the home ScrollView
-    /// is on screen (search empty); entering search clears the
-    /// anchor. Not Yingxia's — Yingxia has no scroll compensation
-    /// on the music path (36053c0).
-    private func armHomeScrollAnchor() {
-        let frames = homeSectionFrames.frames
-        // The card itself is leaving (or not back yet).
-        let candidates = frames.filter { $0.key != .resume }
-        guard !candidates.isEmpty else { return }
-        // The section straddling the viewport top edge.
-        if let (section, frame) = candidates.first(where: { $0.value.minY <= 0 && $0.value.maxY >= 0 }),
-           frame.height > 0 {
-            homeScrollSection = section
-            homeScrollAnchor = UnitPoint(
-                x: 0,
-                y: min(max((0 - frame.minY) / frame.height, 0), 1)
-            )
-            return
-        }
-        // The top edge falls in the 2pt LazyVStack gap just below
-        // this section: anchor its bottom (off by at most 2pt).
-        if let (section, _) = candidates
-            .filter({ $0.value.maxY <= 0 })
-            .max(by: { $0.value.maxY < $1.value.maxY }) {
-            homeScrollSection = section
-            homeScrollAnchor = UnitPoint(x: 0, y: 1)
-            return
-        }
-        // Every section is below the top edge: the user is at the
-        // very top, where the card leaving cannot push content
-        // into blank — leave the anchor off.
     }
 
     var body: some View {
@@ -908,22 +828,6 @@ struct AlohaHomeView: View {
                     ForEach(homeSections, id: \.self) { section in
                         sectionView(section)
                             .padding(.bottom, sectionBottomPadding(section))
-                            // (1.0.62) Report this section's frame
-                            // in the `homeScroll` coordinate space
-                            // (see `HomeSectionFramesKey`): the
-                            // anchor reads the live frames when the
-                            // Continue card leaves or returns. The
-                            // background is sized to the section
-                            // (padding included), so the frame
-                            // covers the whole rhythm unit.
-                            .background {
-                                GeometryReader { proxy in
-                                    Color.clear.preference(
-                                        key: HomeSectionFramesKey.self,
-                                        value: [section: proxy.frame(in: .named("homeScroll"))]
-                                    )
-                                }
-                            }
                     }
                 }
                 // Yingxia `pageContainer` (App/GlassKit.swift:735):
@@ -932,27 +836,6 @@ struct AlohaHomeView: View {
                 .padding(16)
                 .frame(maxWidth: 1240)
                 .frame(maxWidth: .infinity)
-                    }
-                    // (1.0.62) The scroll anchor, armed by
-                    // `armHomeScrollAnchor` at the moment the
-                    // Continue card leaves or returns (see
-                    // `homeScrollSection` above): the id is the
-                    // section straddling the viewport top edge and
-                    // the anchor is the exact point of it currently
-                    // at the top edge, so re-aligning that point
-                    // after the card leaves moves the offset by
-                    // exactly the card's height. Not Yingxia's —
-                    // Yingxia has no scroll compensation on the
-                    // music path (36053c0).
-                    .scrollPosition(id: $homeScrollSection, anchor: homeScrollAnchor)
-                    // (1.0.62) The coordinate space the section
-                    // frames are reported in, and the live frames
-                    // themselves (kept in `homeSectionFrames`, a
-                    // plain box, so scrolling never re-renders
-                    // this body for frame updates).
-                    .coordinateSpace(name: "homeScroll")
-                    .onPreferenceChange(HomeSectionFramesKey.self) { frames in
-                        homeSectionFrames.frames = frames
                     }
                     // The theme canvas (1.0.35, Yingxia
                     // `screenBackdrop`): painted on the ScrollView
@@ -966,28 +849,6 @@ struct AlohaHomeView: View {
                     // Searching: the search view, embedded — its
                     // own List carries the theme canvas.
                     MusicSearchView(viewModel: viewModel, query: $searchQuery, submitToken: $searchSubmitToken)
-                }
-            }
-            .onChange(of: searchQuery) { _, query in
-                // Entering search unmounts the home ScrollView:
-                // drop the scroll anchor so coming back starts at
-                // the top, exactly as before (1.0.61).
-                if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    homeScrollSection = nil
-                    homeScrollAnchor = .top
-                }
-            }
-            .onChange(of: viewModel.resumablePoint != nil) { wasShowing, isShowing in
-                // (1.0.62) The Continue card is leaving the flow
-                // (playback started) or returning to it (playback
-                // stopped): arm the scroll anchor from the live
-                // frames so the page does not jump. Only while
-                // the home ScrollView is on screen — while
-                // searching its frames are stale and the anchor
-                // is cleared on entering search anyway.
-                if wasShowing != isShowing,
-                   searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    armHomeScrollAnchor()
                 }
             }
             .navigationTitle(L.string("plugin.title"))

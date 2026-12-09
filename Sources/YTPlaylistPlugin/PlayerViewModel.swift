@@ -249,6 +249,13 @@ public final class PlayerViewModel {
     /// result instead of starting playback under a stopped or
     /// superseded track. Same pattern as `videoOpenGeneration`.
     private var playGeneration = 0
+    /// The run claimed by the synchronous staging of the current
+    /// track (1.0.64, see `stageCurrentTrack`): `play()` stages
+    /// in the tap's own transaction, and the async `playCurrent()`
+    /// launched from it picks this run up instead of claiming a
+    /// second one. Nil when nothing is staged — every other
+    /// entry point stages at `playCurrent` start, as before.
+    private var stagedRun: Int?
 
     /// The observation tokens (see `PlayerObservationTokens`):
     /// held in a plain non-actor holder because `deinit` is a
@@ -520,6 +527,12 @@ public final class PlayerViewModel {
         clearPrefetch()
         // PlaybackQueue's init already positions at `index`.
         self.queue = PlaybackQueue(tracks: playlist.tracks, startIndex: index, collection: collection, savedPlaylist: savedPlaylist)
+        // (1.0.64) Stage the track synchronously, in the tap's own
+        // transaction (see `stageCurrentTrack`): the Continue card
+        // leaving and the mini bar appearing are one view update
+        // with the tap, as in Yingxia — the async Task below only
+        // resolves the stream, it no longer publishes the track.
+        stagedRun = stageCurrentTrack()
         Task { await playCurrent() }
     }
 
@@ -991,23 +1004,74 @@ public final class PlayerViewModel {
 
     // MARK: - Internals
 
-    private func playCurrent(resumePosition: Double? = nil) async {
-        // The outgoing track's position is its resume point
-        // (Phase 4) - recorded before the current track changes.
+    /// Synchronously stage the queue's current track (1.0.64):
+    /// record the outgoing track's position, claim this load's
+    /// run, configure audio, and publish the new current track —
+    /// all in the caller's transaction, with nothing awaited.
+    /// Yingxia does the same shape: `play(_ queue:)` sets
+    /// `self.queue` synchronously in the tap
+    /// (`MusicPlaybackSession.swift:900-932`, `:918/:924`) and
+    /// the track is a computed property of the queue (`:57`), so
+    /// the Continue card leaving and the mini bar appearing are
+    /// one view update with the tap; only the stream lookup runs
+    /// later (`loadCurrent`). Aloha's `currentTrack` is stored
+    /// state, so the tap has to publish it here — leaving it to
+    /// the async `Task { await playCurrent() }` put the card and
+    /// the strip in two different transactions, which is what
+    /// blanked the page (1.0.61/1.0.62 chased the jump with a
+    /// `.scrollPosition` anchor instead; the jump is Yingxia's
+    /// too — only the blank is the bug — and the anchor raced
+    /// the layout, so it is gone). Returns the claimed run, or
+    /// nil when the queue has no track. The order below is
+    /// `playCurrent`'s old prologue, unchanged: the outgoing
+    /// position is recorded before anything changes (it reads
+    /// `currentCollection` / `currentSavedPlaylist` /
+    /// `currentTrack`, which still describe the outgoing track
+    /// here), and the generation claim is what `stop()` (1.0.58)
+    /// invalidates.
+    private func stageCurrentTrack() -> Int? {
         recordHistoryPosition()
-        guard let track = queue?.currentTrack else { return }
-        // (1.0.58) Claim this load's run (Yingxia `loadCurrent`,
-        // `MusicPlaybackSession.swift:807`: `let run = UUID();
-        // generation = run`). A stop — or a newer load — bumps
-        // `playGeneration`, and every guard below abandons this load
-        // before it touches the player. (This class is `@MainActor`,
-        // so the bump-and-claim cannot interleave with `stop()`.)
+        guard let track = queue?.currentTrack else { return nil }
         playGeneration += 1
         let run = playGeneration
         configureAudioSession()
         currentTrack = track
         currentCollection = queue?.collection
         currentSavedPlaylist = queue?.savedPlaylist
+        return run
+    }
+
+    private func playCurrent(resumePosition: Double? = nil) async {
+        // (1.0.64) The load's run comes from the synchronous
+        // staging in the tap (`play()`), or is staged here when
+        // this load was launched from anywhere else (Next /
+        // Previous / shuffle / resume): the prologue runs exactly
+        // once per load either way. A staged run is only valid
+        // while nothing has bumped the generation since — a stop,
+        // or a newer tap, already claimed past it, so this load
+        // was cancelled before it started: abandon before
+        // touching the player, so a stopped track can never
+        // restart from its own pending Task.
+        let run: Int
+        if let staged = stagedRun {
+            stagedRun = nil
+            guard staged == playGeneration else { return }
+            run = staged
+        } else if let fresh = stageCurrentTrack() {
+            run = fresh
+        } else {
+            return
+        }
+        guard let track = queue?.currentTrack else { return }
+        // The queue may have moved between the synchronous
+        // staging and this Task starting (a second tap, Next):
+        // the load resolves the queue's current track, so publish
+        // it when it differs from the staged one.
+        if currentTrack?.videoId != track.videoId {
+            currentTrack = track
+            currentCollection = queue?.collection
+            currentSavedPlaylist = queue?.savedPlaylist
+        }
         // Lyrics follow the track (Phase 4): the panel displays
         // whatever this loads, or nothing when there is no lyric.
         Task { await lyricsStore?.load(for: track) }
