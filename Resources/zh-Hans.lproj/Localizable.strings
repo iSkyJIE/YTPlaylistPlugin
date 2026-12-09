@@ -306,6 +306,8 @@
 "downloads.resumeAll" = "全部继续";
 "downloads.retryAll" = "全部重试";
 "downloads.cancelAll" = "全部取消";
+"downloads.deleteAll" = "删除全部缓存";
+"downloads.deleteAllConfirm" = "删除全部已缓存歌曲？";
 "downloads.progressOf" = "%@ / %@";
 "downloads.inQueue" = "排队中";
 "player.openNowPlaying" = "正在播放";
