@@ -94,22 +94,41 @@ struct MusicDownloadsView: View {
                         // spacing 3, title `.headline` (theme accent when current), subtitle `.subheadline`
                         // secondary, activity mark, heart when liked, duration `.subheadline` monospaced
                         // with a hidden "00:00", row `.padding(.vertical, 6)`; export lives in the row's
-                        // menu, as in Yingxia. (1.0.40: the size · date third line and the visible share
-                        // button were invented; the downloaded file has no album, so the subtitle is the
-                        // artist alone.)
-                        let playlistTrack = PlaylistTrack(videoId: track.id, title: track.title, artist: track.artist, durationSeconds: track.duration)
+                        // menu, as in Yingxia. (1.0.75: the art is the saved cover and the subtitle is
+                        // artist · album, per Yingxia — the 1.0.40 note that "the downloaded file has no
+                        // album" is gone with the model gap.)
+                        let playlistTrack = PlaylistTrack(videoId: track.id, title: track.title, artist: track.artist, durationSeconds: track.duration, coverURLString: track.coverURLString, album: track.album)
                         let isCurrent = player.currentTrack?.videoId == track.id
                         HStack(spacing: 14) {
-                            Image(systemName: "music.note")
+                            // Yingxia `MusicTrackRow`
+                            // (`App/MusicView.swift:491`):
+                            // `MusicArtwork(url: track.artwork,
+                            // size: MusicLayout.art)` — 48pt
+                            // (`MusicView.swift:344-345`), symbol
+                            // "music.note" when there is no cover
+                            // (`App/MusicMiniPlayer.swift:8`). The
+                            // AsyncImage + placeholder shape is the
+                            // one the favorites rows already use.
+                            if let cover = track.coverURL {
+                                AsyncImage(url: cover) { image in
+                                    image.resizable().scaledToFill()
+                                } placeholder: {
+                                    Color.secondary.opacity(0.2)
+                                }
                                 .frame(width: 48, height: 48)
-                                .background(Color.secondary.opacity(0.2))
                                 .clipShape(RoundedRectangle(cornerRadius: 6))
+                            } else {
+                                Image(systemName: "music.note")
+                                    .frame(width: 48, height: 48)
+                                    .background(Color.secondary.opacity(0.2))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                            }
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(track.title)
                                     .font(.headline)
                                     .foregroundStyle(isCurrent ? player.themeAccent : .primary)
                                     .lineLimit(1)
-                                Text(track.displayArtist ?? L.string("player.unknownArtist"))
+                                Text(downloadSubtitle(for: track))
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -284,6 +303,17 @@ struct MusicDownloadsView: View {
         }
     }
 
+    /// The row subtitle, Yingxia `MusicTrackRow`
+    /// (`App/MusicView.swift:497-498`): artist, then album, joined
+    /// with " · ", empty parts dropped; the album is left out on a
+    /// numbered row — downloads rows are never numbered, so it is
+    /// always in. When both are missing, the "unknown artist" copy.
+    private func downloadSubtitle(for track: DownloadedTrack) -> String {
+        let parts = [track.displayArtist, track.album]
+            .compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? L.string("player.unknownArtist") : parts.joined(separator: " · ")
+    }
+
     /// Play a downloaded file through the player (the row tap);
     /// the export button stays on the share action.
     private func play(_ track: DownloadedTrack) {
@@ -291,7 +321,9 @@ struct MusicDownloadsView: View {
             videoId: track.id,
             title: track.title,
             artist: track.artist,
-            durationSeconds: track.duration
+            durationSeconds: track.duration,
+            coverURLString: track.coverURLString,
+            album: track.album
         )
         player.playLocalFile(url: downloadsStore.fileURL(for: track), track: playlistTrack)
     }
