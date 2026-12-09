@@ -81,13 +81,13 @@ struct SettingsView: View {
     /// The settings form. Yingxia `settingsForm` / `settingsRows`
     /// / `settingsSwitch`: the form takes the system's accent,
     /// not the theme's (1.0.35 — the 1.0.34 theme tint is gone);
-    /// every row sits on the theme's row fill (white on light
-    /// pages, the theme panel in dark mode); every switch is
-    /// iOS's own green (a switch tinted with the theme accent
-    /// turned black under Classic, white in dark mode). The
-    /// theme canvas behind the form stays (Classic keeps the
-    /// system's). The picker page inherits this tint through
-    /// the navigation stack.
+    /// every switch is iOS's own green (a switch tinted with
+    /// the theme accent turned black under Classic, white in
+    /// dark mode). The settings page takes no theme colours at
+    /// all (Jack 2026-12-08 15:07 HST): no theme canvas behind
+    /// the form, no theme row fill — the plain iOS system look.
+    /// The picker page inherits this tint through the
+    /// navigation stack.
     private var settingsForm: some View {
         Form {
             Group {
@@ -111,15 +111,9 @@ struct SettingsView: View {
                     ExtSourcesSection(store: extSources)
                 }
             }
-            .listRowBackground(settingsStore.settings.themeRowFill)
         }
         .tint(Color.accentColor)
-        .scrollContentBackground(settingsStore.settings.tintsChrome ? .hidden : .automatic)
-        .background {
-            if settingsStore.settings.tintsChrome {
-                ThemeCanvas(palette: settingsStore.settings.themePalette, dark: colorScheme == .dark)
-            }
-        }
+        .scrollContentBackground(.automatic)
     }
 
     // MARK: - 1. Audio quality
@@ -387,11 +381,10 @@ struct TTMLMirrorEditorView: View {
                 }
             }
             // Same settings styling as the settings page
-            // (1.0.35): system accent, theme canvas behind the
-            // form, theme row fill.
+            // (1.0.37): system accent, no theme colours — the
+            // plain iOS system look (Jack 2026-12-08 15:07 HST).
             .tint(Color.accentColor)
-            .scrollContentBackground(settingsStore.settings.tintsChrome ? .hidden : .automatic)
-            .background { ThemeBackdrop(settings: settingsStore.settings) }
+            .scrollContentBackground(.automatic)
             .navigationTitle(L.string("settings.ttml.address"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

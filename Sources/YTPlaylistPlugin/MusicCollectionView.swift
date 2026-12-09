@@ -214,7 +214,10 @@ struct MusicCollectionView: View {
         .scrollContentBackground(.hidden)
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
         // this used to paint the system grouped background,
-        // which hid the theme on this page.
+        // which hid the theme on this page. The frame is
+        // Yingxia's `screenBackdrop` itself, which sizes the
+        // canvas to the whole page (1.0.37).
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .listRowBackground(Color.clear)
         .navigationTitle(collection.title)

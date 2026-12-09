@@ -841,11 +841,10 @@ struct AlohaHomeView: View {
                 }
             }
             // Same settings styling as the settings page
-            // (1.0.35): system accent, theme canvas, theme row
-            // fill.
+            // (1.0.37): system accent, no theme colours — the
+            // plain iOS system look (Jack 2026-12-08 15:07 HST).
             .tint(Color.accentColor)
-            .scrollContentBackground(viewModel.settingsStore.settings.tintsChrome ? .hidden : .automatic)
-            .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+            .scrollContentBackground(.automatic)
             .navigationTitle(L.string("home.importPlaylist"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1315,9 +1314,18 @@ struct MyPlaylistsView: View {
                 }
             }
         }
-        // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
+        // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
+        // a plain List, so its rows stay transparent and the
+        // canvas shows — the default grouped List drew opaque
+        // section cards over it, and this page showed no theme
+        // on device (Jack 2026-12-08 15:17 HST). The frame is
+        // Yingxia's `screenBackdrop` itself, which sizes the
+        // canvas to the whole page.
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .listRowBackground(Color.clear)
         .navigationTitle(L.string("home.myPlaylists"))
         .navigationBarTitleDisplayMode(.inline)
         .alert(
@@ -1408,9 +1416,18 @@ struct HistoryAllView: View {
                 }
             }
         }
-        // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
+        // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
+        // a plain List, so its rows stay transparent and the
+        // canvas shows — the default grouped List drew opaque
+        // section cards over it, and this page showed no theme
+        // on device (Jack 2026-12-08 15:17 HST). The frame is
+        // Yingxia's `screenBackdrop` itself, which sizes the
+        // canvas to the whole page.
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .listRowBackground(Color.clear)
         .navigationTitle(L.string("home.historyAll"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
