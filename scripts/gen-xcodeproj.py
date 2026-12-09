@@ -65,7 +65,6 @@ PLUGIN_FILES = [
     "PlayerViewModel.swift",
     "Localization.swift",
     "NowPlayingView.swift",
-    "StableMoreMenuButton.swift",
     "VideoPlayerView.swift",
     "PluginSettingsStore.swift",
     "CloudMusicSubscription.swift",
@@ -460,7 +459,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t);
 \t\t\t\tINFOPLIST_FILE = "GnoixPlugin-Info.plist";
 \t\t\t\tINSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
-\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 16.0;
+\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 17.0;
 \t\t\t\tLD_RUNPATH_SEARCH_PATHS = (
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"@executable_path/Frameworks",
@@ -502,7 +501,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\tINFOPLIST_FILE = "GnoixPlugin-Info.plist";
 \t\t\t\tINFOPLIST_KEY_NSHumanReadableCopyright = "";
 \t\t\t\tINSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
-\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 16.0;
+\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 17.0;
 \t\t\t\tLD_RUNPATH_SEARCH_PATHS = (
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"@executable_path/Frameworks",
