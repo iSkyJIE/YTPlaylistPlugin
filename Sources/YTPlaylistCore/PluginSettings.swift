@@ -26,8 +26,17 @@ public struct PluginSettings: Codable, Equatable, Sendable {
     /// The HYW key the user entered (empty = channel stays off).
     /// Stored in the host preferences like any other setting; it is
     /// a per-user key for a third-party service, not a credential
-    /// for the plugin itself, and is never logged.
+    /// for the plugin itself, and is never logged. Kept for
+    /// migration only (1.0.42): new keys live in `channelKeys`
+    /// below; `key(for:)` reads the per-channel key first and
+    /// falls back to this for HYW.
     public var hywKey: String
+    /// Per-channel keys, by channel id (Yingxia renders a key
+    /// field for every channel with `keyLabel != nil`,
+    /// `MusicPlayerViews.swift:638-644`). Only HYW has a key
+    /// label today, so only it has an entry — a future keyed
+    /// channel needs no settings change, just a field.
+    public var channelKeys: [String: String]
     /// Whether the Now Playing lyrics panel is available (Phase 4).
     /// Default true; when off, no lyric is loaded and the panel
     /// button is hidden.
@@ -35,6 +44,11 @@ public struct PluginSettings: Codable, Equatable, Sendable {
     /// Whether a track with a saved position resumes from it
     /// (Phase 4 history). Default true.
     public var resumePlayback: Bool
+    /// "Lyrics in Now Playing" (Yingxia `MusicRemoteControl.lyricLineKey`,
+    /// #5249): when on, the line being sung replaces the title on
+    /// the Lock Screen / CarPlay, with the song title under it.
+    /// Default false — off unless switched on.
+    public var lyricsInNowPlaying: Bool
     /// Glass skin tint (0...1, 0 = light, 1 = dark). Shown as a
     /// 0–100% slider when the glass player style is picked.
     /// Default 0.5.
@@ -68,8 +82,10 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         autoSyncMinutes: 30,
         disabledChannels: [],
         hywKey: "",
+        channelKeys: [:],
         lyricsEnabled: true,
         resumePlayback: true,
+        lyricsInNowPlaying: false,
         glassTint: 0.5,
         onlineTTMLLyrics: false,
         ttmlMirrorURL: nil,
@@ -83,8 +99,10 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         autoSyncMinutes: Int? = 30,
         disabledChannels: Set<String> = [],
         hywKey: String = "",
+        channelKeys: [String: String] = [:],
         lyricsEnabled: Bool = true,
         resumePlayback: Bool = true,
+        lyricsInNowPlaying: Bool = false,
         glassTint: Double = 0.5,
         onlineTTMLLyrics: Bool = false,
         ttmlMirrorURL: String? = nil,
@@ -96,8 +114,10 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         self.autoSyncMinutes = autoSyncMinutes
         self.disabledChannels = disabledChannels
         self.hywKey = hywKey
+        self.channelKeys = channelKeys
         self.lyricsEnabled = lyricsEnabled
         self.resumePlayback = resumePlayback
+        self.lyricsInNowPlaying = lyricsInNowPlaying
         self.glassTint = min(1, max(0, glassTint))
         self.onlineTTMLLyrics = onlineTTMLLyrics
         if let url = ttmlMirrorURL?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty {
@@ -107,6 +127,14 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         }
         self.colorTheme = colorTheme
         self.customThemeColors = customThemeColors
+    }
+
+    /// The key for a channel id: the per-channel key first,
+    /// falling back to the legacy HYW key for "hyw" (migrated
+    /// into `channelKeys` on load). Empty when the channel has
+    /// no key.
+    public func key(for channelID: String) -> String {
+        channelKeys[channelID] ?? (channelID == "hyw" ? hywKey : "")
     }
 
     /// The auto-sync interval in seconds, or nil when manual
@@ -168,8 +196,10 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         autoSyncMinutes = (try? container.decode(Int.self, forKey: .autoSyncMinutes)) ?? 30
         disabledChannels = (try? container.decode(Set<String>.self, forKey: .disabledChannels)) ?? []
         hywKey = (try? container.decode(String.self, forKey: .hywKey)) ?? ""
+        channelKeys = (try? container.decode([String: String].self, forKey: .channelKeys)) ?? [:]
         lyricsEnabled = (try? container.decode(Bool.self, forKey: .lyricsEnabled)) ?? true
         resumePlayback = (try? container.decode(Bool.self, forKey: .resumePlayback)) ?? true
+        lyricsInNowPlaying = (try? container.decode(Bool.self, forKey: .lyricsInNowPlaying)) ?? false
         if let tint = try? container.decode(Double.self, forKey: .glassTint) {
             glassTint = min(1, max(0, tint))
         } else {

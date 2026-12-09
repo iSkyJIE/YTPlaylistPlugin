@@ -31,9 +31,13 @@ public enum AudioContainer: String, Sendable {
 
 public enum MusicProber {
     /// How many bytes a probe reads (Range: bytes=0-N).
-    public static let probeBytes = 1024
-    /// A probe that takes longer than this passes through.
-    public static let probeTimeout: TimeInterval = 4
+    /// Yingxia reads up to 256 KiB; 16 KiB covers the container
+    /// headers the sniffer needs without paying for a quarter
+    /// megabyte on every resolve.
+    public static let probeBytes = 16384
+    /// A probe that takes longer than this passes through
+    /// (Yingxia's 3 s).
+    public static let probeTimeout: TimeInterval = 3
 
     /// Sniff the container from leading bytes. Pure, covered by
     /// tests. MP3: ID3 tag or an MPEG frame sync (0xFF 0xFB/0xF3/
@@ -65,14 +69,22 @@ public enum MusicProber {
         return nil
     }
 
-    /// Probe one resolved address. Returns true when the stream
-    /// may be used (pass-through included), false only on positive
-    /// evidence of garbage. Never throws.
-    public static func verify(
+    /// Probe one resolved address. Returns the veto error, or
+    /// nil when the stream may be used (pass-through included).
+    /// Never throws. Status mapping is Yingxia's
+    /// (`MusicResolution.swift:8-80`): 403/404/410 → the
+    /// channel has no audio for this song (`.noResource`, does
+    /// not count against the channel); 429 → `.rateLimited`
+    /// (counts, and cools the channel); other 4xx/5xx → a
+    /// definite refusal (`.noResource`); 200/206 with bytes that
+    /// are none of the known containers → `.noResource`.
+    /// A short preview still passes — the probe sniffs format,
+    /// not duration/completeness (that is the remaining gap).
+    public static func probe(
         _ url: URL, headers: [String: String] = [:], session: URLSession = .shared
-    ) async -> Bool {
+    ) async -> SourceError? {
         // Playlists are text by design — nothing to sniff.
-        if url.pathExtension.lowercased() == "m3u8" { return true }
+        if url.pathExtension.lowercased() == "m3u8" { return nil }
         var request = URLRequest(url: url, timeoutInterval: probeTimeout)
         request.setValue("bytes=0-\(probeBytes - 1)", forHTTPHeaderField: "Range")
         for (name, value) in headers {
@@ -80,18 +92,29 @@ public enum MusicProber {
         }
         do {
             let (data, response) = try await session.fetchData(for: request)
-            guard let http = response as? HTTPURLResponse else { return true }
+            guard let http = response as? HTTPURLResponse else { return nil }
             switch http.statusCode {
             case 200, 206: break
-            case 400...: return false // A definite refusal.
-            default: return true
+            case 403, 404, 410: return .noResource
+            case 429: return .rateLimited(until: nil)
+            case 400...: return .noResource
+            default: return nil
             }
             let bytes = [UInt8](data.prefix(probeBytes))
             // Too few bytes to judge: pass through.
-            guard bytes.count >= 4 else { return true }
-            return sniff(bytes) != nil
+            guard bytes.count >= 4 else { return nil }
+            return sniff(bytes) == nil ? .noResource : nil
         } catch {
-            return true // Network failure: pass through, never veto.
+            return nil // Network failure: pass through, never veto.
         }
+    }
+
+    /// Probe one resolved address. Returns true when the stream
+    /// may be used (pass-through included), false only on positive
+    /// evidence of garbage. Never throws.
+    public static func verify(
+        _ url: URL, headers: [String: String] = [:], session: URLSession = .shared
+    ) async -> Bool {
+        await probe(url, headers: headers, session: session) == nil
     }
 }

@@ -20,11 +20,9 @@ import Foundation
 // ARE (a missing tag is a wildcard - the tag only disambiguates
 // when both sides carry one).
 //
-// Pinyin is NOT implemented: matching by characters already works
-// for CJK titles (normalize keeps CJK letters), and a pinyin table
-// would be a large static asset for a marginal gain. A query in
-// pinyin ("qingtian") still matches nothing - documented, not
-// silently claimed.
+// Pinyin (1.0.42, Yingxia `MusicMatching.pinyin`): a query in
+// pinyin ("qingtian") matches a Chinese title, via
+// `StringTransform .mandarinToLatin` — no asset needed.
 
 // MARK: - Brackets
 
@@ -158,30 +156,73 @@ public enum MusicMatching {
             .map { String($0) }.joined()
     }
 
+    /// Pinyin fold of a string (Yingxia `MusicMatching.pinyin`,
+    /// `MusicMatching.swift:27-35`): CJK characters become their
+    /// toneless pinyin ("晴天" → "qingtian"), Latin text passes
+    /// through unchanged. A pinyin query ("qingtian") then matches
+    /// a Chinese title. Uses `StringTransform .mandarinToLatin`
+    /// — no asset needed. When the transform is unavailable the
+    /// input is returned unchanged, so matching degrades to the
+    /// character form instead of failing.
+    public static func pinyin(_ text: String) -> String {
+        let latin = text.applyingTransform(.mandarinToLatin, reverse: false) ?? text
+        let stripped = latin.applyingTransform(.stripDiacritics, reverse: false) ?? latin
+        return stripped.lowercased().unicodeScalars
+            .filter { CharacterSet.alphanumerics.contains($0) }
+            .map { String($0) }.joined()
+    }
+
     /// Whether two tracks are the same recording: same core title,
-    /// same (normalized) first artist, and version tags that agree.
+    /// a shared artist, and version tags that agree. Yingxia
+    /// (`MusicMatching.swift:95-111`) intersects the artist SETS
+    /// — "周杰伦, 费玉清" and "周杰伦" are the same artists, not
+    /// a mismatch — and allows durations within `max(3s, 2%)`
+    /// (L91), so long tracks are not split over a fixed 3 s.
     /// Strong tags (Live, Remix, 伴奏, 翻唱, …) must be equal on
     /// both sides — a "晴天 (Live)" is NOT the studio "晴天", even
     /// though the studio side carries no tag at all. Weak tags
     /// (原唱, 完整版, 高清, 无损) are descriptors of the same
     /// recording and never disambiguate alone. Durations within
-    /// 3 s strengthen the match but are not required - catalogs
-    /// often omit them.
+    /// tolerance strengthen the match but are not required -
+    /// catalogs often omit them.
     public static func sameRecording(_ a: PlaylistTrack, _ b: PlaylistTrack) -> Bool {
-        guard normalize(a.title) == normalize(b.title),
-              !normalize(a.title).isEmpty else { return false }
-        let artistA = normalize(a.artist ?? "")
-        let artistB = normalize(b.artist ?? "")
-        guard artistA == artistB else { return false }
+        // Titles match by characters, or by pinyin fold ("晴天"
+        // == "qingtian" — a catalog may romanize a title).
+        let titleA = normalize(a.title)
+        let titleB = normalize(b.title)
+        guard !titleA.isEmpty,
+              titleA == titleB || pinyin(a.title) == pinyin(b.title) else { return false }
+        // Artist sets intersect: split on the separators catalogs
+        // use (、 ， , & / feat. / 与 / 和) and compare normalized
+        // names, so a duet listed with both artists still matches
+        // a listing with one of them. An empty side is a wildcard
+        // (a catalog that names no artist cannot contradict).
+        let artistsA = artistSet(a.artist)
+        let artistsB = artistSet(b.artist)
+        if !artistsA.isEmpty, !artistsB.isEmpty, artistsA.isDisjoint(with: artistsB) { return false }
         let tagsA = MusicVersionTag.tags(in: a.title)
         let tagsB = MusicVersionTag.tags(in: b.title)
         if tagsA.intersection(MusicVersionTag.strong) != tagsB.intersection(MusicVersionTag.strong) { return false }
         if !tagsA.isEmpty, !tagsB.isEmpty, tagsA != tagsB { return false }
         if let da = a.durationSeconds, let db = b.durationSeconds,
-           abs(da - db) > 3 {
+           abs(da - db) > max(3, 0.02 * max(da, db)) {
             return false
         }
         return true
+    }
+
+    /// The normalized artist names in an artist string, split on
+    /// the separators catalogs use. "周杰伦, 费玉清" → {"周杰伦",
+    /// "费玉清"}; a single name → one element; nil/empty → empty.
+    public static func artistSet(_ artist: String?) -> Set<String> {
+        guard let artist, !artist.isEmpty else { return [] }
+        let separators = CharacterSet(charactersIn: "、，,＆&/;；")
+        let parts = artist.components(separatedBy: separators)
+            .flatMap { $0.components(separatedBy: " feat. ") }
+            .flatMap { $0.components(separatedBy: " feat ") }
+            .map { normalize($0) }
+            .filter { !$0.isEmpty }
+        return Set(parts)
     }
 
     /// Rank merged results for a query: an exact (direct) hit first
@@ -227,12 +268,20 @@ public enum MusicMatching {
     /// Whether a track is the query's direct hit: normalized title
     /// equals the normalized query, or starts with it (the query
     /// "晴天" hits "晴天 (Live)" too, but the plain "晴天" ranks
-    /// ahead of it by tag agreement in `sameRecording`).
+    /// ahead of it by tag agreement in `sameRecording`). A pinyin
+    /// query ("qingtian") hits the same way, via the pinyin fold.
     public static func isDirectHit(_ track: PlaylistTrack, query: String) -> Bool {
         let wanted = normalize(query)
         guard !wanted.isEmpty else { return false }
         let title = normalize(track.title)
-        return title == wanted || title.hasPrefix(wanted)
+        if title == wanted || title.hasPrefix(wanted) { return true }
+        // Pinyin: a Latin query matches a CJK title through its
+        // pinyin fold ("qingtian" hits "晴天"). No early-out when
+        // the query is already pinyin — the title still needs
+        // its own pinyin fold compared.
+        let titlePinyin = pinyin(track.title)
+        let wantedPinyin = pinyin(query)
+        return titlePinyin == wantedPinyin || titlePinyin.hasPrefix(wantedPinyin)
     }
 
     /// Merge per-catalog result lists: the same recording found on

@@ -313,21 +313,33 @@ public final class InnerTubeClient: Sendable {
     /// visitorData; a persistent bot-check throws `.botCheck` and
     /// the caller skips the track like any unresolvable one.
     public func searchVideo(query: String) async throws -> String? {
+        let candidates = try await searchVideoCandidates(query: query)
+        return candidates.first?.videoId
+    }
+
+    /// The video results of a search, as tracks (video id, title,
+    /// channel, duration): the Spotify→YouTube match (1.0.42)
+    /// verifies these against the Spotify track with
+    /// `MusicMatching.sameRecording` instead of trusting the
+    /// first result blind. Same request + bot-check retry as
+    /// `searchVideo` — that method now just takes the first
+    /// candidate.
+    public func searchVideoCandidates(query: String) async throws -> [PlaylistTrack] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard !trimmed.isEmpty else { return [] }
         var visitorData = await visitorDataCache.cached()
         if visitorData == nil {
             visitorData = try await visitorDataCache.refresh(session: session)
         }
         do {
-            return try await searchVideoAttempt(query: trimmed, visitorData: visitorData)
+            return try await searchVideoCandidatesAttempt(query: trimmed, visitorData: visitorData)
         } catch let error as PlaylistError where error == .botCheck {
             let fresh = try await visitorDataCache.refresh(session: session)
-            return try await searchVideoAttempt(query: trimmed, visitorData: fresh)
+            return try await searchVideoCandidatesAttempt(query: trimmed, visitorData: fresh)
         }
     }
 
-    private func searchVideoAttempt(query: String, visitorData: String?) async throws -> String? {
+    private func searchVideoCandidatesAttempt(query: String, visitorData: String?) async throws -> [PlaylistTrack] {
         var client: [String: Any] = [
             "clientName": "WEB",
             "clientVersion": Self.webClientVersion,
@@ -342,7 +354,41 @@ public final class InnerTubeClient: Sendable {
             body: ["context": ["client": client], "query": query],
             headers: headers
         )
-        return Self.firstVideoId(in: response)
+        return Self.videoCandidates(in: response)
+    }
+
+    /// Every `videoRenderer` in a search response, in order
+    /// (first 10): title + channel + duration, as tracks.
+    /// Pure, so tests can cover it without network.
+    static func videoCandidates(in root: Any) -> [PlaylistTrack] {
+        guard let root = root as? [String: Any] else { return [] }
+        var out: [PlaylistTrack] = []
+        if let sections = ((root["contents"] as? [String: Any])?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
+            for section in sections {
+                if let items = (section["itemSectionRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
+                    for item in items {
+                        if let renderer = item["videoRenderer"] as? [String: Any],
+                           let track = Self.parseSearchRenderer(renderer) {
+                            out.append(track)
+                            if out.count >= 10 { return out }
+                        }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /// One search `videoRenderer` as a track: title, channel
+    /// (`longBylineText`, else `shortBylineText`), duration
+    /// (`lengthText`, nil for live/upcoming).
+    static func parseSearchRenderer(_ renderer: [String: Any]) -> PlaylistTrack? {
+        guard let videoId = renderer["videoId"] as? String, !videoId.isEmpty else { return nil }
+        guard let title = runsText((renderer["title"] as? [String: Any])), !title.isEmpty else { return nil }
+        let artist = runsText((renderer["longBylineText"] as? [String: Any]))
+            ?? runsText((renderer["shortBylineText"] as? [String: Any]))
+        let duration = parseDurationText((renderer["lengthText"] as? [String: Any])?["simpleText"] as? String)
+        return PlaylistTrack(videoId: videoId, title: title, artist: artist, durationSeconds: duration, coverURLString: nil)
     }
 
     /// The first video result of a search response: the structured

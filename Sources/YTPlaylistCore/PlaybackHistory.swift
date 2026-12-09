@@ -8,13 +8,17 @@ import Foundation
 // changes, pauses, or stops; the home view shows the recent list
 // ("最近播放") and a track with a saved position resumes from it
 // instead of from the start — unless the position is within the
-// first 10 s (a fresh start anyway) or the last 10 s (the track
-// was effectively finished).
+// first 1 s (a fresh start anyway) or the track is finished
+// (within 1 s of its end, so it restarts from 0).
 //
 // Persisted as one JSON file in the module's data directory, the
 // same pattern as FavoritesStore (atomic write, ISO-8601 dates, a
 // corrupt file reads as empty). Only identity + metadata + a
-// position are stored — never an audio URL.
+// position are stored — never an audio URL. The resume rules are
+// Yingxia's (`PlaybackHistoryEntry`, `PlaybackHistory.swift:
+// 157-168`): a position past 1 s resumes, a finished track
+// (within 1 s of its end) restarts from 0, and a track barely
+// started has no resume point.
 
 /// One history entry: the track, where it stopped, when it was
 /// last played.
@@ -67,17 +71,16 @@ public struct PlaybackResumePoint: Codable, Sendable, Equatable {
         tracks.indices.contains(currentIndex) ? tracks[currentIndex] : nil
     }
 
-    /// Whether this point is a real resume point — the same
-    /// Phase-4 rule as `PlaybackHistoryStore.resumePosition`:
-    /// past 10 s, and not within the last 10 s of the track (a
-    /// finished track has no resume point, so the continue card
-    /// hides once the queue's last track ends).
+    /// Whether this point is a real resume point: Yingxia shows
+    /// the Continue card whenever a point exists and no track is
+    /// playing (`MusicView.swift:355` — `store.music.track == nil
+    /// ? library.resumePoint : nil`), with no position gate — a
+    /// point at 0 (the queue ended, then the listener stopped)
+    /// restarts the last track from the top, and a point a few
+    /// seconds in resumes there. The only thing that hides the
+    /// card is an empty queue.
     public var isResumable: Bool {
-        guard position > 10, let track = currentTrack else { return false }
-        if let duration = track.durationSeconds, position > duration - 10 {
-            return false
-        }
-        return true
+        currentTrack != nil
     }
 }
 
@@ -120,16 +123,18 @@ public actor PlaybackHistoryStore {
     }
 
     /// The saved resume position for a track, or nil when there
-    /// is none (or it is not a resumable one: within the first
-    /// 10 s, or within the last 10 s of the track).
+    /// is none. Yingxia's rule (`PlaybackHistoryEntry`,
+    /// `PlaybackHistory.swift:157-168`): a finished track
+    /// (`position >= duration - 1`) resumes from 0, and a track
+    /// barely started (`position <= 1`) has no resume point.
     public func resumePosition(for track: PlaylistTrack) -> Double? {
         let key = Self.trackKey(track)
         guard let entry = load().entries.first(where: { Self.trackKey($0.track) == key }) else {
             return nil
         }
         let position = entry.lastPositionSeconds
-        guard position > 10 else { return nil }
-        if let duration = track.durationSeconds, position > duration - 10 {
+        guard position > 1 else { return nil }
+        if let duration = track.durationSeconds, position >= duration - 1 {
             return nil
         }
         return position

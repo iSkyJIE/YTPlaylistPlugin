@@ -73,26 +73,39 @@ public struct PlaybackQueue: Sendable {
         return tracks[currentIndex]
     }
 
+    /// Whether a next track exists to move to: a later track in
+    /// play order, or — with Repeat All and more than one track —
+    /// the first again. Repeat One does NOT hold Next back (Yingxia
+    /// `MusicQueue.nextIndex`, `MusicQueue.swift:178-182`: "Repeat
+    /// One doesn't hold Next back, as in Music: Next moves on, and
+    /// the song it moves to is the one that repeats") — at the
+    /// last track with Repeat One there is nowhere to move to.
     public var hasNext: Bool {
-        repeatMode != .off || orderPosition + 1 < order.count
+        orderPosition + 1 < order.count || (repeatMode == .all && tracks.count > 1)
     }
 
+    /// Whether a previous track exists: an earlier track in play
+    /// order, or — with Repeat All and more than one track — the
+    /// last again (Yingxia `MusicQueue.previousIndex`, :186-189).
     public var hasPrevious: Bool {
-        repeatMode != .off || orderPosition > 0
+        orderPosition > 0 || (repeatMode == .all && tracks.count > 1)
     }
 
     /// Advance. Returns the new current track, or `nil` at the end when
-    /// repeat is off (playback stops).
+    /// repeat is off (playback stops). With Repeat One, Next still
+    /// moves on to the next song — only the song's END replays it
+    /// (Yingxia `MusicQueue.nextIndex`: Repeat One doesn't hold
+    /// Next back; at the last track there is no next, so it
+    /// returns nil there too).
     @discardableResult
     public mutating func next() -> PlaylistTrack? {
         guard !tracks.isEmpty else { return nil }
-        if repeatMode == .one { return currentTrack }
         let nextPosition = orderPosition + 1
         if nextPosition < order.count {
             currentIndex = order[nextPosition]
             return currentTrack
         }
-        if repeatMode == .all {
+        if repeatMode == .all && tracks.count > 1 {
             currentIndex = order[0]
             return currentTrack
         }
@@ -100,7 +113,10 @@ public struct PlaybackQueue: Sendable {
     }
 
     /// Go back. Returns the new current track, or `nil` at the start
-    /// when repeat is off.
+    /// when repeat is off. With Repeat All and more than one track
+    /// it wraps to the last (Yingxia `MusicQueue.previousIndex`,
+    /// `MusicQueue.swift:186-189` — the wrap needs more than one
+    /// track; a single track has nowhere to go back to).
     @discardableResult
     public mutating func previous() -> PlaylistTrack? {
         guard !tracks.isEmpty else { return nil }
@@ -109,7 +125,7 @@ public struct PlaybackQueue: Sendable {
             currentIndex = order[previousPosition]
             return currentTrack
         }
-        if repeatMode == .all {
+        if repeatMode == .all && tracks.count > 1 {
             currentIndex = order[order.count - 1]
             return currentTrack
         }
@@ -175,6 +191,15 @@ public struct PlaybackQueue: Sendable {
         } else {
             order = Array(tracks.indices)
         }
+    }
+
+    /// Set shuffle directly (1.0.42, for the lock-screen
+    /// `changeShuffleMode` remote command): a no-op when already
+    /// in that state, otherwise the same current-first toggle as
+    /// `toggleShuffle()`.
+    public mutating func setShuffling(_ enabled: Bool) {
+        guard enabled != isShuffling else { return }
+        toggleShuffle()
     }
 
     /// Cycle repeat off -> all -> one -> off.

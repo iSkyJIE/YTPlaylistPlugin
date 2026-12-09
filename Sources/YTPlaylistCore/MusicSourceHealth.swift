@@ -8,12 +8,16 @@ import FoundationNetworking
 //
 // Per-source health: whether each catalog platform and each
 // channel last answered, how often it failed in a row, and how
-// long it stays cooled down. Cooling follows Yingxia: 60 s,
-// doubling on each consecutive counting failure, capped at
-// 30 minutes. Only `countsAgainstChannel` errors (rate limit,
-// upstream risk, auth, timeout, bad response) count — a song a
-// channel simply lacks, a cancellation, or the device being
-// offline never counts (see `SourceError.countsAgainstChannel`).
+// long it stays cooled down. Cooling follows Yingxia
+// (`MusicSourceHealth.swift:80-91`): a single timeout / bad
+// answer is only noted — the cooldown starts at the second
+// consecutive counting failure — then 60 s, doubling on each
+// further failure, capped at 30 minutes; `.upstreamRisk` cools
+// at least 10 minutes. Only `countsAgainstChannel` errors (rate
+// limit, upstream risk, auth, timeout, bad response) count — a
+// song a channel simply lacks, a cancellation, or the device
+// being offline never counts (see
+// `SourceError.countsAgainstChannel`).
 //
 // Health is persisted (`source-health.json` in the module's data
 // directory, same pattern as FavoritesStore) so a restart does
@@ -102,9 +106,15 @@ public actor SourceHealthStore {
     }
 
     /// Record a failure. Only counting errors (see
-    /// `SourceError.countsAgainstChannel`) raise the streak and
-    /// set a cooldown; other errors only stamp the check time
-    /// and mark the last outcome false.
+    /// `SourceError.countsAgainstChannel`) raise the streak; a
+    /// cooldown starts at the SECOND consecutive counting
+    /// failure (Yingxia `MusicSourceHealth.swift:80-91`: a
+    /// single timeout / bad answer is only noted, cooling
+    /// starts at the second), and `.upstreamRisk` cools at
+    /// least 10 minutes (Yingxia L28 `riskCooldown`), because
+    /// retrying a risk-flagged upstream soon never helps.
+    /// Other errors only stamp the check time and mark the
+    /// last outcome false.
     public func recordFailure(_ key: String, error: SourceError, now: Date = Date()) throws {
         var health = load()
         var record = health.records[key] ?? SourceHealthRecord()
@@ -112,8 +122,13 @@ public actor SourceHealthStore {
         record.lastChecked = now
         if error.countsAgainstChannel {
             record.consecutiveFailures += 1
-            record.cooldownUntil = now.addingTimeInterval(
-                SourceHealthRecord.cooldown(forFailures: record.consecutiveFailures))
+            if record.consecutiveFailures >= 2 {
+                var seconds = SourceHealthRecord.cooldown(forFailures: record.consecutiveFailures)
+                if error == .upstreamRisk {
+                    seconds = max(seconds, 10 * 60)
+                }
+                record.cooldownUntil = now.addingTimeInterval(seconds)
+            }
         }
         health.records[key] = record
         try save(health)
@@ -139,55 +154,7 @@ public actor SourceHealthStore {
     }
 }
 
-// MARK: - Probing
-
-/// The outcome of one probe: did the source answer, and how
-/// long did it take.
-public struct HealthProbeResult: Sendable {
-    public var ok: Bool
-    public var latency: TimeInterval
-
-    public init(ok: Bool, latency: TimeInterval) {
-        self.ok = ok
-        self.latency = latency
-    }
-}
-
-public enum SourceHealthProbe {
-    /// The probe query: an artist whose songs exist on all four
-    /// catalogs. This is a health-check query, not user content —
-    /// it never appears in a playlist.
-    public static let probeQuery = "周杰伦"
-
-    /// Probe a catalog: search the probe query, ok when it returns
-    /// at least one track.
-    public static func probeCatalog(
-        _ catalog: any MusicCatalogSource, session: URLSession = .shared
-    ) async -> HealthProbeResult {
-        let start = Date()
-        do {
-            let tracks = try await catalog.search(probeQuery, page: 1)
-            return HealthProbeResult(ok: !tracks.isEmpty, latency: Date().timeIntervalSince(start))
-        } catch {
-            return HealthProbeResult(ok: false, latency: Date().timeIntervalSince(start))
-        }
-    }
-
-    /// Probe one channel provider: resolve a song ID the catalog
-    /// just returned. Ok when the provider answers with a usable
-    /// address. `songID`/`platform` come from a live catalog
-    /// search, never from a hardcoded ID.
-    public static func probeChannel(
-        _ provider: any MusicStreamProvider, songID: String, platform: MusicPlatform,
-        quality: MusicAudioQuality = .standard, key: String = ""
-    ) async -> HealthProbeResult {
-        let start = Date()
-        do {
-            let stream = try await provider.resolve(songID, platform: platform, quality: quality, key: key)
-            let ok = stream.url.host != nil
-            return HealthProbeResult(ok: ok, latency: Date().timeIntervalSince(start))
-        } catch {
-            return HealthProbeResult(ok: false, latency: Date().timeIntervalSince(start))
-        }
-    }
-}
+// NOTE (1.0.42): the `SourceHealthProbe` helper that used to live here is deleted. It was
+// invented — Yingxia has no health probe (`MusicSourceHealth` is purely record-based) — and
+// nothing in the plugin called it: no UI, no call sites. Health is recorded from real
+// resolves and searches only (see `recordSuccess` / `recordFailure` above).

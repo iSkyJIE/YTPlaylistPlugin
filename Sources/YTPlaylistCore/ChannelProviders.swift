@@ -391,7 +391,9 @@ public struct XinghaiProvider: MusicStreamProvider {
 /// answer is a base64 blob: three magic bytes, one offset byte,
 /// then JSON with each byte shifted by the offset less a key byte —
 /// unscrambled here (the key is the public web-player scrambling
-/// key published in Yingxia's open-source repo, not a credential).
+/// key as published in the subscription's resolver script
+/// `music.3ff1ea8db53c6223.js` — it is not in Yingxia's Swift
+/// repo — and it is a format key, not a credential).
 /// The endpoint always answers the 128 kbps tier; higher tiers are
 /// the same file under a different folder/extension, verified with
 /// a HEAD request before use.
@@ -403,8 +405,8 @@ public struct MiguProvider: MusicStreamProvider {
     public init(session: URLSession = .shared) { self.session = session }
 
     /// The scrambling key for the listen-url answer (public constant
-    /// from Migu's web player, published in Yingxia's open-source
-    /// repo — a format key, not a credential).
+    /// from Migu's web player, as published in the subscription's
+    /// resolver script — a format key, not a credential).
     static let scrambleKey = "Jk8qzuePiJ1qE3mDYhLQ3T73DtDoAhLP"
 
     /// Tier folders/extensions, best first; the answer is always the

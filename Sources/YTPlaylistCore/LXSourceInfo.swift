@@ -159,13 +159,18 @@ extension LXSourceInfo {
             case .standard: return .q128k
             }
         }
+        // Yingxia falls back to "320k" when a source declares none
+        // of the four tiers for lossless (`MusicLXSources.swift:67-78`):
+        // the source is still usable at 320k instead of being
+        // skipped outright.
         let order: [LXQuality]
         switch requested {
         case .lossless: order = [.flac, .flac24bit, .q320k, .q128k]
         case .high: order = [.q320k, .q128k]
         case .standard: order = [.q128k]
         }
-        return order.first { declared.contains($0) }
+        if let found = order.first(where: { declared.contains($0) }) { return found }
+        return requested == .lossless ? .q320k : nil
     }
 }
 
@@ -184,12 +189,15 @@ public enum LXMusicInfo {
     public static func build(track: PlaylistTrack, platform: MusicPlatform) -> [String: Any] {
         guard let key = LXSourceKey.key(for: platform) else { return [:] }
         let songID = track.songID(for: platform) ?? track.videoId
+        // Yingxia `lx.js` L82-106: `singer` joins the artists with
+        // "、", `albumName` is the track's album (not ""), and
+        // `interval` is always "MM:SS".
         var info: [String: Any] = [
             "source": key.rawValue,
             "songmid": songID,
             "name": track.title,
             "singer": track.artist ?? "",
-            "albumName": "",
+            "albumName": track.album ?? "",
             "img": track.coverURLString ?? "",
             "interval": intervalString(track.durationSeconds),
             "types": [String](),
@@ -213,18 +221,13 @@ public enum LXMusicInfo {
         return info
     }
 
-    /// `"MM:SS"` (or `"H:MM:SS"` past an hour), or `""` with no
-    /// duration. Pure, tested.
+    /// `"MM:SS"` always (Yingxia `lx.js` L98-101: `%02d:%02d`
+    /// on the total minutes — even past an hour), or `""` with
+    /// no duration. Pure, tested.
     public static func intervalString(_ seconds: Double?) -> String {
         guard let seconds, seconds.isFinite, seconds > 0 else { return "" }
         let total = Int(seconds)
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let secs = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, secs)
-        }
-        return String(format: "%d:%02d", minutes, secs)
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 
