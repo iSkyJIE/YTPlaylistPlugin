@@ -16,10 +16,10 @@ import FoundationNetworking
 // metadata section.
 //
 // The source is Apple's public iTunes Search API — anonymous, no
-// key, no login. Storefronts differ: the Taiwan store answers
-// Chinese music, the US store Western music, so a search tries TW
-// first and falls back to US when it comes back empty (verified
-// live 2026-12-07: "周杰伦 晴天" returns 0 in CN/US and 2 in TW).
+// key, no login. Storefronts are tried by UI language (Yingxia:
+// cn/tw/jp/kr/us): Chinese music is tried in CN first, then TW,
+// then US (verified live 2026-12-07: "周杰伦 晴天" returns 0 in
+// CN/US and 2 in TW — an empty storefront falls through to the next).
 
 /// One metadata record from Apple Music (iTunes Search API).
 public struct AppleMusicMetadata: Identifiable, Hashable, Sendable {
@@ -105,9 +105,20 @@ public struct AppleMusicCatalog: Sendable {
     static let timeout: TimeInterval = 6
     static let searchEndpoint = URL(string: "https://itunes.apple.com/search")!
     static let lookupEndpoint = URL(string: "https://itunes.apple.com/lookup")!
-    /// Storefronts tried in order: Taiwan answers Chinese music,
-    /// the US store Western music.
-    public static let countries = ["TW", "US"]
+    /// Storefronts tried in order, by UI language (Yingxia
+    /// `AppleMusicCatalog`: cn/tw/jp/kr/us by language). Chinese
+    /// music is tried in CN first, then TW — CN answers empty
+    /// for some queries (verified live 2026-12-07: "周杰伦 晴天"
+    /// returns 0 in CN/US and 2 in TW), and an empty storefront
+    /// simply falls through to the next.
+    public static var storefronts: [String] {
+        switch Locale.current.language.languageCode?.identifier {
+        case "zh": return ["CN", "TW", "US"]
+        case "ja": return ["JP", "TW", "US"]
+        case "ko": return ["KR", "TW", "US"]
+        default: return ["TW", "US"]
+        }
+    }
     public static let pageSize = 25
 
     public init(session: URLSession = .shared) { self.session = session }
@@ -126,7 +137,7 @@ public struct AppleMusicCatalog: Sendable {
 
     /// Artist metadata for a query.
     public func searchArtists(_ query: String) async throws -> [MusicArtist] {
-        for country in Self.countries {
+        for country in Self.storefronts {
             let results = try await searchArtists(query, country: country)
             if !results.isEmpty { return results }
         }
@@ -135,7 +146,7 @@ public struct AppleMusicCatalog: Sendable {
 
     /// The tracks of an album (lookup by collection ID).
     public func albumTracks(collectionID: String) async throws -> [AppleMusicMetadata] {
-        for country in Self.countries {
+        for country in Self.storefronts {
             let tracks = try await lookup(id: collectionID, entity: "song", country: country, kind: .song)
             if !tracks.isEmpty { return tracks }
         }
@@ -144,7 +155,7 @@ public struct AppleMusicCatalog: Sendable {
 
     /// An artist's albums (lookup by artist ID).
     public func artistAlbums(artistID: String) async throws -> [AppleMusicMetadata] {
-        for country in Self.countries {
+        for country in Self.storefronts {
             let albums = try await lookup(id: artistID, entity: "album", country: country, kind: .album)
             if !albums.isEmpty { return albums }
         }
@@ -152,7 +163,7 @@ public struct AppleMusicCatalog: Sendable {
     }
 
     private func search(_ query: String, entity: String, kind: AppleMusicMetadata.Kind) async throws -> [AppleMusicMetadata] {
-        for country in Self.countries {
+        for country in Self.storefronts {
             var components = URLComponents(url: Self.searchEndpoint, resolvingAgainstBaseURL: false)!
             components.queryItems = [
                 URLQueryItem(name: "term", value: query),
@@ -191,12 +202,38 @@ public struct AppleMusicCatalog: Sendable {
     }
 
     private func fetchMetadata(url: URL, kind: AppleMusicMetadata.Kind, skipFirst: Bool = false) async throws -> [AppleMusicMetadata] {
+        // Per-run answer cache (Yingxia caches Apple answers
+        // per run): the same album/artist page opened twice in
+        // one run must not re-fetch. Keyed by the full request
+        // URL; in-memory only, never persisted.
+        if let cached = Self.cache[url.absoluteString] {
+            return Self.dropFirstIfNeeded(cached, skipFirst: skipFirst)
+        }
         let (data, response) = try await session.fetchData(from: url)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw SourceError.invalidResponse("Apple Music HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)")
         }
-        return try Self.parseSearch(data, kind: kind, skipFirst: skipFirst)
+        let parsed = try Self.parseSearch(data, kind: kind, skipFirst: false)
+        Self.cache[url.absoluteString] = parsed
+        return Self.dropFirstIfNeeded(parsed, skipFirst: skipFirst)
     }
+
+    /// The lookup endpoints return the looked-up record first,
+    /// then its children — drop it when `skipFirst` is set. Kept
+    /// separate so the cache stores the full answer.
+    private static func dropFirstIfNeeded(_ parsed: [AppleMusicMetadata], skipFirst: Bool) -> [AppleMusicMetadata] {
+        skipFirst && !parsed.isEmpty ? Array(parsed.dropFirst()) : parsed
+    }
+
+    /// In-memory per-run cache, keyed by request URL. Guarded by
+    /// a lock: the catalog is a value type created fresh at every
+    /// call site, so the cache must live on the type itself.
+    private static var cache: [String: [AppleMusicMetadata]] {
+        get { cacheLock.lock(); defer { cacheLock.unlock() }; return _cache }
+        set { cacheLock.lock(); defer { cacheLock.unlock() }; _cache = newValue }
+    }
+    private static var _cache: [String: [AppleMusicMetadata]] = [:]
+    private static let cacheLock = NSLock()
 
     private func fetchArtists(url: URL) async throws -> [MusicArtist] {
         let (data, response) = try await session.fetchData(from: url)

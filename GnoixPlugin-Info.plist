@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>FMWK</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.41</string>
+	<string>1.0.42</string>
 	<key>CFBundleVersion</key>
-	<string>1.0.41</string>
+	<string>1.0.42</string>
 	<key>GnoixPluginAPIVersion</key>
 	<integer>1</integer>
 	<key>GnoixPluginAuthor</key>
@@ -33,6 +33,6 @@
 	<key>GnoixPluginName</key>
 	<string>Aloha</string>
 	<key>MinimumOSVersion</key>
-	<string>16.0</string>
+	<string>17.0</string>
 </dict>
 </plist>

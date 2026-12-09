@@ -275,7 +275,7 @@ final class SourceResolverTests: XCTestCase {
                 FakeProvider(id: "vkeys", platforms: [.qq], result: .success(Self.stream("https://example.com/garbage", provider: "vkeys"))),
             ],
             order: [MusicRoutes.Route(.qq, "vkeys")],
-            verifier: { _, _ in false }
+            verifier: { _, _ in .noResource }
         )
         do {
             _ = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
@@ -287,13 +287,33 @@ final class SourceResolverTests: XCTestCase {
         }
     }
 
+    func testVerifierRateLimitedVeto() async throws {
+        // A 429 veto is `.rateLimited`, not `.noResource` — the
+        // channel is limiting, and the health record counts it.
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "vkeys", platforms: [.qq], result: .success(Self.stream("https://example.com/ok.mp3", provider: "vkeys"))),
+            ],
+            order: [MusicRoutes.Route(.qq, "vkeys")],
+            verifier: { _, _ in .rateLimited(until: nil) }
+        )
+        do {
+            _ = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
+            XCTFail("a rate-limited stream must throw")
+        } catch let error as SourceError {
+            XCTAssertEqual(error, .rateLimited(until: nil))
+        } catch {
+            XCTFail("wrong error type: \(error)")
+        }
+    }
+
     func testVerifierPassLetsTheStreamThrough() async throws {
         let resolver = SourceResolver(
             providers: [
                 FakeProvider(id: "vkeys", platforms: [.qq], result: .success(Self.stream("https://example.com/ok.mp3", provider: "vkeys"))),
             ],
             order: [MusicRoutes.Route(.qq, "vkeys")],
-            verifier: { _, _ in true }
+            verifier: { _, _ in nil }
         )
         let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/ok.mp3")

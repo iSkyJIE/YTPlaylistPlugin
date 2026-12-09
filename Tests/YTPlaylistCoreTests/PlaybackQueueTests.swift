@@ -32,13 +32,42 @@ final class PlaybackQueueTests: XCTestCase {
         XCTAssertEqual(queue.previous()?.title, "Track 1", "previous wraps to the last track")
     }
 
-    func testRepeatOneStays() {
+    func testRepeatOneNextMovesOn() {
         var queue = PlaybackQueue(tracks: tracks(3))
         queue.cycleRepeatMode()
         queue.cycleRepeatMode() // off -> all -> one
         XCTAssertEqual(queue.repeatMode, .one)
-        XCTAssertEqual(queue.next()?.title, "Track 0")
-        XCTAssertEqual(queue.next()?.title, "Track 0")
+        // Repeat One doesn't hold Next back (Yingxia
+        // `MusicQueue.nextIndex`): Next moves on, and the song it
+        // moves to is the one that repeats.
+        XCTAssertEqual(queue.next()?.title, "Track 1")
+        XCTAssertEqual(queue.next()?.title, "Track 2")
+        // At the last track there is nowhere to move to.
+        XCTAssertNil(queue.next(), "repeat one: no next past the last track")
+        XCTAssertEqual(queue.currentTrack?.title, "Track 2")
+        XCTAssertFalse(queue.hasNext)
+    }
+
+    func testRepeatOneHasNextMidQueue() {
+        var queue = PlaybackQueue(tracks: tracks(3))
+        queue.cycleRepeatMode()
+        queue.cycleRepeatMode() // off -> all -> one
+        XCTAssertTrue(queue.hasNext)
+        XCTAssertFalse(queue.hasPrevious)
+        _ = queue.next()
+        XCTAssertTrue(queue.hasNext)
+        XCTAssertTrue(queue.hasPrevious)
+    }
+
+    func testRepeatAllSingleTrackHasNoWrap() {
+        // Yingxia `nextIndex`/`previousIndex` only wrap with more
+        // than one track.
+        var queue = PlaybackQueue(tracks: tracks(1))
+        queue.cycleRepeatMode() // off -> all
+        XCTAssertNil(queue.next())
+        XCTAssertNil(queue.previous())
+        XCTAssertFalse(queue.hasNext)
+        XCTAssertFalse(queue.hasPrevious)
     }
 
     func testShuffleKeepsCurrentFirstAndCoversAll() {

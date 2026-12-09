@@ -29,14 +29,23 @@ struct LikedSongsView: View {
     @ObservedObject var viewModel: AlohaViewModel
     @State private var filter = ""
 
-    /// Liked songs matching the search field (title or artist).
+    /// Liked songs matching the search field. Yingxia
+    /// `MusicTrack.matches` (`MusicModels.swift:86-92`): every
+    /// word of the query must appear somewhere in the title,
+    /// the album, or the artists — so "周杰伦 稻香" and a
+    /// bare album name both find the track.
     private var filteredTracks: [PlaylistTrack] {
         let text = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return viewModel.favorites.tracks }
-        let wanted = SourcedSearch.normalize(text)
+        let words = SourcedSearch.normalize(text).split(separator: " ").map(String.init)
+        guard !words.isEmpty else { return viewModel.favorites.tracks }
         return viewModel.favorites.tracks.filter { track in
-            SourcedSearch.normalize(track.title).contains(wanted)
-                || (track.artist.map { SourcedSearch.normalize($0).contains(wanted) } ?? false)
+            let haystack = [
+                SourcedSearch.normalize(track.title),
+                track.album.map { SourcedSearch.normalize($0) } ?? "",
+                track.artist.map { SourcedSearch.normalize($0) } ?? "",
+            ].joined(separator: " ")
+            return words.allSatisfy { haystack.contains($0) }
         }
     }
 
@@ -64,8 +73,7 @@ struct LikedSongsView: View {
                         .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
                         .disabled(filteredTracks.isEmpty)
                         Button {
-                            playFiltered(from: 0)
-                            viewModel.player.toggleShuffle()
+                            playShuffledFiltered()
                         } label: {
                             Label(L.string("collection.shuffle"), systemImage: "shuffle")
                         }
@@ -126,6 +134,16 @@ struct LikedSongsView: View {
                                     } label: {
                                         Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
                                     }
+                                }
+                                Button {
+                                    viewModel.player.playNext(track: track)
+                                } label: {
+                                    Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+                                }
+                                Button {
+                                    viewModel.player.enqueue(track: track)
+                                } label: {
+                                    Label(L.string("search.enqueue"), systemImage: "text.append")
                                 }
                             }
                     }
@@ -194,6 +212,22 @@ struct LikedSongsView: View {
             source: filteredTracks.first?.source
         )
         viewModel.player.play(playlist: playlist, at: index)
+    }
+
+    /// Shuffle play of the filtered liked songs (1.0.42): the
+    /// whole list is shuffled, first track random — Yingxia
+    /// `MusicQueue.shuffled(tracks)` (`MusicQueue.swift:22-26`).
+    private func playShuffledFiltered() {
+        guard !filteredTracks.isEmpty else { return }
+        let playlist = SavedPlaylist(
+            playlistId: "favorites",
+            title: L.string("home.likedSongs"),
+            sourceInput: "",
+            isComplete: true,
+            tracks: filteredTracks,
+            source: filteredTracks.first?.source
+        )
+        viewModel.player.playShuffled(playlist: playlist)
     }
 }
 

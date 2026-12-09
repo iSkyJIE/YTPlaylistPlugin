@@ -42,22 +42,35 @@ import FoundationNetworking
 public struct LyricLine: Codable, Sendable, Equatable {
     public var time: Double
     public var text: String
+    /// Explicit end of a TTML/YRC/QRC line; absent in legacy LRC
+    /// downloads (Yingxia `MusicLyricLine.endTime`).
+    public var endTime: Double?
+    /// Translation line, matched from the catalog's translation
+    /// lyric (QQ `trans`, NetEase `tlyric`) by nearest time
+    /// (Yingxia `MusicLyricLine.translation`).
+    public var translation: String?
     /// Word timings inside the line, in order. Empty for plain LRC.
     public var words: [LyricWord]
 
-    public init(time: Double, text: String, words: [LyricWord] = []) {
+    public init(time: Double, text: String, endTime: Double? = nil, translation: String? = nil, words: [LyricWord] = []) {
         self.time = time
         self.text = text
+        self.endTime = endTime
+        self.translation = translation
         self.words = words
     }
 }
 
 public struct LyricWord: Codable, Sendable, Equatable {
     public var time: Double
+    /// Explicit end of the word (YRC/QRC); absent in LRC, where a
+    /// word ends when the next one starts.
+    public var endTime: Double?
     public var text: String
 
-    public init(time: Double, text: String) {
+    public init(time: Double, endTime: Double? = nil, text: String) {
         self.time = time
+        self.endTime = endTime
         self.text = text
     }
 }
@@ -72,11 +85,16 @@ public struct Lyrics: Codable, Sendable, Equatable {
     public var sourceLabel: String
     /// True for a user-pasted/corrected lyric from the mirror store.
     public var isMirrored: Bool
+    /// False for unsynced lyrics (plain text, every line at time
+    /// 0 — Yingxia `MusicLyrics.synced`): the panel shows them
+    /// without a highlight or auto-scroll.
+    public var synced: Bool
 
-    public init(lines: [LyricLine], sourceLabel: String, isMirrored: Bool = false) {
+    public init(lines: [LyricLine], sourceLabel: String, isMirrored: Bool = false, synced: Bool = true) {
         self.lines = lines
         self.sourceLabel = sourceLabel
         self.isMirrored = isMirrored
+        self.synced = synced
     }
 
     /// The line playing at `time` (the last line whose start is
@@ -101,12 +119,35 @@ public enum LyricParser {
     /// (word timings kept; the tags themselves are stripped from
     /// the displayed text). Lines are sorted by time. Pure,
     /// covered by tests.
+    ///
+    /// Yingxia's rules (`MusicLyrics.parse`,
+    /// `MusicLyrics.swift:93-133`): the `[offset:]` is
+    /// SUBTRACTED from the times (never added), clamped at 0;
+    /// text without stamps becomes unsynced lyrics (time 0)
+    /// instead of being dropped; and the opening run of credit
+    /// lines (title, "Role: Name") is stripped — catalogs open
+    /// with the title and credits as timed lines, and they are
+    /// not sung.
     public static func parseLRC(_ text: String) -> [LyricLine] {
+        parseLRCWithSync(text).lines
+    }
+
+    /// `parseLRC` plus whether the result is synced: false when
+    /// the text carried no time stamps at all (plain lines at
+    /// time 0 — Yingxia `MusicLyrics.synced`).
+    public static func parseLRCWithSync(_ text: String) -> (lines: [LyricLine], synced: Bool) {
         var offsetSeconds = 0.0
         var lines: [LyricLine] = []
+        var plain: [String] = []
         for raw in text.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespaces)
-            guard !line.isEmpty, line.hasPrefix("[") else { continue }
+            guard !line.isEmpty else { continue }
+            guard line.hasPrefix("[") else {
+                // Text without stamps: kept as an unsynced line
+                // (Yingxia keeps it; the old code dropped it).
+                plain.append(line)
+                continue
+            }
             if line.hasPrefix("[offset:") {
                 let value = line.dropFirst("[offset:".count).prefix(while: { $0 != "]" })
                 if let milliseconds = Double(value) {
@@ -133,13 +174,119 @@ public enum LyricParser {
             for time in times {
                 // Word timings are relative to the first tag; shift
                 // them with the line when a line repeats at several
-                // times (rare, but free to keep correct).
-                let shift = time - times[0]
-                let shifted = words.map { LyricWord(time: $0.time + shift, text: $0.text) }
-                lines.append(LyricLine(time: time + offsetSeconds, text: text, words: shifted))
+                // times (rare, but free to keep correct). The
+                // offset is subtracted from line and words alike,
+                // clamped at 0 (Yingxia `max(0, $0.time - offset)`).
+                let shift = time - times[0] - offsetSeconds
+                let shifted = words.map { LyricWord(time: max(0, $0.time + shift), text: $0.text) }
+                lines.append(LyricLine(time: max(0, time - offsetSeconds), text: text, words: shifted))
             }
         }
-        return lines.sorted { $0.time < $1.time }
+        if lines.isEmpty {
+            let text = plain.filter { !$0.isEmpty }
+            guard !text.isEmpty else { return ([], true) }
+            return (text.map { LyricLine(time: 0, text: $0) }, false)
+        }
+        var sorted = lines.sorted { $0.time < $1.time }
+        // Strip the opening credit run: a title line, a credit
+        // ("Role: Name"), or an empty stamp — only the opening
+        // run, ending at the first sung line (Yingxia
+        // `MusicLyrics.parse` + `isCredit`).
+        if let firstSung = sorted.firstIndex(where: { !isCredit($0.text) }), firstSung > 0 {
+            sorted.removeFirst(firstSung)
+        }
+        // Repeated empty stamps add nothing.
+        sorted = sorted.enumerated().filter { $0.offset == 0 || !($0.element.text.isEmpty && sorted[$0.offset - 1].text.isEmpty) }.map(\.element)
+        return (sorted, true)
+    }
+
+    /// A title line ("Song - Artist"), a credit ("Role: Name"),
+    /// or an empty stamp (Yingxia `MusicLyrics.isCredit`,
+    /// `MusicLyrics.swift:134-140`).
+    public static func isCredit(_ text: String) -> Bool {
+        let line = text.trimmingCharacters(in: .whitespaces)
+        if line.isEmpty || line.contains(" - ") { return true }
+        // A short head followed by a colon: "词：周杰伦", "作曲: X".
+        guard let colon = line.firstIndex(where: { $0 == ":" || $0 == "：" }) else { return false }
+        return line.distance(from: line.startIndex, to: colon) <= 16
+    }
+
+    /// Match a translation lyric (QQ `trans`, NetEase `tlyric`)
+    /// onto parsed lines: each translation line joins the
+    /// original line nearest in time, within 0.35 s (Yingxia
+    /// `MusicLyrics.parse`, `MusicLyrics.swift:110-122`).
+    /// A translation identical to its line is not attached.
+    public static func addingTranslation(_ lines: [LyricLine], translation text: String) -> [LyricLine] {
+        let (translated, _) = parseLRCWithSync(text)
+        let usable = translated.filter { !$0.text.isEmpty && $0.text != "//" }
+        guard !usable.isEmpty else { return lines }
+        return lines.map { line in
+            guard !line.text.isEmpty else { return line }
+            guard let match = usable.min(by: { abs($0.time - line.time) < abs($1.time - line.time) }),
+                  abs(match.time - line.time) < 0.35,
+                  match.text != line.text else { return line }
+            var updated = line
+            updated.translation = match.text
+            return updated
+        }
+    }
+
+    /// Parse NetEase YRC into lines with word timings (Yingxia
+    /// `MusicLyrics.parseYRC`, `MusicTimedLyrics.swift:29-77`).
+    /// A line is `[startMs,durationMs]` followed by
+    /// `(beginMs,lengthMs,0)` word segments. Strict: a malformed
+    /// line fails the whole parse (returns nil) so a broken word
+    /// timeline never surfaces as plain text full of timing
+    /// tokens — the caller falls back to the LRC text instead.
+    /// Credit lines come untimed as `[0,0](0,0,0) 作词 : …` and
+    /// are skipped (duration 0). Punctuation carries zero-length
+    /// intervals and attaches to the following sung word.
+    public static func parseYRC(_ text: String) -> [LyricLine]? {
+        guard text.utf8.count <= 1_048_576 else { return nil }
+        let linePattern = try? NSRegularExpression(pattern: #"^\[(\d+),(\d+)\]"#)
+        let wordPattern = try? NSRegularExpression(pattern: #"\((\d+),(\d+),\d+\)"#)
+        guard let linePattern, let wordPattern else { return nil }
+        var result: [LyricLine] = []
+        for raw in text.components(separatedBy: .newlines) {
+            let row = raw.trimmingCharacters(in: .whitespaces)
+            guard row.hasPrefix("[") else { continue } // YRC also includes JSON credit records.
+            let ns = row as NSString
+            guard let header = linePattern.firstMatch(in: row, range: NSRange(location: 0, length: ns.length)),
+                  let start = Double(ns.substring(with: header.range(at: 1))),
+                  let duration = Double(ns.substring(with: header.range(at: 2))),
+                  start.isFinite, duration.isFinite, (start + duration).isFinite else { return nil }
+            if duration == 0 { continue }
+            let range = NSRange(location: header.range.length, length: ns.length - header.range.length)
+            let matches = wordPattern.matches(in: row, range: range)
+            guard let first = matches.first, first.range.location == range.location else { return nil }
+            var words: [LyricWord] = []
+            var punctuation = ""
+            for (index, match) in matches.enumerated() {
+                guard let begin = Double(ns.substring(with: match.range(at: 1))),
+                      let length = Double(ns.substring(with: match.range(at: 2))),
+                      begin.isFinite, length.isFinite,
+                      (begin + length).isFinite, begin >= start, begin + length <= start + duration,
+                      words.last.map({ begin / 1000 >= $0.time }) ?? true else { return nil }
+                let textStart = NSMaxRange(match.range)
+                let textEnd = index + 1 < matches.count ? matches[index + 1].range.location : ns.length
+                let token = ns.substring(with: NSRange(location: textStart, length: textEnd - textStart))
+                if length == 0 { punctuation += token; continue }
+                words.append(LyricWord(time: begin / 1000, endTime: (begin + length) / 1000, text: punctuation + token))
+                punctuation = ""
+            }
+            guard !words.isEmpty else { return nil }
+            words[words.count - 1].text += punctuation
+            words[0].text = words[0].text.replacingOccurrences(of: #"^\s+"#, with: "", options: .regularExpression)
+            words[words.count - 1].text = words[words.count - 1].text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+            words.removeAll { $0.text.isEmpty }
+            let line = words.map(\.text).joined()
+            guard !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            result.append(LyricLine(time: start / 1000, text: line, endTime: (start + duration) / 1000, words: words))
+        }
+        guard !result.isEmpty else { return nil }
+        return result.enumerated().sorted {
+            $0.element.time == $1.element.time ? $0.offset < $1.offset : $0.element.time < $1.element.time
+        }.map(\.element)
     }
 
     /// `[mm:ss.xx]` / `[mm:ss]` → seconds, or nil.
@@ -508,15 +655,28 @@ public enum OnlineLyrics {
               let text = root.jsonString("lyric") else {
             throw SourceError.noResource
         }
-        let lines = LyricParser.parseLRC(text)
+        let (lines, synced) = LyricParser.parseLRCWithSync(text)
         guard !lines.isEmpty else { throw SourceError.noResource }
-        return Lyrics(lines: lines, sourceLabel: "QQ")
+        // QQ's `trans` is the translation lyric, matched onto the
+        // lines by nearest time (Yingxia `MusicLyrics.parse`).
+        let translated: [LyricLine]
+        if let trans = root.jsonString("trans"), !trans.isEmpty {
+            translated = LyricParser.addingTranslation(lines, translation: trans)
+        } else {
+            translated = lines
+        }
+        return Lyrics(lines: translated, sourceLabel: "QQ", synced: synced)
     }
 
     /// NetEase: `music.163.com/api/song/lyric`, `lrc.lyric` is
     /// LRC text; `yrc.lyric` (when present) is the word-timed
-    /// variant and wins. Verified live 2026-12-07
-    /// (id 2668397359, 65 lines).
+    /// variant and wins — parsed by its own YRC parser
+    /// (Yingxia `MusicLyrics.parseYRC`), never by the LRC
+    /// parser: YRC lines (`[12345,6789](0,123,0)word…`) carry
+    /// no `[mm:ss]` stamps, so the LRC parser found nothing in
+    /// them and every NetEase word-timed lyric came back empty.
+    /// A malformed YRC falls back to the LRC text. Verified live
+    /// 2026-12-07 (id 2668397359, 65 lines).
     public static func netease(songID: String, session: URLSession) async throws -> Lyrics {
         var components = URLComponents(string: "https://music.163.com/api/song/lyric")!
         components.queryItems = [
@@ -534,10 +694,23 @@ public enum OnlineLyrics {
         }
         let yrc = root.jsonDict("yrc")?.jsonString("lyric") ?? ""
         let lrc = root.jsonDict("lrc")?.jsonString("lyric") ?? ""
-        let text = yrc.isEmpty ? lrc : yrc
-        let lines = LyricParser.parseLRC(text)
+        var lines: [LyricLine]
+        var synced = true
+        if !yrc.isEmpty, let yrcLines = LyricParser.parseYRC(yrc) {
+            lines = yrcLines
+        } else {
+            let parsed = LyricParser.parseLRCWithSync(lrc)
+            lines = parsed.lines
+            synced = parsed.synced
+        }
         guard !lines.isEmpty else { throw SourceError.noResource }
-        return Lyrics(lines: lines, sourceLabel: "NetEase")
+        // NetEase's `tlyric` is the translation lyric, matched
+        // onto the lines by nearest time (Yingxia
+        // `MusicLyrics.parse`).
+        if let tlyric = root.jsonDict("tlyric")?.jsonString("lyric"), !tlyric.isEmpty {
+            lines = LyricParser.addingTranslation(lines, translation: tlyric)
+        }
+        return Lyrics(lines: lines, sourceLabel: "NetEase", synced: synced)
     }
 
     /// Kuwo: `m.kuwo.cn/newh5/singles/songinfoandlrc`, `data.lrclist`
@@ -1025,9 +1198,10 @@ public struct LyricsLoader {
     /// and version tags must match; then a usable artist signal
     /// takes the first artist-matching candidate with a close
     /// duration, while no artist signal takes the nearest by
-    /// duration within 45 s — versions of one song run long or
-    /// short, and the 3 s veto would kill them all. Nil when
-    /// nothing qualifies.
+    /// duration within Yingxia's tolerance `max(3s, 2%)`
+    /// (`MusicMatching.swift:91`) — versions of one song run
+    /// long or short, but a 45 s window matched the wrong
+    /// recording outright. Nil when nothing qualifies.
     private func bestMatch(from candidates: [PlaylistTrack], track: PlaylistTrack, catalog: any MusicCatalogSource) async -> Lyrics? {
         let gated = candidates.filter { Self.titleAndVersionMatch(track: track, candidate: $0) }
         guard !gated.isEmpty else { return nil }
@@ -1043,7 +1217,9 @@ public struct LyricsLoader {
                   let candidateDuration = candidate.durationSeconds else { return nil }
             return (candidate, abs(trackDuration - candidateDuration))
         }.sorted { $0.1 < $1.1 }
-        guard let (best, diff) = ranked.first, diff <= 45 else { return nil }
+        guard let (best, diff) = ranked.first,
+              let trackDuration = track.durationSeconds,
+              diff <= max(3, 0.02 * max(trackDuration, best.durationSeconds ?? trackDuration)) else { return nil }
         guard let songID = best.songID(for: catalog.platform) else { return nil }
         return try? await lyricFetch(catalog.platform, songID)
     }
@@ -1107,9 +1283,9 @@ public struct LyricsLoader {
     /// artist field is the uploader channel, not a singer, so
     /// there is no artist signal at all: versions of the same
     /// song run long or short, so the closest duration within
-    /// 45 s counts (the 3 s veto would kill them all). Strong
+    /// Yingxia's tolerance `max(3s, 2%)` counts. Strong
     /// version tags must agree; with a real artist signal the
-    /// durations must still agree within 3 s.
+    /// durations must still agree within the same tolerance.
     static func isLyricMatch(track: PlaylistTrack, candidate: PlaylistTrack) -> Bool {
         guard titleAndVersionMatch(track: track, candidate: candidate) else { return false }
         let signal = artistSignal(for: track)
@@ -1122,14 +1298,20 @@ public struct LyricsLoader {
             guard let da = track.durationSeconds, let db = candidate.durationSeconds else { return nil }
             return abs(da - db)
         }()
+        // Yingxia's duration tolerance (`MusicMatching.swift:91`):
+        // `max(3s, 2%)` of the longer duration.
+        let tolerance: Double = {
+            guard let da = track.durationSeconds, let db = candidate.durationSeconds else { return 3 }
+            return max(3, 0.02 * max(da, db))
+        }()
         if signal.hasSignal {
             guard artistMatches else { return false }
-            if let diff = durationDiff, diff > 3 { return false }
+            if let diff = durationDiff, diff > tolerance { return false }
             return true
         }
         // No usable artist signal: durations are the only
         // evidence, and both must be known.
-        guard let diff = durationDiff, diff <= 45 else { return false }
+        guard let diff = durationDiff, diff <= tolerance else { return false }
         return true
     }
 

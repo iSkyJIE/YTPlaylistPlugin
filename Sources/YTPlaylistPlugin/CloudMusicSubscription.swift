@@ -109,14 +109,23 @@ final class CloudMusicSubscription: ObservableObject {
         for channel in listing.channels {
             if let budget = channel.budget { budgets[channel.id] = budget }
         }
+        // LX sources share Yingxia's `lx` budget: 60 lookups per
+        // 5 minutes per source (Yingxia
+        // `MusicSourceHealth.budgets["lx"] = 60`). Without this a
+        // failing LX source was retried on every song, forever.
+        // (Per-source health is already recorded centrally by
+        // `SourceResolver.resolveOne` for every route, LX included.)
+        for provider in extraProviders where provider.id.hasPrefix("lx:") {
+            budgets[provider.id] = 60
+        }
         // The ternary form does not type-check here: the compiler
         // cannot infer the closure's parameter types through the
         // `? : nil` unification, so build it in an if/else with
         // the closure's types written out.
-        let verifier: (@Sendable (URL, [String: String]) async -> Bool)?
+        let verifier: (@Sendable (URL, [String: String]) async -> SourceError?)?
         if verifyStreams {
-            verifier = { (url: URL, headers: [String: String]) async -> Bool in
-                await MusicProber.verify(url, headers: headers)
+            verifier = { (url: URL, headers: [String: String]) async -> SourceError? in
+                await MusicProber.probe(url, headers: headers)
             }
         } else {
             verifier = nil
@@ -127,7 +136,8 @@ final class CloudMusicSubscription: ObservableObject {
             budgets: budgets,
             catalogs: catalogs,
             verifier: verifier,
-            health: health
+            health: health,
+            primaries: listing.routes.primaries
         )
     }
 }

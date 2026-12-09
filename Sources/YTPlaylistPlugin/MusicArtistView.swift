@@ -98,8 +98,7 @@ struct MusicArtistView: View {
                     .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
                     .disabled(songs.isEmpty)
                     Button {
-                        playSongs(from: 0)
-                        viewModel.player.toggleShuffle()
+                        playShuffledSongs()
                     } label: {
                         Label(L.string("collection.shuffle"), systemImage: "shuffle")
                     }
@@ -141,6 +140,16 @@ struct MusicArtistView: View {
                                     } label: {
                                         Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
                                     }
+                                }
+                                Button {
+                                    viewModel.player.playNext(track: track)
+                                } label: {
+                                    Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+                                }
+                                Button {
+                                    viewModel.player.enqueue(track: track)
+                                } label: {
+                                    Label(L.string("search.enqueue"), systemImage: "text.append")
                                 }
                                 Button {
                                     Task { await viewModel.player.download(track: track) }
@@ -313,6 +322,22 @@ struct MusicArtistView: View {
             source: songs.first?.source
         )
         viewModel.player.play(playlist: playlist, at: index)
+    }
+
+    /// Shuffle play (1.0.42): the whole list is shuffled, first
+    /// track random — Yingxia `MusicQueue.shuffled(tracks)`
+    /// (`MusicQueue.swift:22-26`).
+    private func playShuffledSongs() {
+        guard !songs.isEmpty else { return }
+        let playlist = SavedPlaylist(
+            playlistId: "artist-\(name)",
+            title: name,
+            sourceInput: "",
+            isComplete: true,
+            tracks: songs,
+            source: songs.first?.source
+        )
+        viewModel.player.playShuffled(playlist: playlist)
     }
 }
 

@@ -767,6 +767,17 @@ struct MusicSearchView: View {
         return wanted.contains(title) && wanted.contains(artist)
     }
 
+    /// One catalog's song search, deep when asked (Yingxia
+    /// `searchesDeep`, `MusicSearchModel.swift:135-141`): page 1,
+    /// plus page 2 when a filter is active, so filtered searches
+    /// still find songs past the first page. A failed page 2
+    /// still returns page 1; a failed page 1 returns nil.
+    private static func searchDeep<C: MusicCatalogSource>(_ catalog: C, _ query: String, deep: Bool) async -> [PlaylistTrack]? {
+        guard let first = try? await catalog.search(query, page: 1) else { return nil }
+        guard deep, let second = try? await catalog.search(query, page: 2) else { return first }
+        return first + second
+    }
+
     private func runSearch() async {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -779,23 +790,28 @@ struct MusicSearchView: View {
         // (QQ, NetEase, Migu, Kuwo — Yingxia's order) rather than
         // task-completion order, so a result keeps its place
         // between searches; `merge(query:)` ranks exact matches
-        // first (see MusicMatching).
+        // first (see MusicMatching). When a filter is active,
+        // search deep (Yingxia `searchesDeep`,
+        // `MusicSearchModel.swift:135-141`): songs fetch a second
+        // page per catalog, because the filter throws most of
+        // page 1 away. `merge` dedups across the two pages.
         let extCatalogs = viewModel.extSources.catalogs()
+        let deep = hasActiveFilters
         let perPlatform = await withTaskGroup(of: (MusicPlatform, [PlaylistTrack]?).self) { group in
             if selectedPlatforms.contains(.qq) {
-                group.addTask { (.qq, try? await QQMusicCatalog().search(text, page: 1)) }
+                group.addTask { (.qq, try? await searchDeep(QQMusicCatalog(), text, deep: deep)) }
             }
             if selectedPlatforms.contains(.netease) {
-                group.addTask { (.netease, try? await NeteaseMusicCatalog().search(text, page: 1)) }
+                group.addTask { (.netease, try? await searchDeep(NeteaseMusicCatalog(), text, deep: deep)) }
             }
             if selectedPlatforms.contains(.migu) {
-                group.addTask { (.migu, try? await MiguMusicCatalog().search(text, page: 1)) }
+                group.addTask { (.migu, try? await searchDeep(MiguMusicCatalog(), text, deep: deep)) }
             }
             if selectedPlatforms.contains(.kuwo) {
-                group.addTask { (.kuwo, try? await KuwoMusicCatalog().search(text, page: 1)) }
+                group.addTask { (.kuwo, try? await searchDeep(KuwoMusicCatalog(), text, deep: deep)) }
             }
             for catalog in extCatalogs {
-                group.addTask { (.ext, try? await catalog.search(text, page: 1)) }
+                group.addTask { (.ext, try? await searchDeep(catalog, text, deep: deep)) }
             }
             var collected: [(MusicPlatform, [PlaylistTrack]?)] = []
             for await item in group { collected.append(item) }
@@ -850,7 +866,14 @@ struct MusicSearchView: View {
             for await items in group { collected.append(items) }
             return collected
         }
-        async let neteaseArtists = (try? await NeteaseMusicCatalog().searchArtists(text, page: 1)) ?? []
+        async let neteaseArtists = {
+            // Artists are always deep in Yingxia
+            // (`MusicSearchModel.swift:135-141`): two pages per
+            // catalog, merged and deduped by name below.
+            let first = (try? await NeteaseMusicCatalog().searchArtists(text, page: 1)) ?? []
+            let second = (try? await NeteaseMusicCatalog().searchArtists(text, page: 2)) ?? []
+            return first + second
+        }()
         let apple = AppleMusicCatalog()
         async let appleSongs = (try? await apple.searchSongs(text)) ?? []
         async let appleAlbums = (try? await apple.searchAlbums(text)) ?? []

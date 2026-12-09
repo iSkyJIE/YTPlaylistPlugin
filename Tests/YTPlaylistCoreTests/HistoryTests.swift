@@ -40,16 +40,18 @@ final class HistoryTests: XCTestCase {
     func testResumePosition() async throws {
         let store = PlaybackHistoryStore(directory: tempDir())
         let t = track("a", duration: 269)
-        // Too early: no resume point.
-        try await store.record(track: t, position: 5)
+        // Barely started (Yingxia `PlaybackHistoryEntry.resumePosition`,
+        // `PlaybackHistory.swift:165-168`: `resumePosition > 1`):
+        // no resume point.
+        try await store.record(track: t, position: 1)
         let early = await store.resumePosition(for: t)
         XCTAssertNil(early)
         // Mid-song: resumes.
         try await store.record(track: t, position: 120)
         let mid = await store.resumePosition(for: t)
         XCTAssertEqual(mid ?? -1, 120, accuracy: 0.01)
-        // Near the end: no resume point (the track is finished).
-        try await store.record(track: t, position: 265)
+        // Finished (within 1 s of the end): restarts from 0.
+        try await store.record(track: t, position: 268.5)
         let late = await store.resumePosition(for: t)
         XCTAssertNil(late)
     }
@@ -159,13 +161,16 @@ final class HistoryTests: XCTestCase {
     }
 
     func testResumePointIsResumable() {
-        // Too early: not a resume point.
-        XCTAssertFalse(PlaybackResumePoint(tracks: [track("a")], currentIndex: 0, position: 5).isResumable)
-        // Mid-song: resumes.
+        // Yingxia shows the Continue card whenever a point exists
+        // and no track is playing (`MusicView.swift:355`) — no
+        // position gate. A point a few seconds in resumes there;
+        // a point at 0 (the queue ended, then the listener
+        // stopped) restarts the last track from the top.
+        XCTAssertTrue(PlaybackResumePoint(tracks: [track("a")], currentIndex: 0, position: 5).isResumable)
+        XCTAssertTrue(PlaybackResumePoint(tracks: [track("a")], currentIndex: 0, position: 0).isResumable)
         XCTAssertTrue(PlaybackResumePoint(tracks: [track("a")], currentIndex: 0, position: 120).isResumable)
-        // Near the end: the track is finished.
-        XCTAssertFalse(PlaybackResumePoint(tracks: [track("a")], currentIndex: 0, position: 265).isResumable)
-        // No duration: any position past 10 s resumes.
+        XCTAssertTrue(PlaybackResumePoint(tracks: [track("a")], currentIndex: 0, position: 265).isResumable)
+        // No duration: any position resumes.
         let noDuration = PlaylistTrack(videoId: "x", title: "Live", durationSeconds: nil)
         XCTAssertTrue(PlaybackResumePoint(tracks: [noDuration], currentIndex: 0, position: 120).isResumable)
         // Empty queue: nothing to resume.

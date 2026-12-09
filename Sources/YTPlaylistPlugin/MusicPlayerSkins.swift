@@ -89,8 +89,10 @@ private func skinStyleName(_ style: PlayerStyle) -> String {
 struct GlassSkinView: View {
     @ObservedObject var player: PlayerViewModel
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
-    /// (1.0.40) The concrete `NowPlayingMoreMenu`, not `AnyView`: the menu is its own stable view so the
-    /// 0.5s playback ticks never rebuild its UIMenu and reset its scroll position (see there).
+    /// (1.0.40) The concrete `NowPlayingMoreMenu`, not `AnyView`. What keeps the open menu from
+    /// rebuilding on the 0.5s playback ticks is NOT the concrete type — that alone did not stop it (Jack
+    /// 2026-12-08 17:38 HST, device-proven) — it is the `Equatable` gate: the menu is placed with
+    /// `.equatable()` (see `NowPlayingMoreMenu`), so a tick with unchanged snapshots skips its body.
     let menu: NowPlayingMoreMenu
     @State private var showsQueue = false
 
@@ -243,7 +245,11 @@ struct GlassSkinView: View {
                     .tracking(1.6)
                     .foregroundStyle(.white.opacity(0.7))
                 Spacer()
-                menu
+                // `.equatable()`: the gate that keeps the open menu
+                // from rebuilding on playback ticks (see
+                // `NowPlayingMoreMenu` — the parent re-renders twice
+                // a second while playing).
+                menu.equatable()
                     .frame(width: 34, height: 34)
                     .contentShape(.rect)
                     .offset(y: -8)
@@ -487,8 +493,10 @@ struct GlassSkinView: View {
 struct StudioSkinView: View {
     @ObservedObject var player: PlayerViewModel
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
-    /// (1.0.40) The concrete `NowPlayingMoreMenu`, not `AnyView`: the menu is its own stable view so the
-    /// 0.5s playback ticks never rebuild its UIMenu and reset its scroll position (see there).
+    /// (1.0.40) The concrete `NowPlayingMoreMenu`, not `AnyView`. What keeps the open menu from
+    /// rebuilding on the 0.5s playback ticks is NOT the concrete type — that alone did not stop it (Jack
+    /// 2026-12-08 17:38 HST, device-proven) — it is the `Equatable` gate: the menu is placed with
+    /// `.equatable()` (see `NowPlayingMoreMenu`), so a tick with unchanged snapshots skips its body.
     let menu: NowPlayingMoreMenu
     @State private var showingQueue = false
     /// The system volume, after Yingxia's `MusicStudioPhone`
@@ -592,7 +600,10 @@ struct StudioSkinView: View {
                 StudioQueueView(player: player)
             }
             // The passed-in menu in its 36pt knob, like the other knobs on this row.
-            menu
+            // `.equatable()`: the gate that keeps the open menu
+            // from rebuilding on playback ticks (see
+            // `NowPlayingMoreMenu`).
+            menu.equatable()
                 .frame(width: 36, height: 36)
                 .background { StudioKnobView(diameter: 36) }
                 .contentShape(Circle())
@@ -1428,8 +1439,10 @@ private struct TurntableSync: Equatable {
 struct TurntableSkinView: View {
     @ObservedObject var player: PlayerViewModel
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
-    /// (1.0.40) The concrete `NowPlayingMoreMenu`, not `AnyView`: the menu is its own stable view so the
-    /// 0.5s playback ticks never rebuild its UIMenu and reset its scroll position (see there).
+    /// (1.0.40) The concrete `NowPlayingMoreMenu`, not `AnyView`. What keeps the open menu from
+    /// rebuilding on the 0.5s playback ticks is NOT the concrete type — that alone did not stop it (Jack
+    /// 2026-12-08 17:38 HST, device-proven) — it is the `Equatable` gate: the menu is placed with
+    /// `.equatable()` (see `NowPlayingMoreMenu`), so a tick with unchanged snapshots skips its body.
     let menu: NowPlayingMoreMenu
     /// Yingxia's `TurntableDirector` panel state: records and
     /// lyrics are mutually exclusive, both off = deck only.
@@ -1584,7 +1597,10 @@ struct TurntableSkinView: View {
             headerToggleButton(symbol: panelState == "records" ? "square.stack.3d.down.forward.fill" : "square.stack.3d.down.forward", label: L.string("turntable.panel.rack")) {
                 withAnimation { panelState = panelState == "records" ? "deck" : "records" }
             }
-            menu
+            // `.equatable()`: the gate that keeps the open menu
+            // from rebuilding on playback ticks (see
+            // `NowPlayingMoreMenu`).
+            menu.equatable()
                 .frame(width: 40, height: 40)
                 .glassSurface(.regular, in: Circle())
         }

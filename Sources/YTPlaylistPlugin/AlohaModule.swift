@@ -100,7 +100,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         title: "Aloha",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.41"
+        version: "1.0.42"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -134,7 +134,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
                     return AnyView(Text("请先打开一次Aloha"))
                 }
                 let (settingsStore, subscription, lxSources, extSources, healthStore, _, _) = self.sharedStores(context: context)
-                return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore))
+                return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel?.player))
             }
         ))
     }
@@ -341,7 +341,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
     /// turntable skins (1.0.8).
     public func makeSettingsView(context: GnoixModuleContext) -> AnyView? {
         let (settingsStore, subscription, lxSources, extSources, healthStore, _, _) = sharedStores(context: context)
-        return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore))
+        return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel?.player))
     }
 
     public func moduleDidActivate() {

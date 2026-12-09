@@ -20,12 +20,18 @@ final class PluginSettingsStore: ObservableObject {
     static let autoSyncMinutesKey = "aloha.autoSyncMinutes"
     static let disabledChannelsKey = "aloha.disabledChannels"
     static let hywKeyKey = "aloha.hywKey"
+    /// 1.0.42: per-channel keys, by channel id (Yingxia renders
+    /// a key field for every channel with `keyLabel != nil`).
+    static let channelKeysKey = "aloha.channelKeys"
     /// 1.0.9: glass tint (0...1), online TTML switch, TTML
     /// mirror template. Persisted like the rest so a restart
     /// never resets them.
     static let glassTintKey = "aloha.glassTint"
     static let onlineTTMLLyricsKey = "aloha.onlineTTMLLyrics"
     static let ttmlMirrorURLKey = "aloha.ttmlMirrorURL"
+    /// 1.0.42: "Lyrics in Now Playing" (Yingxia
+    /// `MusicRemoteControl.lyricLineKey`, #5249).
+    static let lyricsInNowPlayingKey = "aloha.lyricsInNowPlaying"
     /// 1.0.31: colour theme (Yingxia `ColorTheme`) + Custom's
     /// colours, persisted like the rest so a restart never
     /// resets them.
@@ -64,6 +70,15 @@ final class PluginSettingsStore: ObservableObject {
         if let key = preferences.string(forKey: hywKeyKey), !key.isEmpty {
             settings.hywKey = key
         }
+        if let keys = preferences.object(forKey: channelKeysKey) as? [String: String] {
+            settings.channelKeys = keys
+        }
+        // Migration (1.0.42): a HYW key saved before per-channel
+        // keys existed moves into `channelKeys["hyw"]`; the old
+        // key is kept until the user clears it.
+        if settings.channelKeys["hyw"] == nil, !settings.hywKey.isEmpty {
+            settings.channelKeys["hyw"] = settings.hywKey
+        }
         if let tint = preferences.object(forKey: glassTintKey) as? NSNumber {
             settings.glassTint = min(1, max(0, tint.doubleValue))
         }
@@ -73,8 +88,15 @@ final class PluginSettingsStore: ObservableObject {
         if let mirror = preferences.string(forKey: ttmlMirrorURLKey), !mirror.isEmpty {
             settings.ttmlMirrorURL = mirror
         }
-        if let raw = preferences.string(forKey: colorThemeKey), !raw.isEmpty {
+        // An unknown raw value falls back to Classic instead of
+        // persisting a bad value (Yingxia flat-maps unknown
+        // values to `.standard`).
+        if let raw = preferences.string(forKey: colorThemeKey), !raw.isEmpty,
+           ColorTheme(rawValue: raw) != nil {
             settings.colorTheme = raw
+        }
+        if let inNowPlaying = preferences.object(forKey: lyricsInNowPlayingKey) as? NSNumber {
+            settings.lyricsInNowPlaying = inNowPlaying.boolValue
         }
         if let colors = preferences.object(forKey: customThemeColorsKey) as? [String: String] {
             settings.customThemeColors = colors
@@ -96,7 +118,13 @@ final class PluginSettingsStore: ObservableObject {
         } else {
             preferences.removeObject(forKey: Self.hywKeyKey)
         }
+        if settings.channelKeys.isEmpty {
+            preferences.removeObject(forKey: Self.channelKeysKey)
+        } else {
+            preferences.set(settings.channelKeys, forKey: Self.channelKeysKey)
+        }
         preferences.set(NSNumber(value: settings.glassTint), forKey: Self.glassTintKey)
+        preferences.set(NSNumber(value: settings.lyricsInNowPlaying), forKey: Self.lyricsInNowPlayingKey)
         preferences.set(NSNumber(value: settings.onlineTTMLLyrics), forKey: Self.onlineTTMLLyricsKey)
         if let mirror = settings.ttmlMirrorURL, !mirror.isEmpty {
             preferences.set(mirror, forKey: Self.ttmlMirrorURLKey)

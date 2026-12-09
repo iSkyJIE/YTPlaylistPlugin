@@ -33,6 +33,37 @@ public struct SourceBudget: Sendable {
     }
 }
 
+// MARK: - Resolve attempts (Channels sheet)
+
+/// One channel's outcome for one track: what the resolver asked
+/// and what came back. Yingxia's `MusicChannelsView`
+/// (`MusicPlayerViews.swift:468-528`) shows one row per
+/// candidate — playable + format label, failed + error, or not
+/// tried yet — and tapping a row switches to that channel
+/// (`music.choose(candidate)`).
+public struct ResolveAttempt: Sendable, Equatable {
+    public var provider: String
+    public var platform: MusicPlatform
+    public var songID: String
+    public enum Outcome: Sendable, Equatable {
+        /// Answered with a playable address; `format` is the
+        /// provider's quality claim (`"999"`, `"flac"`, ...).
+        case succeeded(format: String?)
+        /// Answered with an error.
+        case failed(SourceError)
+        /// The resolver never asked it (an earlier route won).
+        case notTried
+    }
+    public var outcome: Outcome
+
+    public init(provider: String, platform: MusicPlatform, songID: String, outcome: Outcome) {
+        self.provider = provider
+        self.platform = platform
+        self.songID = songID
+        self.outcome = outcome
+    }
+}
+
 // MARK: - Source resolver (Yingxia `MusicResolver.select`, adapted)
 //
 // Walks the subscription's route order for a track's platform IDs
@@ -63,8 +94,11 @@ public struct SourceBudget: Sendable {
 public actor SourceResolver {
     /// Overall budget for one selection, as in Yingxia.
     public static let selectionTimeout: TimeInterval = 15
-    /// Routes in the first parallel wave (Yingxia's primaries).
-    public static let firstWaveSize = 4
+    /// Routes in the first parallel wave. Yingxia's primaries
+    /// count, read from the subscription listing — not a
+    /// hardcoded 4, so a listing change is picked up
+    /// (1.0.42; the bundled listing says 4 today).
+    public let firstWaveSize: Int
 
     private let providers: [String: any MusicStreamProvider]
     private let order: [MusicRoutes.Route]
@@ -73,21 +107,31 @@ public actor SourceResolver {
     /// Catalogs for the companion lookup (empty = no companion).
     private let catalogs: [any MusicCatalogSource]
     /// Optional stream verifier (the Range prober). Nil = trust
-    /// the provider's answer as-is.
-    private let verifier: (@Sendable (URL, [String: String]) async -> Bool)?
+    /// the provider's answer as-is. A non-nil result is the veto
+    /// error the resolver throws for that route (`.noResource`
+    /// for a dead address, `.rateLimited` for a 429 — the latter
+    /// counts against the channel's health).
+    private let verifier: (@Sendable (URL, [String: String]) async -> SourceError?)?
     /// Health store the resolver records each route's outcome in
     /// (nil = no recording). Only counting failures (see
     /// `SourceError.countsAgainstChannel`) raise a channel's
     /// failure streak - a song a channel simply lacks never does.
     private let health: SourceHealthStore?
 
+    /// The last selection's candidates with their outcomes (the
+    /// Channels sheet's rows): set when a selection starts
+    /// (every usable route as `.notTried`), updated by every
+    /// `resolveOne` as it answers. Companion routes append.
+    private var lastAttempts: [ResolveAttempt] = []
+
     public init(
         providers: [any MusicStreamProvider],
         order: [MusicRoutes.Route],
         budgets: [String: Int] = [:],
         catalogs: [any MusicCatalogSource] = [],
-        verifier: (@Sendable (URL, [String: String]) async -> Bool)? = nil,
-        health: SourceHealthStore? = nil
+        verifier: (@Sendable (URL, [String: String]) async -> SourceError?)? = nil,
+        health: SourceHealthStore? = nil,
+        primaries: Int = 4
     ) {
         var byID: [String: any MusicStreamProvider] = [:]
         for provider in providers { byID[provider.id] = provider }
@@ -97,6 +141,23 @@ public actor SourceResolver {
         self.catalogs = catalogs
         self.verifier = verifier
         self.health = health
+        self.firstWaveSize = max(1, primaries)
+    }
+
+    /// The last selection's candidates with their outcomes, in
+    /// subscription order (the Channels sheet's rows). Empty
+    /// before the first selection.
+    public func lastResolveAttempts() -> [ResolveAttempt] { lastAttempts }
+
+    /// Record one route's outcome in `lastAttempts` (called by
+    /// `resolveOne` for every attempt; a companion route that
+    /// was not a candidate appends a row).
+    private func recordAttempt(provider: String, platform: MusicPlatform, songID: String, outcome: ResolveAttempt.Outcome) {
+        if let index = lastAttempts.firstIndex(where: { $0.provider == provider && $0.platform == platform && $0.songID == songID }) {
+            lastAttempts[index].outcome = outcome
+        } else {
+            lastAttempts.append(ResolveAttempt(provider: provider, platform: platform, songID: songID, outcome: outcome))
+        }
     }
 
     /// The health key for a provider id: channels are
@@ -125,6 +186,9 @@ public actor SourceResolver {
     ///     failed (`.noResource`) and the chain moves on; when
     ///     every route answers lossy, the last such error is
     ///     thrown. See `isLossless(_:)`.
+    ///   - preferredProvider: when set (the Channels sheet's
+    ///     "switch channel"), routes of that provider are asked
+    ///     first — Yingxia `music.choose(candidate)`.
     /// - Returns: the first stream a channel answers with.
     /// - Throws: the last channel's error, `.noChannels` when no
     ///   route could even be attempted, or `.timeout` past the
@@ -135,7 +199,8 @@ public actor SourceResolver {
         quality: MusicAudioQuality,
         key: String,
         disabledProviders: Set<String> = [],
-        requiresLossless: Bool = false
+        requiresLossless: Bool = false,
+        preferredProvider: String? = nil
     ) async throws -> ResolvedSourceStream {
         let deadline = Date().addingTimeInterval(Self.selectionTimeout)
         // Usable routes, in subscription order: a provider that
@@ -152,12 +217,21 @@ public actor SourceResolver {
             usable.append((route, provider, songID))
         }
         guard !usable.isEmpty else { throw SourceError.noChannels }
+        // A chosen channel goes first (the Channels sheet's
+        // switch); the rest keep subscription order.
+        if let preferredProvider {
+            usable.sort { ($0.route.provider == preferredProvider) && ($1.route.provider != preferredProvider) }
+        }
+        // The Channels sheet's rows start as "not tried".
+        lastAttempts = usable.map {
+            ResolveAttempt(provider: $0.route.provider, platform: $0.route.platform, songID: $0.songID, outcome: .notTried)
+        }
         var lastError: SourceError = .noResource
 
-        // First wave: the first 4 routes in parallel, first
-        // answer wins. The rest are cancelled on success.
-        let firstWave = Array(usable.prefix(Self.firstWaveSize))
-        let rest = Array(usable.dropFirst(Self.firstWaveSize))
+        // First wave: the first `primaries` routes in parallel,
+        // first answer wins. The rest are cancelled on success.
+        let firstWave = Array(usable.prefix(firstWaveSize))
+        let rest = Array(usable.dropFirst(firstWaveSize))
         do {
             return try await runParallelWave(firstWave, track: track, quality: quality, key: key, deadline: deadline, requiresLossless: requiresLossless)
         } catch let error as SourceError {
@@ -258,6 +332,7 @@ public actor SourceResolver {
             do {
                 try budget.admit(service: item.route.provider, limit: limit)
             } catch {
+                recordAttempt(provider: item.route.provider, platform: item.route.platform, songID: item.songID, outcome: .failed(.rateLimited(until: nil)))
                 throw SourceError.rateLimited(until: nil)
             }
         }
@@ -269,25 +344,40 @@ public actor SourceResolver {
                 // fails, like a missing song. It is not the
                 // channel's fault, so nothing is recorded against
                 // its health — the next route is simply tried.
+                recordAttempt(provider: item.route.provider, platform: item.route.platform, songID: item.songID, outcome: .failed(.noResource))
                 throw SourceError.noResource
             }
-            if let verifier, !(await verifier(stream.url, stream.headers)) {
-                // The channel answered garbage: a real failure,
-                // recorded as such (the `.noResource` the caller
-                // sees does not count against the channel).
-                try? await health?.recordFailure(
-                    Self.healthKey(for: item.route.provider),
-                    error: .invalidResponse("probe veto"))
-                throw SourceError.noResource
+            if let verifier, let veto = await verifier(stream.url, stream.headers) {
+                // The channel answered garbage (or is rate
+                // limiting): the veto error is what the caller
+                // sees. A counting veto (429) is recorded against
+                // the channel; a dead address is not the channel's
+                // fault, so `.noResource` is not recorded.
+                if veto.countsAgainstChannel {
+                    try? await health?.recordFailure(
+                        Self.healthKey(for: item.route.provider),
+                        error: veto)
+                }
+                recordAttempt(provider: item.route.provider, platform: item.route.platform, songID: item.songID, outcome: .failed(veto))
+                throw veto
             }
             try? await health?.recordSuccess(Self.healthKey(for: item.route.provider))
+            recordAttempt(provider: item.route.provider, platform: item.route.platform, songID: item.songID, outcome: .succeeded(format: stream.claimedQuality))
             return stream
         } catch let error as SourceError {
+            recordAttempt(provider: item.route.provider, platform: item.route.platform, songID: item.songID, outcome: .failed(error))
             if error.countsAgainstChannel {
                 try? await health?.recordFailure(Self.healthKey(for: item.route.provider), error: error)
             }
             throw error
         } catch {
+            // A task cancelled by the parallel wave's first win is
+            // not a network failure — it simply never answered.
+            if Task.isCancelled {
+                recordAttempt(provider: item.route.provider, platform: item.route.platform, songID: item.songID, outcome: .failed(.cancelled))
+                throw SourceError.cancelled
+            }
+            recordAttempt(provider: item.route.provider, platform: item.route.platform, songID: item.songID, outcome: .failed(.network(error.localizedDescription)))
             throw SourceError.network(error.localizedDescription)
         }
     }

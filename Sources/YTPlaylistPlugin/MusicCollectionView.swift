@@ -159,6 +159,14 @@ struct MusicCollectionView: View {
                         .foregroundStyle(.secondary)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
+                    // Yingxia shows an `ErrorState` with retry
+                    // (`MusicView.swift:878-884`): a failed load
+                    // is retried from here, not by leaving the page.
+                    Button(L.string("collection.retry")) {
+                        Task { await loadTracks() }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
             } else if !tracks.isEmpty {
                 Section {
@@ -189,6 +197,16 @@ struct MusicCollectionView: View {
                                     } label: {
                                         Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
                                     }
+                                }
+                                Button {
+                                    viewModel.player.playNext(track: track)
+                                } label: {
+                                    Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+                                }
+                                Button {
+                                    viewModel.player.enqueue(track: track)
+                                } label: {
+                                    Label(L.string("search.enqueue"), systemImage: "text.append")
                                 }
                                 Button {
                                     Task { await viewModel.player.download(track: track) }
@@ -270,7 +288,14 @@ struct MusicCollectionView: View {
     }
 
     private func loadTracks() async {
-        guard let source else { return }
+        // No catalog serves this platform's collections (Kuwo /
+        // Migu / extensions have search only, no collection
+        // endpoint): that is a failed load, not a silent empty
+        // list — the error state above says so.
+        guard let source else {
+            loadFailed = true
+            return
+        }
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
@@ -284,13 +309,19 @@ struct MusicCollectionView: View {
 
     /// Apple Music metadata for an album that lacks a year or
     /// genre: the first album match for "title artist". Best
-    /// effort — a miss simply leaves the header as it is.
+    /// effort — a miss simply leaves the header as it is. The
+    /// match must be the same album (Yingxia's `cover()` guard):
+    /// a compilation or live album with a similar name must not
+    /// stand in for the studio album, so the title has to match
+    /// after normalizing (the search already ranks by title).
     private func loadAppleEnrichment() async {
         guard collection.kind == .album,
               collection.year == nil else { return }
         let query = ([collection.title] + [collection.subtitle].compactMap { $0 }).joined(separator: " ")
         guard !query.isEmpty else { return }
-        if let match = try? await AppleMusicCatalog().searchAlbums(query).first {
+        let matches = (try? await AppleMusicCatalog().searchAlbums(query)) ?? []
+        let wanted = SourcedSearch.normalize(collection.title)
+        if let match = matches.first(where: { SourcedSearch.normalize($0.title) == wanted }) {
             apple = match
         }
     }
@@ -301,11 +332,21 @@ struct MusicCollectionView: View {
         playTracks(from: 0)
     }
 
-    /// Shuffle play: start at the first track, then shuffle the
-    /// rest (the queue keeps the current track first).
+    /// Shuffle play (1.0.42): the whole list is shuffled, first
+    /// track random — Yingxia `MusicQueue.shuffled(tracks)`
+    /// (`MusicQueue.swift:22-26`). (The old version played track
+    /// 0 first and only shuffled the rest.)
     private func playShuffled() {
-        playTracks(from: 0)
-        viewModel.player.toggleShuffle()
+        guard !tracks.isEmpty else { return }
+        let playlist = SavedPlaylist(
+            playlistId: "collection-\(collection.id)",
+            title: collection.title,
+            sourceInput: "",
+            isComplete: true,
+            tracks: tracks,
+            source: tracks.first?.source
+        )
+        viewModel.player.playShuffled(playlist: playlist)
     }
 
     private func playTracks(from index: Int) {

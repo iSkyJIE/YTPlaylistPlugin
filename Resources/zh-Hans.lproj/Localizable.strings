@@ -70,7 +70,6 @@
 "settings.noteGD" = "GD Studio 频道：个人非商业使用，每 5 分钟最多 50 次请求，超了会先限流。";
 "settings.noteXinghai" = "星海频道：只在其他通道都失败时才用（备用通道）。";
 "settings.hywKeyRequired" = "需要输入密钥才能启用此通道。";
-"settings.hywKeyPlaceholder" = "输入 HYW 密钥";
 "settings.subscription" = "订阅";
 "settings.refreshSubscription" = "刷新音源订阅";
 "settings.refreshingSubscription" = "正在刷新订阅…";
@@ -139,6 +138,7 @@
 "collection.viewAlbum" = "查看专辑";
 "collection.loading" = "正在加载曲目…";
 "collection.loadFailed" = "曲目加载失败，请稍后再试。";
+"collection.retry" = "重试";
 "artist.viewArtist" = "查看艺人";
 "artist.loading" = "正在加载艺人…";
 "artist.topSongs" = "热门歌曲";
@@ -176,6 +176,12 @@
 "lyrics.mirrorSource" = "本地歌词";
 "nowplaying.playMV" = "播放 MV";
 "settings.lyricsEnabled" = "显示歌词";
+"settings.lyricsInNowPlaying" = "锁屏显示歌词";
+"settings.lyricsInNowPlayingNote" = "在锁屏和车载屏幕上，把正在唱的那句歌词显示为标题，歌名显示在下面。";
+"nowplaying.menu.channels" = "切换音源";
+"nowplaying.channels.empty" = "这首歌还没有试过任何音源。";
+"nowplaying.channels.playable" = "可播放";
+"nowplaying.channels.notTried" = "未尝试";
 "settings.resumePlayback" = "断点续播";
 "settings.playerStyle.studio" = "录音室";
 "settings.playerStyle.turntable" = "黑胶唱机";
@@ -293,7 +299,10 @@
 "nowplaying.menu.sleepTimer" = "定时关闭";
 "nowplaying.sleep.15" = "15 分钟";
 "nowplaying.sleep.30" = "30 分钟";
+"nowplaying.sleep.45" = "45 分钟";
 "nowplaying.sleep.60" = "60 分钟";
+"nowplaying.sleep.90" = "90 分钟";
+"nowplaying.sleep.endOfSong" = "播完这首";
 "nowplaying.sleep.off" = "关闭定时";
 "nowplaying.resolving" = "正在寻找最佳渠道…";
 "nowplaying.upNext" = "待播清单";
@@ -304,7 +313,6 @@
 "nowplaying.repeat.off" = "关闭";
 "nowplaying.repeat.all" = "全部";
 "nowplaying.repeat.one" = "单曲";
-"nowplaying.chooseLyrics" = "选择歌词…";
 "nowplaying.lyricsTime" = "歌词时间…";
 "nowplaying.convertScript" = "简繁转换";
 "nowplaying.playingNow" = "正在播放";

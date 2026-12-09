@@ -465,7 +465,10 @@ struct NowPlayingView: View {
             }
             .disabled(player.currentTrack == nil)
             .accessibilityLabel(L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"))
-            moreMenu(labelStyle: .standard(compact: compact))
+            // `.equatable()`: the gate that keeps the open menu
+            // from rebuilding on playback ticks (see
+            // `NowPlayingMoreMenu`).
+            moreMenu(labelStyle: .standard(compact: compact)).equatable()
         }
         .padding(.bottom, compact ? 14 : 0)
     }
@@ -551,6 +554,16 @@ struct NowPlayingView: View {
                 .padding(.vertical, 2)
                 .background(.white.opacity(0.16), in: Capsule())
                 .monospacedDigit()
+        } else if player.sleepEndsWithItem {
+            // "End of Song" mode has no countdown to show, so the
+            // badge names the mode instead (Yingxia
+            // `SleepTimer.swift:128-175`).
+            Label(L.string("nowplaying.sleep.endOfSong"), systemImage: "moon.zzz.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(.white.opacity(0.16), in: Capsule())
         }
     }
 
@@ -1489,17 +1502,24 @@ struct PlayerLayerView: UIViewRepresentable {
 /// `@Observable` (`MusicPlaybackSession.swift:14`), so only views that actually read `position` re-render on
 /// ticks — the menu content, which reads only the track and its flags, never does.
 ///
+/// 1.0.40 stopped the menu observing the player — but that alone did NOT stop the rebuild (Jack 2026-12-08
+/// 17:38 HST, device-proven: while playing the open list still refreshed and flickered so it could not
+/// scroll; paused, it scrolled fine). The parent still re-runs `moreMenu(labelStyle:)` on every tick and
+/// hands SwiftUI a fresh struct, and SwiftUI does NOT compare a non-`Equatable` view value — it re-invokes
+/// the body, so the open menu's list rebuilt twice a second. The missing piece is the equality gate: this
+/// view conforms to `Equatable` and every placement uses `.equatable()`. Every input is tick-stable (player
+/// identity, current track, liked flag, closure presence, lyrics-store presence and its loaded-lyric flags,
+/// resolving/downloading flags, repeat mode, style, label style — nothing here moves with `currentTime`),
+/// so the comparison succeeds on a tick and the body — and the open menu — stays untouched until something
+/// real changes (new track, like toggled, repeat/style changed, lyrics loaded).
+///
 /// This view therefore takes NO observed object: only the player reference (for actions, never observed) plus
-/// value snapshots of everything the menu shows. Across playback ticks none of them change, so SwiftUI sees
-/// an identical view value and never re-runs this body — the UIMenu is built once and keeps its scroll
-/// position. It re-runs only when a snapshot really changes (new track, like toggled, repeat/style changed,
-/// lyrics loaded), which is exactly when the menu should update. No closures or bindings are stored: a fresh
-/// closure on every parent evaluation would count as "changed" and defeat the stability. The three sheets the
-/// menu opens live here as `@State` for the same reason — the parent's `@State` cannot be reached without a
-/// binding. (The plugin still targets iOS 16, so Yingxia's `@Observable` session itself cannot be ported.)
-struct NowPlayingMoreMenu: View {
+/// value snapshots of everything the menu shows. No closures or bindings are stored: a fresh closure on every
+/// parent evaluation would count as "changed" and defeat the stability. The three sheets the menu opens live
+/// here as `@State` for the same reason — the parent's `@State` cannot be reached without a binding.
+struct NowPlayingMoreMenu: View, Equatable {
     /// The player, for actions only — deliberately NOT `@ObservedObject`: observing it would re-run this
-    /// body on every 0.5s playback tick, which is the bug.
+    /// body on every 0.5s playback tick.
     let player: PlayerViewModel
     /// Everything the menu shows, snapshotted by the parent when it builds this view.
     let track: PlaylistTrack?
@@ -1519,6 +1539,27 @@ struct NowPlayingMoreMenu: View {
     @State private var showingSongInfo = false
     @State private var showingLyricsEditor = false
     @State private var showingLyricsTiming = false
+    @State private var showingChannels = false
+
+    /// Equality for the `.equatable()` gate: the player by identity (same instance), everything else by
+    /// value. `@State` is SwiftUI-managed storage, not part of the view value, so it is excluded — a sheet
+    /// opened from the menu keeps its state across equal values.
+    static func == (lhs: NowPlayingMoreMenu, rhs: NowPlayingMoreMenu) -> Bool {
+        lhs.player === rhs.player
+            && lhs.track == rhs.track
+            && lhs.isLiked == rhs.isLiked
+            && lhs.hasAddToPlaylist == rhs.hasAddToPlaylist
+            && lhs.hasViewArtist == rhs.hasViewArtist
+            && lhs.hasViewAlbum == rhs.hasViewAlbum
+            && lhs.hasLyricsStore == rhs.hasLyricsStore
+            && lhs.hasSyncedLyrics == rhs.hasSyncedLyrics
+            && lhs.lyricsContainChinese == rhs.lyricsContainChinese
+            && lhs.isResolving == rhs.isResolving
+            && lhs.isDownloading == rhs.isDownloading
+            && lhs.repeatMode == rhs.repeatMode
+            && lhs.presentedStyle == rhs.presentedStyle
+            && lhs.labelStyle == rhs.labelStyle
+    }
 
     /// The skin's own "..." button look (Yingxia's sizes).
     enum LabelStyle: Equatable {
@@ -1537,6 +1578,9 @@ struct NowPlayingMoreMenu: View {
             content
         } label: {
             label
+        }
+        .sheet(isPresented: $showingChannels) {
+            ChannelsSheet(player: player)
         }
         .accessibilityLabel(L.string("player.more"))
         .sheet(isPresented: $showingLyricsEditor) {
@@ -1661,6 +1705,20 @@ struct NowPlayingMoreMenu: View {
                 Label(L.string("nowplaying.menu.download"), systemImage: "arrow.down.circle")
             }
             .disabled(isDownloading)
+            // Yingxia `moreMenu` (`MusicNowPlayingScreen.swift:292-355`)
+            // puts a Divider between the track actions above and the
+            // player controls below.
+            Divider()
+            // "Channels" (Yingxia `MusicNowPlayingScreen.swift:327`):
+            // only for sourced tracks — YouTube / Spotify tracks
+            // resolve through InnerTube, not the channel chain.
+            if showsChannelsAction {
+                Button {
+                    showingChannels = true
+                } label: {
+                    Label(L.string("nowplaying.menu.channels"), systemImage: "antenna.radiowaves.left.and.right")
+                }
+            }
             Picker(L.string("nowplaying.menu.repeat"), selection: Binding(
                 get: { repeatMode },
                 set: { player.setRepeatMode($0) }
@@ -1680,7 +1738,10 @@ struct NowPlayingMoreMenu: View {
             Menu(L.string("nowplaying.menu.sleepTimer")) {
                 Button(L.string("nowplaying.sleep.15")) { player.setSleepTimer(minutes: 15) }
                 Button(L.string("nowplaying.sleep.30")) { player.setSleepTimer(minutes: 30) }
+                Button(L.string("nowplaying.sleep.45")) { player.setSleepTimer(minutes: 45) }
                 Button(L.string("nowplaying.sleep.60")) { player.setSleepTimer(minutes: 60) }
+                Button(L.string("nowplaying.sleep.90")) { player.setSleepTimer(minutes: 90) }
+                Button(L.string("nowplaying.sleep.endOfSong")) { player.setSleepTimerEndOfSong() }
                 Button(L.string("nowplaying.sleep.off")) { player.setSleepTimer(minutes: nil) }
             }
             Button(role: .destructive) {
@@ -1702,6 +1763,17 @@ struct NowPlayingMoreMenu: View {
         }
     }
 
+    /// Whether the "Channels" action applies: only sourced tracks
+    /// go through the channel chain (YouTube / Spotify resolve
+    /// through InnerTube) — the same rule as `showsMVAction`.
+    private var showsChannelsAction: Bool {
+        guard let track else { return false }
+        switch track.effectiveSource {
+        case .qq, .netease, .kuwo, .migu, .ext: return true
+        case .youtube, .spotify: return false
+        }
+    }
+
     /// Whether the "Open in Video Player" action applies: YouTube / Spotify tracks already have their own
     /// video — the same rule as `PlayerViewModel.showsVideoAction` (PlayerViewModel.swift:949).
     private var showsVideoAction: Bool {
@@ -1715,6 +1787,79 @@ struct NowPlayingMoreMenu: View {
         case .glass: return L.string("settings.playerStyle.glass")
         case .studio: return L.string("settings.playerStyle.studio")
         case .turntable: return L.string("settings.playerStyle.turntable")
+        }
+    }
+}
+
+/// "Channels" (Yingxia `MusicChannelsView`,
+/// `MusicPlayerViews.swift:468-528`): one row per candidate the
+/// resolver knows for the current track — playable with its
+/// format label, failed with its error, or not tried yet.
+/// Tapping a playable row switches the track to that channel
+/// (`music.choose(candidate)`); tapping a failed row retries
+/// it. The rows come from the player's last resolution, so
+/// they are stable while playing — this sheet is NOT fed by
+/// the 0.5s time observer.
+struct ChannelsSheet: View {
+    @ObservedObject var player: PlayerViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if player.channelAttempts.isEmpty {
+                    Text(L.string("nowplaying.channels.empty"))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(player.channelAttempts.enumerated()), id: \.offset) { _, attempt in
+                        Button {
+                            player.chooseChannel(provider: attempt.provider)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(player.channelDisplayName(for: attempt.provider))
+                                    Text(channelStatusText(attempt))
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                // The resolver stops at the first
+                                // success, so the succeeded row is
+                                // the channel now playing.
+                                if case .succeeded = attempt.outcome {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(.green)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .navigationTitle(L.string("nowplaying.menu.channels"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L.string("settings.done")) { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func channelStatusText(_ attempt: ResolveAttempt) -> String {
+        switch attempt.outcome {
+        case .succeeded(let format):
+            // `L.string` takes no format arguments, so the format
+            // label is appended plainly.
+            if let format, !format.isEmpty {
+                return "\(L.string("nowplaying.channels.playable")) · \(format)"
+            }
+            return L.string("nowplaying.channels.playable")
+        case .failed(let error):
+            return error.localizedDescription
+        case .notTried:
+            return L.string("nowplaying.channels.notTried")
         }
     }
 }
