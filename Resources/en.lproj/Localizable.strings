@@ -74,7 +74,6 @@
 "settings.subscription" = "Subscription";
 "settings.subscriptionNote" = "The channel list comes from Yingxia's public subscription; offline it uses the last cached copy, or the bundled snapshot when there is no cache.";
 
-"search.title" = "Search music";
 "search.placeholder" = "Search title, artist or album";
 "search.searching" = "Searching…";
 "search.resultsHeader" = "%lld results";
