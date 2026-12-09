@@ -155,9 +155,13 @@ final class AlohaViewModel: ObservableObject {
         // redraws the home and the card stays visible while
         // playing. Only the track is forwarded, not the whole
         // player: its progress ticks must not redraw the home.
-        player.$currentTrack.sink { [weak self] _ in
+        // (1.0.45) The old `player.$currentTrack` Combine
+        // bridge is gone with `@Published`: the player now
+        // calls `onCurrentTrackChanged` from `currentTrack`'s
+        // `didSet` instead (see `PlayerViewModel`).
+        player.onCurrentTrackChanged = { [weak self] in
             self?.objectWillChange.send()
-        }.store(in: &cancellables)
+        }
         // Forward recent-search changes (1.0.40): the home
         // chips and the search page read
         // `recentSearches.queries`, but both observe this
@@ -2048,10 +2052,12 @@ private struct StateArtDisc: View {
 struct TrackListView: View {
     let playlist: SavedPlaylist
     @ObservedObject var viewModel: AlohaViewModel
-    /// The player is observed directly, like in the home view: the
+    /// The player is read directly, like in the home view: the
     /// playing indicator (waveform / resolving spinner) must update
     /// when the player changes, not only when the list re-renders.
-    @ObservedObject private var player: PlayerViewModel
+    /// (1.0.45) Plain `let`: the player is `@Observable` now, so
+    /// reads in `body` track without `@ObservedObject`.
+    private let player: PlayerViewModel
     /// The downloads store is observed directly so a downloaded
     /// track's mark appears as soon as the download lands.
     @ObservedObject private var downloadsStore: DownloadsStore
@@ -2063,7 +2069,7 @@ struct TrackListView: View {
     init(playlist: SavedPlaylist, viewModel: AlohaViewModel) {
         self.playlist = playlist
         self.viewModel = viewModel
-        _player = ObservedObject(wrappedValue: viewModel.player)
+        self.player = viewModel.player
         _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
     }
 
@@ -2382,7 +2388,7 @@ struct TrackListView: View {
 // Tapping it opens Now Playing through the host-root
 // presenter, so the covers still get the host window.
 struct PlayerStrip: View {
-    @ObservedObject var player: PlayerViewModel
+    let player: PlayerViewModel
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The strip's measured width (1.0.17): on Duo the
     /// environment size class can stay at the folded screen's
@@ -2437,7 +2443,11 @@ struct PlayerStrip: View {
 /// is mounted from launch. The strip itself carries no covers
 /// any more — one presenter, one place.
 struct NowPlayingPresenter: View {
-    @ObservedObject var player: PlayerViewModel
+    /// (1.0.45) `@Bindable`: this presenter writes the
+    /// presentation flags through `$player` bindings
+    /// (`fullScreenCover`), which needs a bindable
+    /// player now that it is `@Observable`.
+    @Bindable var player: PlayerViewModel
 
     var body: some View {
         Color.clear
@@ -2462,7 +2472,7 @@ struct NowPlayingPresenter: View {
 /// switching lives in Settings), so the video button appears
 /// only when the track has video.
 struct NowPlayingPanel: View {
-    @ObservedObject var player: PlayerViewModel
+    let player: PlayerViewModel
     @State private var scrubbing: Double?
     @State private var scrubOrigin: (position: Double, x: CGFloat)?
 
@@ -2705,7 +2715,7 @@ extension View {
 }
 
 struct PlayerBar: View {
-    @ObservedObject var player: PlayerViewModel
+    let player: PlayerViewModel
     /// How far the cover and title follow a sideways swipe, which
     /// changes the song.
     @State private var swipe: CGFloat = 0

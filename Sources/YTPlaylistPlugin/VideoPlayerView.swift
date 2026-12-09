@@ -23,7 +23,7 @@ import SwiftUI
 import AVFoundation
 
 struct VideoPlayerView: View {
-    @ObservedObject var player: PlayerViewModel
+    let player: PlayerViewModel
     /// Chrome (Done / title / scrubber / controls) visibility.
     /// Visible on open and while paused; auto-hides while playing.
     @State private var chromeVisible = true

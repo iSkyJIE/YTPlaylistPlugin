@@ -1213,14 +1213,16 @@ struct MusicTrackRow: View {
     /// the row does not show a second heart (Yingxia
     /// `MusicTrackRow.showsFavoriteMark`, `MusicView.swift:476`).
     var showsFavoriteMark: Bool = true
-    @ObservedObject private var player: PlayerViewModel
+    /// (1.0.45) Plain `let`: the player is `@Observable` now, so reads in `body` track without
+    /// `@ObservedObject` (and the explicit `ObservedObject` wrapper in `init` is gone).
+    private let player: PlayerViewModel
 
     init(track: PlaylistTrack, viewModel: AlohaViewModel, index: Int? = nil, showsFavoriteMark: Bool = true) {
         self.track = track
         self.viewModel = viewModel
         self.index = index
         self.showsFavoriteMark = showsFavoriteMark
-        _player = ObservedObject(wrappedValue: viewModel.player)
+        self.player = viewModel.player
     }
 
     private var isCurrent: Bool {
