@@ -287,10 +287,12 @@ struct MusicArtistView: View {
 
             if loaded, !loadFailed, songs.isEmpty, albums.isEmpty, appleAlbums.isEmpty {
                 Section {
-                    Label(L.string("artist.empty"), systemImage: "music.mic")
-                        .foregroundStyle(.secondary)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
+                    // Yingxia `MusicArtistView` (`MusicView.swift:947`):
+                    // an `EmptyResults` — the `music.mic` symbol,
+                    // "No Matching Songs", no message — on the
+                    // theme canvas.
+                    emptyState(symbol: "music.mic", title: L.string("artist.empty"), message: nil,
+                               settings: viewModel.settingsStore.settings)
                 }
             }
         }
@@ -306,15 +308,6 @@ struct MusicArtistView: View {
         // inset, header to first row is 20 + 2 + 1 + 6 = 29pt
         // (Yingxia: 20 + 2 + 6 = 28pt).
         .listSectionSpacing(2)
-        // (1.0.53, Task D) The page's bottom margin: Yingxia's
-        // pages are ScrollViews with `pageContainer`'s 16pt
-        // bottom gutter (`GlassKit.swift:735-740`), and the
-        // player strip floats in the safe-area inset below it
-        // (`musicPlayerInset`, `MusicPlayerViews.swift:11-36`).
-        // This List had no bottom margin — its last row sat flush
-        // against the strip / tab bar. `contentMargins` (iOS 17)
-        // adds the same 16pt to the scroll content.
-        .contentMargins(.bottom, 16)
         .scrollContentBackground(.hidden)
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
         // The frame is Yingxia's `screenBackdrop` itself, which
@@ -331,6 +324,8 @@ struct MusicArtistView: View {
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
+        // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
+        .alohaPlayerInset(player: viewModel.player, contentGap: 16)
         .task {
             await load()
         }

@@ -360,9 +360,11 @@ struct NowPlayingView: View {
     }
 
     private var noLyricsEmptyState: some View {
-        Text(L.string("lyrics.none"))
-            .font(.subheadline)
-            .foregroundStyle(.white.opacity(0.6))
+        // Yingxia `MusicNowPlayingLyrics`
+        // (`MusicNowPlayingPanels.swift:67`): no lyrics is an
+        // `EmptyResults` filling the panel, not a bare line.
+        emptyState(symbol: "quote.bubble", title: L.string("lyrics.none"), message: L.string("lyrics.noneMessage"),
+                   settings: player.themeSettings)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -480,7 +482,13 @@ struct NowPlayingView: View {
             } label: {
                 Image(systemName: player.isCurrentTrackLiked ? "heart.fill" : "heart")
                     .font(.system(size: compact ? 22 : 24))
-                    .foregroundStyle(player.isCurrentTrackLiked ? .red : .white)
+                    // Yingxia `FavoriteHeartButton`
+                    // (`FavoriteControls.swift:4-25`, used in the
+                    // standard header at
+                    // `MusicNowPlayingScreen.swift:286-288`): rose
+                    // when liked, secondary when not — not the
+                    // system's red / white this used to draw.
+                    .foregroundStyle(player.isCurrentTrackLiked ? Color(red: 0.95, green: 0.38, blue: 0.42) : .secondary)
             }
             .disabled(player.currentTrack == nil)
             .accessibilityLabel(L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"))
@@ -1321,15 +1329,11 @@ struct UpNextPanelView: View {
             .padding(.top, 12)
             .padding(.bottom, 6)
             if player.upNextTracks.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "list.bullet")
-                        .font(.title2)
-                        .foregroundStyle(.white.opacity(0.6))
-                    Text(L.string("nowplaying.upNext.empty"))
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.6))
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Yingxia `MusicUpNext` (`MusicNowPlayingPanels.swift:86-88`):
+                // no queue is an `EmptyResults` filling the panel.
+                emptyState(symbol: "list.bullet", title: L.string("nowplaying.upNext.empty"),
+                           message: L.string("nowplaying.upNext.emptyMessage"), settings: player.themeSettings)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView(showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 2) {
@@ -1889,28 +1893,48 @@ struct ChannelsSheet: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(Array(player.channelAttempts.enumerated()), id: \.offset) { _, attempt in
+                        // Yingxia `MusicChannelsView`
+                        // (`MusicPlayerViews.swift:505-518, 531-549`):
+                        // the row's leading icon names its state —
+                        // the channel now playing gets the speaker
+                        // in the theme accent, a failed one the
+                        // warning triangle in amber, an untried one
+                        // the dashed circle in secondary — and the
+                        // checkmark beside the current row is the
+                        // theme accent, not green. The current row
+                        // is disabled: it is already playing.
+                        // The resolver stops at the first success,
+                        // so the succeeded row is the channel now
+                        // playing.
+                        let isCurrent: Bool = {
+                            if case .succeeded = attempt.outcome { return true }
+                            return false
+                        }()
                         Button {
                             player.chooseChannel(provider: attempt.provider)
                             dismiss()
                         } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 12) {
+                                Image(systemName: channelStatusSymbol(attempt, isCurrent: isCurrent))
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(channelStatusTint(attempt, isCurrent: isCurrent))
+                                    .frame(width: 26)
+                                VStack(alignment: .leading, spacing: 3) {
                                     Text(player.channelDisplayName(for: attempt.provider))
                                     Text(channelStatusText(attempt))
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                // The resolver stops at the first
-                                // success, so the succeeded row is
-                                // the channel now playing.
-                                if case .succeeded = attempt.outcome {
+                                if isCurrent {
                                     Image(systemName: "checkmark")
-                                        .foregroundStyle(.green)
+                                        .foregroundStyle(player.themeAccent)
                                 }
                             }
+                            .padding(.vertical, 4)
                         }
                         .buttonStyle(.plain)
+                        .disabled(isCurrent)
                     }
                 }
             }
@@ -1921,6 +1945,32 @@ struct ChannelsSheet: View {
                     Button(L.string("settings.done")) { dismiss() }
                 }
             }
+        }
+    }
+
+    /// Yingxia `MusicChannelsView.rows`
+    /// (`MusicPlayerViews.swift:531-549`): the row's leading
+    /// symbol — the speaker for the channel now playing, the
+    /// warning triangle for a failed one, the dashed circle
+    /// for one not tried yet.
+    private func channelStatusSymbol(_ attempt: ResolveAttempt, isCurrent: Bool) -> String {
+        if isCurrent { return "speaker.wave.2.fill" }
+        switch attempt.outcome {
+        case .failed: return "exclamationmark.triangle.fill"
+        case .notTried: return "circle.dashed"
+        case .succeeded: return "speaker.wave.2.fill"
+        }
+    }
+
+    /// The symbol's tint, same source: the theme accent for
+    /// the channel now playing, amber for a failed one,
+    /// secondary for one not tried yet.
+    private func channelStatusTint(_ attempt: ResolveAttempt, isCurrent: Bool) -> Color {
+        if isCurrent { return player.themeAccent }
+        switch attempt.outcome {
+        case .failed: return player.themeAmber
+        case .notTried: return .secondary
+        case .succeeded: return player.themeAccent
         }
     }
 

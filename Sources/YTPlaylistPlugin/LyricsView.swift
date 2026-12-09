@@ -289,23 +289,11 @@ struct LyricsPanelView: View {
                     }
                 }
             } else {
-                // Yingxia `EmptyResults` (`MusicNowPlayingPanels.swift:51-53`):
+                // Yingxia `EmptyResults` (`MusicNowPlayingPanels.swift:67`):
                 // symbol + title + message, filling the panel.
-                VStack(alignment: .center, spacing: 12) {
-                    Image(systemName: "quote.bubble")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                    Text(L.string("lyrics.none"))
-                        .font(.title2.bold())
-                        .multilineTextAlignment(.center)
-                    // Yingxia `StateMessage` (`StateViews.swift:89`):
-                    // the message is 15pt secondary, centred.
-                    Text(L.string("lyrics.noneMessage"))
-                        .font(.system(size: 15))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                emptyState(symbol: "quote.bubble", title: L.string("lyrics.none"), message: L.string("lyrics.noneMessage"),
+                           settings: player.themeSettings)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
@@ -388,7 +376,7 @@ struct LyricsSheetView: View {
                 if let store = player.lyricsStore {
                     LyricsSheetContent(store: store, player: player)
                 } else {
-                    LyricsEmptyView()
+                    LyricsEmptyView(settings: player.themeSettings)
                 }
             }
             .navigationTitle(player.currentTrack?.title ?? L.string("lyrics.title"))
@@ -405,20 +393,12 @@ struct LyricsSheetView: View {
 /// Yingxia `EmptyResults` (`MusicPlayerViews.swift:379`):
 /// symbol + title + message, filling the sheet.
 private struct LyricsEmptyView: View {
+    let settings: PluginSettings
+
     var body: some View {
-        VStack(alignment: .center, spacing: 12) {
-            Image(systemName: "quote.bubble")
-                .font(.largeTitle)
-                .foregroundStyle(.secondary)
-            Text(L.string("lyrics.none"))
-                .font(.title2.bold())
-                .multilineTextAlignment(.center)
-            Text(L.string("lyrics.noneMessage"))
-                .font(.system(size: 15))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        emptyState(symbol: "quote.bubble", title: L.string("lyrics.none"), message: L.string("lyrics.noneMessageSheet"),
+                   settings: settings)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -486,7 +466,7 @@ private struct LyricsSheetContent: View {
                         }
                     }
                 } else {
-                    LyricsEmptyView()
+                    LyricsEmptyView(settings: player.themeSettings)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

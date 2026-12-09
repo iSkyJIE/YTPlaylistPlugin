@@ -261,6 +261,13 @@ final class AlohaViewModel: ObservableObject {
             for item in remaining.reversed() {
                 if let collection = item.collection {
                     try await historyStore.record(collection: collection)
+                } else if let savedPlaylistID = item.savedPlaylistID {
+                    // (1.0.54, Task H) Re-record only while the list
+                    // still exists — a deleted list's entry is
+                    // pruned here instead of lingering.
+                    if playlists.contains(where: { $0.playlistId == savedPlaylistID }) {
+                        try await historyStore.record(savedPlaylistID: savedPlaylistID)
+                    }
                 } else if let track = item.track {
                     try await historyStore.record(track: track, position: item.lastPositionSeconds)
                 }
@@ -662,7 +669,9 @@ struct AlohaRootView: View {
             // the covers still get the host window — the 1.0.19
             // container fix is kept, only the entry point
             // changed.
-            .safeAreaInset(edge: .bottom) { PlayerStrip(player: viewModel.player) }
+            // (1.0.54) The root `.safeAreaInset` is gone: it never reached the pages'
+            // safe area on device (1.0.53's last rows still slid under the bar), so
+            // each page now carries its own strip inset (`alohaPlayerInset`, below).
             .onChange(of: DuoSizeClasses(horizontal: horizontalSizeClass, vertical: verticalSizeClass)) { now in
                 // Yingxia RootView #3094 (1.0.16): unfolding Duo
                 // moves the app to the inner display; UIKit can
@@ -788,6 +797,10 @@ struct AlohaHomeView: View {
                     // `screenBackdrop`): painted on the ScrollView
                     // itself, inside the navigation stack, so it shows.
                     .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+                    // (1.0.54) Yingxia `musicPlayerInset`: the home
+                    // ScrollView branch carries its own strip inset
+                    // (gap 0 — its `.padding(16)` is the gap).
+                    .alohaPlayerInset(player: viewModel.player)
                 } else {
                     // Searching: the search view, embedded — its
                     // own List carries the theme canvas.
@@ -1030,17 +1043,22 @@ struct AlohaHomeView: View {
                     .disabled(viewModel.isAdding || viewModel.urlText.isEmpty)
                     if let errorKey = viewModel.errorKey {
                         Label(L.string(errorKey), systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(viewModel.player.themeAmber)
                     }
                 } footer: {
                     Text(L.string("home.importHint"))
                 }
             }
             // Same settings styling as the settings page
-            // (1.0.37): system accent, no theme colours — the
-            // plain iOS system look (Jack 2026-12-08 15:07 HST).
-            .tint(Color.accentColor)
-            .scrollContentBackground(.automatic)
+            // (Yingxia `settingsForm`/`systemAccent`,
+            // `SettingsView.swift:964-999,217-222`): system-blue
+            // tint; under a colour theme the canvas + row fill,
+            // plain iOS system look in Classic (Jack 2026-12-08
+            // 15:07 HST for Classic).
+            .modifier(ThemeSettingsRows(settings: viewModel.settingsStore.settings))
+            .tint(Color(uiColor: .systemBlue))
+            .scrollContentBackground(viewModel.settingsStore.settings.tintsChrome ? .hidden : .automatic)
+            .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
             .navigationTitle(L.string("home.importPlaylist"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1375,6 +1393,37 @@ struct AlohaHomeView: View {
                                 L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
                                 systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
                         }
+                        Button(role: .destructive) {
+                            Task { await viewModel.deleteHistoryEntry(entry) }
+                        } label: {
+                            Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
+                        }
+                    }
+                } else if let savedPlaylistID = entry.savedPlaylistID,
+                          let playlist = viewModel.playlists.first(where: { $0.playlistId == savedPlaylistID }) {
+                    // (1.0.54, Task H) A saved list played from its
+                    // page: the row opens the saved list's own page
+                    // (`TrackListView`), never the catalog
+                    // collection page. A deleted list resolves to
+                    // nothing and renders no row.
+                    NavigationLink {
+                        TrackListView(playlist: playlist, viewModel: viewModel)
+                    } label: {
+                        HistorySavedPlaylistRow(playlist: playlist)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        // No Like item: saved lists have no like
+                        // storage anywhere in the app (FavoritesStore
+                        // likes tracks + catalog collections only;
+                        // the My Playlists rows have no Like either)
+                        // — see 1.0.54 docs, Task H gap.
+                        Button {
+                            viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
+                        } label: {
+                            Label(L.string("collection.play"), systemImage: "play.fill")
+                        }
+                        .disabled(playlist.tracks.isEmpty)
                         Button(role: .destructive) {
                             Task { await viewModel.deleteHistoryEntry(entry) }
                         } label: {
@@ -1730,7 +1779,7 @@ struct MyPlaylistsView: View {
                     .buttonStyle(.plain)
                     .contextMenu {
                         Button {
-                            viewModel.player.play(playlist: playlist, at: 0)
+                            viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
                         } label: {
                             Label(L.string("collection.play"), systemImage: "play.fill")
                         }
@@ -1792,20 +1841,13 @@ struct MyPlaylistsView: View {
         // first row is 20 + 2 + 1 + 6 = 29pt
         // (Yingxia: 20 + 2 + 6 = 28pt).
         .listSectionSpacing(2)
-        // (1.0.53, Task D) The page's bottom margin: Yingxia's
-        // pages are ScrollViews with `pageContainer`'s 16pt
-        // bottom gutter (`GlassKit.swift:735-740`), and the
-        // player strip floats in the safe-area inset below it
-        // (`musicPlayerInset`, `MusicPlayerViews.swift:11-36`).
-        // This List had no bottom margin — its last row sat flush
-        // against the strip / tab bar. `contentMargins` (iOS 17)
-        // adds the same 16pt to the scroll content.
-        .contentMargins(.bottom, 16)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("home.myPlaylists"))
         .navigationBarTitleDisplayMode(.inline)
+        // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
+        .alohaPlayerInset(player: viewModel.player, contentGap: 16)
         .navigationDestination(isPresented: Binding(
             get: { selectedPlaylist != nil },
             set: { if !$0 { selectedPlaylist = nil } }
@@ -1915,6 +1957,68 @@ private struct HistoryCollectionRow: View {
     }
 }
 
+/// A saved-list row in Recently Played (1.0.54, Task H): the same
+/// visible shape as Yingxia's `MusicCollectionRow` — 48pt art, title
+/// `.headline`, details `.subheadline` secondary, chevron — because
+/// that is what a playlist row looks like in Yingxia's history
+/// (`MusicView.swift:480-487`). The list itself has no Yingxia
+/// counterpart (Yingxia's history only knows catalog collections);
+/// the row resolves the live saved list, so renames and syncs show
+/// fresh. Tapping opens the saved list's own page (`TrackListView`),
+/// never the catalog collection page.
+private struct HistorySavedPlaylistRow: View {
+    let playlist: SavedPlaylist
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if let cover = playlist.tracks.first?.coverURL {
+                AsyncImage(url: cover) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.2)
+                }
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                Image(systemName: "music.note.list")
+                    .frame(width: 48, height: 48)
+                    .background(Color.secondary.opacity(0.2))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(playlist.displayTitle)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(Self.detailsText(playlist))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 6)
+    }
+
+    static func detailsText(_ playlist: SavedPlaylist) -> String {
+        let source: String
+        switch playlist.effectiveSource {
+        case .youtube: source = "YouTube"
+        case .spotify: source = "Spotify"
+        case .qq: source = L.platformName(.qq)
+        case .netease: source = L.platformName(.netease)
+        case .kuwo: source = L.platformName(.kuwo)
+        case .migu: source = L.platformName(.migu)
+        case .ext: source = L.platformName(.ext)
+        }
+        return [String(format: L.string("home.tracksCount"), playlist.tracks.count), source]
+            .joined(separator: " · ")
+    }
+}
+
 struct HistoryAllView: View {
     @ObservedObject var viewModel: AlohaViewModel
     /// The downloads store is observed directly so a downloaded
@@ -1978,6 +2082,32 @@ struct HistoryAllView: View {
                                 L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
                                 systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
                         }
+                        Button(role: .destructive) {
+                            Task {
+                                await viewModel.deleteHistoryEntry(entry)
+                                entries = await viewModel.loadAllHistory()
+                            }
+                        } label: {
+                            Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
+                        }
+                    }
+                } else if let savedPlaylistID = entry.savedPlaylistID,
+                          let playlist = viewModel.playlists.first(where: { $0.playlistId == savedPlaylistID }) {
+                    // (1.0.54, Task H) Same as the home list: opens
+                    // the saved list's own page.
+                    NavigationLink {
+                        TrackListView(playlist: playlist, viewModel: viewModel)
+                    } label: {
+                        HistorySavedPlaylistRow(playlist: playlist)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button {
+                            viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
+                        } label: {
+                            Label(L.string("collection.play"), systemImage: "play.fill")
+                        }
+                        .disabled(playlist.tracks.isEmpty)
                         Button(role: .destructive) {
                             Task {
                                 await viewModel.deleteHistoryEntry(entry)
@@ -2104,15 +2234,6 @@ struct HistoryAllView: View {
         // first row is 8 + 2 + 1 + 6 = 17pt
         // (Yingxia: 8 + 2 + 6 = 16pt).
         .listSectionSpacing(2)
-        // (1.0.53, Task D) The page's bottom margin: Yingxia's
-        // pages are ScrollViews with `pageContainer`'s 16pt
-        // bottom gutter (`GlassKit.swift:735-740`), and the
-        // player strip floats in the safe-area inset below it
-        // (`musicPlayerInset`, `MusicPlayerViews.swift:11-36`).
-        // This List had no bottom margin — its last row sat flush
-        // against the strip / tab bar. `contentMargins` (iOS 17)
-        // adds the same 16pt to the scroll content.
-        .contentMargins(.bottom, 16)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
@@ -2121,6 +2242,8 @@ struct HistoryAllView: View {
         // section — not "全部最近播放".
         .navigationTitle(L.string("history.title"))
         .navigationBarTitleDisplayMode(.inline)
+        // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
+        .alohaPlayerInset(player: viewModel.player, contentGap: 16)
         .task {
             entries = await viewModel.loadAllHistory()
         }
@@ -2296,11 +2419,10 @@ private let stateToneInk = Color(
 /// Yingxia `StateTone.neutral` tint (App/StateViews.swift:15-20):
 /// `Brand.cyan` — the theme's first decor colour, else the
 /// standard cyan — the faint tint of an empty state's disc.
+/// Delegates to `PluginSettings.themeCyan` (the same decor[0]
+/// computation, `ColorThemes.swift:421-427`).
 private func stateToneTint(settings: PluginSettings) -> Color {
-    let regions = settings.themePalette.regions
-    let light = regions?.decorLight[0] ?? ThemeRegions.standardDecor[0]
-    let dark = regions?.decorDark[0] ?? ThemeRegions.standardDecor[0]
-    return Color(light: light, dark: dark)
+    settings.themeCyan
 }
 
 /// Yingxia `StateArt` (App/StateViews.swift:33-45): a symbol on a
@@ -2389,20 +2511,13 @@ struct TrackListView: View {
         // inset, header to first row is 20 + 2 + 1 + 6 = 29pt
         // (Yingxia: 20 + 2 + 6 = 28pt).
         .listSectionSpacing(2)
-        // (1.0.53, Task D) The page's bottom margin: Yingxia's
-        // pages are ScrollViews with `pageContainer`'s 16pt
-        // bottom gutter (`GlassKit.swift:735-740`), and the
-        // player strip floats in the safe-area inset below it
-        // (`musicPlayerInset`, `MusicPlayerViews.swift:11-36`).
-        // This List had no bottom margin — its last row sat flush
-        // against the strip / tab bar. `contentMargins` (iOS 17)
-        // adds the same 16pt to the scroll content.
-        .contentMargins(.bottom, 16)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(currentPlaylist.displayTitle)
         .navigationBarTitleDisplayMode(.inline)
+        // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
+        .alohaPlayerInset(player: viewModel.player, contentGap: 16)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -2453,7 +2568,7 @@ struct TrackListView: View {
                     .foregroundStyle(.secondary)
                 HStack(spacing: 10) {
                     Button {
-                        player.play(playlist: currentPlaylist, at: 0)
+                        player.play(playlist: currentPlaylist, at: 0, savedPlaylist: currentPlaylist)
                     } label: {
                         ControlButtonLabel(title: L.string("collection.play"), systemImage: "play.fill")
                     }
@@ -2465,7 +2580,7 @@ struct TrackListView: View {
                     // the theme colour (`MusicCollectionView.swift:133`).
                     .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
                     Button {
-                        player.playShuffled(playlist: currentPlaylist)
+                        player.playShuffled(playlist: currentPlaylist, savedPlaylist: currentPlaylist)
                     } label: {
                         ControlButtonLabel(title: L.string("collection.shuffle"), systemImage: "shuffle")
                     }
@@ -2595,13 +2710,13 @@ struct TrackListView: View {
                 trackRow(track, index: index)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        player.play(playlist: currentPlaylist, at: index)
+                        player.play(playlist: currentPlaylist, at: index, savedPlaylist: currentPlaylist)
                     }
                     .contextMenu {
                         TrackRowMenu(
                             viewModel: viewModel,
                             track: track,
-                            play: { player.play(playlist: currentPlaylist, at: index) },
+                            play: { player.play(playlist: currentPlaylist, at: index, savedPlaylist: currentPlaylist) },
                             removeFromPlaylist: {
                                 Task { await viewModel.removeTrack(track, from: currentPlaylist) }
                             }
@@ -2686,17 +2801,61 @@ struct TrackListView: View {
 
 // MARK: - Bottom strip (1.0.14)
 //
-// The strip pinned in-tab by the root view's `.safeAreaInset`
+// The strip pinned in-tab by each page's `.alohaPlayerInset`
 // (back in 1.0.20 — 1.0.19 removed it to rely on the host's
 // floating bar, but on Jack's device that bar never appeared,
 // so there was no mini player at all; the host bar is now
 // deliberately off, see AlohaModule). It observes the
 // player itself, so it appears the moment a track starts.
-// Compact width shows the 56pt capsule bar; regular width
+// Compact width shows the 48pt capsule bar (1.0.47); regular width
 // (the unfolded inner screen) shows Yingxia's
 // `MusicNowPlaying` panel instead (MusicPlayerViews.swift).
 // Tapping it opens Now Playing through the host-root
 // presenter, so the covers still get the host window.
+/// Yingxia `musicPlayerInset` (`App/MusicPlayerViews.swift:7-40`, GPL-3.0):
+/// the mini bar lives IN the bottom safe-area inset of each page, so the
+/// page's scrollable content ends above the bar instead of sliding under
+/// it — the bar is never an overlay. Compact: the 56pt floating bar
+/// (`MusicPlayerViews.swift:30`: `MusicMiniPlayer().frame(height: 56)`
+/// + 8pt bottom padding); regular: the panel + 10pt bottom padding
+/// (`:35`). Our compact bar is Yingxia's 48pt beside-the-tab-bar capsule
+/// (`MusicMiniPlayer.swift:87-89`) + the same 8pt bottom padding, and our
+/// panel keeps Yingxia's 10pt (`NowPlayingPanel`). The 16pt
+/// `pageContainer` bottom gutter is only the gap between the last row
+/// and the bar's top — it never was the bar clearance, and a static
+/// 16pt against a 56pt bar is why 1.0.53's last rows still slid under
+/// the bar on device (Jack 2026-12-09 00:34 HST). The gap lives in
+/// `contentGap`, inside the conditional inset, so it exists only
+/// while the bar is up (Jack 2026-12-09 00:43 HST: the spacing
+/// appears only when the mini bar appears).
+/// Applied per page, inside the NavigationStack — Yingxia calls it on
+/// every music page (`MusicView.swift:176,792,907,967,1079,1253,1520`,
+/// `MusicDownloadsView.swift:23,240`, ...). It must NOT be attached once
+/// outside the stack: the module-root inset (1.0.20-1.0.53) never reached
+/// the pages' safe area on device, so the root inset is gone and every
+/// page carries its own. SettingsView is the exception: Yingxia's
+/// settings page has no `musicPlayerInset` and no bottom margin
+/// (`SettingsView.swift:300`, only `.contentMargins(.top, 14)` at
+/// `:1583`), and ours is a host sheet the bar never shows on, so it
+/// carries neither an inset nor a margin.
+extension View {
+    /// - `contentGap`: the gap between the last row and the bar's top, inside
+    /// the conditional inset so it exists only while the bar is up. List pages
+    /// pass 16 (Yingxia's `pageContainer` bottom gutter — they have no page
+    /// padding); ScrollView pages pass 0 (their `.padding(16)` already
+    /// provides it).
+    func alohaPlayerInset(player: PlayerViewModel, contentGap: CGFloat = 0) -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            if player.currentTrack != nil {
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: contentGap)
+                    PlayerStrip(player: player)
+                }
+            }
+        }
+    }
+}
+
 struct PlayerStrip: View {
     let player: PlayerViewModel
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -2877,13 +3036,13 @@ struct NowPlayingPanel: View {
                 Button { player.retryCurrentTrack() } label: {
                     Image(systemName: "arrow.clockwise").frame(width: 22)
                 }
-                .buttonStyle(GlassButtonStyle(prominent: true))
+                .buttonStyle(GlassButtonStyle(prominent: true, tint: player.themeAccent))
                 .accessibilityLabel(L.string("player.retry"))
             } else {
                 Button { player.togglePlayPause() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").frame(width: 22)
                 }
-                .buttonStyle(GlassButtonStyle(prominent: true))
+                .buttonStyle(GlassButtonStyle(prominent: true, tint: player.themeAccent))
                 .disabled(player.isResolving)
                 .accessibilityLabel(L.string(player.isPlaying ? "player.pause" : "player.play"))
             }
@@ -2973,7 +3132,7 @@ struct NowPlayingPanel: View {
                 let fraction = total > 0 ? min(1, max(0, position / total)) : 0
                 ZStack(alignment: .leading) {
                     Capsule().fill(.quaternary)
-                    Capsule().fill(Color.accentColor)
+                    Capsule().fill(player.themeAccent)
                         .frame(width: max(0, width * CGFloat(fraction)))
                 }
                 .frame(height: 8)

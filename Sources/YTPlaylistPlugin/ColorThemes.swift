@@ -413,6 +413,17 @@ extension PluginSettings {
         let dark = regions?.decorDark[2] ?? ThemeRegions.standardDecor[2]
         return Color(light: light, dark: dark)
     }
+    /// The empty-state disc tint (Yingxia `Brand.cyan`):
+    /// a mixed theme's first decor colour, otherwise the
+    /// standard cyan (0.30/0.78/1.0), light and dark — the
+    /// same pattern as `themeAmber` / `themeTeal`.
+    /// `StateTone.neutral`'s tint (`StateViews.swift:17`).
+    var themeCyan: Color {
+        let regions = themePalette.regions
+        let light = regions?.decorLight[0] ?? ThemeRegions.standardDecor[0]
+        let dark = regions?.decorDark[0] ?? ThemeRegions.standardDecor[0]
+        return Color(light: light, dark: dark)
+    }
     /// Settings rows on the theme canvas (Yingxia
     /// `SettingsStyle.rowFill`): white on light pages, the
     /// theme's panel in dark mode.
@@ -469,62 +480,71 @@ struct ColorThemeSettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: ColorThemeTile.width), spacing: 12, alignment: .top)], spacing: 18) {
-                    ForEach(ColorTheme.choices) { theme in
-                        Button {
-                            // Custom starts from the theme in use, as it looks now.
-                            if theme == .custom && !settingsStore.isColorThemeCustomized {
-                                settingsStore.startCustomTheme(from: settingsStore.settings.theme == .custom ? .violet : settingsStore.settings.theme, dark: scheme == .dark)
-                            } else {
-                                settingsStore.chooseColorTheme(theme)
-                            }
-                        } label: {
-                            ColorThemeTile(theme: theme, palette: theme == .custom ? settingsStore.settings.themePalette : theme.palette, selected: settingsStore.settings.theme == theme)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("colorTheme.\(theme.rawValue)")
-                    }
-                }
-                .padding(.vertical, 10)
-            } footer: {
-                Text(L.string("Changes the app's colors: the highlight, page backgrounds, cards and icons, and on a Mac the sidebar and title bar. Classic is the app's original look."))
-            }
-            if settingsStore.settings.theme == .custom {
+            Group {
                 Section {
-                    HStack {
-                        Label(L.string("Start From a Theme"), systemImage: "wand.and.stars")
-                        Spacer()
-                        Menu(L.string("Choose a Theme")) {
-                            ForEach(ColorTheme.choices.filter { $0 != .custom }) { theme in
-                                Button(theme.title) { settingsStore.startCustomTheme(from: theme, dark: scheme == .dark) }
-                            }
-                        }
-                        .fixedSize()
-                        .accessibilityIdentifier("colorTheme.startFrom")
-                    }
-                    ForEach(CustomThemeElement.editable) { element in
-                        ColorPicker(selection: Binding(get: { settingsStore.customThemeColor(element).color },
-                                                       set: { settingsStore.setCustomThemeColor(element, to: ThemeRGB($0)) }),
-                                    supportsOpacity: false) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 8) {
-                                    Image(systemName: element.symbol)
-                                        .foregroundStyle(settingsStore.customThemeColor(element).color)
-                                    Text(element.title)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: ColorThemeTile.width), spacing: 12, alignment: .top)], spacing: 18) {
+                        ForEach(ColorTheme.choices) { theme in
+                            Button {
+                                // Custom starts from the theme in use, as it looks now.
+                                if theme == .custom && !settingsStore.isColorThemeCustomized {
+                                    settingsStore.startCustomTheme(from: settingsStore.settings.theme == .custom ? .violet : settingsStore.settings.theme, dark: scheme == .dark)
+                                } else {
+                                    settingsStore.chooseColorTheme(theme)
                                 }
-                                Text(element.detail).font(.caption).foregroundStyle(.secondary)
+                            } label: {
+                                ColorThemeTile(theme: theme, palette: theme == .custom ? settingsStore.settings.themePalette : theme.palette, selected: settingsStore.settings.theme == theme)
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("colorTheme.\(theme.rawValue)")
                         }
-                        .accessibilityIdentifier("colorTheme.custom.\(element.rawValue)")
                     }
-                } header: {
-                    Text(L.string("Custom"))
+                    .padding(.vertical, 10)
                 } footer: {
-                    Text(L.string("Each color is used exactly as picked, in light and dark mode. Text turns light or dark to match the page background."))
+                    Text(L.string("Changes the app's colors: the highlight, page backgrounds, cards and icons, and on a Mac the sidebar and title bar. Classic is the app's original look."))
+                }
+                if settingsStore.settings.theme == .custom {
+                    Section {
+                        HStack {
+                            Label(L.string("Start From a Theme"), systemImage: "wand.and.stars")
+                            Spacer()
+                            Menu(L.string("Choose a Theme")) {
+                                ForEach(ColorTheme.choices.filter { $0 != .custom }) { theme in
+                                    Button(theme.title) { settingsStore.startCustomTheme(from: theme, dark: scheme == .dark) }
+                                }
+                            }
+                            .fixedSize()
+                            .accessibilityIdentifier("colorTheme.startFrom")
+                        }
+                        ForEach(CustomThemeElement.editable) { element in
+                            ColorPicker(selection: Binding(get: { settingsStore.customThemeColor(element).color },
+                                                           set: { settingsStore.setCustomThemeColor(element, to: ThemeRGB($0)) }),
+                                        supportsOpacity: false) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: element.symbol)
+                                            .foregroundStyle(settingsStore.customThemeColor(element).color)
+                                        Text(element.title)
+                                    }
+                                    Text(element.detail).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .accessibilityIdentifier("colorTheme.custom.\(element.rawValue)")
+                        }
+                    } header: {
+                        Text(L.string("Custom"))
+                    } footer: {
+                        Text(L.string("Each color is used exactly as picked, in light and dark mode. Text turns light or dark to match the page background."))
+                    }
                 }
             }
+            .modifier(ThemeSettingsRows(settings: settingsStore.settings))
         }
+        // Yingxia `settingsForm` (`SettingsView.swift:964-986`):
+        // the theme canvas behind the Form, rows in the theme's
+        // row fill — Classic keeps the system's Form (see
+        // `ThemeSettingsRows` / `ThemeBackdrop`).
+        .scrollContentBackground(settingsStore.settings.tintsChrome ? .hidden : .automatic)
+        .background { ThemeBackdrop(settings: settingsStore.settings) }
         .navigationTitle(L.string("Color Theme"))
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -557,6 +577,24 @@ struct ThemeBackdrop: View {
         if settings.tintsChrome {
             ThemeCanvas(palette: settings.themePalette, dark: scheme == .dark)
                 .ignoresSafeArea()
+        }
+    }
+}
+
+/// Settings rows in the theme's row fill (Yingxia
+/// `settingsRows`, `SettingsView.swift:988-999`: rows in the
+/// app's fill on iPhone and iPad). Classic keeps the system's
+/// rows (Jack 2026-12-08: Classic settings take no theme
+/// colours), so this is a no-op there — apply it to the
+/// Form's content Group, as Yingxia does
+/// (`Form { Group { content }.settingsRows() }`).
+struct ThemeSettingsRows: ViewModifier {
+    let settings: PluginSettings
+    func body(content: Content) -> some View {
+        if settings.tintsChrome {
+            content.listRowBackground(settings.themeRowFill)
+        } else {
+            content
         }
     }
 }

@@ -39,10 +39,17 @@ import UIKit
 // Below the field are the kind chips (songs / artists / albums /
 // playlists — Yingxia `MusicSearchKind.filters`,
 // `MusicCollections.swift:9`), then the filter row (Yingxia
-// `MusicSearchFilter.facets`, `MusicSearchFilter.swift:33-39`:
-// albums only the year; songs and artists all three — but a track
-// here carries no year or genre, so only the language menu can
-// narrow songs/artists; see the gap note on `filterFacets`).
+// `MusicSearchFilter.facets`, `MusicSearchFilter.swift:33-39`):
+// albums only the year, playlists none, songs and artists all
+// three — year, genre and language. The 1.0.48 note that said
+// "songs/artists only have language" was wrong: `facets(for:)`
+// returns `Facet.allCases` for `.songs`, `.artists` and `.top`
+// (see the correction on `filterFacets`). The year, genre and
+// language a QQ search entry carries come from the listing
+// itself (`time_public` / `genre` / `language` — Yingxia
+// `QQMusicCatalog.track`, `MusicCatalog.swift:51-53`); a song no
+// catalog labelled is hidden while a filter that needs the label
+// is on (`MusicSearchFilter.swift:9-10`).
 // The first filter on songs also fetches a second page per
 // catalog, as Yingxia's `setFilter` does
 // (`MusicSearchModel.swift:133-143`); later filter changes only
@@ -74,15 +81,46 @@ private enum SearchKind: String, CaseIterable {
     }
 }
 
-/// Language filter values (detected from a title's script).
-private enum SearchLanguage: String, CaseIterable {
-    case chinese, other
-
-    /// Literal keys, like SearchKind.title() above.
+/// Genre filter values (Yingxia `MusicGenre`,
+/// `MusicSearchFilter.swift:69-70`): QQ's fifteen genres, in its
+/// order. Written out as a switch so every key is a literal
+/// `L.string` call (check-project.py verifies literal keys only).
+extension MusicGenre {
     func title() -> String {
         switch self {
-        case .chinese: return L.string("search.filter.language.chinese")
-        case .other: return L.string("search.filter.language.other")
+        case .pop: return L.string("search.filter.genre.pop")
+        case .rock: return L.string("search.filter.genre.rock")
+        case .hipHop: return L.string("search.filter.genre.hiphop")
+        case .rnb: return L.string("search.filter.genre.rnb")
+        case .electronic: return L.string("search.filter.genre.electronic")
+        case .folk: return L.string("search.filter.genre.folk")
+        case .jazz: return L.string("search.filter.genre.jazz")
+        case .blues: return L.string("search.filter.genre.blues")
+        case .classical: return L.string("search.filter.genre.classical")
+        case .country: return L.string("search.filter.genre.country")
+        case .latin: return L.string("search.filter.genre.latin")
+        case .metal: return L.string("search.filter.genre.metal")
+        case .reggae: return L.string("search.filter.genre.reggae")
+        case .soundtrack: return L.string("search.filter.genre.soundtrack")
+        case .newAge: return L.string("search.filter.genre.newage")
+        }
+    }
+}
+
+/// Language filter values (Yingxia `MusicLanguage`,
+/// `MusicSearchFilter.swift:96-97`): QQ's seven languages, in its
+/// order — not the title's script. Written out as a switch so
+/// every key is a literal `L.string` call.
+extension MusicLanguage {
+    func title() -> String {
+        switch self {
+        case .mandarin: return L.string("search.filter.language.mandarin")
+        case .cantonese: return L.string("search.filter.language.cantonese")
+        case .english: return L.string("search.filter.language.english")
+        case .japanese: return L.string("search.filter.language.japanese")
+        case .korean: return L.string("search.filter.language.korean")
+        case .spanish: return L.string("search.filter.language.spanish")
+        case .instrumental: return L.string("search.filter.language.instrumental")
         }
     }
 }
@@ -106,7 +144,8 @@ struct MusicSearchView: View {
     @State private var failures: [MusicPlatform] = []
     /// Local-only filters (never re-query a platform).
     @State private var decadeFilter: Int?
-    @State private var languageFilter: SearchLanguage?
+    @State private var genreFilter: MusicGenre?
+    @State private var languageFilter: MusicLanguage?
     @State private var isSearching = false
     @State private var hasSearched = false
     @State private var debounceTask: Task<Void, Never>?
@@ -154,25 +193,36 @@ struct MusicSearchView: View {
 
     // MARK: Filtered results (local only)
 
+    /// Yingxia `MusicSearchFilter.admits`
+    /// (`MusicSearchFilter.swift:18-24`): a filter that needs a
+    /// label hides every song nobody labelled — a track with no
+    /// year, genre or language only passes while that filter is
+    /// off. Only QQ's entries carry the labels; the other
+    /// catalogs' songs drop out while a filter is on, and the
+    /// filtered-out state says why.
     private var filteredTracks: [PlaylistTrack] {
-        results.filter { matchesLanguage($0) }
+        results.filter { matchesDecade($0) && matchesGenre($0) && matchesLanguage($0) }
     }
 
     private var filteredAppleSongs: [AppleMusicMetadata] {
-        appleSongs.filter { matchesLanguage($0) }
+        appleSongs.filter { matchesDecade($0) && matchesGenre($0) && matchesLanguage($0) }
     }
 
+    /// Yingxia `MusicSearchFilter.admits(collection)`
+    /// (`MusicSearchFilter.swift:26-29`): albums carry only a
+    /// year, and playlists none — the decade menu narrows
+    /// albums, and playlists pass through untouched.
     private var filteredCollections: [MusicCollection] {
-        collections.filter { matchesDecade($0) && matchesLanguage($0) }
+        collections.filter { $0.kind == .album ? matchesDecade($0) : true }
     }
 
     private var filteredAppleAlbums: [AppleMusicMetadata] {
-        appleAlbums.filter { matchesDecade($0) && matchesLanguage($0) }
+        appleAlbums.filter { matchesDecade($0) }
     }
 
     /// Whether any filter is active right now.
     private var hasActiveFilters: Bool {
-        decadeFilter != nil || languageFilter != nil
+        decadeFilter != nil || genreFilter != nil || languageFilter != nil
     }
 
     /// Whether the current kind shows anything after filtering
@@ -243,24 +293,58 @@ struct MusicSearchView: View {
         return true
     }
 
+    /// Whether the current kind shows any result after filtering
+    /// (Yingxia `content`, `MusicView.swift:293-297`): the
+    /// per-platform notices only show with results — a search
+    /// that found nothing shows the empty state instead, and a
+    /// search the filters hid everything from shows the
+    /// filtered-out state instead.
+    private var hasVisibleResults: Bool {
+        switch selectedKind {
+        case .songs:
+            return !filteredTracks.isEmpty || !filteredAppleSongs.isEmpty
+        case .artists:
+            return !artistTracks.isEmpty
+        case .albums:
+            return filteredCollections.contains { $0.kind == .album } || !filteredAppleAlbums.isEmpty
+        case .playlists:
+            return filteredCollections.contains { $0.kind == .playlist }
+        }
+    }
+
     /// The filter menus this kind offers. Yingxia's facets
     /// (`MusicSearchFilter.facets`, `MusicSearchFilter.swift:33-39`):
     /// playlists none, albums only the year, songs and artists all
-    /// three. GAP: a `PlaylistTrack` carries no year or genre —
-    /// the catalogs never return them — so the decade and genre
-    /// menus have no data to narrow by and are left out for songs
-    /// and artists; only the language menu (read from a title's
-    /// script, a local signal, not QQ's language labels) remains.
+    /// three. CORRECTION (1.0.54, Task E): the 1.0.48 note said
+    /// songs/artists have only the language menu because "a track
+    /// carries no year or genre". That was wrong on both halves:
+    /// `facets(for:)` returns `Facet.allCases` for `.songs`,
+    /// `.artists` and `.top`, and the QQ search listing DOES
+    /// carry all three labels (`time_public` / `genre` /
+    /// `language` — Yingxia `QQMusicCatalog.track`,
+    /// `MusicCatalog.swift:51-53`, now parsed into
+    /// `PlaylistTrack.year/genre/language`). Only the other
+    /// catalogs' songs are unlabelled, and Yingxia hides those
+    /// while a filter is on rather than hiding the menu.
     private var filterFacets: [SearchFacet] {
         switch selectedKind {
-        case .songs, .artists: [.language]
+        case .songs, .artists: [.decade, .genre, .language]
         case .albums: [.decade]
         case .playlists: []
         }
     }
 
     private enum SearchFacet {
-        case decade, language
+        case decade, genre, language
+    }
+
+    /// Yingxia `MusicSearchFilter.admits`
+    /// (`MusicSearchFilter.swift:18-19`): a song with no year is
+    /// hidden while a decade filter is on.
+    private func matchesDecade(_ track: PlaylistTrack) -> Bool {
+        guard let decade = decadeFilter else { return true }
+        guard let year = track.year else { return false }
+        return decade == 0 ? year < 1980 : year / 10 * 10 == decade
     }
 
     private func matchesDecade(_ collection: MusicCollection) -> Bool {
@@ -275,31 +359,42 @@ struct MusicSearchView: View {
         return decade == 0 ? yearValue < 1980 : yearValue / 10 * 10 == decade
     }
 
+    /// Yingxia `MusicSearchFilter.admits`
+    /// (`MusicSearchFilter.swift:20`): a song with no genre is
+    /// hidden while a genre filter is on.
+    private func matchesGenre(_ track: PlaylistTrack) -> Bool {
+        guard let genre = genreFilter else { return true }
+        return track.genre == genre
+    }
+
+    /// Apple metadata carries no QQ-coded genre — its `genre` is
+    /// a free-text iTunes name, not one of QQ's fifteen codes —
+    /// so an Apple song is an unlabelled song for this filter:
+    /// hidden while a genre filter is on (Yingxia
+    /// `MusicSearchFilter.swift:9-10`). GAP: no iTunes-to-QQ
+    /// genre mapping exists; mapping the free-text name would be
+    /// invented, so it is left unmapped.
+    private func matchesGenre(_ metadata: AppleMusicMetadata) -> Bool {
+        genreFilter == nil
+    }
+
+    /// Yingxia `MusicSearchFilter.admits`
+    /// (`MusicSearchFilter.swift:21`): a song with no language is
+    /// hidden while a language filter is on. The language is
+    /// QQ's label (国语/粤语/英语/…), not the title's script —
+    /// the old script detector (中文 vs 其他语言) was invented
+    /// and is gone.
     private func matchesLanguage(_ track: PlaylistTrack) -> Bool {
         guard let language = languageFilter else { return true }
-        let text = [track.title, track.artist].compactMap { $0 }.joined(separator: " ")
-        return languageOf(text) == language
+        return track.language == language
     }
 
-    private func matchesLanguage(_ collection: MusicCollection) -> Bool {
-        guard let language = languageFilter else { return true }
-        let text = [collection.title, collection.subtitle].compactMap { $0 }.joined(separator: " ")
-        return languageOf(text) == language
-    }
-
+    /// Apple metadata carries no language label at all, so an
+    /// Apple song is an unlabelled song for this filter: hidden
+    /// while a language filter is on (Yingxia
+    /// `MusicSearchFilter.swift:9-10`).
     private func matchesLanguage(_ metadata: AppleMusicMetadata) -> Bool {
-        guard let language = languageFilter else { return true }
-        let text = [metadata.title, metadata.artist].compactMap { $0 }.joined(separator: " ")
-        return languageOf(text) == language
-    }
-
-    /// The script of a title: CJK characters count as Chinese,
-    /// anything else as other languages.
-    private func languageOf(_ text: String) -> SearchLanguage {
-        let hasCJK = text.unicodeScalars.contains { scalar in
-            (0x4E00...0x9FFF).contains(scalar.value) || (0x3400...0x4DBF).contains(scalar.value)
-        }
-        return hasCJK ? .chinese : .other
+        languageFilter == nil
     }
 
     /// Decade options, newest first (Yingxia
@@ -313,20 +408,22 @@ struct MusicSearchView: View {
     }
 
     private func decadeLabel(_ decade: Int) -> String {
-        // Chinese "2020年代" / "1980年前", English "2020s" /
+        // Chinese "2020 年代" / "1980 年以前", English "2020s" /
         // "Before 1980" (Yingxia `MusicDecade.name`,
-        // `MusicSearchFilter.swift:52-55`).
+        // `MusicSearchFilter.swift:52-55`, with "%@s" = "%@ 年代"
+        // and "Before 1980" = "1980 年以前").
         if decade == 0 {
-            return LanguageManager.isCurrentlyEnglish() ? "Before 1980" : "1980年前"
+            return LanguageManager.isCurrentlyEnglish() ? "Before 1980" : "1980 年以前"
         }
         if LanguageManager.isCurrentlyEnglish() {
             return "\(decade)s"
         }
-        return "\(decade)年代"
+        return "\(decade) 年代"
     }
 
     private func clearFilters() {
         decadeFilter = nil
+        genreFilter = nil
         languageFilter = nil
     }
 
@@ -345,7 +442,14 @@ struct MusicSearchView: View {
         if !wasDeep { Task { await runSearch() } }
     }
 
-    private func setLanguageFilter(_ language: SearchLanguage?) {
+    private func setGenreFilter(_ genre: MusicGenre?) {
+        guard genre != genreFilter else { return }
+        let wasDeep = hasActiveFilters || selectedKind == .artists
+        genreFilter = genre
+        if !wasDeep { Task { await runSearch() } }
+    }
+
+    private func setLanguageFilter(_ language: MusicLanguage?) {
         guard language != languageFilter else { return }
         let wasDeep = hasActiveFilters || selectedKind == .artists
         languageFilter = language
@@ -459,9 +563,12 @@ struct MusicSearchView: View {
                 filterSection
             }
 
-            if hasSearched, !failures.isEmpty, !allCatalogsFailed {
+            if hasSearched, !failures.isEmpty, !allCatalogsFailed, hasVisibleResults {
                 Section {
-                    ForEach(failures, id: \.self) { platform in
+                    // Yingxia `content` (`MusicView.swift:294-297`):
+                    // one notice per failed platform, sorted by the
+                    // platform's raw value.
+                    ForEach(failures.sorted { $0.rawValue < $1.rawValue }, id: \.self) { platform in
                         // Yingxia `StatusNotice` (`GlassKit.swift:1010`):
                         // a filled warning triangle in amber, primary
                         // text, 14pt of tinted glass around it, 10pt
@@ -523,7 +630,8 @@ struct MusicSearchView: View {
                                    message: L.string("search.noFilteredResultsHint"),
                                    actionTitle: L.string("search.filter.clearAll"),
                                    actionSymbol: "arrow.counterclockwise",
-                                   actionPerform: { clearFilters() })
+                                   actionPerform: { clearFilters() },
+                                   settings: viewModel.settingsStore.settings)
                     }
                 } else if results.isEmpty, collections.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty {
                     if allCatalogsFailed {
@@ -541,7 +649,8 @@ struct MusicSearchView: View {
                                        problem: true,
                                        actionTitle: L.string("search.retry"),
                                        actionSymbol: "arrow.clockwise",
-                                       actionPerform: { Task { await runSearch() } })
+                                       actionPerform: { Task { await runSearch() } },
+                                       settings: viewModel.settingsStore.settings)
                         }
                     } else {
                         // Yingxia `content` (`MusicView.swift:291-292`):
@@ -549,7 +658,8 @@ struct MusicSearchView: View {
                         Section {
                             emptyState(symbol: "music.note",
                                        title: L.string("search.noSongs"),
-                                       message: L.string("search.noSongsHint"))
+                                       message: L.string("search.noSongsHint"),
+                                       settings: viewModel.settingsStore.settings)
                         }
                     }
                 }
@@ -579,15 +689,6 @@ struct MusicSearchView: View {
         // the first row's 1pt top inset, the gap above the first
         // result row is 2 + 1 + 6 = 9pt (Yingxia: 2 + 6 = 8pt).
         .listSectionSpacing(2)
-        // (1.0.53, Task D) The page's bottom margin: Yingxia's
-        // pages are ScrollViews with `pageContainer`'s 16pt
-        // bottom gutter (`GlassKit.swift:735-740`), and the
-        // player strip floats in the safe-area inset below it
-        // (`musicPlayerInset`, `MusicPlayerViews.swift:11-36`).
-        // This List had no bottom margin — its last row sat flush
-        // against the strip / tab bar. `contentMargins` (iOS 17)
-        // adds the same 16pt to the scroll content.
-        .contentMargins(.bottom, 16)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
@@ -605,6 +706,12 @@ struct MusicSearchView: View {
                 pickerBar
             }
         }
+        // (1.0.54) Yingxia `musicPlayerInset`: this List carries its
+        // own strip inset (gap 16 — a List has no page padding, so
+        // the 16pt `pageContainer` bottom gutter lives here).
+        // Applied after the picker inset, so the strip sits at the
+        // very bottom with the picker bar above it.
+        .alohaPlayerInset(player: viewModel.player, contentGap: 16)
         // Return reaches this view as a token bump from the home
         // page (its `.searchable` owns the field): remember the
         // query, run at once, auto-play the direct hit — Yingxia
@@ -716,14 +823,16 @@ struct MusicSearchView: View {
                     .disabled(viewModel.isAdding || viewModel.urlText.isEmpty)
                     if let errorKey = viewModel.errorKey {
                         Label(L.string(errorKey), systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(viewModel.player.themeAmber)
                     }
                 } footer: {
                     Text(L.string("home.importHint"))
                 }
             }
-            .tint(Color.accentColor)
-            .scrollContentBackground(.automatic)
+            .modifier(ThemeSettingsRows(settings: viewModel.settingsStore.settings))
+            .tint(Color(uiColor: .systemBlue))
+            .scrollContentBackground(viewModel.settingsStore.settings.tintsChrome ? .hidden : .automatic)
+            .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
             .navigationTitle(L.string("home.importPlaylist"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -816,16 +925,15 @@ struct MusicSearchView: View {
 
     /// The filter menus the current kind can use. Yingxia's
     /// facets (`MusicSearchFilter.swift:33-39`): playlists none,
-    /// albums only the year; songs and artists all three — but a
-    /// track here carries no year or genre, so this page offers
-    /// songs and artists only the language menu (see
-    /// `filterFacets`). The row renders only when the kind has a
-    /// facet at all, as Yingxia's `filters` does
-    /// (`MusicView.swift:269-275`) — the playlists kind shows no
-    /// filters row. There is no section header: Yingxia's filters
-    /// row has none. There are no platform chips: Yingxia always
-    /// searches all four catalogs (`MusicSearchModel.swift:66-70`),
-    /// so this row holds the filter menus only.
+    /// albums only the year, songs and artists all three — year,
+    /// genre, language, in that order (`Facet.allCases`). The row
+    /// renders only when the kind has a facet at all, as Yingxia's
+    /// `filters` does (`MusicView.swift:269-275`) — the playlists
+    /// kind shows no filters row. There is no section header:
+    /// Yingxia's filters row has none. There are no platform
+    /// chips: Yingxia always searches all four catalogs
+    /// (`MusicSearchModel.swift:66-70`), so this row holds the
+    /// filter menus only.
     @ViewBuilder
     private var filterSection: some View {
         if !filterFacets.isEmpty {
@@ -854,12 +962,30 @@ struct MusicSearchView: View {
                                 }
                                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                             }
+                            if filterFacets.contains(.genre) {
+                                Menu {
+                                    filterCheckedItem(L.string("search.filter.any"), on: genreFilter == nil) {
+                                        setGenreFilter(nil)
+                                    }
+                                    ForEach(MusicGenre.allCases, id: \.self) { genre in
+                                        filterCheckedItem(genre.title(), on: genreFilter == genre) {
+                                            setGenreFilter(genre)
+                                        }
+                                    }
+                                } label: {
+                                    filterMenuLabel(
+                                        title: L.string("search.filter.genre"),
+                                        selected: genreFilter.map { $0.title() }
+                                    )
+                                }
+                                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                            }
                             if filterFacets.contains(.language) {
                                 Menu {
                                     filterCheckedItem(L.string("search.filter.any"), on: languageFilter == nil) {
                                         setLanguageFilter(nil)
                                     }
-                                    ForEach(SearchLanguage.allCases, id: \.self) { language in
+                                    ForEach(MusicLanguage.allCases, id: \.self) { language in
                                         filterCheckedItem(language.title(), on: languageFilter == language) {
                                             setLanguageFilter(language)
                                         }
@@ -1033,7 +1159,7 @@ struct MusicSearchView: View {
                 if pickerActive {
                     pickMark(for: track)
                 }
-                MusicTrackRow(track: track, viewModel: viewModel)
+                MusicTrackRow(track: track, viewModel: viewModel, showsFavoriteMark: !pickerActive)
             }
             .contentShape(Rectangle())
             .onTapGesture {
@@ -1241,9 +1367,10 @@ struct MusicSearchView: View {
     /// no other same-title song competes, and its duration group
     /// outnumbers any other. Local helpers stand in for Yingxia's:
     /// `MusicMatching.normalize` strips version segments like
-    /// `baseTitle`, `MusicVersionTag.tags(in:)` for the tag check,
-    /// `durationSeconds` with the `max(3 s, 2%)` tolerance
-    /// (`MusicMatching.swift:91`). GAP: no `coreQuery` port — a
+    /// `baseTitle`, `MusicVersionTag.tags(in:)` for the title's
+    /// tags and `tags(inQuery:)` for the query's
+    /// (`MusicMatching.swift:63-79`), `durationSeconds` with the
+    /// `max(3 s, 2%)` tolerance (`MusicMatching.swift:91`). GAP: no `coreQuery` port — a
     /// bare version word in the query ("晴天 live") is not
     /// stripped, so the title check fails where Yingxia's would
     /// pass; that matches the local `rank`/`isDirectHit`
@@ -1251,7 +1378,7 @@ struct MusicSearchView: View {
     private func directHitTrack(query: String) -> PlaylistTrack? {
         let ranked = filteredTracks
         guard let top = ranked.first else { return nil }
-        let wanted = MusicVersionTag.tags(in: query)
+        let wanted = MusicVersionTag.tags(inQuery: query)
         guard MusicVersionTag.tags(in: top.title) == wanted else { return nil }
         let title = MusicMatching.normalize(top.title)
         let core = MusicMatching.normalize(query)
@@ -1761,40 +1888,50 @@ struct MusicTrackRow: View {
         return parts.joined(separator: " · ")
     }
 
-    /// Version pills, shown in Chinese like Yingxia's
-    /// ("现场" / "混音") instead of the matcher's raw English
-    /// words ("live" / "remix"). Chinese tags pass through.
+    /// Version pills (Yingxia `MusicTrackRow`,
+    /// `MusicView.swift:590`): every tag, sorted — no cap. The
+    /// pill shows the version kind's localized name ("翻唱",
+    /// "其他版本"), never the matched word: a bracketed "男声版"
+    /// is a cover, a bracketed "粤语男声" is an unnamed version,
+    /// and a bare "男声" in the title ("追光者粤语男声") is no
+    /// version at all, so it shows nothing (Yingxia
+    /// `MusicMatching.tags(in:)` + `MusicVersionTag.name`,
+    /// `MusicMatching.swift:63-77`, `MusicModels.swift:33-44`).
+    /// The old pills showed the matcher's raw words ("男声",
+    /// "DJ", "钢琴版") on every row whose title contained one
+    /// anywhere — the scanner took the whole title as a version
+    /// part whenever there was no dash in it.
     private var versionTags: [String] {
-        // Yingxia `MusicTrackRow` (`MusicView.swift:590`): every
-        // tag, sorted — no cap.
-        Array(MusicVersionTag.tags(in: track.title).sorted()).map { Self.displayVersionTag($0) }
+        MusicVersionTag.displayKinds(in: track.title).map { Self.displayVersionTag($0) }
     }
 
-    private static func displayVersionTag(_ tag: String) -> String {
-        switch tag {
-        case "live", "live版": return "现场"
-        case "remix": return "混音"
-        case "dj": return "DJ"
-        case "instrumental": return "伴奏"
-        case "acoustic": return "原声"
-        case "cover": return "翻唱"
-        case "unplugged": return "不插电"
-        case "remaster", "remastered": return "重制"
-        case "demo": return "小样"
-        case "ktv": return "KTV"
-        default: return tag
+    /// A version kind's localized name (Yingxia
+    /// `MusicVersionTag.name`, `MusicModels.swift:33-44`): the
+    /// same words the filter's version menu would use, so the
+    /// pills read in the UI language instead of hardcoded
+    /// Chinese.
+    private static func displayVersionTag(_ kind: MusicVersionTagKind) -> String {
+        switch kind {
+        case .live: return L.string("search.filter.version.live")
+        case .instrumental: return L.string("search.filter.version.instrumental")
+        case .remix: return L.string("search.filter.version.remix")
+        case .cover: return L.string("search.filter.version.cover")
+        case .rerecorded: return L.string("search.filter.version.rerecorded")
+        case .acoustic: return L.string("search.filter.version.acoustic")
+        case .demo: return L.string("search.filter.version.demo")
+        case .alternate: return L.string("search.filter.version.alternate")
         }
     }
 
     /// Yingxia `MusicTrackRow` (`MusicView.swift:570`): HStack gap 14, 48pt art (or a number
     /// `.subheadline` monospacedDigit secondary in an art×0.6 column), VStack spacing 3, title
     /// `.headline` (theme accent when current), subtitle `.subheadline` secondary, tags as `Pill`s
-    /// after the spacer, activity mark 24×24, heart.fill `DownloadState.size` semibold rose when
-    /// liked (13pt on iOS: `DownloadMetrics.thumb` is 46, so `size` is 13 —
-    /// `DownloadsView.swift:1473,539`), duration `.subheadline` monospaced with a hidden "00:00"
-    /// for a steady column, row `.padding(.vertical, 6)` (10 when numbered). (1.0.43: the heart was
-    /// 24pt, the tags were capped at two, and the liked page's heart sat inside the row instead of
-    /// beside it. The download-state slot has no port: this plugin's store holds finished files only,
+    /// after the spacer, activity mark 24×24, duration `.subheadline` monospaced with a hidden "00:00"
+    /// for a steady column, then the heart beside the row (`MusicRowHeart`, `MusicView.swift:659-690`:
+    /// 17pt medium, filled rose when liked, outline tertiary when not, 36pt wide, one tap to like).
+    /// Row `.padding(.vertical, 6)` (10 when numbered). (1.0.43: the heart was 24pt, the tags were
+    /// capped at two, and the liked page's heart sat inside the row instead of beside it. The
+    /// download-state slot has no port: this plugin's store holds finished files only,
     /// with no per-track in-progress state — see the 1.0.40 gap note in VERIFICATION.md.)
     var body: some View {
         HStack(spacing: 14) {
@@ -1864,12 +2001,6 @@ struct MusicTrackRow: View {
                 }
                 .frame(width: 24, height: 24)
             }
-            if showsFavoriteMark, viewModel.isLikedSync(track: track) {
-                Image(systemName: "heart.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42))
-                    .accessibilityHidden(true)
-            }
             if let duration = track.durationSeconds {
                 ZStack(alignment: .trailing) {
                     Text("00:00").hidden()
@@ -1877,6 +2008,28 @@ struct MusicTrackRow: View {
                 }
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
+            }
+            if showsFavoriteMark {
+                // Yingxia `MusicRowHeart` (`MusicView.swift:659-690`):
+                // the heart sits beside the row, after the
+                // duration — a filled rose heart when liked, an
+                // outline tertiary heart when not — 17pt medium
+                // in a 36pt-wide, 44pt-high slot, and one tap
+                // likes the song (#3182, #5108). The old row
+                // showed only a 13pt filled heart, before the
+                // duration, and only when liked.
+                Button {
+                    Task { await viewModel.toggleLike(track: track) }
+                } label: {
+                    Image(systemName: viewModel.isLikedSync(track: track) ? "heart.fill" : "heart")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(viewModel.isLikedSync(track: track) ? Color(red: 0.95, green: 0.38, blue: 0.42) : .tertiary)
+                        .frame(width: 36, height: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"))
+                .accessibilityIdentifier("music.row.heart")
             }
         }
         .padding(.vertical, index == nil ? 6 : 10)

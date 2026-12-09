@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import GnoixPluginKit
 
 // MARK: - Settings page (1.0.9 rewrite, Yingxia §4)
@@ -101,11 +102,13 @@ struct SettingsView: View {
     /// not the theme's (1.0.35 — the 1.0.34 theme tint is gone);
     /// every switch is iOS's own green (a switch tinted with
     /// the theme accent turned black under Classic, white in
-    /// dark mode). The settings page takes no theme colours at
-    /// all (Jack 2026-12-08 15:07 HST): no theme canvas behind
-    /// the form, no theme row fill — the plain iOS system look.
-    /// The picker page inherits this tint through the
-    /// navigation stack.
+    /// dark mode). Under a colour theme the form sits on the
+    /// theme canvas with rows in the theme's row fill (Yingxia
+    /// `settingsForm` / `settingsRows`, `SettingsView.swift:964-999`);
+    /// Classic keeps the plain iOS system look — no theme canvas,
+    /// no theme row fill (Jack 2026-12-08 15:07 HST, Classic
+    /// only: "经典时设置页不上主题色"). The picker page inherits
+    /// this tint through the navigation stack.
     private var settingsForm: some View {
         Form {
             Group {
@@ -135,18 +138,17 @@ struct SettingsView: View {
                     ExtSourcesSection(store: extSources)
                 }
             }
+            .modifier(ThemeSettingsRows(settings: settingsStore.settings))
         }
-        .tint(Color.accentColor)
-        // (1.0.53, Task D) The page's bottom margin: Yingxia's
-        // pages are ScrollViews with `pageContainer`'s 16pt
-        // bottom gutter (`GlassKit.swift:735-740`), and the
-        // player strip floats in the safe-area inset below it
-        // (`musicPlayerInset`, `MusicPlayerViews.swift:11-36`).
-        // This Form had no bottom margin — its last row sat flush
-        // against the strip / tab bar. `contentMargins` (iOS 17)
-        // adds the same 16pt to the scroll content.
-        .contentMargins(.bottom, 16)
-        .scrollContentBackground(.automatic)
+        // Yingxia `systemAccent` (`SettingsView.swift:217-222`):
+        // the system's blue, NOT the app's — `Color.accentColor`
+        // follows the app-wide tint here, and this sheet inherits
+        // the home stack's `.tint(themeAccent)`, so the old
+        // `.tint(Color.accentColor)` tinted the form with the
+        // theme under a colour theme instead of system blue.
+        .tint(Color(uiColor: .systemBlue))
+        .scrollContentBackground(settingsStore.settings.tintsChrome ? .hidden : .automatic)
+        .background { ThemeBackdrop(settings: settingsStore.settings) }
     }
 
     // MARK: - 1. Audio quality
@@ -427,49 +429,52 @@ struct TTMLMirrorEditorView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    // Yingxia `MusicOnlineLyricsSettings.swift:91`:
-                    // the field's prompt IS its label, "Mirror
-                    // Address" — the key is Yingxia's zh-Hans
-                    // verbatim ("镜像地址"). (1.0.47: the audit left
-                    // this prompt empty; an unlabeled field is not
-                    // what Yingxia shows.)
-                    TextField(L.string("settings.ttml.mirrorAddress"), text: $urlText)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .accessibilityIdentifier("music.lyrics.mirror")
-                    if !isValid {
-                        Text(L.string("settings.ttml.invalid"))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                Group {
+                    Section {
+                        // Yingxia `MusicOnlineLyricsSettings.swift:91`:
+                        // the field's prompt IS its label, "Mirror
+                        // Address" — the key is Yingxia's zh-Hans
+                        // verbatim ("镜像地址"). (1.0.47: the audit left
+                        // this prompt empty; an unlabeled field is not
+                        // what Yingxia shows.)
+                        TextField(L.string("settings.ttml.mirrorAddress"), text: $urlText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                            .accessibilityIdentifier("music.lyrics.mirror")
+                        if !isValid {
+                            Text(L.string("settings.ttml.invalid"))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    } footer: {
+                        Text(L.string("settings.ttml.mirrorHint"))
                     }
-                } footer: {
-                    Text(L.string("settings.ttml.mirrorHint"))
+                    Section {
+                        Button(L.string("lyrics.save")) {
+                            save()
+                        }
+                        .disabled(!isValid)
+                        .accessibilityIdentifier("music.lyrics.save")
+                        Button(L.string("settings.ttml.useOfficial")) {
+                            urlText = ""
+                            save()
+                        }
+                        .accessibilityIdentifier("music.lyrics.official")
+                    }
                 }
-                Section {
-                    Button(L.string("lyrics.save")) {
-                        save()
-                    }
-                    .disabled(!isValid)
-                    .accessibilityIdentifier("music.lyrics.save")
-                    Button(L.string("settings.ttml.useOfficial")) {
-                        urlText = ""
-                        save()
-                    }
-                    .accessibilityIdentifier("music.lyrics.official")
-                }
+                .modifier(ThemeSettingsRows(settings: settingsStore.settings))
             }
-            // Same settings styling as the settings page
-            // (1.0.37): system accent, no theme colours — the
-            // plain iOS system look (Jack 2026-12-08 15:07 HST).
-            .tint(Color.accentColor)
-            // (1.0.53, Task D) Same 16pt bottom margin as the
-            // settings page: Yingxia `pageContainer`'s bottom
-            // gutter (`GlassKit.swift:735-740`). `contentMargins`
-            // (iOS 17) adds it to the Form's scroll content.
-            .contentMargins(.bottom, 16)
-            .scrollContentBackground(.automatic)
+            // Same settings styling as the settings page:
+            // Yingxia `systemAccent` (`SettingsView.swift:217-222`),
+            // the system's blue — `Color.accentColor` follows the
+            // app-wide tint, so it tinted this form with the theme
+            // under a colour theme. Canvas + row fill under a
+            // colour theme, plain iOS system look in Classic —
+            // see `settingsForm` above.
+            .tint(Color(uiColor: .systemBlue))
+            .scrollContentBackground(settingsStore.settings.tintsChrome ? .hidden : .automatic)
+            .background { ThemeBackdrop(settings: settingsStore.settings) }
             .navigationTitle(L.string("settings.ttml.address"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
