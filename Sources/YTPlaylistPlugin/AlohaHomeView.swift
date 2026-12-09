@@ -2047,12 +2047,20 @@ struct HistoryAllView: View {
     }
 
     var body: some View {
-        List {
-            // Yingxia `MusicRecentlyPlayedView`
-            // (App/MusicView.swift:1188-1202): the page repeats the
-            // home header — "Recently Played" with a Clear button —
-            // above the same rows.
-            Section {
+        // (1.0.57) Yingxia `MusicRecentlyPlayedView`
+        // (`App/MusicView.swift:1214-1244`, HEAD 3744f16): the page
+        // is a ScrollView + LazyVStack on the canvas, not a List —
+        // the List's scroll handling on safe-area change is the one
+        // container-level difference from Yingxia on this page
+        // (Jack 2026-12-09 03:01 HST: tapping a song here pushed
+        // the content off-screen; a swipe brought it back). Same
+        // rows, same header, same strip inset.
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                // Yingxia `MusicRecentlyPlayedView`
+                // (`App/MusicView.swift:1218-1223`): the page repeats
+                // the home header — "Recently Played" with a Clear
+                // button — above the same rows.
                 HStack {
                     Text(L.string("history.title"))
                         .font(.title2.bold())
@@ -2066,14 +2074,6 @@ struct HistoryAllView: View {
                     .buttonStyle(GlassButtonStyle())
                 }
                 .padding(.bottom, 8)
-                // (1.0.47) The header row's own insets are 0
-                // vertical (they must not add to the 8) and 16
-                // horizontal, so it lines up with the 16-inset
-                // track rows below it.
-                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
             ForEach(entries, id: \.id) { entry in
                 // Yingxia `MusicRecentlyPlayedView`
                 // (`MusicView.swift:1488+`): a row is a collection
@@ -2217,53 +2217,37 @@ struct HistoryAllView: View {
                 }
                 }
             }
-            // (1.0.39) Rows sit on the theme canvas: this
-            // ForEach clears its rows and hides their
-            // separators. Yingxia's history page is a ScrollView
-            // + LazyVStack on the canvas
-            // (`MusicRecentlyPlayedView`,
-            // MusicView.swift:1188), rows with no separators.
             // (1.0.47) Yingxia's row rhythm
             // (`MusicView.swift:387,521`): 2pt between rows, 6pt
             // above and below an unnumbered row, so cover to cover
-            // is 6 + 2 + 6 = 14pt. A List stacks its rows at 0, so
-            // each row takes 1pt of inset top and bottom
-            // (6 + 1 + 1 + 6 = 14pt). Leading/trailing 16 is
-            // `Layout.gutter`.
-            .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
+            // is 6 + 2 + 6 = 14pt — the LazyVStack spacing (2, Yingxia
+            // `MusicLayout.rowSpacing`, `MusicView.swift:422`) plus
+            // each row's own `.padding(.vertical, 6)`.
+            }
+            // Yingxia `pageContainer` (`App/GlassKit.swift:735-740`):
+            // 16pt gutter on all sides, content at most 1240pt.
+            .padding(16)
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity)
         }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
-        // a plain List, so its rows stay transparent and the
-        // canvas shows — the default grouped List drew opaque
-        // section cards over it, and this page showed no theme
-        // on device (Jack 2026-12-08 15:17 HST). The frame is
-        // Yingxia's `screenBackdrop` itself, which sizes the
-        // canvas to the whole page. (1.0.39) The 1.0.37 round
-        // put `.listRowBackground(Color.clear)` on the List
-        // itself; that never reaches the rows — the modifier
-        // belongs on the row, here the ForEach — so on device
-        // the history rows still rendered as a white box with
-        // hairline separators (Jack 2026-12-08 15:39 HST).
-        .listStyle(.plain)
-        // (1.0.47) Yingxia's sections sit 2pt apart
-        // (`MusicLayout.rowSpacing`, `MusicView.swift:387`).
-        // With the header's 8pt bottom padding, the 2pt section
-        // spacing and the first row's 1pt top inset, header to
-        // first row is 8 + 2 + 1 + 6 = 17pt
-        // (Yingxia: 8 + 2 + 6 = 16pt).
-        .listSectionSpacing(2)
-        .scrollContentBackground(.hidden)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // painted on the ScrollView itself, inside the navigation
+        // stack, so it shows. (A plain List needed
+        // `.scrollContentBackground(.hidden)` plus a clear
+        // background on every row for the same; the ScrollView
+        // needs neither — the canvas is just the background.)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        // Yingxia `MusicRecentlyPlayedView` (App/MusicView.swift:1188):
+        // Yingxia `MusicRecentlyPlayedView` (App/MusicView.swift:1214):
         // the page is titled "Recently Played", the same as the home
         // section — not "全部最近播放".
         .navigationTitle(L.string("history.title"))
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
-        .alohaPlayerInset(player: viewModel.player, contentGap: 16)
+        // (1.0.57) ScrollView page, so contentGap 0 — the `.padding(16)` above is the
+        // gap (1.0.54 rule: List pages pass 16, ScrollView pages 0). Header to first
+        // row is now 8 + 2 + 6 = 16pt, exactly Yingxia's (the List's 1pt row insets
+        // had made it 17pt).
+        .alohaPlayerInset(player: viewModel.player)
         .task {
             entries = await viewModel.loadAllHistory()
         }
