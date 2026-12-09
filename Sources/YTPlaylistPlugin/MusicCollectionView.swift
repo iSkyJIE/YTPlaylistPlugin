@@ -63,10 +63,12 @@ struct MusicCollectionView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     VStack(alignment: .leading, spacing: 6) {
+                        // Yingxia collection header: the kind caption
+                        // takes the theme accent (`Brand.accent`).
                         Text(L.string(collection.kind == .album ? "collection.album" : "collection.playlist"))
                             .font(.caption)
                             .fontWeight(.semibold)
-                            .foregroundStyle(.purple)
+                            .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
                         Text(collection.title)
                             .font(.title2.bold())
                             .lineLimit(2)
@@ -84,7 +86,10 @@ struct MusicCollectionView: View {
                     } label: {
                         Label(L.string("collection.play"), systemImage: "play.fill")
                     }
-                    .buttonStyle(GlassButtonStyle(prominent: true, tint: .purple))
+                    // Yingxia `.controlButton(prominent:)`: the
+                    // prominent Play button is tinted with the theme
+                    // accent (`Brand.accent`).
+                    .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
                     .disabled(tracks.isEmpty)
                     Button {
                         playShuffled()

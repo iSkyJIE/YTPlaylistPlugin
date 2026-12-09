@@ -59,10 +59,12 @@ struct AppleMusicAlbumView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     VStack(alignment: .leading, spacing: 6) {
+                        // Yingxia collection header: the kind caption
+                        // takes the theme accent (`Brand.accent`).
                         Text(L.string("collection.album"))
                             .font(.caption)
                             .fontWeight(.semibold)
-                            .foregroundStyle(.purple)
+                            .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
                         Text(metadata.title)
                             .font(.title2.bold())
                             .lineLimit(2)

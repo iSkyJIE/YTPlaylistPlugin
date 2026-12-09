@@ -129,6 +129,19 @@ final class AlohaViewModel: ObservableObject {
         settingsStore.objectWillChange.sink { [weak self] in
             self?.objectWillChange.send()
         }.store(in: &cancellables)
+        // Forward the player's current track (1.0.36): the
+        // continue-playing card shows only while there is no
+        // current track — `resumeEntry` guards on it, as
+        // Yingxia's `resumable = store.music.track == nil ?
+        // library.resumePoint : nil` — but the home observes
+        // this view model, not the player, so without this a
+        // track starting (or the mini bar closing) never
+        // redraws the home and the card stays visible while
+        // playing. Only the track is forwarded, not the whole
+        // player: its progress ticks must not redraw the home.
+        player.$currentTrack.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }.store(in: &cancellables)
         // Refresh the channel subscription in the background (the
         // bundled snapshot covers the offline case).
         Task { await subscription.refresh() }
@@ -751,22 +764,38 @@ struct AlohaHomeView: View {
         .buttonStyle(.plain)
     }
 
+    /// Recent searches (Yingxia `RecentSearches`, GlassKit):
+    /// a bold title row with a Clear button above the chips —
+    /// the title row was missing (Jack 2026-12-08 15:01 HST).
+    /// The chips themselves stay our horizontal strip, as
+    /// Yingxia's `ChipRow` is a horizontal scroll strip too.
     private var recentSearchChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            GlassGroup(spacing: 8) {
-                HStack(spacing: 8) {
-                    ForEach(viewModel.recentSearches.queries, id: \.self) { query in
-                        Button {
-                            searchQuery = query
-                            submitHomeSearch()
-                        } label: {
-                            Text(query)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(L.string("search.recentTitle")).font(.headline)
+                Spacer()
+                Button(L.string("home.clear")) {
+                    viewModel.recentSearches.clear()
+                }
+                .buttonStyle(.plain).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                GlassGroup(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ForEach(viewModel.recentSearches.queries, id: \.self) { query in
+                            Button {
+                                searchQuery = query
+                                submitHomeSearch()
+                            } label: {
+                                Text(query)
+                            }
+                            .buttonStyle(GlassChipStyle(selected: false))
                         }
-                        .buttonStyle(GlassChipStyle(selected: false))
                     }
                 }
             }
         }
+        .padding(.bottom, 8)
     }
 
     private func submitHomeSearch() {
@@ -1018,10 +1047,15 @@ struct AlohaHomeView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
                 VStack(alignment: .leading, spacing: 2) {
+                    // Yingxia `MusicContinueCard`: the caption and
+                    // the play mark both take the theme accent
+                    // (`Brand.accent`) — never a fixed purple, so
+                    // the button follows the theme (Jack 2026-12-08:
+                    // the play button was purple under every theme).
                     Text(L.string("home.resume"))
                         .font(.caption)
                         .fontWeight(.semibold)
-                        .foregroundStyle(.purple)
+                        .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
                     Text(track.title)
                         .font(.headline)
                         .lineLimit(1)
@@ -1033,7 +1067,7 @@ struct AlohaHomeView: View {
                 Spacer()
                 Image(systemName: "play.circle.fill")
                     .font(.system(size: 29))
-                    .foregroundStyle(.purple)
+                    .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
             }
             .padding(14)
             .contentPanel(cornerRadius: 20)
@@ -1118,8 +1152,10 @@ struct AlohaHomeView: View {
                 if viewModel.player.isResolving {
                     ProgressView()
                 } else {
+                    // Yingxia `MusicActivityMark`: the playing
+                    // waveform takes the theme accent.
                     Image(systemName: "waveform")
-                        .foregroundStyle(.purple)
+                        .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
                 }
             } else if let duration = track.durationSeconds {
                 Text(formatTrackDuration(duration))

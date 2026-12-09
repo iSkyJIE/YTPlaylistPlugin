@@ -87,6 +87,7 @@
 "search.savePlaylist" = "Save to Collected Playlists";
 "search.saved" = "Saved to Collected Playlists.";
 "search.saveFailed" = "Save failed — please try again.";
+"search.recentTitle" = "Recent Searches";
 
 "source.error.noResource" = "This source has no audio for the track — trying the next channel.";
 "source.error.rateLimited" = "Too many requests — trying the next channel.";
