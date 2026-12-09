@@ -39,6 +39,8 @@ struct MusicDownloadsView: View {
                     Text(L.string("downloads.empty"))
                         .foregroundStyle(.secondary)
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             } else {
                 Section {
                     ForEach(downloadsStore.tracks) { track in
@@ -91,6 +93,15 @@ struct MusicDownloadsView: View {
                 } footer: {
                     Text(L.string("downloads.localPlayNote"))
                 }
+                // (1.0.39) Rows sit on the theme canvas: this
+                // Section clears its rows and hides their
+                // separators. Yingxia's downloads page is a
+                // ScrollView + LazyVStack on the canvas
+                // (`MusicDownloadsView`,
+                // MusicDownloadsView.swift:20 `.screenBackdrop()`,
+                // list at :54), rows with no separators.
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
         }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
@@ -99,12 +110,16 @@ struct MusicDownloadsView: View {
         // section cards over it, and this page showed no theme
         // on device (Jack 2026-12-08 15:17 HST). The frame is
         // Yingxia's `screenBackdrop` itself, which sizes the
-        // canvas to the whole page.
+        // canvas to the whole page. (1.0.39) The 1.0.37 round
+        // put `.listRowBackground(Color.clear)` on the List
+        // itself; that never reaches the rows — the modifier
+        // belongs on the row, here each Section — so on device
+        // the rows still rendered as a white box with hairline
+        // separators (Jack 2026-12-08 15:39 HST).
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: player.themeSettings) }
-        .listRowBackground(Color.clear)
         .navigationTitle(L.string("downloads.title"))
         .navigationBarTitleDisplayMode(.inline)
         .task {

@@ -1270,6 +1270,8 @@ struct MyPlaylistsView: View {
             if viewModel.playlists.isEmpty {
                 Text(L.string("home.emptyPlaylists"))
                     .foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
             } else {
                 ForEach(viewModel.playlists) { playlist in
                     NavigationLink {
@@ -1323,6 +1325,14 @@ struct MyPlaylistsView: View {
                         }
                     }
                 }
+                // (1.0.39) Rows sit on the theme canvas: this
+                // ForEach clears its rows and hides their
+                // separators. Yingxia's equivalent list page is
+                // a ScrollView + LazyVStack on the canvas
+                // (`MusicRecentlyPlayedView`,
+                // MusicView.swift:1188), rows with no separators.
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
         }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
@@ -1331,12 +1341,16 @@ struct MyPlaylistsView: View {
         // section cards over it, and this page showed no theme
         // on device (Jack 2026-12-08 15:17 HST). The frame is
         // Yingxia's `screenBackdrop` itself, which sizes the
-        // canvas to the whole page.
+        // canvas to the whole page. (1.0.39) The 1.0.37 round
+        // put `.listRowBackground(Color.clear)` on the List
+        // itself; that never reaches the rows — the modifier
+        // belongs on the row, here the ForEach — so on device
+        // the playlist rows still rendered as one white box
+        // with hairline separators (Jack 2026-12-08 15:39 HST).
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .listRowBackground(Color.clear)
         .navigationTitle(L.string("home.myPlaylists"))
         .navigationBarTitleDisplayMode(.inline)
         .alert(
@@ -1426,6 +1440,14 @@ struct HistoryAllView: View {
                     entries = await viewModel.loadAllHistory()
                 }
             }
+            // (1.0.39) Rows sit on the theme canvas: this
+            // ForEach clears its rows and hides their
+            // separators. Yingxia's history page is a ScrollView
+            // + LazyVStack on the canvas
+            // (`MusicRecentlyPlayedView`,
+            // MusicView.swift:1188), rows with no separators.
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
         // a plain List, so its rows stay transparent and the
@@ -1433,12 +1455,16 @@ struct HistoryAllView: View {
         // section cards over it, and this page showed no theme
         // on device (Jack 2026-12-08 15:17 HST). The frame is
         // Yingxia's `screenBackdrop` itself, which sizes the
-        // canvas to the whole page.
+        // canvas to the whole page. (1.0.39) The 1.0.37 round
+        // put `.listRowBackground(Color.clear)` on the List
+        // itself; that never reaches the rows — the modifier
+        // belongs on the row, here the ForEach — so on device
+        // the history rows still rendered as a white box with
+        // hairline separators (Jack 2026-12-08 15:39 HST).
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .listRowBackground(Color.clear)
         .navigationTitle(L.string("home.historyAll"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -1492,6 +1518,8 @@ struct TrackListView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
             if currentPlaylist.effectiveSource == .spotify {
                 Section {
@@ -1499,6 +1527,8 @@ struct TrackListView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
             // Sourced playlists (QQ / NetEase / Kuwo / Migu / ext)
             // come from search results, not from a pasted link, so
@@ -1512,6 +1542,8 @@ struct TrackListView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
             Section {
                 ForEach(Array(currentPlaylist.tracks.enumerated()), id: \.element.id) { index, track in
@@ -1547,7 +1579,27 @@ struct TrackListView: View {
             } header: {
                 Text(String(format: L.string("tracklist.header"), currentPlaylist.tracks.count))
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
+        // The theme canvas (1.0.39, Yingxia `screenBackdrop`):
+        // this page never had one — a bare List, so it drew the
+        // system grouped background with the tracks in a white
+        // inset card and showed no theme at all, while the
+        // other pages showed the canvas (Jack 2026-12-08 15:39
+        // HST). The frame is Yingxia's `screenBackdrop`
+        // itself, which sizes the canvas to the whole page.
+        // The rows are cleared on each Section, not on the
+        // List: a List-level `.listRowBackground` never
+        // reaches the rows (see FavoritesView, 1.0.39).
+        // Yingxia's equivalent track-list page is its
+        // collection page, a ScrollView + LazyVStack on the
+        // canvas (`MusicCollectionView`, MusicView.swift:854),
+        // rows with no separators.
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(currentPlaylist.displayTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

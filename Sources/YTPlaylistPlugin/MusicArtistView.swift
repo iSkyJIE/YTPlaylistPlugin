@@ -107,6 +107,14 @@ struct MusicArtistView: View {
                 }
                 .listRowSeparator(.hidden)
             }
+            // (1.0.39) Rows sit on the theme canvas: each
+            // Section clears its rows and hides their
+            // separators. Yingxia's artist page has no white
+            // boxes — it is a ScrollView + LazyVStack on the
+            // canvas (`MusicArtistView`, MusicView.swift:768),
+            // rows with no separators.
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
 
             if !songs.isEmpty {
                 Section {
@@ -142,6 +150,8 @@ struct MusicArtistView: View {
                     Text(L.string("artist.topSongs"))
                 }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
 
             if !albums.isEmpty {
                 Section {
@@ -164,6 +174,8 @@ struct MusicArtistView: View {
                     Text(L.string("artist.albums"))
                 }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
 
             if !appleAlbums.isEmpty {
                 Section {
@@ -186,12 +198,16 @@ struct MusicArtistView: View {
                     Text(L.string("artist.appleAlbums"))
                 }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
 
             if loaded, songs.isEmpty, albums.isEmpty, appleAlbums.isEmpty {
                 Section {
                     Text(L.string("artist.empty"))
                         .foregroundStyle(.secondary)
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
         }
         // Same no-card treatment as the collection page
@@ -201,10 +217,15 @@ struct MusicArtistView: View {
         .scrollContentBackground(.hidden)
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
         // The frame is Yingxia's `screenBackdrop` itself, which
-        // sizes the canvas to the whole page (1.0.37).
+        // sizes the canvas to the whole page (1.0.37). (1.0.39)
+        // The 1.0.37 round put `.listRowBackground(Color.clear)`
+        // on the List itself; that never reaches the rows — the
+        // modifier belongs on the row, here each Section — so on
+        // device the header and the tracks still rendered as
+        // white boxes with hairline separators (Jack 2026-12-08
+        // 15:39 HST).
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .listRowBackground(Color.clear)
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .task {

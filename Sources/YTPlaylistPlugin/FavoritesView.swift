@@ -62,6 +62,14 @@ struct FavoritesView: View {
                     .disabled(filteredTracks.isEmpty)
                 }
             }
+            // (1.0.39) Rows sit on the theme canvas: each
+            // Section clears its rows and hides their
+            // separators. Yingxia's liked page has no white
+            // boxes at all — it is a ScrollView + LazyVStack
+            // on the canvas (`MusicLikedView`,
+            // MusicView.swift:1021), rows with no separators.
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
 
             if !filteredTracks.isEmpty {
                 Section {
@@ -112,6 +120,8 @@ struct FavoritesView: View {
                     Text(String(format: L.string("favorites.songsHeader"), filteredTracks.count))
                 }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
 
             if !filteredCollections.isEmpty {
                 Section {
@@ -141,12 +151,16 @@ struct FavoritesView: View {
                     Text(L.string("favorites.collectionsHeader"))
                 }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
 
             if filteredTracks.isEmpty, filteredCollections.isEmpty {
                 Section {
                     Text(L.string("favorites.empty"))
                         .foregroundStyle(.secondary)
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
         }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
@@ -155,12 +169,16 @@ struct FavoritesView: View {
         // section cards over it, and this page showed no theme
         // on device (Jack 2026-12-08 15:17 HST). The frame is
         // Yingxia's `screenBackdrop` itself, which sizes the
-        // canvas to the whole page.
+        // canvas to the whole page. (1.0.39) The 1.0.37 round
+        // put `.listRowBackground(Color.clear)` on the List
+        // itself; that never reaches the rows — the modifier
+        // belongs on the row, here each Section — so on device
+        // every section still rendered as a white box with
+        // hairline separators (Jack 2026-12-08 15:39 HST).
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .listRowBackground(Color.clear)
         .navigationTitle(L.string("favorites.title"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
