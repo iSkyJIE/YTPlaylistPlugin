@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import Foundation
 import MediaPlayer
+import SwiftUI
 import UIKit
 
 // MARK: - Player view model (AVPlayer)
@@ -30,6 +31,21 @@ import UIKit
 public final class PlayerViewModel: ObservableObject {
     private let client: InnerTubeClient
     private let settingsStore: PluginSettingsStore?
+    /// The theme's highlight and failure amber for the player
+    /// views (1.0.35): they observe this view model, not the
+    /// settings store, so the colours are read through here.
+    /// Classic falls back to the system accent, as everywhere.
+    var themeAccent: Color { settingsStore?.settings.themeAccent ?? .accentColor }
+    var themeAmber: Color { settingsStore?.settings.themeAmber ?? Color(red: 1.0, green: 0.76, blue: 0.30) }
+    /// The whole theme settings, for the pages that observe this
+    /// view model instead of the home view model (the downloads
+    /// page paints its canvas from it).
+    var themeSettings: PluginSettings { settingsStore?.settings ?? PluginSettings() }
+    /// Colour-theme forwarding (1.0.35): same reason as the home
+    /// view model — the player views observe this view model, so
+    /// a theme pick must redraw them (standard page seek fill,
+    /// failure amber) instead of only the picker page.
+    private var cancellables = Set<AnyCancellable>()
     private let subscription: CloudMusicSubscription?
     /// Imported LX sources (Phase 2): their providers are appended
     /// after the subscription channels in the resolver, as the
@@ -221,6 +237,9 @@ public final class PlayerViewModel: ObservableObject {
         // URL from the same settings (1.0.9).
         self.lyricsStore?.settingsStore = settingsStore
         self.log = log
+        settingsStore?.objectWillChange.sink { [weak self] in
+            self?.objectWillChange.send()
+        }.store(in: &cancellables)
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
             queue: .main

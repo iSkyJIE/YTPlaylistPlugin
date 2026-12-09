@@ -392,6 +392,19 @@ extension PluginSettings {
     var themeCanvas: Color { themePalette.canvas }
     /// The theme's panel colour.
     var themePanel: Color { themePalette.panel }
+    /// Failure and warning text (Yingxia `Brand.amber`): a mixed
+    /// theme's fourth decor colour, otherwise the standard amber
+    /// (golden 1.0/0.76/0.30), light and dark.
+    var themeAmber: Color {
+        let regions = themePalette.regions
+        let light = regions?.decorLight[3] ?? ThemeRegions.standardDecor[3]
+        let dark = regions?.decorDark[3] ?? ThemeRegions.standardDecor[3]
+        return Color(light: light, dark: dark)
+    }
+    /// Settings rows on the theme canvas (Yingxia
+    /// `SettingsStyle.rowFill`): white on light pages, the
+    /// theme's panel in dark mode.
+    var themeRowFill: Color { themePalette.rowFill }
     /// Whether the plugin's own chrome (home, settings pages)
     /// takes the theme; Classic keeps the system's, as before.
     var tintsChrome: Bool { theme != .classic }
@@ -514,6 +527,24 @@ struct ThemeCanvas: View {
             LinearGradient(colors: dark ? regions.canvasDark : regions.canvasLight, startPoint: .topLeading, endPoint: .bottomTrailing)
         } else {
             dark ? palette.backdropDark : palette.backdropLight
+        }
+    }
+}
+
+/// The theme canvas behind one page (Yingxia `Backdrop` /
+/// `screenBackdrop`, GlassKit): every music page paints it
+/// behind its own content, inside the navigation stack. A
+/// canvas behind the NavigationStack itself is hidden by the
+/// stack's opaque background — that is why the home page
+/// showed no theme at all (Jack 2026-12-08 14:44 HST).
+/// Classic draws nothing: the system's background stays.
+struct ThemeBackdrop: View {
+    let settings: PluginSettings
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        if settings.tintsChrome {
+            ThemeCanvas(palette: settings.themePalette, dark: scheme == .dark)
+                .ignoresSafeArea()
         }
     }
 }

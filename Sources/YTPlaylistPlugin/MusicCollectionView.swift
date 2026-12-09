@@ -207,7 +207,10 @@ struct MusicCollectionView: View {
         // the header as a white rounded card.
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Color(.systemGroupedBackground))
+        // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
+        // this used to paint the system grouped background,
+        // which hid the theme on this page.
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .listRowBackground(Color.clear)
         .navigationTitle(collection.title)
         .navigationBarTitleDisplayMode(.inline)

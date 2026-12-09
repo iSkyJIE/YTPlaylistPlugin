@@ -64,13 +64,7 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if settingsStore.settings.tintsChrome {
-                    settingsForm.tint(settingsStore.settings.themeAccent)
-                } else {
-                    settingsForm
-                }
-            }
+            settingsForm
             .navigationTitle(L.string("settings.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -84,37 +78,42 @@ struct SettingsView: View {
         }
     }
 
-    /// The settings form. A non-Classic theme tints it with the
-    /// theme accent and draws its canvas behind it; Classic takes
-    /// no tint at all, so its switches stay iOS's own green and
-    /// the rest keeps the system accent (Jack 2026-12-08 13:55
-    /// HST: it is the switch, not the page — Classic's switch is
-    /// iOS's original colour, not black-and-white; tinting the
-    /// form with the Classic palette's grey made the switches
-    /// black/white). The picker page inherits this tint through
+    /// The settings form. Yingxia `settingsForm` / `settingsRows`
+    /// / `settingsSwitch`: the form takes the system's accent,
+    /// not the theme's (1.0.35 — the 1.0.34 theme tint is gone);
+    /// every row sits on the theme's row fill (white on light
+    /// pages, the theme panel in dark mode); every switch is
+    /// iOS's own green (a switch tinted with the theme accent
+    /// turned black under Classic, white in dark mode). The
+    /// theme canvas behind the form stays (Classic keeps the
+    /// system's). The picker page inherits this tint through
     /// the navigation stack.
     private var settingsForm: some View {
         Form {
-            audioQualitySection
-            playerStyleSection
-            colorThemeSection
-            autoSyncSection
-            channelsSection
-            ttmlSection
+            Group {
+                audioQualitySection
+                playerStyleSection
+                colorThemeSection
+                autoSyncSection
+                channelsSection
+                ttmlSection
 
-            // LX sources (Phase 2): the user's own imported
-            // .js scripts, asked after the channels above when
-            // a track cannot be resolved.
-            if let lxSources {
-                LXSourcesSection(store: lxSources)
-            }
+                // LX sources (Phase 2): the user's own imported
+                // .js scripts, asked after the channels above when
+                // a track cannot be resolved.
+                if let lxSources {
+                    LXSourcesSection(store: lxSources)
+                }
 
-            // Extensions (Phase 4): the user's own imported
-            // .ext scripts, asked after the LX sources.
-            if let extSources {
-                ExtSourcesSection(store: extSources)
+                // Extensions (Phase 4): the user's own imported
+                // .ext scripts, asked after the LX sources.
+                if let extSources {
+                    ExtSourcesSection(store: extSources)
+                }
             }
+            .listRowBackground(settingsStore.settings.themeRowFill)
         }
+        .tint(Color.accentColor)
         .scrollContentBackground(settingsStore.settings.tintsChrome ? .hidden : .automatic)
         .background {
             if settingsStore.settings.tintsChrome {
@@ -133,7 +132,9 @@ struct SettingsView: View {
                 }
             }
             Toggle(L.string("settings.lyricsEnabled"), isOn: $settingsStore.settings.lyricsEnabled)
+                .tint(.green)
             Toggle(L.string("settings.resumePlayback"), isOn: $settingsStore.settings.resumePlayback)
+                .tint(.green)
         } header: {
             Text(L.string("settings.playback"))
         } footer: {
@@ -303,10 +304,13 @@ struct SettingsView: View {
                     if isHYW, !hasKey {
                         Text(L.string("settings.hywKeyRequired"))
                             .font(.footnote)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(settingsStore.settings.themeAmber)
                     }
                 }
             }
+            // Yingxia `settingsSwitch`: switches are iOS's own
+            // green, never the theme accent.
+            .tint(.green)
             if isHYW {
                 SecureField(
                     L.string("settings.hywKeyPlaceholder"),
@@ -323,6 +327,7 @@ struct SettingsView: View {
     private var ttmlSection: some View {
         Section {
             Toggle(L.string("settings.ttml.enabled"), isOn: $settingsStore.settings.onlineTTMLLyrics)
+                .tint(.green)
             Button {
                 isShowingTTMLMirrorEditor = true
             } label: {
@@ -381,6 +386,12 @@ struct TTMLMirrorEditorView: View {
                     }
                 }
             }
+            // Same settings styling as the settings page
+            // (1.0.35): system accent, theme canvas behind the
+            // form, theme row fill.
+            .tint(Color.accentColor)
+            .scrollContentBackground(settingsStore.settings.tintsChrome ? .hidden : .automatic)
+            .background { ThemeBackdrop(settings: settingsStore.settings) }
             .navigationTitle(L.string("settings.ttml.address"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

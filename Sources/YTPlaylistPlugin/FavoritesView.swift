@@ -146,6 +146,9 @@ struct FavoritesView: View {
                 }
             }
         }
+        // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
+        .scrollContentBackground(.hidden)
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("favorites.title"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
