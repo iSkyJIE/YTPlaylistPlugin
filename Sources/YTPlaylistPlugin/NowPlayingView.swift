@@ -395,27 +395,39 @@ struct NowPlayingView: View {
     /// while it moves between the two places. No crossfade:
     /// Yingxia's MusicLargeArtwork fades between lookups and
     /// we have no equivalent — AsyncImage swaps in place.
+    /// 1.0.72: the artwork itself is Yingxia's square box
+    /// (`MusicArtwork`, `App/MusicMiniPlayer.swift:6-37`): a
+    /// clear 1:1 box with the image in its overlay, the clip
+    /// on the box, matched geometry outside. Before, this was
+    /// a bare AsyncImage proposed the whole page rect by the
+    /// overlay, and matched geometry scaled it non-uniformly
+    /// onto the square slot — a 16:9 YouTube thumbnail came
+    /// out stretched past the frame. A square box maps
+    /// square-to-square, and `scaledToFill` inside it crops
+    /// the thumbnail to the square, as `PosterImage` does.
     private var artworkOverlay: some View {
         let large = panel == .none
-        return Group {
-            if let coverURL = player.currentTrack?.coverURL {
-                AsyncImage(url: coverURL) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Color.clear
+        return Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let coverURL = player.currentTrack?.coverURL {
+                    AsyncImage(url: coverURL) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.clear
+                    }
+                } else {
+                    Image(systemName: "music.note")
+                        .font(.largeTitle)
+                        .foregroundStyle(.white.opacity(0.7))
                 }
-            } else {
-                Image(systemName: "music.note")
-                    .font(.largeTitle)
-                    .foregroundStyle(.white.opacity(0.7))
             }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: large ? 12 : 8))
-        .shadow(color: .black.opacity(large ? 0.35 : 0.3), radius: large ? 16 : 8, y: large ? 14 : 5)
-        .scaleEffect(!large || player.isPlaying || player.isResolving ? 1 : 0.84)
-        .animation(.spring(response: 0.5, dampingFraction: 0.72), value: player.isPlaying)
-        .matchedGeometryEffect(id: "cover", in: cover, isSource: false)
-        .allowsHitTesting(false)
+            .clipShape(RoundedRectangle(cornerRadius: large ? 12 : 8))
+            .shadow(color: .black.opacity(large ? 0.35 : 0.3), radius: large ? 16 : 8, y: large ? 14 : 5)
+            .scaleEffect(!large || player.isPlaying || player.isResolving ? 1 : 0.84)
+            .animation(.spring(response: 0.5, dampingFraction: 0.72), value: player.isPlaying)
+            .matchedGeometryEffect(id: "cover", in: cover, isSource: false)
+            .allowsHitTesting(false)
     }
 
     // MARK: - Background
