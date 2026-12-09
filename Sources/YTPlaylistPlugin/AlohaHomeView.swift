@@ -1206,10 +1206,14 @@ struct AlohaHomeView: View {
             }
         case .browse:
             MusicBrowseShelves(viewModel: viewModel)
-        // `.history` is not here: its title row, rows and See All
-        // are direct children of the home LazyVStack (see the
-        // section loop, 1.0.66) — one VStack holding ~1300pt as a
-        // single lazy item was what let a tap blank the page.
+        case .history:
+            // `.history` never reaches here: its title row, rows and See All
+            // are direct children of the home LazyVStack (see the
+            // section loop, 1.0.66) — one VStack holding ~1300pt as a
+            // single lazy item was what let a tap blank the page.
+            // This case exists only so the switch stays exhaustive
+            // (1.0.67: a comment alone does not satisfy exhaustiveness).
+            EmptyView()
         case .empty:
             emptyState
         }
@@ -1470,6 +1474,7 @@ struct AlohaHomeView: View {
     /// Split out of the old `recentSection` VStack so each row is
     /// a direct child of the home `LazyVStack` — see
     /// `recentSectionHeader`.
+    @ViewBuilder
     private func historyEntryRow(_ entry: PlaybackHistoryEntry) -> some View {
         // Yingxia `MusicHome` (`MusicView.swift:480-487`):
         // a history row is a collection row when the entry
