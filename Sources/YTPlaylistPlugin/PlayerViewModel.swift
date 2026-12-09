@@ -850,7 +850,10 @@ public final class PlayerViewModel {
     /// / file) link is downloaded — an HLS media playlist is a
     /// playlist, not a file, and downloading a whole HLS package
     /// (master + segments) is not implemented: that case reports
-    /// `download.hlsUnsupported` and nothing is saved.
+    /// `download.hlsUnsupported` and nothing is saved. The saved
+    /// extension comes from the download response's MIME type
+    /// (1.0.71): the temp file is `CFNetworkDownload_*.tmp` and its
+    /// URL carries no usable extension.
     public func download(track: PlaylistTrack) async {
         guard let store = downloadsStore else {
             errorKey = "download.notReady"
@@ -864,8 +867,16 @@ public final class PlayerViewModel {
             for (field, value) in direct.headers {
                 request.setValue(value, forHTTPHeaderField: field)
             }
-            let (tmpURL, _) = try await URLSession.shared.download(for: request)
-            _ = try await store.save(track: track, from: tmpURL)
+            // (1.0.71) Keep the response: throwing it away is what
+            // saved every cached song as `<id>.tmp` — `fileName`
+            // took the temp file's extension — and made the export
+            // share sheet open blank (Jack 2026-12-09 09:32 HST).
+            let (tmpURL, response) = try await URLSession.shared.download(for: request)
+            _ = try await store.save(
+                track: track,
+                from: tmpURL,
+                fileExtension: DownloadsStore.fileExtension(forMimeType: response.mimeType)
+            )
             errorKey = nil
             log("Downloaded \(track.videoId) to library")
         } catch let failure as DownloadFailure {

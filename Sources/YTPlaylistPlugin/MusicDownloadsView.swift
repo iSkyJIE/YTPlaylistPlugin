@@ -29,8 +29,16 @@ struct MusicDownloadsView: View {
     let player: PlayerViewModel
     /// For the theme accent and the per-row liked check (1.0.40).
     @ObservedObject var viewModel: AlohaViewModel
-    @State private var shareURL: URL?
-    @State private var showShare = false
+    /// The prepared export copy the share sheet reads (Yingxia
+    /// `CachedExportPresenter`, `DownloadsView.swift:27-52`); the
+    /// sheet presents off this, never off the cache file itself.
+    @State private var preparedExport: PreparedExport?
+    /// While the copy is being prepared, Yingxia shows its
+    /// "Preparing to export…" card (`DownloadsView.swift:61`).
+    @State private var isPreparingExport = false
+    /// Prepare failed — Yingxia reports it on `store.error`
+    /// (`DownloadsView.swift:69`) instead of opening a blank sheet.
+    @State private var showExportFailed = false
 
     init(downloadsStore: DownloadsStore, player: PlayerViewModel, viewModel: AlohaViewModel) {
         self.downloadsStore = downloadsStore
@@ -240,9 +248,38 @@ struct MusicDownloadsView: View {
         .task {
             downloadsStore.refresh()
         }
-        .sheet(isPresented: $showShare) {
-            if let url = shareURL {
-                ShareSheet(url: url)
+        .sheet(item: $preparedExport) { export in
+            ShareSheet(url: export.url)
+                // Yingxia `CachedExportPresenter`
+                // (`DownloadsView.swift:47-52`): the prepared folder
+                // is removed once the sheet has gone, and the
+                // prepared value is cleared (`CachedExportActivityView`
+                // calls `finished()` on completion) so the next
+                // export presents again.
+                .onDisappear {
+                    export.cleanup()
+                    preparedExport = nil
+                }
+        }
+        .alert(L.string("download.exportFailed"), isPresented: $showExportFailed) {
+            Button(L.string("home.renameCancel"), role: .cancel) {}
+        }
+        // Yingxia's "Preparing to export…" card
+        // (`DownloadsView.swift:116-128`): a dim over the page with
+        // a small material card, spinner + title.
+        .overlay {
+            if isPreparingExport {
+                ZStack {
+                    Color.black.opacity(0.18).ignoresSafeArea()
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text(L.string("downloads.exportPreparing")).font(.callout)
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, 14)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .shadow(radius: 12)
+                }
+                .accessibilityElement(children: .combine)
             }
         }
     }
@@ -259,10 +296,32 @@ struct MusicDownloadsView: View {
         player.playLocalFile(url: downloadsStore.fileURL(for: track), track: playlistTrack)
     }
 
-    /// Export a downloaded file (the share button).
+    /// Export a downloaded file (the share button): prepare a copy
+    /// under the song's name first, then open the share sheet on
+    /// the copy — Yingxia `CachedExportPresenter`
+    /// (`DownloadsView.swift:27-71`) + `exportAction`
+    /// (`MusicDownloadsView.swift:166-178`). The old code handed
+    /// the cache file itself to the sheet, and every cached file
+    /// was `<id>.tmp`, so the sheet could not tell its type and
+    /// opened blank (Jack 2026-12-09 09:32 HST). Only a finished
+    /// file exports — this list holds finished files only, and
+    /// `prepareExport` throws when the file is gone instead of
+    /// opening a sheet on a dead URL; the failure is reported
+    /// (Yingxia `store.error`) instead of a silent blank sheet.
     private func share(_ track: DownloadedTrack) {
-        shareURL = downloadsStore.fileURL(for: track)
-        showShare = true
+        guard !isPreparingExport else { return }
+        isPreparingExport = true
+        Task {
+            do {
+                let prepared = try downloadsStore.prepareExport(
+                    for: track, untitled: L.string("downloads.exportUntitled"))
+                isPreparingExport = false
+                preparedExport = prepared
+            } catch {
+                isPreparingExport = false
+                showExportFailed = true
+            }
+        }
     }
 }
 
