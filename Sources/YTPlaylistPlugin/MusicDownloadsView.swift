@@ -4,11 +4,22 @@ import UIKit
 // MARK: - Downloads (1.0.9)
 //
 // The downloaded tracks, from the downloads store (model layer).
-// Each row is Yingxia's `MusicTrackRow` (`MusicView.swift:473`):
-// 48pt placeholder art, title, artist, activity mark, liked
-// heart, duration; export lives in the row's menu. Swipe to
-// delete. Tapping a row plays the local file through
-// `player.playLocalFile`; the footer says so.
+// Header (Yingxia `MusicDownloadsView.header`,
+// MusicDownloadsView.swift:134-160): a counts line ("%lld songs
+// · size", `.subheadline` monospacedDigit secondary). Yingxia's
+// header also carries Play / Shuffle / Delete Cached Items, which
+// are not here: the player has no local-file queue —
+// `playCurrent` resolves every queue track through the network —
+// so Play would stream the songs instead of playing the saved
+// files, and Delete All needs strings this file may not add (see
+// the handoff). Each row is Yingxia's `MusicTrackRow`
+// (`MusicView.swift:473`): 48pt placeholder art, title, artist,
+// activity mark, liked heart, duration; export lives in the row's
+// menu, with Like and View Artist ahead of it, as in Yingxia's
+// row menu. Swipe to delete. Tapping a row plays the local file
+// through `player.playLocalFile` — the whole list as a queue has
+// no port, for the same no-local-queue reason as the missing Play
+// button.
 
 struct MusicDownloadsView: View {
     @ObservedObject var downloadsStore: DownloadsStore
@@ -27,11 +38,42 @@ struct MusicDownloadsView: View {
         self.viewModel = viewModel
     }
 
+    /// The counts line (Yingxia `MusicDownloadsView.header`,
+    /// `MusicDownloadsView.swift:139-141`): "%lld songs · size".
+    /// Same formatter as the home downloads row.
+    private var downloadsSubtitle: String {
+        var parts = [String(format: L.string("home.tracksCount"), downloadsStore.tracks.count)]
+        let totalSize = downloadsStore.tracks.reduce(Int64(0)) { $0 + $1.size }
+        if totalSize > 0 { parts.append(Self.sizeFormatter.string(fromByteCount: totalSize)) }
+        return parts.joined(separator: " · ")
+    }
+
+    private static let sizeFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
     var body: some View {
         List {
+            Section {
+                Text(downloadsSubtitle)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 20)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
             if downloadsStore.tracks.isEmpty {
                 Section {
-                    Text(L.string("downloads.empty"))
+                    // Yingxia's empty state
+                    // (`MusicDownloadsView.swift:56-58`): the
+                    // `arrow.down.circle` symbol, "No Cached
+                    // Songs", and a message line. The message has
+                    // no string key (this file may not add one),
+                    // so the state is the symbol and the existing
+                    // title string.
+                    Label(L.string("downloads.empty"), systemImage: "arrow.down.circle")
                         .foregroundStyle(.secondary)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -46,6 +88,7 @@ struct MusicDownloadsView: View {
                         // menu, as in Yingxia. (1.0.40: the size · date third line and the visible share
                         // button were invented; the downloaded file has no album, so the subtitle is the
                         // artist alone.)
+                        let playlistTrack = PlaylistTrack(videoId: track.id, title: track.title, artist: track.artist, durationSeconds: track.duration)
                         let isCurrent = player.currentTrack?.videoId == track.id
                         HStack(spacing: 14) {
                             Image(systemName: "music.note")
@@ -77,7 +120,7 @@ struct MusicDownloadsView: View {
                                 }
                                 .frame(width: 24, height: 24)
                             }
-                            if viewModel.isLikedSync(track: PlaylistTrack(videoId: track.id, title: track.title, artist: track.artist, durationSeconds: track.duration)) {
+                            if viewModel.isLikedSync(track: playlistTrack) {
                                 Image(systemName: "heart.fill")
                                     .font(.system(size: 24, weight: .semibold))
                                     // Yingxia `Brand.rose` (App/GlassKit.swift:613), fixed across themes.
@@ -99,6 +142,28 @@ struct MusicDownloadsView: View {
                             play(track)
                         }
                         .contextMenu {
+                            // Yingxia `MusicTrackRow`'s menu
+                            // (`MusicView.swift:526-545`): Favorite
+                            // first, then Go to Artist, then
+                            // Export. (Play Next / Add to Up Next
+                            // are not here: the player has no
+                            // local-file queue, so queueing a
+                            // downloaded track would stream it
+                            // instead of playing the saved file.)
+                            Button {
+                                Task { await viewModel.toggleLike(track: playlistTrack) }
+                            } label: {
+                                Label(
+                                    L.string(viewModel.isLikedSync(track: playlistTrack) ? "favorites.unlike" : "favorites.like"),
+                                    systemImage: viewModel.isLikedSync(track: playlistTrack) ? "heart.slash" : "heart")
+                            }
+                            if let artist = track.displayArtist {
+                                Button {
+                                    viewModel.artistDestination = artist
+                                } label: {
+                                    Label(L.string("artist.viewArtist"), systemImage: "person")
+                                }
+                            }
                             Button {
                                 share(track)
                             } label: {
@@ -125,8 +190,6 @@ struct MusicDownloadsView: View {
                     // list at :54), rows with no separators.
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-                } footer: {
-                    Text(L.string("downloads.localPlayNote"))
                 }
             }
         }

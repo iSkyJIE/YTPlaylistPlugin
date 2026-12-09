@@ -3,15 +3,17 @@ import SwiftUI
 // MARK: - Apple Music album page (metadata only, 1.0.9 spec §5)
 //
 // The tracks of one Apple Music album, from the iTunes Lookup API.
-// Header: 150pt cover, purple "Album" kind word, title
-// .title2.bold (at most 2 lines), a details line (artist · year ·
-// genre · track count), and the metadata-only note. Metadata only:
-// the rows show title, track number and duration, but there is no
-// play action — Apple Music audio needs MusicKit, which this
-// plugin does not have (see AppleMusicCatalog). The note under the
-// header says so, so a tap that does nothing is never a surprise.
-// A song's album opens here from the search page's Apple Music
-// section.
+// Header (Yingxia `MusicCollectionView.header`,
+// MusicView.swift:868-889): 150pt cover, purple "Album" kind
+// word, title .title2.bold (at most 2 lines), a details line
+// (.subheadline, at most 3 lines: artist · year · genre · track
+// count). Metadata only: the rows show title, track number and
+// duration, but there is no play action — Apple Music audio needs
+// MusicKit, which this plugin does not have (see
+// AppleMusicCatalog). The rows are numbered with the row's
+// position, as Yingxia numbers collection tracks
+// (`MusicView.swift:893`: `number: index + 1`). A song's album
+// opens here from the search page's Apple Music section.
 
 struct AppleMusicAlbumView: View {
     let metadata: AppleMusicMetadata
@@ -41,7 +43,18 @@ struct AppleMusicAlbumView: View {
     var body: some View {
         List {
             Section {
-                HStack(alignment: .top, spacing: 16) {
+                // Yingxia `MusicCollectionView.header`
+                // (`MusicView.swift:868-876`): the art row is
+                // centered, the art-to-text gap is
+                // `MusicLayout.gap * 1.4` (14 * 1.4 = 19.6), the
+                // text stack spacing is 8, the details are
+                // `.subheadline` with at most 3 lines, and the
+                // header carries 24 below it. The cover's corner
+                // radius is `MusicArtwork`'s default
+                // (`MusicMiniPlayer.swift:36`): max(4, 150 * 0.12)
+                // = 18. (No buttons: metadata-only tracks have
+                // no play action.)
+                HStack(alignment: .center, spacing: 19.6) {
                     if let cover = metadata.artworkURL {
                         AsyncImage(url: cover) { image in
                             image.resizable().scaledToFill()
@@ -49,18 +62,16 @@ struct AppleMusicAlbumView: View {
                             Color.secondary.opacity(0.2)
                         }
                         .frame(width: 150, height: 150)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .clipShape(RoundedRectangle(cornerRadius: 18))
                     } else {
                         Image(systemName: "opticaldisc")
                             .font(.largeTitle)
                             .foregroundStyle(.secondary)
                             .frame(width: 150, height: 150)
                             .background(Color.secondary.opacity(0.2))
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .clipShape(RoundedRectangle(cornerRadius: 18))
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        // Yingxia collection header: the kind caption
-                        // takes the theme accent (`Brand.accent`).
+                    VStack(alignment: .leading, spacing: 8) {
                         Text(L.string("collection.album"))
                             .font(.caption)
                             .fontWeight(.semibold)
@@ -73,23 +84,20 @@ struct AppleMusicAlbumView: View {
                                 viewModel.artistDestination = artist
                             } label: {
                                 Text(detailsText)
-                                    .font(.footnote)
+                                    .font(.subheadline)
                                     .foregroundStyle(.secondary)
-                                    .lineLimit(2)
+                                    .lineLimit(3)
                             }
                             .buttonStyle(.plain)
                         } else {
                             Text(detailsText)
-                                .font(.footnote)
+                                .font(.subheadline)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(2)
+                                .lineLimit(3)
                         }
-                        Text(L.string("apple.metadataOnlyNote"))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.bottom, 24)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -104,7 +112,12 @@ struct AppleMusicAlbumView: View {
 
             if isLoading, tracks.isEmpty {
                 Section {
-                    ProgressView(L.string("collection.loading"))
+                    // Yingxia `MusicCollectionView`
+                    // (`MusicView.swift:881`): a bare spinner,
+                    // full width, 60 above and below — no label.
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 60)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                 }
@@ -115,6 +128,14 @@ struct AppleMusicAlbumView: View {
                         .foregroundStyle(.secondary)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
+                    // Yingxia shows an `ErrorState` with retry
+                    // (`MusicView.swift:878-884`): a failed load
+                    // is retried from here, not by leaving the page.
+                    Button(L.string("collection.retry")) {
+                        Task { await loadTracks() }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
             } else if !tracks.isEmpty {
                 Section {
@@ -125,9 +146,10 @@ struct AppleMusicAlbumView: View {
                         // duration `.subheadline` monospaced with a hidden "00:00", row
                         // `.padding(.vertical, 10)`. (Apple metadata tracks carry no audio, so there is
                         // no activity mark or heart here.) The number is always the row's position
-                        // (Yingxia `index + 1`) — the iTunes track number is missing for some tracks.
+                        // (Yingxia `MusicView.swift:893`: `number: index + 1`), never the iTunes track
+                        // number — that one repeats across discs.
                         HStack(spacing: 14) {
-                            Text("\(track.trackNumber ?? index + 1)")
+                            Text("\(index + 1)")
                                 .font(.subheadline.monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .frame(width: 48 * 0.6, alignment: .trailing)
@@ -156,8 +178,6 @@ struct AppleMusicAlbumView: View {
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-                } header: {
-                    Text(String(format: L.string("tracklist.header"), tracks.count))
                 }
             }
         }

@@ -524,6 +524,11 @@ struct NowPlayingView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26, alignment: .leading)
         .padding(.top, 2)
+        // Yingxia animates the row on the sleep timer and on
+        // the panel changing (`MusicNowPlayingScreen.swift`
+        // `playbackStatus`).
+        .animation(.smooth, value: panel)
+        .animation(.smooth, value: player.sleepTimerRemaining != nil || player.sleepEndsWithItem)
     }
 
     @ViewBuilder
@@ -625,7 +630,12 @@ struct NowPlayingView: View {
             transportControl("forward.fill", size: 30, label: L.string("player.next")) {
                 player.nextTrack()
             }
-            .disabled(player.currentTrack == nil)
+            // Yingxia disables Next when there is no next song
+            // (`MusicPlaybackSession.swift:529`: `canAdvance` is
+            // `nextIndex(repeat:) != nil`); our `hasNext` is the
+            // same rule (`PlaybackQueue.swift`: a later track in
+            // play order, or the first again under Repeat All).
+            .disabled(player.queue?.hasNext != true)
             Spacer()
         }
         .frame(height: 84)
@@ -700,6 +710,7 @@ struct NowPlayingView: View {
             .frame(maxWidth: .infinity)
         }
         .accessibilityLabel(label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: - Refusal toast
@@ -948,24 +959,39 @@ private struct PresentationLanded: UIViewControllerRepresentable {
 // MARK: - Repeat Off icon
 
 /// Two small hand-drawn right arrows (Yingxia's repeat-off
-/// glyph): two ">" strokes drawn with paths, not a system
-/// symbol.
+/// glyph, `MusicNowPlayingScreen.swift:468-505`): shafts
+/// stroked, triangular heads filled, on a Canvas — 15pt.
 struct RepeatOffIcon: View {
-    var body: some View {
-        HStack(spacing: 2) {
-            chevron
-            chevron
-        }
-    }
+    private static let iconSize: CGFloat = 15
 
-    private var chevron: some View {
-        Path { path in
-            path.move(to: CGPoint(x: 1, y: 1))
-            path.addLine(to: CGPoint(x: 6, y: 6))
-            path.addLine(to: CGPoint(x: 1, y: 11))
+    var body: some View {
+        let arrowScale = Self.iconSize / 12
+        Canvas { context, size in
+            let lineWidth = 1.34 * arrowScale
+            let start = lineWidth / 2
+            let tip = size.width
+            let headBase = tip - 4 * arrowScale
+            let headHalfHeight = 3 * arrowScale
+            let cornerRadius = 0.65 * arrowScale
+            var shafts = Path()
+            var heads = Path()
+            for centerY in [size.height / 4, size.height * 3 / 4] {
+                let center = CGPoint(x: headBase, y: centerY)
+                let top = CGPoint(x: headBase, y: centerY - headHalfHeight)
+                let point = CGPoint(x: tip, y: centerY)
+                let bottom = CGPoint(x: headBase, y: centerY + headHalfHeight)
+                shafts.move(to: CGPoint(x: start, y: centerY))
+                shafts.addLine(to: CGPoint(x: headBase + start, y: centerY))
+                heads.move(to: center)
+                heads.addArc(tangent1End: top, tangent2End: point, radius: cornerRadius)
+                heads.addArc(tangent1End: point, tangent2End: bottom, radius: cornerRadius)
+                heads.addArc(tangent1End: bottom, tangent2End: center, radius: cornerRadius)
+                heads.closeSubpath()
+            }
+            context.stroke(shafts, with: .foreground, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+            context.fill(heads, with: .foreground)
         }
-        .stroke(.white, lineWidth: 2)
-        .frame(width: 7, height: 12)
+        .frame(width: 13 * arrowScale, height: 12 * arrowScale)
     }
 }
 
@@ -1089,13 +1115,13 @@ struct VolumeBar: View {
         .foregroundStyle(.secondary)
         .frame(height: 40)
         .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)) { volume in
-            if dragging == nil { level = Double(volume) }
+            if dragging == nil { withAnimation(.easeOut(duration: 0.15)) { level = Double(volume) } }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.string("player.volume"))
         .accessibilityValue("\(Int(level * 100))%")
         .accessibilityAdjustableAction { direction in
-            level = min(1, max(0, level + (direction == .increment ? 0.1 : -0.1)))
+            level = min(1, max(0, level + (direction == .increment ? 0.0625 : -0.0625)))
             system.set(level)
         }
     }
@@ -1160,12 +1186,12 @@ struct SeekBar: View {
             HStack {
                 Text(formatTime(position))
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(.secondary)
                     .monospacedDigit()
                 Spacer()
                 Text(total > 0 ? "-" + formatTime(total - position) : "--:--")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
         }
@@ -1179,18 +1205,14 @@ struct SeekBar: View {
     }
 }
 
-/// "0:00" / "1:02:03" for a number of seconds. Shared by the seek
-/// bar and the video player.
+/// "0:00" / "61:01" for a number of seconds: Yingxia's
+/// `MusicTime.text` (`MusicPlayerViews.swift:58-64`) — total
+/// minutes, no hours branch; non-finite is "--:--". Shared by
+/// the seek bar and the video player.
 func formatTime(_ seconds: Double) -> String {
-    guard seconds.isFinite, seconds >= 0 else { return "0:00" }
-    let total = Int(seconds)
-    let minutes = total / 60
-    let secs = total % 60
-    let hours = total / 3600
-    if hours > 0 {
-        return String(format: "%d:%02d:%02d", hours, minutes % 60, secs)
-    }
-    return String(format: "%d:%02d", minutes, secs)
+    guard seconds.isFinite else { return "--:--" }
+    let total = Int(max(0, seconds).rounded(.down))
+    return String(format: "%d:%02d", total / 60, total % 60)
 }
 
 // MARK: - Up Next panel
@@ -1204,42 +1226,55 @@ struct UpNextPanelView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Text(L.string("nowplaying.upNext"))
                     .font(.headline)
                     .foregroundStyle(.white)
-                Text(String(format: L.string("nowplaying.upNext.remaining"), player.upNextTracks.count))
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.6))
+                // Yingxia shows the bare count (`MusicNowPlayingPanels.swift:96-110`):
+                // a headline number in secondary, not a "N 首待播" caption.
+                if !player.upNextTracks.isEmpty {
+                    Text("\(player.upNextTracks.count)")
+                        .font(.headline)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 capsuleToggle(
+                    symbol: "shuffle",
                     label: L.string("nowplaying.shuffle"),
-                    systemName: "shuffle",
                     isOn: player.queue?.isShuffling == true
                 ) {
                     player.toggleShuffle()
                 }
+                .disabled((player.queue?.tracks.count ?? 0) < 2)
                 capsuleToggle(
+                    symbol: repeatIcon,
                     label: repeatLabel,
-                    systemName: repeatIcon,
                     isOn: player.queue?.repeatMode != .off
                 ) {
                     player.cycleRepeatMode()
                 }
             }
-            .padding(.bottom, 10)
+            .padding(.top, 12)
+            .padding(.bottom, 6)
             if player.upNextTracks.isEmpty {
-                Text(L.string("nowplaying.upNext.empty"))
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.6))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 8) {
+                    Image(systemName: "list.bullet")
+                        .font(.title2)
+                        .foregroundStyle(.white.opacity(0.6))
+                    Text(L.string("nowplaying.upNext.empty"))
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    VStack(spacing: 0) {
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(player.upNextTracks, id: \.index) { entry in
                             upNextRow(entry.track, index: entry.index)
                         }
                     }
+                    .padding(.bottom, 12)
                 }
             }
         }
@@ -1261,22 +1296,28 @@ struct UpNextPanelView: View {
         }
     }
 
-    private func capsuleToggle(label: String, systemName: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+    /// Yingxia's Up Next mode button (`MusicNowPlayingPanels.swift:112-124`):
+    /// icon only, 15pt semibold, 46x30 capsule — black on white 0.9 when on,
+    /// white on white 0.14 when off.
+    private func capsuleToggle(symbol: String, label: String, isOn: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(label, systemImage: systemName)
-                .font(.caption2.weight(.semibold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(isOn ? .white.opacity(0.9) : .white.opacity(0.16), in: Capsule())
-                .foregroundStyle(isOn ? .black : .white)
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(isOn ? Color.black : Color.white)
+                .frame(width: 46, height: 30)
+                .background(Capsule().fill(isOn ? Color.white.opacity(0.9) : Color.white.opacity(0.14)))
+                .contentShape(.capsule)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     private func upNextRow(_ track: PlaylistTrack, index: Int) -> some View {
         Button {
             player.playTrack(at: index)
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 if let cover = track.coverURL {
                     AsyncImage(url: cover) { image in
                         image.resizable().scaledToFill()
@@ -1290,28 +1331,30 @@ struct UpNextPanelView: View {
                         .frame(width: 44, height: 44)
                         .background(Color.secondary.opacity(0.2), in: RoundedRectangle(cornerRadius: 8))
                 }
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(track.title)
-                        .font(.subheadline)
+                        .font(.body.weight(.medium))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     if let artist = track.displayArtist {
                         Text(artist)
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if let duration = track.durationSeconds {
                     Text(formatTime(duration))
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.5))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
             }
             .padding(.vertical, 6)
+            .contentShape(.rect)
         }
+        .buttonStyle(.plain)
         .contextMenu {
             Button(role: .destructive) {
                 player.removeFromQueue(trackIndex: index)
@@ -1687,10 +1730,14 @@ struct NowPlayingMoreMenu: View, Equatable {
                     Button {
                         player.lyricsStore?.useSimplifiedChinese.toggle()
                     } label: {
-                        Label(L.string("nowplaying.convertScript"), systemImage: "character.book.closed")
+                        Label(L.string("nowplaying.convertScript"), systemImage: "character")
                     }
                 }
             }
+            // Yingxia's Divider sits here — after the track
+            // actions, before the player controls
+            // (`MusicNowPlayingScreen.swift:324`).
+            Divider()
             if showsVideoAction {
                 Button {
                     player.openVideoPlayer()
@@ -1705,10 +1752,6 @@ struct NowPlayingMoreMenu: View, Equatable {
                 Label(L.string("nowplaying.menu.download"), systemImage: "arrow.down.circle")
             }
             .disabled(isDownloading)
-            // Yingxia `moreMenu` (`MusicNowPlayingScreen.swift:292-355`)
-            // puts a Divider between the track actions above and the
-            // player controls below.
-            Divider()
             // "Channels" (Yingxia `MusicNowPlayingScreen.swift:327`):
             // only for sourced tracks — YouTube / Spotify tracks
             // resolve through InnerTube, not the channel chain.
@@ -1723,9 +1766,13 @@ struct NowPlayingMoreMenu: View, Equatable {
                 get: { repeatMode },
                 set: { player.setRepeatMode($0) }
             )) {
-                Text(L.string("nowplaying.repeat.off")).tag(RepeatMode.off)
-                Text(L.string("nowplaying.repeat.all")).tag(RepeatMode.all)
-                Text(L.string("nowplaying.repeat.one")).tag(RepeatMode.one)
+                // Yingxia's `MusicRepeatPicker`: each row is a
+                // Label with the mode's symbol
+                // (`MusicRepeatMode.symbol`: "repeat" except One's
+                // "repeat.1", `Sources/TVCore/MusicQueue.swift:155`).
+                Label(L.string("nowplaying.repeat.off"), systemImage: "repeat").tag(RepeatMode.off)
+                Label(L.string("nowplaying.repeat.all"), systemImage: "repeat").tag(RepeatMode.all)
+                Label(L.string("nowplaying.repeat.one"), systemImage: "repeat.1").tag(RepeatMode.one)
             }
             Picker(L.string("nowplaying.menu.playerStyle"), selection: Binding(
                 get: { presentedStyle },

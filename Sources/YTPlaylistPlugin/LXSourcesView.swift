@@ -7,8 +7,7 @@ import UniformTypeIdentifiers
 // script (toggle + name + version/platforms + delete), a
 // long-press menu (move to top / update from origin / delete),
 // and three ways to add a source — paste a URL, paste the script
-// text, or pick a `.js` file. A source that never loaded shows
-// "not loaded" instead of platforms.
+// text, or pick a `.js` file.
 //
 // Scripts are third-party code: the footer says so, and only
 // scripts the user explicitly adds here ever run (see
@@ -23,6 +22,9 @@ struct LXSourcesSection: View {
     @State private var isShowingFileImporter = false
     @State private var isBusy = false
     @State private var statusMessage: String?
+    /// Whether the status message is a failure (Yingxia shows
+    /// it amber, `MusicPlayerViews.swift:966-968`).
+    @State private var statusFailed = false
 
     var body: some View {
         Section {
@@ -36,31 +38,25 @@ struct LXSourcesSection: View {
                     }
                 }
             }
-            if store.sources.isEmpty {
-                Text(L.string("lx.empty"))
-                    .foregroundStyle(.secondary)
-            }
-        } header: {
-            Text(L.string("lx.title109"))
-        } footer: {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(L.string("lx.footer109"))
-                if store.sources.count > 1 {
-                    Text(L.string("lx.footerOrder109"))
-                }
-            }
-        }
-
-        Section {
+            // Yingxia `MusicLXSourcesSection` (`MusicPlayerViews.swift:959-968`): the address
+            // field, the file button and the status message live in the same section as the
+            // list, not in a section of their own.
             HStack {
                 TextField(L.string("lx.addURLPlaceholder"), text: $urlText)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
-                Button(L.string("lx.add")) {
-                    Task { await addFromURL() }
+                    .onSubmit {
+                        Task { await addFromURL() }
+                    }
+                if isBusy {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button(L.string("lx.add")) {
+                        Task { await addFromURL() }
+                    }
+                    .disabled(urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .disabled(isBusy || urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             Button(L.string("lx.addFromPaste")) {
                 pasteText = ""
@@ -71,23 +67,30 @@ struct LXSourcesSection: View {
                 isShowingFileImporter = true
             }
             .disabled(isBusy)
-            if isBusy {
-                ProgressView(L.string("lx.importing"))
-            }
             if let statusMessage {
                 Text(statusMessage)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                    // Yingxia `Brand.amber`: the standard amber
+                    // (1.0/0.76/0.30, `ThemeRegions.standardDecor[3]`)
+                    // for a failed message.
+                    .foregroundStyle(statusFailed ? Color(red: 1.0, green: 0.76, blue: 0.30) : .secondary)
             }
         } header: {
-            Text(L.string("lx.addTitle109"))
+            Text(L.string("lx.title109"))
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L.string("lx.footer109"))
+                if store.sources.count > 1 {
+                    Text(L.string("lx.footerOrder109"))
+                }
+            }
         }
         .sheet(isPresented: $isShowingPaste) {
             pasteSheet
         }
         .fileImporter(
             isPresented: $isShowingFileImporter,
-            allowedContentTypes: [UTType(filenameExtension: "js") ?? .plainText],
+            allowedContentTypes: [.javaScript, .plainText, .data],
             allowsMultipleSelection: false
         ) { result in
             Task { await addFromFile(result) }
@@ -97,40 +100,42 @@ struct LXSourcesSection: View {
     // MARK: Rows
 
     private func sourceRow(_ source: LXSource) -> some View {
-        HStack(spacing: 8) {
-            Toggle(isOn: Binding(
-                get: { source.enabled },
-                set: { enabled in Task { await store.setEnabled(source, enabled: enabled) } }
-            )) {
+        // Yingxia `MusicLXSourcesSection` (`MusicPlayerViews.swift:933-945`): the trash sits
+        // inside the switch's label, after the switch, so the switches line up with the
+        // channels'; name unstyled, detail `.caption` secondary. No author line — Yingxia's
+        // detail is version + platforms only.
+        Toggle(isOn: Binding(
+            get: { source.enabled },
+            set: { enabled in Task { await store.setEnabled(source, enabled: enabled) } }
+        )) {
+            HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(source.info.name)
-                        .font(.subheadline)
                     Text(sourceDetail(source))
-                        .font(.footnote)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                    if !source.info.author.isEmpty {
-                        Text(source.info.author)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
                 }
+                Spacer(minLength: 8)
+                Button(role: .destructive) {
+                    Task { await store.remove(source) }
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(L.string("lx.delete"))
             }
-            // Yingxia `settingsSwitch`: switches are iOS's own green.
-            .tint(.green)
-            Button(role: .destructive) {
-                Task { await store.remove(source) }
-            } label: {
-                Image(systemName: "trash")
-                    .foregroundStyle(.red)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L.string("lx.delete"))
         }
+        // Yingxia `settingsSwitch`: switches are iOS's own green.
+        .tint(.green)
         .contextMenu {
-            Button {
-                Task { await store.moveToTop(source) }
-            } label: {
-                Label(L.string("lx.moveToTop"), systemImage: "arrow.up")
+            // "Move to Top" only when this is not already the
+            // first source (Yingxia `MusicPlayerViews.swift:949-951`).
+            if store.sources.first?.id != source.id {
+                Button {
+                    Task { await store.moveToTop(source) }
+                } label: {
+                    Label(L.string("lx.moveToTop"), systemImage: "pin")
+                }
             }
             if source.origin != nil {
                 Button {
@@ -147,19 +152,17 @@ struct LXSourcesSection: View {
         }
     }
 
-    /// "1.2.3 · QQ音乐, 咪咕音乐, 酷我音乐", or "not loaded"
-    /// when the source declared no platforms (it never loaded, or
-    /// it declares nothing this plugin can play).
+    /// "1.2.3 · QQ音乐, 咪咕音乐, 酷我音乐" (Yingxia
+    /// `MusicLXSourcesModel.detail`, `MusicPlayerViews.swift:872-874`): version plus the
+    /// platforms, each part dropped when empty. No "not loaded" — Yingxia has none.
     private func sourceDetail(_ source: LXSource) -> String {
         var parts: [String] = []
         if !source.info.version.isEmpty {
             parts.append(source.info.version)
         }
-        let platforms = source.platforms
-        if platforms.isEmpty {
-            parts.append(L.string("lx.notLoaded"))
-        } else {
-            parts.append(platforms.map { L.platformName($0) }.joined(separator: ", "))
+        let platforms = source.platforms.map { L.platformName($0) }.joined(separator: ", ")
+        if !platforms.isEmpty {
+            parts.append(platforms)
         }
         return parts.joined(separator: " · ")
     }
@@ -174,21 +177,26 @@ struct LXSourcesSection: View {
         do {
             let added = try await store.importFromURL(url)
             statusMessage = String(format: L.string("lx.import.added"), added.info.name)
+            statusFailed = false
             urlText = ""
         } catch let error as LXImportError {
             statusMessage = L.string(error.localizationKey)
+            statusFailed = true
         } catch {
             statusMessage = L.string("lx.import.loadFailed")
+            statusFailed = true
         }
     }
 
     private func addFromFile(_ result: Result<[URL], Error>) async {
         guard let url = try? result.get().first else {
             statusMessage = L.string("lx.import.loadFailed")
+            statusFailed = true
             return
         }
         guard url.startAccessingSecurityScopedResource() else {
             statusMessage = L.string("lx.import.loadFailed")
+            statusFailed = true
             return
         }
         defer { url.stopAccessingSecurityScopedResource() }
@@ -198,10 +206,13 @@ struct LXSourcesSection: View {
             let data = try Data(contentsOf: url)
             let added = try await store.importFileData(data, fileName: url.lastPathComponent)
             statusMessage = String(format: L.string("lx.import.added"), added.info.name)
+            statusFailed = false
         } catch let error as LXImportError {
             statusMessage = L.string(error.localizationKey)
+            statusFailed = true
         } catch {
             statusMessage = L.string("lx.import.loadFailed")
+            statusFailed = true
         }
     }
 
@@ -213,10 +224,13 @@ struct LXSourcesSection: View {
             statusMessage = changed
                 ? String(format: L.string("lx.update.done"), source.info.name)
                 : String(format: L.string("lx.update.unchanged"), source.info.name)
+            statusFailed = false
         } catch let error as LXImportError {
             statusMessage = L.string(error.localizationKey)
+            statusFailed = true
         } catch {
             statusMessage = L.string("lx.import.loadFailed")
+            statusFailed = true
         }
     }
 
@@ -250,11 +264,14 @@ struct LXSourcesSection: View {
                             do {
                                 let added = try await store.importScript(pasteText)
                                 statusMessage = String(format: L.string("lx.import.added"), added.info.name)
+                                statusFailed = false
                                 isShowingPaste = false
                             } catch let error as LXImportError {
                                 statusMessage = L.string(error.localizationKey)
+                                statusFailed = true
                             } catch {
                                 statusMessage = L.string("lx.import.loadFailed")
+                                statusFailed = true
                             }
                         }
                     }

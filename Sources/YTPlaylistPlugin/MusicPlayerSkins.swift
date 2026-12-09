@@ -214,7 +214,7 @@ struct GlassSkinView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(L.string("player.close"))
             Spacer()
-            AirPlayButton()
+            GlassRoutePicker()
                 .frame(width: 40, height: 40)
                 .glassSurface(.regular, in: Circle())
                 .accessibilityLabel(L.string("nowplaying.airPlay"))
@@ -399,7 +399,8 @@ struct GlassSkinView: View {
     }
 
     /// The 64pt white play button (Yingxia `MusicSkinPlayButton`
-    /// diameter 64, white fill, black ink).
+    /// diameter 64, white fill, black ink: glyph diameter x 0.36
+    /// bold, nudged right by diameter x 0.03 while it shows play).
     private var playButton: some View {
         Button {
             if player.errorKey != nil {
@@ -414,8 +415,10 @@ struct GlassSkinView: View {
                         .tint(.black)
                 } else {
                     Image(systemName: player.errorKey != nil ? "arrow.clockwise" : (player.isPlaying ? "pause.fill" : "play.fill"))
-                        .font(.system(size: 28, weight: .semibold))
+                        .font(.system(size: 64 * 0.36, weight: .bold))
                         .foregroundStyle(.black)
+                        .offset(x: !player.isPlaying && player.errorKey == nil ? 64 * 0.03 : 0)
+                        .contentTransition(.symbolEffect(.replace))
                 }
             }
             .frame(width: 64, height: 64)
@@ -444,20 +447,38 @@ struct GlassSkinView: View {
 
     /// Four lyric lines around the current one (Yingxia
     /// `MusicSkinLyrics` lines 4, before 1, size 15, current
-    /// 18); empty state when there is no lyric.
+    /// 18); empty state when there is no lyric. Lines are
+    /// spaced size x 0.6, the current line takes two lines and
+    /// its translation sits under it (size x 0.9); tapping a
+    /// line seeks to it. Unsynced lyrics light no line
+    /// (`current` is nil then, as in Yingxia).
     private var glassLyrics: some View {
         Group {
             if let store = player.lyricsStore,
                let lyrics = store.lyrics, !lyrics.lines.isEmpty {
-                let current = store.lineIndex(at: player.currentTime + store.timeOffset) ?? 0
-                let start = max(0, min(current - 1, lyrics.lines.count - 4))
-                VStack(alignment: .leading, spacing: 4) {
+                // Unsynced lyrics have no current line to follow.
+                let current = lyrics.synced ? store.lineIndex(at: player.currentTime + store.timeOffset) : nil
+                let start = min(max(0, (current ?? 0) - (current == nil ? 0 : 1)), max(0, lyrics.lines.count - 4))
+                VStack(alignment: .leading, spacing: 15 * 0.6) {
                     ForEach(start..<min(start + 4, lyrics.lines.count), id: \.self) { index in
                         let line = lyrics.lines[index]
-                        Text(store.displayText(line.text))
-                            .font(.system(size: index == current ? 18 : 15))
-                            .foregroundStyle(index == current ? .white : .white.opacity(0.68))
-                            .lineLimit(1)
+                        let now = index == current
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
+                                .font(.system(size: now ? 18 : 15, weight: now ? .semibold : .regular))
+                                .foregroundStyle(now ? .white : .white.opacity(0.68))
+                                .lineLimit(2)
+                            if now, let translation = line.translation, !translation.isEmpty {
+                                Text(translation)
+                                    .font(.system(size: 15 * 0.9))
+                                    .foregroundStyle(.white.opacity(0.68))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .contentShape(.rect)
+                        .onTapGesture {
+                            if lyrics.synced { player.seek(to: line.time - store.timeOffset) }
+                        }
                     }
                 }
             } else {
@@ -467,6 +488,36 @@ struct GlassSkinView: View {
             }
         }
     }
+}
+
+/// The system's AirPlay button, white over the cover
+/// (Yingxia's `GlassRoutePicker`, `MusicPlayerSkins.swift:1262-1272`:
+/// white tint, red active).
+private struct GlassRoutePicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.tintColor = .white
+        view.activeTintColor = UIColor(red: 0.96, green: 0.26, blue: 0.19, alpha: 1)
+        view.prioritizesVideoDevices = false
+        return view
+    }
+
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+}
+
+/// The system's AirPlay button, white (Yingxia's
+/// `TurntableRoutePicker`, `MusicTurntableSkin.swift:618-627`:
+/// white tint, white active).
+private struct TurntableRoutePicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.tintColor = .white
+        view.activeTintColor = .white
+        view.prioritizesVideoDevices = false
+        return view
+    }
+
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
 }
 
 // MARK: - Studio skin (Pro)
@@ -679,15 +730,20 @@ struct StudioSkinView: View {
                 Group {
                     if player.errorKey != nil {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 28))
+                            .font(.system(size: 68 * 0.36, weight: .bold))
                             .foregroundStyle(.white)
                     } else if player.isResolving {
                         ProgressView()
                             .tint(.white)
                     } else {
+                        // Yingxia `MusicSkinPlayButton` (diameter 68
+                        // here): glyph diameter x 0.36 bold, nudged
+                        // right by diameter x 0.03 while it shows play.
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 28))
+                            .font(.system(size: 68 * 0.36, weight: .bold))
                             .foregroundStyle(.white)
+                            .offset(x: !player.isPlaying ? 68 * 0.03 : 0)
+                            .contentTransition(.symbolEffect(.replace))
                     }
                 }
                 .frame(width: 68, height: 68)
@@ -935,8 +991,7 @@ enum HeroNoise {
 /// flat line of dots while paused — which is also what
 /// Yingxia's wave does for an HLS stream, whose tap reads
 /// nothing. Dots left of the playhead are ink, the rest
-/// light, and a red NOW line marks the playhead. Drag across
-/// it to seek.
+/// light. Drag across it to seek.
 private struct StudioWaveformView: View {
     @ObservedObject var player: PlayerViewModel
     @State private var dragging: Double?
@@ -949,13 +1004,7 @@ private struct StudioWaveformView: View {
             GeometryReader { proxy in
                 let size = proxy.size
                 let progress = player.duration > 0 ? CGFloat(min(1, max(0, (dragging ?? player.currentTime) / player.duration))) : 0
-                ZStack(alignment: .leading) {
-                    waveCanvas(size: size, progress: progress)
-                    Rectangle()
-                        .fill(Color(red: 0.93, green: 0.2, blue: 0.2))
-                        .frame(width: 2, height: size.height)
-                        .offset(x: size.width * progress - 1)
-                }
+                waveCanvas(size: size, progress: progress)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { value in
@@ -976,19 +1025,39 @@ private struct StudioWaveformView: View {
 
     /// The line before and the one being sung, the current
     /// one taking two lines; the album when there is no lyric.
+    /// Yingxia's `MusicSkinLyrics` (lines 2, before 1, size 13,
+    /// current 16): lines spaced size x 0.6, the current line's
+    /// translation under it, tap a line to seek. Unsynced
+    /// lyrics light no line.
     private var waveformLyrics: some View {
         Group {
             if let store = player.lyricsStore,
-               let lyrics = store.lyrics, !lyrics.lines.isEmpty,
-               let current = store.lineIndex(at: player.currentTime + store.timeOffset) {
-                let start = max(0, min(current - 1, lyrics.lines.count - 2))
-                VStack(alignment: .leading, spacing: 2) {
+               let lyrics = store.lyrics, !lyrics.lines.isEmpty {
+                // Unsynced lyrics show from the top with no line
+                // lit (Yingxia `MusicSkinLyrics`: `current` is nil
+                // then); only no lyrics at all falls back to the album.
+                let current = lyrics.synced ? store.lineIndex(at: player.currentTime + store.timeOffset) : nil
+                let start = min(max(0, (current ?? 0) - (current == nil ? 0 : 1)), max(0, lyrics.lines.count - 2))
+                VStack(alignment: .leading, spacing: 13 * 0.6) {
                     ForEach(start..<min(start + 2, lyrics.lines.count), id: \.self) { index in
                         let line = lyrics.lines[index]
-                        Text(store.displayText(line.text))
-                            .font(.system(size: index == current ? 16 : 13, weight: index == current ? .semibold : .regular))
-                            .foregroundStyle(index == current ? Color(white: 0.07) : Color(white: 0.6))
-                            .lineLimit(index == current ? 2 : 1)
+                        let now = index == current
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
+                                .font(.system(size: now ? 16 : 13, weight: now ? .semibold : .regular))
+                                .foregroundStyle(now ? Color(white: 0.07) : Color(white: 0.6))
+                                .lineLimit(now ? 2 : 1)
+                            if now, let translation = line.translation, !translation.isEmpty {
+                                Text(translation)
+                                    .font(.system(size: 13 * 0.9))
+                                    .foregroundStyle(Color(white: 0.6))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .contentShape(.rect)
+                        .onTapGesture {
+                            if lyrics.synced { player.seek(to: line.time - store.timeOffset) }
+                        }
                     }
                 }
             } else {
@@ -1496,7 +1565,7 @@ struct TurntableSkinView: View {
                         .ignoresSafeArea()
                 } else if director.failed {
                     Text(L.string("turntable.load.failed"))
-                        .foregroundStyle(player.themeAmber)
+                        .foregroundStyle(.secondary)
                 }
                 if panelState == "lyrics" && !wide {
                     lyricsOverlay(top: topInset, bottom: bottomInset)
@@ -1591,10 +1660,10 @@ struct TurntableSkinView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(L.string("player.close"))
             Spacer()
-            headerToggleButton(symbol: panelState == "lyrics" ? "quote.bubble.fill" : "quote.bubble", label: L.string("lyrics.title")) {
+            headerToggleButton(symbol: panelState == "lyrics" ? "quote.bubble.fill" : "quote.bubble", label: L.string("lyrics.title"), isSelected: panelState == "lyrics") {
                 withAnimation { panelState = panelState == "lyrics" ? "deck" : "lyrics" }
             }
-            headerToggleButton(symbol: panelState == "records" ? "square.stack.3d.down.forward.fill" : "square.stack.3d.down.forward", label: L.string("turntable.panel.rack")) {
+            headerToggleButton(symbol: panelState == "records" ? "square.stack.3d.down.forward.fill" : "square.stack.3d.down.forward", label: L.string("turntable.panel.rack"), isSelected: panelState == "records") {
                 withAnimation { panelState = panelState == "records" ? "deck" : "records" }
             }
             // `.equatable()`: the gate that keeps the open menu
@@ -1611,7 +1680,7 @@ struct TurntableSkinView: View {
     /// Yingxia's shared small header button: the glyph at
     /// 16pt in a 32pt frame, the glass circle on the button
     /// itself.
-    private func headerToggleButton(symbol: String, label: String, action: @escaping () -> Void) -> some View {
+    private func headerToggleButton(symbol: String, label: String, isSelected: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .medium))
@@ -1621,6 +1690,7 @@ struct TurntableSkinView: View {
         .buttonStyle(.plain)
         .glassSurface(.regular, in: Circle())
         .accessibilityLabel(label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: Stage (2D)
@@ -1630,11 +1700,13 @@ struct TurntableSkinView: View {
     /// beside the disc. Portrait lyrics is a full-screen
     /// overlay instead (see `lyricsOverlay`).
     @ViewBuilder
-    /// The lyrics lines (Yingxia's `MusicNowPlayingLyrics`).
+    /// The lyrics lines (Yingxia's `MusicNowPlayingLyrics`,
+    /// 28pt — the same panel as the standard page, not the
+    /// 22pt standalone lyrics page).
     private var lyricsView: some View {
         Group {
             if let store = player.lyricsStore, player.currentTrack != nil {
-                LyricsPanelView(store: store, player: player, fontSize: 22)
+                LyricsPanelView(store: store, player: player, fontSize: 28)
             } else {
                 Text(L.string("lyrics.none"))
                     .font(.subheadline)
@@ -1668,7 +1740,7 @@ struct TurntableSkinView: View {
                 Text(player.currentTrack?.title ?? "")
                     .font(.system(size: 21, weight: .bold))
                     .lineLimit(1)
-                Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
+                Text(turntableByline)
                     .font(.system(size: 15))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -1677,7 +1749,7 @@ struct TurntableSkinView: View {
             SeekBar(player: player)
             transport(size: 26, play: 72)
             HStack {
-                AirPlayButton()
+                TurntableRoutePicker()
                     .frame(width: 36, height: 36)
                     .accessibilityLabel(L.string("nowplaying.airPlay"))
                 Spacer()
@@ -1702,7 +1774,7 @@ struct TurntableSkinView: View {
                 Text(player.currentTrack?.title ?? "")
                     .font(.system(size: 15, weight: .semibold))
                     .lineLimit(1)
-                Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
+                Text(turntableByline)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -1713,13 +1785,19 @@ struct TurntableSkinView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 14)
             repeatButton
-            AirPlayButton()
+            TurntableRoutePicker()
                 .frame(width: 32, height: 32)
                 .accessibilityLabel(L.string("nowplaying.airPlay"))
         }
         .padding(.horizontal, 18)
         .frame(height: 68)
         .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    /// Yingxia's `MusicSkinParts.byline`: "Artist — Album".
+    private var turntableByline: String {
+        [player.currentTrack?.displayArtist, player.currentTrack?.album]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " — ")
     }
 
     /// Yingxia's `transport`: spacing size * 0.9, prev/next
@@ -1733,7 +1811,9 @@ struct TurntableSkinView: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .disabled(player.currentTrack == nil)
+            // Yingxia disables Previous when there is no queue
+            // at all (`MusicTurntableSkin.swift:343-360`).
+            .disabled(player.queue == nil)
             .accessibilityLabel(L.string("player.previous"))
             playButton(diameter: play)
             Button { player.nextTrack() } label: {
@@ -1749,8 +1829,8 @@ struct TurntableSkinView: View {
     }
 
     /// Yingxia's `MusicSkinPlayButton`: white fill, black ink.
-    /// The glyph is 0.44 of the diameter (our glass button's
-    /// ratio: 28pt in a 64pt circle).
+    /// The glyph is diameter x 0.36 bold, nudged right by
+    /// diameter x 0.03 while it shows play.
     private func playButton(diameter: CGFloat) -> some View {
         Button {
             if player.errorKey != nil {
@@ -1765,8 +1845,10 @@ struct TurntableSkinView: View {
                         .tint(.black)
                 } else {
                     Image(systemName: player.errorKey != nil ? "arrow.clockwise" : (player.isPlaying ? "pause.fill" : "play.fill"))
-                        .font(.system(size: diameter * 0.44, weight: .semibold))
+                        .font(.system(size: diameter * 0.36, weight: .bold))
                         .foregroundStyle(.black)
+                        .offset(x: !player.isPlaying && player.errorKey == nil ? diameter * 0.03 : 0)
+                        .contentTransition(.symbolEffect(.replace))
                 }
             }
             .frame(width: diameter, height: diameter)
@@ -1789,6 +1871,15 @@ struct TurntableSkinView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(L.string("nowplaying.menu.repeat"))
+        .accessibilityValue(repeatLabel)
+    }
+
+    private var repeatLabel: String {
+        switch player.queue?.repeatMode ?? .off {
+        case .off: return L.string("nowplaying.repeat.off")
+        case .all: return L.string("nowplaying.repeat.all")
+        case .one: return L.string("nowplaying.repeat.one")
+        }
     }
 }
 

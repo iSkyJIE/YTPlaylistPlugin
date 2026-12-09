@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - Home glass (1.0.12, ported from Yingxia App/GlassKit.swift, GPL-3.0)
 //
-// Yingxia's glass modifiers, adapted to this plugin's iOS 16
+// Yingxia's glass modifiers, adapted to this plugin's iOS 17
 // deployment target. Yingxia targets iOS 17+ with iOS 26 APIs
 // everywhere; here every iOS 26 API sits behind `#available
 // (iOS 26, *)`, and below iOS 26 the fallback is the same one

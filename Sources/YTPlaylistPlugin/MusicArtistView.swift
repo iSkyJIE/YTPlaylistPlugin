@@ -8,19 +8,26 @@ import SwiftUI
 // artist search is a song search filtered by artist, not a
 // dedicated artist endpoint); the albums come from the QQ and
 // NetEase album searches filtered the same way, plus NetEase's
-// artist record for the photo and counts, plus Apple Music's
+// artist record as a photo fallback, plus Apple Music's
 // albums for the artist when Apple knows them.
 //
-// Header: purple "Artist" kind word, the photo, the name, counts,
-// and Play / Shuffle buttons over the top songs. There is no
-// biography text to show: neither the catalogs nor the Apple
-// Music metadata carry one, so the summary is the photo + counts
-// + top songs (see the handoff).
+// Header (Yingxia `MusicArtistView.header`,
+// MusicView.swift:824-845): the purple "Artist" kind word, the
+// Apple summary, then Play / Shuffle in a row spaced 10. iOS
+// shows no name in the header — the navigation title carries it.
+// The Apple summary (Yingxia `MusicAppleArtistSummary`,
+// MusicAppleViews.swift:42-64) is a 96pt circle picture, genres
+// and notes; the iTunes lookup returns no genres or notes, so
+// the summary here is the picture alone. The Albums and Apple
+// Music Albums strips below the songs have no Yingxia source —
+// Yingxia's artist page is the summary, the buttons and the song
+// rows — they are kept as content, with shelf metrics
+// (`MusicBrowseMetrics`, MusicMacBrowse.swift:71).
 
 struct MusicArtistView: View {
     let name: String
     /// A known artist record (from search or a collection), when
-    /// the page was opened with one — its photo and counts show
+    /// the page was opened with one — its photo shows
     /// immediately; otherwise the page looks the artist up itself.
     let artist: MusicArtist?
     @ObservedObject var viewModel: AlohaViewModel
@@ -28,8 +35,10 @@ struct MusicArtistView: View {
     @State private var albums: [MusicCollection] = []
     @State private var appleAlbums: [AppleMusicMetadata] = []
     @State private var record: MusicArtist?
+    @State private var appleRecord: MusicArtist?
     @State private var isLoading = false
     @State private var loaded = false
+    @State private var loadFailed = false
 
     init(name: String, artist: MusicArtist? = nil, viewModel: AlohaViewModel) {
         self.name = name
@@ -38,11 +47,28 @@ struct MusicArtistView: View {
         _record = State(initialValue: artist)
     }
 
+    /// The header picture (Yingxia `MusicAppleArtistSummary`,
+    /// `MusicAppleViews.swift:42-64`): Apple's picture when Apple
+    /// knows the artist, else the NetEase record's. Yingxia
+    /// shows no picture at all when Apple lacks the artist; the
+    /// NetEase fallback is kept so the header is not bare.
+    private var photoURL: URL? {
+        appleRecord?.artworkURL ?? record?.artworkURL
+    }
+
     var body: some View {
         List {
             Section {
-                HStack(alignment: .top, spacing: 16) {
-                    if let cover = record?.artworkURL {
+                // Yingxia `MusicArtistView.header`
+                // (`MusicView.swift:824-845`): kind caption, the
+                // summary, then Play / Shuffle in a row spaced
+                // 10, with 20 below the header.
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(L.string("artist.kind"))
+                        .font(.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
+                    if let cover = photoURL {
                         AsyncImage(url: cover) { image in
                             image.resizable().scaledToFill()
                         } placeholder: {
@@ -50,61 +76,24 @@ struct MusicArtistView: View {
                         }
                         .frame(width: 96, height: 96)
                         .clipShape(Circle())
-                    } else {
-                        Image(systemName: "person.circle.fill")
-                            .font(.system(size: 96))
-                            .foregroundStyle(.secondary)
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        // Yingxia collection header: the kind caption
-                        // takes the theme accent (`Brand.accent`).
-                        Text(L.string("artist.kind"))
-                            .font(.caption)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
-                        Text(name)
-                            .font(.title2.bold())
-                            .lineLimit(2)
-                        if let record {
-                            HStack(spacing: 6) {
-                                if let albums = record.albumCount {
-                                    Text(String(format: L.string("artist.albumsCount"), albums))
-                                }
-                                if let songs = record.songCount {
-                                    Text(String(format: L.string("artist.songsCount"), songs))
-                                }
-                            }
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Button {
+                            playSongs(from: 0)
+                        } label: {
+                            Label(L.string("collection.play"), systemImage: "play.fill")
                         }
-                        if isLoading {
-                            ProgressView(L.string("artist.loading"))
-                                .font(.footnote)
+                        .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
+                        Button {
+                            playShuffledSongs()
+                        } label: {
+                            Label(L.string("collection.shuffle"), systemImage: "shuffle")
                         }
+                        .buttonStyle(GlassButtonStyle())
                     }
-                }
-                .padding(.vertical, 4)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                HStack(spacing: 12) {
-                    Button {
-                        playSongs(from: 0)
-                    } label: {
-                        Label(L.string("collection.play"), systemImage: "play.fill")
-                    }
-                    // Yingxia `.controlButton(prominent:)`: the
-                    // prominent Play button is tinted with the theme
-                    // accent (`Brand.accent`).
-                    .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
-                    .disabled(songs.isEmpty)
-                    Button {
-                        playShuffledSongs()
-                    } label: {
-                        Label(L.string("collection.shuffle"), systemImage: "shuffle")
-                    }
-                    .buttonStyle(GlassButtonStyle())
                     .disabled(songs.isEmpty)
                 }
+                .padding(.bottom, 20)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -118,6 +107,37 @@ struct MusicArtistView: View {
             // (`MusicArtistView`, MusicView.swift:768), rows
             // with no separators.
 
+            // Yingxia `MusicArtistView` (`MusicView.swift:785-793`):
+            // while the search runs and nothing is in yet, a bare
+            // spinner, full width, 60 above and below; when it
+            // fails, an error state with retry; when it ends
+            // empty, "No Matching Songs" under the `music.mic`
+            // symbol. The retry re-runs the whole load.
+            if isLoading, songs.isEmpty, albums.isEmpty, appleAlbums.isEmpty {
+                Section {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 60)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else if loadFailed, songs.isEmpty, albums.isEmpty, appleAlbums.isEmpty {
+                Section {
+                    Label(L.string("collection.loadFailed"), systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    Button(L.string("collection.retry")) {
+                        loadFailed = false
+                        loaded = false
+                        Task { await load() }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            }
+
             if !songs.isEmpty {
                 Section {
                     ForEach(Array(songs.enumerated()), id: \.element.id) { index, track in
@@ -127,19 +147,19 @@ struct MusicArtistView: View {
                                 playSongs(from: index)
                             }
                             .contextMenu {
+                                // Yingxia `MusicTrackRow`'s menu
+                                // (`MusicView.swift:526-545`): Like,
+                                // Play Next, Add to Up Next, Add to
+                                // Playlist, Go to Album, Play MV,
+                                // then Download. (No Go to Artist
+                                // here: this page already is the
+                                // artist.)
                                 Button {
                                     Task { await viewModel.toggleLike(track: track) }
                                 } label: {
                                     Label(
                                         L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
                                         systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
-                                }
-                                if MusicAlbumLookup.canLook(track) {
-                                    Button {
-                                        Task { await viewModel.openAlbum(for: track) }
-                                    } label: {
-                                        Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
-                                    }
                                 }
                                 Button {
                                     viewModel.player.playNext(track: track)
@@ -151,6 +171,24 @@ struct MusicArtistView: View {
                                 } label: {
                                     Label(L.string("search.enqueue"), systemImage: "text.append")
                                 }
+                                Button {
+                                    viewModel.addToPlaylistTrack = track
+                                } label: {
+                                    Label(L.string("search.addToPlaylist"), systemImage: "plus")
+                                }
+                                if MusicAlbumLookup.canLook(track) {
+                                    Button {
+                                        Task { await viewModel.openAlbum(for: track) }
+                                    } label: {
+                                        Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
+                                    }
+                                }
+                                Button {
+                                    playMusicVideo(for: track, at: index)
+                                } label: {
+                                    Label(L.string("search.playMV"), systemImage: "play.rectangle")
+                                }
+                                Divider()
                                 Button {
                                     Task { await viewModel.player.download(track: track) }
                                 } label: {
@@ -168,12 +206,16 @@ struct MusicArtistView: View {
             if !albums.isEmpty {
                 Section {
                     ScrollStrip {
-                        HStack(alignment: .top, spacing: 12) {
+                        // Yingxia shelf metrics
+                        // (`MusicBrowseMetrics`, iOS:
+                        // `MusicMacBrowse.swift:71`): 148pt covers,
+                        // 14pt between tiles.
+                        HStack(alignment: .top, spacing: 14) {
                             ForEach(Array(albums.enumerated()), id: \.element.id) { _, album in
                                 NavigationLink {
                                     MusicCollectionView(collection: album, viewModel: viewModel)
                                 } label: {
-                                    CollectionCard(collection: album, width: 160)
+                                    CollectionCard(collection: album, width: 148)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -192,12 +234,12 @@ struct MusicArtistView: View {
             if !appleAlbums.isEmpty {
                 Section {
                     ScrollStrip {
-                        HStack(alignment: .top, spacing: 12) {
+                        HStack(alignment: .top, spacing: 14) {
                             ForEach(Array(appleAlbums.enumerated()), id: \.element.id) { _, album in
                                 NavigationLink {
                                     AppleMusicAlbumView(metadata: album, viewModel: viewModel)
                                 } label: {
-                                    AppleAlbumCard(metadata: album, width: 160)
+                                    AppleAlbumCard(metadata: album, width: 148)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -213,9 +255,9 @@ struct MusicArtistView: View {
                 }
             }
 
-            if loaded, songs.isEmpty, albums.isEmpty, appleAlbums.isEmpty {
+            if loaded, !loadFailed, songs.isEmpty, albums.isEmpty, appleAlbums.isEmpty {
                 Section {
-                    Text(L.string("artist.empty"))
+                    Label(L.string("artist.empty"), systemImage: "music.mic")
                         .foregroundStyle(.secondary)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -252,23 +294,28 @@ struct MusicArtistView: View {
     private func load() async {
         guard !loaded, !isLoading else { return }
         isLoading = true
+        loadFailed = false
         defer { isLoading = false; loaded = true }
         let query = name
         // Songs: four catalogs in parallel, filtered to tracks
-        // whose artist names this artist.
+        // whose artist names this artist. When every catalog
+        // throws, the search failed (Yingxia `search.failed`,
+        // `MusicView.swift:788`) — an empty result from a
+        // catalog that answered is not a failure.
         let catalogs: [any MusicCatalogSource] = [
             QQMusicCatalog(), NeteaseMusicCatalog(), MiguMusicCatalog(), KuwoMusicCatalog(),
         ]
-        let perCatalog = await withTaskGroup(of: [PlaylistTrack].self) { group in
+        let perCatalog = await withTaskGroup(of: [PlaylistTrack]?.self) { group in
             for catalog in catalogs {
-                group.addTask { (try? await catalog.search(query, page: 1)) ?? [] }
+                group.addTask { try? await catalog.search(query, page: 1) }
             }
-            var collected: [[PlaylistTrack]] = []
-            for await tracks in group { collected.append(tracks) }
+            var collected: [[PlaylistTrack]?] = []
+            for await result in group { collected.append(result) }
             return collected
         }
+        loadFailed = perCatalog.allSatisfy { $0 == nil }
         let wanted = SourcedSearch.normalize(query)
-        songs = SourcedSearch.merge(perCatalog).filter { track in
+        songs = SourcedSearch.merge(perCatalog.compactMap { $0 }).filter { track in
             guard let artist = track.artist else { return false }
             let normalized = SourcedSearch.normalize(artist)
             return normalized.contains(wanted) || wanted.contains(normalized)
@@ -289,24 +336,27 @@ struct MusicArtistView: View {
             let normalized = SourcedSearch.normalize(owner)
             return normalized.contains(wanted) || wanted.contains(normalized)
         }
-        // The NetEase artist record (photo, album/song counts) and
-        // Apple's albums for the artist.
+        // The NetEase artist record (photo fallback when Apple
+        // lacks the artist) and Apple's albums for the artist.
         if record == nil {
             record = try? await NeteaseMusicCatalog().searchArtists(query, page: 1)
                 .first { SourcedSearch.normalize($0.name) == wanted }
         }
-        if let appleID = await appleArtistID() {
-            appleAlbums = (try? await AppleMusicCatalog().artistAlbums(artistID: appleID)) ?? []
+        if let appleArtist = await appleArtist() {
+            appleRecord = appleArtist
+            appleAlbums = (try? await AppleMusicCatalog().artistAlbums(artistID: appleArtist.artistID)) ?? []
         }
     }
 
-    /// Apple's artist ID for this name: from the record the page
-    /// opened with, else the first Apple artist match.
-    private func appleArtistID() async -> String? {
-        if let artist, artist.platform == nil { return artist.artistID }
+    /// Apple's artist record for this name: from the record the
+    /// page opened with, else the first Apple artist match. The
+    /// record carries the header picture (Yingxia's summary
+    /// picture is Apple's).
+    private func appleArtist() async -> MusicArtist? {
+        if let artist, artist.platform == nil { return artist }
         let matches = try? await AppleMusicCatalog().searchArtists(name)
-        return matches?.first { SourcedSearch.normalize($0.name) == SourcedSearch.normalize(name) }?.artistID
-            ?? matches?.first?.artistID
+        return matches?.first { SourcedSearch.normalize($0.name) == SourcedSearch.normalize(name) }
+            ?? matches?.first
     }
 
     // MARK: Play
@@ -339,6 +389,24 @@ struct MusicArtistView: View {
         )
         viewModel.player.playShuffled(playlist: playlist)
     }
+
+    /// Play a row's MV (same pattern as the search page):
+    /// the player only plays the MV of the current track, so a
+    /// non-playing row starts playing first and its MV opens
+    /// once the track is current.
+    private func playMusicVideo(for track: PlaylistTrack, at index: Int) {
+        if viewModel.player.currentTrack?.videoId == track.videoId {
+            viewModel.player.openMusicVideo()
+            return
+        }
+        playSongs(from: index)
+        Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            if viewModel.player.currentTrack?.videoId == track.videoId {
+                viewModel.player.openMusicVideo()
+            }
+        }
+    }
 }
 
 // MARK: - Apple album card (metadata only)
@@ -350,7 +418,16 @@ struct AppleAlbumCard: View {
     let width: CGFloat
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        // Yingxia `MusicCollectionTile` (`MusicMacBrowse.swift:98-140`, iOS):
+        // cover, then title `.subheadline.weight(.medium)` and
+        // subtitle `.caption` secondary, in a VStack spaced 7
+        // with the captions spaced 2. The cover's corner radius
+        // is `MusicArtwork`'s default (`MusicMiniPlayer.swift:36`):
+        // max(4, width * 0.12). (Yingxia's tile subtitle is the
+        // album's subtitle or the platform name; this card's
+        // subtitle is the artist, as an Apple album's artist is
+        // the useful second line.)
+        VStack(alignment: .leading, spacing: 7) {
             if let cover = metadata.artworkURL {
                 AsyncImage(url: cover) { image in
                     image.resizable().scaledToFill()
@@ -359,7 +436,7 @@ struct AppleAlbumCard: View {
                 }
                 .frame(width: width, height: width)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: width * 0.12, style: .continuous))
                 // The cover lifts off the canvas, as Yingxia's
                 // shelf tile does (`MusicCollectionTile`,
                 // App/MusicMacBrowse.swift: `.shadow(color:
@@ -371,10 +448,10 @@ struct AppleAlbumCard: View {
                     .foregroundStyle(.secondary)
                     .frame(width: width, height: width)
                     .background(Color.secondary.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clipShape(RoundedRectangle(cornerRadius: width * 0.12, style: .continuous))
                     .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(metadata.title)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
@@ -384,16 +461,6 @@ struct AppleAlbumCard: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                HStack(spacing: 6) {
-                    if let year = metadata.year {
-                        Text(year)
-                    }
-                    if let count = metadata.trackCount {
-                        Text(String(format: L.string("home.tracksCount"), count))
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 2)
         }

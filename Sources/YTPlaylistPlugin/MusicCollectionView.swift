@@ -3,12 +3,14 @@ import SwiftUI
 // MARK: - Collection page (album / playlist / chart, 1.0.9 spec §5)
 //
 // The tracks of one collection, fetched when the page opens from
-// the collection's own catalog (QQ or NetEase). Header: 150pt
+// the collection's own catalog (QQ or NetEase). Header (Yingxia
+// `MusicCollectionView.header`, MusicView.swift:868-889): 150pt
 // cover, purple kind word ("Album" / "Playlist"), title
-// .title2.bold (at most 2 lines), a details line (subtitle ·
-// track count · year · platform), then Play / Shuffle / Download /
-// Like (icon only). Tracks are numbered song rows; when Apple
-// Music has data for the album, an intro section follows.
+// .title2.bold (at most 2 lines), a details line (.subheadline,
+// at most 3 lines: subtitle · track count · year · platform),
+// then Play / Shuffle / Download / Like (icon only) in a row
+// spaced 10. Tracks are numbered song rows; when Apple Music has
+// data for the album, an About section (title + facts) follows.
 // Play All plays them as an ephemeral playlist; Save stores them
 // into the 收藏歌单 shelf (they never auto-sync — there is no
 // upstream list to re-fetch); the heart likes the collection into
@@ -45,77 +47,96 @@ struct MusicCollectionView: View {
     var body: some View {
         List {
             Section {
-                HStack(alignment: .top, spacing: 16) {
-                    if let cover = collection.artworkURL {
-                        AsyncImage(url: cover) { image in
-                            image.resizable().scaledToFill()
-                        } placeholder: {
-                            Color.secondary.opacity(0.2)
-                        }
-                        .frame(width: 150, height: 150)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                    } else {
-                        Image(systemName: collection.kind == .album ? "opticaldisc" : "music.note.list")
-                            .font(.largeTitle)
-                            .foregroundStyle(.secondary)
+                // Yingxia `MusicCollectionView.header`
+                // (`MusicView.swift:868-889`): the art row and
+                // the button row in one VStack, spacing 18, with
+                // 24 below the header. The art row is centered,
+                // the art-to-text gap is `MusicLayout.gap * 1.4`
+                // (14 * 1.4 = 19.6), the text stack spacing is 8,
+                // the details are `.subheadline` with at most 3
+                // lines, and the button row spacing is 10. The
+                // cover's corner radius is `MusicArtwork`'s
+                // default (`MusicMiniPlayer.swift:36`):
+                // max(4, 150 * 0.12) = 18.
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(alignment: .center, spacing: 19.6) {
+                        if let cover = collection.artworkURL {
+                            AsyncImage(url: cover) { image in
+                                image.resizable().scaledToFill()
+                            } placeholder: {
+                                Color.secondary.opacity(0.2)
+                            }
                             .frame(width: 150, height: 150)
-                            .background(Color.secondary.opacity(0.2))
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .clipShape(RoundedRectangle(cornerRadius: 18))
+                        } else {
+                            Image(systemName: collection.kind == .album ? "opticaldisc" : "music.note.list")
+                                .font(.largeTitle)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 150, height: 150)
+                                .background(Color.secondary.opacity(0.2))
+                                .clipShape(RoundedRectangle(cornerRadius: 18))
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(L.string(collection.kind == .album ? "collection.album" : "collection.playlist"))
+                                .font(.caption)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
+                            Text(collection.title)
+                                .font(.title2.bold())
+                                .lineLimit(2)
+                            Text(detailsText)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(3)
+                        }
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        // Yingxia collection header: the kind caption
-                        // takes the theme accent (`Brand.accent`).
-                        Text(L.string(collection.kind == .album ? "collection.album" : "collection.playlist"))
-                            .font(.caption)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
-                        Text(collection.title)
-                            .font(.title2.bold())
-                            .lineLimit(2)
-                        Text(detailsText)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                    HStack(spacing: 10) {
+                        Button {
+                            playAll()
+                        } label: {
+                            Label(L.string("collection.play"), systemImage: "play.fill")
+                        }
+                        // Yingxia `.controlButton(prominent:)`:
+                        // the prominent Play button is tinted with
+                        // the theme accent (`Brand.accent`).
+                        .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
+                        Button {
+                            playShuffled()
+                        } label: {
+                            Label(L.string("collection.shuffle"), systemImage: "shuffle")
+                        }
+                        .buttonStyle(GlassButtonStyle())
+                        // Yingxia `MusicDownloadButton`
+                        // (`MusicDownloadsView.swift:505`): an
+                        // icon-only control button —
+                        // `arrow.down.circle`, the dotted circle
+                        // while it runs. (Yingxia also shows a
+                        // checkmark "Cached" state once every
+                        // track is saved; this plugin's store has
+                        // no per-track lookup, so that state has
+                        // no port — see the handoff.)
+                        Button {
+                            downloadAll()
+                        } label: {
+                            Label(L.string("collection.download"), systemImage: isDownloading ? "arrow.down.circle.dotted" : "arrow.down.circle")
+                                .labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(GlassButtonStyle())
+                        .disabled(isDownloading)
+                        // Yingxia `MusicCollectionLikeButton`
+                        // (`MusicView.swift:660`, iconOnly):
+                        // heart / heart.fill in a control button,
+                        // no colour of its own.
+                        Button {
+                            Task { await viewModel.toggleLike(collection: collection) }
+                        } label: {
+                            Label(L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"), systemImage: viewModel.isLikedSync(collection: collection) ? "heart.fill" : "heart")
+                                .labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(GlassButtonStyle())
+                        .accessibilityLabel(L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"))
                     }
-                }
-                .padding(.vertical, 4)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                HStack(spacing: 12) {
-                    Button {
-                        playAll()
-                    } label: {
-                        Label(L.string("collection.play"), systemImage: "play.fill")
-                    }
-                    // Yingxia `.controlButton(prominent:)`: the
-                    // prominent Play button is tinted with the theme
-                    // accent (`Brand.accent`).
-                    .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
                     .disabled(tracks.isEmpty)
-                    Button {
-                        playShuffled()
-                    } label: {
-                        Label(L.string("collection.shuffle"), systemImage: "shuffle")
-                    }
-                    .buttonStyle(GlassButtonStyle())
-                    .disabled(tracks.isEmpty)
-                    Button {
-                        downloadAll()
-                    } label: {
-                        Image(systemName: "arrow.down.to.line")
-                            .glassCircleButton()
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(tracks.isEmpty || isDownloading)
-                    Button {
-                        Task { await viewModel.toggleLike(collection: collection) }
-                    } label: {
-                        Image(systemName: viewModel.isLikedSync(collection: collection) ? "heart.fill" : "heart")
-                            .glassCircleButton()
-                            .foregroundStyle(viewModel.isLikedSync(collection: collection) ? .red : .primary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"))
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -148,7 +169,12 @@ struct MusicCollectionView: View {
 
             if isLoading, tracks.isEmpty {
                 Section {
-                    ProgressView(L.string("collection.loading"))
+                    // Yingxia `MusicCollectionView`
+                    // (`MusicView.swift:881`): a bare spinner,
+                    // full width, 60 above and below — no label.
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 60)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                 }
@@ -177,12 +203,32 @@ struct MusicCollectionView: View {
                                 playTracks(from: index)
                             }
                             .contextMenu {
+                                // Yingxia `MusicTrackRow`'s menu
+                                // (`MusicView.swift:526-545`): Like,
+                                // Play Next, Add to Up Next, Add to
+                                // Playlist, Go to Artist, Go to
+                                // Album, Play MV, then Download.
                                 Button {
                                     Task { await viewModel.toggleLike(track: track) }
                                 } label: {
                                     Label(
                                         L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
                                         systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+                                }
+                                Button {
+                                    viewModel.player.playNext(track: track)
+                                } label: {
+                                    Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+                                }
+                                Button {
+                                    viewModel.player.enqueue(track: track)
+                                } label: {
+                                    Label(L.string("search.enqueue"), systemImage: "text.append")
+                                }
+                                Button {
+                                    viewModel.addToPlaylistTrack = track
+                                } label: {
+                                    Label(L.string("search.addToPlaylist"), systemImage: "plus")
                                 }
                                 if let artist = track.artist, !artist.isEmpty {
                                     Button {
@@ -199,15 +245,11 @@ struct MusicCollectionView: View {
                                     }
                                 }
                                 Button {
-                                    viewModel.player.playNext(track: track)
+                                    playMusicVideo(for: track, at: index)
                                 } label: {
-                                    Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+                                    Label(L.string("search.playMV"), systemImage: "play.rectangle")
                                 }
-                                Button {
-                                    viewModel.player.enqueue(track: track)
-                                } label: {
-                                    Label(L.string("search.enqueue"), systemImage: "text.append")
-                                }
+                                Divider()
                                 Button {
                                     Task { await viewModel.player.download(track: track) }
                                 } label: {
@@ -217,31 +259,37 @@ struct MusicCollectionView: View {
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-                } header: {
-                    Text(String(format: L.string("tracklist.header"), tracks.count))
                 }
             }
 
-            if let apple {
+            // Yingxia `MusicAppleAlbumAbout`
+            // (`MusicAppleViews.swift:66-96`): after the songs, an
+            // "About" title (`.title3.bold`) and the facts as
+            // `.footnote` secondary, with 28 above. Apple's
+            // notes, label, copyright and credit link have no
+            // port — the iTunes lookup returns none of them —
+            // so the section is the title and the facts this
+            // plugin has (genre, year), and it is hidden when
+            // there is neither.
+            if let apple, apple.genre != nil || apple.year != nil {
                 Section {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(L.string("collection.about"))
+                            .font(.title3.bold())
                         if let genre = apple.genre {
                             Text(genre)
-                                .font(.subheadline)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                         }
                         if let year = apple.year {
                             Text(year)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
-                        Text(L.string("apple.metadataOnlyNote"))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
                     }
+                    .padding(.top, 28)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-                } header: {
-                    Text(L.string("collection.about"))
                 }
             }
         }
@@ -373,6 +421,24 @@ struct MusicCollectionView: View {
                 await viewModel.player.download(track: track)
             }
             isDownloading = false
+        }
+    }
+
+    /// Play a row's MV (same pattern as the search page):
+    /// the player only plays the MV of the current track, so a
+    /// non-playing row starts playing first and its MV opens
+    /// once the track is current.
+    private func playMusicVideo(for track: PlaylistTrack, at index: Int) {
+        if viewModel.player.currentTrack?.videoId == track.videoId {
+            viewModel.player.openMusicVideo()
+            return
+        }
+        playTracks(from: index)
+        Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            if viewModel.player.currentTrack?.videoId == track.videoId {
+                viewModel.player.openMusicVideo()
+            }
         }
     }
 
