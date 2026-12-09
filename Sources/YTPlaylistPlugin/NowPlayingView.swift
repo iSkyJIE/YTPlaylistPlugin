@@ -87,6 +87,12 @@ struct NowPlayingView: View {
 
     @State private var panel: Panel = .none
     @State private var breathing = false
+    /// Which sheet the "..." menu opened (song info, lyrics editor, lyrics timing, channels): owned
+    /// here, not by the menu — a UIKit menu has no SwiftUI `@State` of its own (1.0.44, see
+    /// `StableMoreMenuButton`). A presented sheet stays put across parent re-renders: sheet
+    /// presentation is driven by this item's presence, not by body evaluation, so the 0.5s playback
+    /// ticks cannot disturb it.
+    @State private var menuSheet: MoreMenuSheet?
     @StateObject private var averageColor = CoverAverageColor()
     /// Yingxia's matched-geometry namespace for the cover:
     /// the empty placeholder (and the 64pt compact slot)
@@ -128,13 +134,28 @@ struct NowPlayingView: View {
         // that did not control the layout on device.
         // 1.0.40 removed the last background GeometryReader
         // with the DBG readout: it fed only the readout.
-        // The three sheets the "..." menu opens (song info,
-        // lyrics editor, lyrics timing) live on
-        // `NowPlayingMoreMenu` itself now, not here: the menu
-        // is its own view and cannot reach this view's @State
-        // without a binding, and a binding would defeat the
-        // stability that keeps its scroll position (see there).
+        // The four sheets the "..." menu opens (song info,
+        // lyrics editor, lyrics timing, channels) live on
+        // this view as `menuSheet`: the menu is a UIKit
+        // button now and cannot own SwiftUI sheets (1.0.44,
+        // see `StableMoreMenuButton`).
         content()
+        .sheet(item: $menuSheet) { sheet in
+            switch sheet {
+            case .songInfo:
+                SongInfoSheet(player: player)
+            case .lyricsEditor:
+                if let track = player.currentTrack, let store = player.lyricsStore {
+                    LyricsEditorView(store: store, track: track)
+                }
+            case .lyricsTiming:
+                if let store = player.lyricsStore {
+                    LyricsTimeAdjustView(store: store)
+                }
+            case .channels:
+                ChannelsSheet(player: player)
+            }
+        }
         .preferredColorScheme(.dark)
         .foregroundStyle(.white)
         .interactiveDismissDisabled(player.presentedStyle == .turntable)
@@ -465,33 +486,21 @@ struct NowPlayingView: View {
             }
             .disabled(player.currentTrack == nil)
             .accessibilityLabel(L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"))
-            // `.equatable()`: the gate that keeps the open menu
-            // from rebuilding on playback ticks (see
-            // `NowPlayingMoreMenu`).
-            moreMenu(labelStyle: .standard(compact: compact)).equatable()
+            // The "..." button is a UIKit menu
+            // (`StableMoreMenuButton`): its 40pt circle is sized
+            // by this frame — the old SwiftUI label carried the
+            // frame itself, the representable cannot.
+            moreMenu(labelStyle: .standard(compact: compact))
+                .frame(width: 40, height: 40)
         }
         .padding(.bottom, compact ? 14 : 0)
     }
 
-    /// Build the "..." menu for a skin: snapshots of everything
-    /// the menu shows, taken now (see `NowPlayingMoreMenu`).
-    private func moreMenu(labelStyle: NowPlayingMoreMenu.LabelStyle) -> NowPlayingMoreMenu {
-        NowPlayingMoreMenu(
-            player: player,
-            track: player.currentTrack,
-            isLiked: player.isCurrentTrackLiked,
-            hasAddToPlaylist: player.onAddToPlaylist != nil,
-            hasViewArtist: player.onViewArtist != nil,
-            hasViewAlbum: player.onViewAlbum != nil,
-            hasLyricsStore: player.lyricsStore != nil,
-            hasSyncedLyrics: player.lyricsStore?.hasSyncedLyrics == true,
-            lyricsContainChinese: player.lyricsStore?.lyricsContainChinese == true,
-            isResolving: player.isResolving,
-            isDownloading: player.isDownloading,
-            repeatMode: player.queue?.repeatMode ?? .off,
-            presentedStyle: player.presentedStyle,
-            labelStyle: labelStyle
-        )
+    /// Build the "..." menu for a skin: a UIKit button whose menu is rebuilt only when a snapshot of
+    /// its real inputs changes (see `StableMoreMenuButton` — the 1.0.42 `Equatable` gate on the SwiftUI
+    /// `Menu` did not stop the rebuild on device).
+    private func moreMenu(labelStyle: StableMoreMenuButton.LabelStyle) -> StableMoreMenuButton {
+        StableMoreMenuButton(player: player, labelStyle: labelStyle, sheet: $menuSheet)
     }
 
     // MARK: - Status row
@@ -1529,314 +1538,9 @@ struct PlayerLayerView: UIViewRepresentable {
 
 // MARK: - The "..." menu (Yingxia `moreMenu`, one menu for every skin)
 
-/// Yingxia's `moreMenu(music)` (`MusicNowPlayingScreen.swift:292`): ONE menu for every skin — the standard
-/// page uses it inline, and the glass, studio and turntable skins take it passed in (1.0.34: the three skins
-/// used to carry their own short menus — glass 4 items, studio like/stop only, turntable 4 items — so options
-/// were missing there, Jack 2026-12-08 13:37 HST). Each skin keeps only its own "..." button look (Yingxia's
-/// sizes: standard 20/22pt in a 40pt white-0.16 circle, glass 17pt in 34pt, studio 15pt in 36pt, turntable
-/// 17pt in 40pt).
-///
-/// WHY this is its own view, not a helper on `NowPlayingView` (1.0.40): the menu used to be built inline in
-/// this view's body, and that body re-evaluates twice a second while a song plays — the player's 0.5s time
-/// observer publishes `currentTime` / `duration` / `isPlaying` on every tick (`PlayerViewModel:243`), and an
-/// `ObservableObject` publish re-runs the WHOLE body, menu content included. Every re-evaluation rebuilt the
-/// underlying UIMenu, so the menu's scroll position reset to the top on every tick: Jack 2026-12-08 16:08 HST,
-/// "播放器界面的更多列表不能滚动，一滚动就会自动回列表顶部". Yingxia never rebuilds it: its session is
-/// `@Observable` (`MusicPlaybackSession.swift:14`), so only views that actually read `position` re-render on
-/// ticks — the menu content, which reads only the track and its flags, never does.
-///
-/// 1.0.40 stopped the menu observing the player — but that alone did NOT stop the rebuild (Jack 2026-12-08
-/// 17:38 HST, device-proven: while playing the open list still refreshed and flickered so it could not
-/// scroll; paused, it scrolled fine). The parent still re-runs `moreMenu(labelStyle:)` on every tick and
-/// hands SwiftUI a fresh struct, and SwiftUI does NOT compare a non-`Equatable` view value — it re-invokes
-/// the body, so the open menu's list rebuilt twice a second. The missing piece is the equality gate: this
-/// view conforms to `Equatable` and every placement uses `.equatable()`. Every input is tick-stable (player
-/// identity, current track, liked flag, closure presence, lyrics-store presence and its loaded-lyric flags,
-/// resolving/downloading flags, repeat mode, style, label style — nothing here moves with `currentTime`),
-/// so the comparison succeeds on a tick and the body — and the open menu — stays untouched until something
-/// real changes (new track, like toggled, repeat/style changed, lyrics loaded).
-///
-/// This view therefore takes NO observed object: only the player reference (for actions, never observed) plus
-/// value snapshots of everything the menu shows. No closures or bindings are stored: a fresh closure on every
-/// parent evaluation would count as "changed" and defeat the stability. The three sheets the menu opens live
-/// here as `@State` for the same reason — the parent's `@State` cannot be reached without a binding.
-struct NowPlayingMoreMenu: View, Equatable {
-    /// The player, for actions only — deliberately NOT `@ObservedObject`: observing it would re-run this
-    /// body on every 0.5s playback tick.
-    let player: PlayerViewModel
-    /// Everything the menu shows, snapshotted by the parent when it builds this view.
-    let track: PlaylistTrack?
-    let isLiked: Bool
-    let hasAddToPlaylist: Bool
-    let hasViewArtist: Bool
-    let hasViewAlbum: Bool
-    let hasLyricsStore: Bool
-    let hasSyncedLyrics: Bool
-    let lyricsContainChinese: Bool
-    let isResolving: Bool
-    let isDownloading: Bool
-    let repeatMode: RepeatMode
-    let presentedStyle: PlayerStyle
-    let labelStyle: LabelStyle
-
-    @State private var showingSongInfo = false
-    @State private var showingLyricsEditor = false
-    @State private var showingLyricsTiming = false
-    @State private var showingChannels = false
-
-    /// Equality for the `.equatable()` gate: the player by identity (same instance), everything else by
-    /// value. `@State` is SwiftUI-managed storage, not part of the view value, so it is excluded — a sheet
-    /// opened from the menu keeps its state across equal values.
-    static func == (lhs: NowPlayingMoreMenu, rhs: NowPlayingMoreMenu) -> Bool {
-        lhs.player === rhs.player
-            && lhs.track == rhs.track
-            && lhs.isLiked == rhs.isLiked
-            && lhs.hasAddToPlaylist == rhs.hasAddToPlaylist
-            && lhs.hasViewArtist == rhs.hasViewArtist
-            && lhs.hasViewAlbum == rhs.hasViewAlbum
-            && lhs.hasLyricsStore == rhs.hasLyricsStore
-            && lhs.hasSyncedLyrics == rhs.hasSyncedLyrics
-            && lhs.lyricsContainChinese == rhs.lyricsContainChinese
-            && lhs.isResolving == rhs.isResolving
-            && lhs.isDownloading == rhs.isDownloading
-            && lhs.repeatMode == rhs.repeatMode
-            && lhs.presentedStyle == rhs.presentedStyle
-            && lhs.labelStyle == rhs.labelStyle
-    }
-
-    /// The skin's own "..." button look (Yingxia's sizes).
-    enum LabelStyle: Equatable {
-        /// Standard: 20pt when a panel is open, 22pt otherwise, in a 40pt white-0.16 circle.
-        case standard(compact: Bool)
-        /// Glass: 17pt (the skin frames it 34pt).
-        case glass
-        /// Studio: 15pt (the skin frames it 36pt).
-        case studio
-        /// Turntable: 17pt (the skin frames it 40pt).
-        case turntable
-    }
-
-    var body: some View {
-        Menu {
-            content
-        } label: {
-            label
-        }
-        .sheet(isPresented: $showingChannels) {
-            ChannelsSheet(player: player)
-        }
-        .accessibilityLabel(L.string("player.more"))
-        .sheet(isPresented: $showingLyricsEditor) {
-            if let track, let store = player.lyricsStore {
-                LyricsEditorView(store: store, track: track)
-            }
-        }
-        .sheet(isPresented: $showingLyricsTiming) {
-            if let store = player.lyricsStore {
-                LyricsTimeAdjustView(store: store)
-            }
-        }
-        .sheet(isPresented: $showingSongInfo) {
-            SongInfoSheet(player: player)
-        }
-    }
-
-    @ViewBuilder
-    private var label: some View {
-        switch labelStyle {
-        case .standard(let compact):
-            Image(systemName: "ellipsis")
-                .font(.system(size: compact ? 20 : 22, weight: .bold))
-                .frame(width: 40, height: 40)
-                .background(.white.opacity(0.16), in: Circle())
-                // Yingxia makes the whole round button
-                // tappable with an explicit content shape.
-                .contentShape(.rect)
-        case .glass:
-            Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
-        case .studio:
-            Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
-        case .turntable:
-            Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
-        }
-    }
-
-    /// The "..." menu: like, song info, add to playlist, view
-    /// artist / album, play MV, choose lyrics, lyric timing
-    /// (synced lyrics only), simplified/traditional (Chinese
-    /// lyrics only), open in video player, download, repeat
-    /// picker, style picker, sleep timer, stop (red).
-    @ViewBuilder
-    private var content: some View {
-        if let track {
-            Button {
-                player.toggleLikeCurrentTrack()
-            } label: {
-                Label(
-                    L.string(isLiked ? "favorites.unlike" : "favorites.like"),
-                    systemImage: isLiked ? "heart.fill" : "heart")
-            }
-            Button {
-                showingSongInfo = true
-            } label: {
-                Label(L.string("nowplaying.menu.songInfo"), systemImage: "info.circle")
-            }
-            if hasAddToPlaylist, let addToPlaylist = player.onAddToPlaylist {
-                Button {
-                    addToPlaylist(track)
-                } label: {
-                    Label(L.string("nowplaying.menu.addToPlaylist"), systemImage: "plus")
-                }
-            }
-            if hasViewArtist, let viewArtist = player.onViewArtist {
-                Button {
-                    viewArtist(track)
-                } label: {
-                    Label(L.string("nowplaying.menu.viewArtist"), systemImage: "person")
-                }
-            }
-            if hasViewAlbum, let viewAlbum = player.onViewAlbum {
-                Button {
-                    viewAlbum(track)
-                } label: {
-                    Label(L.string("nowplaying.menu.viewAlbum"), systemImage: "square.stack")
-                }
-            }
-            if showsMVAction {
-                Button {
-                    player.openMusicVideo()
-                } label: {
-                    Label(L.string("nowplaying.playMV"), systemImage: "music.note.tv")
-                }
-                .disabled(isResolving)
-            }
-            if hasLyricsStore {
-                // (1.0.40) This opens the per-track lyric editor, not Yingxia's "Choose Lyrics…"
-                // candidate picker (`MusicLyricsPicker`) — the plugin has no candidate picker (see the
-                // 1.0.40 gap note), so the item carries the editor's own title, not the picker's label.
-                Button {
-                    showingLyricsEditor = true
-                } label: {
-                    Label(L.string("lyrics.editorTitle"), systemImage: "text.quote")
-                }
-                if hasSyncedLyrics {
-                    Button {
-                        showingLyricsTiming = true
-                    } label: {
-                        Label(L.string("nowplaying.lyricsTime"), systemImage: "timer")
-                    }
-                }
-                if lyricsContainChinese {
-                    Button {
-                        player.lyricsStore?.useSimplifiedChinese.toggle()
-                    } label: {
-                        Label(L.string("nowplaying.convertScript"), systemImage: "character")
-                    }
-                }
-            }
-            // Yingxia's Divider sits here — after the track
-            // actions, before the player controls
-            // (`MusicNowPlayingScreen.swift:324`).
-            Divider()
-            if showsVideoAction {
-                Button {
-                    player.openVideoPlayer()
-                } label: {
-                    Label(L.string("nowplaying.menu.openInVideoPlayer"), systemImage: "play.rectangle")
-                }
-                .disabled(isResolving)
-            }
-            Button {
-                Task { await player.download(track: track) }
-            } label: {
-                Label(L.string("nowplaying.menu.download"), systemImage: "arrow.down.circle")
-            }
-            .disabled(isDownloading)
-            // "Channels" (Yingxia `MusicNowPlayingScreen.swift:327`):
-            // only for sourced tracks — YouTube / Spotify tracks
-            // resolve through InnerTube, not the channel chain.
-            if showsChannelsAction {
-                Button {
-                    showingChannels = true
-                } label: {
-                    Label(L.string("nowplaying.menu.channels"), systemImage: "antenna.radiowaves.left.and.right")
-                }
-            }
-            Picker(L.string("nowplaying.menu.repeat"), selection: Binding(
-                get: { repeatMode },
-                set: { player.setRepeatMode($0) }
-            )) {
-                // Yingxia's `MusicRepeatPicker`: each row is a
-                // Label with the mode's symbol
-                // (`MusicRepeatMode.symbol`: "repeat" except One's
-                // "repeat.1", `Sources/TVCore/MusicQueue.swift:155`).
-                Label(L.string("nowplaying.repeat.off"), systemImage: "repeat").tag(RepeatMode.off)
-                Label(L.string("nowplaying.repeat.all"), systemImage: "repeat").tag(RepeatMode.all)
-                Label(L.string("nowplaying.repeat.one"), systemImage: "repeat.1").tag(RepeatMode.one)
-            }
-            Picker(L.string("nowplaying.menu.playerStyle"), selection: Binding(
-                get: { presentedStyle },
-                set: { player.setPlayerStyle($0) }
-            )) {
-                ForEach(PlayerStyle.allCases, id: \.self) { style in
-                    Text(playerStyleName(style)).tag(style)
-                }
-            }
-            Menu(L.string("nowplaying.menu.sleepTimer")) {
-                Button(L.string("nowplaying.sleep.15")) { player.setSleepTimer(minutes: 15) }
-                Button(L.string("nowplaying.sleep.30")) { player.setSleepTimer(minutes: 30) }
-                Button(L.string("nowplaying.sleep.45")) { player.setSleepTimer(minutes: 45) }
-                Button(L.string("nowplaying.sleep.60")) { player.setSleepTimer(minutes: 60) }
-                Button(L.string("nowplaying.sleep.90")) { player.setSleepTimer(minutes: 90) }
-                Button(L.string("nowplaying.sleep.endOfSong")) { player.setSleepTimerEndOfSong() }
-                Button(L.string("nowplaying.sleep.off")) { player.setSleepTimer(minutes: nil) }
-            }
-            Button(role: .destructive) {
-                player.stop()
-            } label: {
-                Label(L.string("player.stop"), systemImage: "xmark")
-            }
-        }
-    }
-
-    /// Whether the "Play MV" action applies to the current track: sourced tracks are audio-only, so their
-    /// video is the artist's music video found on YouTube — the same rule as `PlayerViewModel.showsMVAction`
-    /// (PlayerViewModel.swift:959), read from the snapshotted track.
-    private var showsMVAction: Bool {
-        guard let track else { return false }
-        switch track.effectiveSource {
-        case .qq, .netease, .kuwo, .migu, .ext: return true
-        case .youtube, .spotify: return false
-        }
-    }
-
-    /// Whether the "Channels" action applies: only sourced tracks
-    /// go through the channel chain (YouTube / Spotify resolve
-    /// through InnerTube) — the same rule as `showsMVAction`.
-    private var showsChannelsAction: Bool {
-        guard let track else { return false }
-        switch track.effectiveSource {
-        case .qq, .netease, .kuwo, .migu, .ext: return true
-        case .youtube, .spotify: return false
-        }
-    }
-
-    /// Whether the "Open in Video Player" action applies: YouTube / Spotify tracks already have their own
-    /// video — the same rule as `PlayerViewModel.showsVideoAction` (PlayerViewModel.swift:949).
-    private var showsVideoAction: Bool {
-        guard let track else { return false }
-        return track.effectiveSource == .youtube || track.effectiveSource == .spotify
-    }
-
-    private func playerStyleName(_ style: PlayerStyle) -> String {
-        switch style {
-        case .standard: return L.string("settings.playerStyle.standard")
-        case .glass: return L.string("settings.playerStyle.glass")
-        case .studio: return L.string("settings.playerStyle.studio")
-        case .turntable: return L.string("settings.playerStyle.turntable")
-        }
-    }
-}
+/// The "..." menu lives in `StableMoreMenuButton.swift` (1.0.44): a real UIKit `UIMenu` on a `UIButton`,
+/// not a SwiftUI `Menu` — see there for the root cause and the tick-stability proof. The sheets it opens
+/// live on this view as `menuSheet` (a UIKit menu has no SwiftUI `@State` of its own).
 
 /// "Channels" (Yingxia `MusicChannelsView`,
 /// `MusicPlayerViews.swift:468-528`): one row per candidate the
