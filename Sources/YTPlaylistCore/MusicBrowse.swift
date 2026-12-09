@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 // MARK: - Browse shelves (Yingxia `MusicBrowse.swift`)
 //
@@ -6,9 +7,12 @@ import Foundation
 // recommended playlists, new albums. Shelves with the same `id` from
 // different catalogs show as one row, their items taking turns, so
 // no catalog fills the start of the row. Adapted from Yingxia's
-// `MusicBrowse` (model + merge only — the session model with its
-// 6-hour cache lives in the plugin's Browse view model, where the
-// @MainActor UI state belongs).
+// `MusicBrowse` (model + merge). The session model below is
+// Yingxia's `MusicBrowseModel` (`Sources/TVCore/MusicBrowse.swift:72`),
+// owned by the module-shared view model (Yingxia's Store owns it,
+// `App/Store.swift:17`) so the shelves survive a tab switch, a
+// scroll-away or a search-and-clear instead of re-fetching every
+// time the view is rebuilt (1.0.74).
 
 /// One shelf on the Browse page.
 public struct MusicBrowseSection: Identifiable, Hashable, Sendable {
@@ -31,6 +35,12 @@ public protocol MusicBrowseSource: Sendable {
     /// The catalog's shelves, best first. Throws only when it has
     /// none to show.
     func browseSections() async throws -> [MusicBrowseSection]
+    /// No shelves is an answer, not a failure: music extensions when none is imported.
+    var mayBeEmpty: Bool { get }
+}
+
+extension MusicBrowseSource {
+    public var mayBeEmpty: Bool { false }
 }
 
 public enum MusicBrowse {
@@ -68,5 +78,74 @@ public enum MusicBrowse {
             }
             return MusicBrowseSection(id: id, title: first.title, collections: items)
         }
+    }
+}
+
+/// The shelves, fetched when the Music page first shows with nothing searched and kept for the session.
+/// A catalog that failed is asked again the next time the page shows; all of them after a few hours,
+/// since charts change daily. Each catalog's shelves show as soon as it answers.
+///
+/// Yingxia `MusicBrowseModel` (`Sources/TVCore/MusicBrowse.swift:72-125`), ported: per-catalog
+/// `answers` survive a view rebuild, `load()` only fetches what is `wanted` (missing or stale),
+/// and shelves already shown stay until their catalog answers anew. `failedPlatforms` is an
+/// Aloha addition — Yingxia only tracks `incomplete`, but Aloha's partial-failure banner and
+/// empty state key off which catalogs failed, so the model records them.
+@MainActor @Observable public final class MusicBrowseModel {
+    public private(set) var sections: [MusicBrowseSection] = []
+    public private(set) var loading = false
+    /// A catalog failed last time; its shelves are missing.
+    public private(set) var incomplete = false
+    /// Which catalogs failed last time (Aloha addition, see above).
+    public private(set) var failedPlatforms: [MusicPlatform] = []
+    private let sources: [any MusicBrowseSource]
+    private var answers: [Int: [MusicBrowseSection]] = [:]
+    private var loadedAt: Date?
+    static let lifetime: TimeInterval = 6 * 60 * 60
+
+    public init(sources: [any MusicBrowseSource]? = nil) {
+        self.sources = sources ?? Self.defaultSources()
+    }
+
+    public nonisolated static func defaultSources() -> [any MusicBrowseSource] {
+        [QQMusicCatalog(), NeteaseMusicCatalog()]
+    }
+
+    /// Fetches what is missing or stale; `refresh` fetches everything again. Shelves already shown stay
+    /// until their catalog answers anew.
+    public func load(refresh: Bool = false, now: Date = Date()) async {
+        guard !loading else { return }
+        let stale = refresh || loadedAt.map { now.timeIntervalSince($0) > Self.lifetime } == true
+        let wanted = sources.indices.filter { stale || answers[$0] == nil }
+        guard !wanted.isEmpty else { return }
+        loading = true
+        defer { loading = false }
+        var failed: [MusicPlatform] = []
+        await withTaskGroup(of: (Int, [MusicBrowseSection]?).self) { group in
+            for index in wanted {
+                let source = sources[index]
+                group.addTask { (index, try? await source.browseSections()) }
+            }
+            for await (index, answer) in group {
+                guard let answer, !answer.isEmpty || sources[index].mayBeEmpty else {
+                    failed.append(sources[index].platform)
+                    continue
+                }
+                answers[index] = answer
+                sections = MusicBrowse.merge(sources.indices.compactMap { answers[$0] })
+            }
+        }
+        // Leaving the page cancels the fetch; that is not a failure, and the next visit finishes it.
+        guard !Task.isCancelled else { return }
+        failedPlatforms = failed
+        incomplete = !failed.isEmpty
+        // The clock runs from the last time every catalog was asked, not from a retry of one.
+        if wanted.count == sources.count { loadedAt = now }
+    }
+
+    /// Fetches `platform`'s shelves again, the others staying: after music extensions were added or turned off.
+    public func reload(_ platform: MusicPlatform) async {
+        for index in sources.indices where sources[index].platform == platform { answers[index] = nil }
+        sections = MusicBrowse.merge(sources.indices.compactMap { answers[$0] })
+        await load()
     }
 }
