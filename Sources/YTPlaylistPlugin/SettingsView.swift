@@ -137,6 +137,15 @@ struct SettingsView: View {
             }
         }
         .tint(Color.accentColor)
+        // (1.0.53, Task D) The page's bottom margin: Yingxia's
+        // pages are ScrollViews with `pageContainer`'s 16pt
+        // bottom gutter (`GlassKit.swift:735-740`), and the
+        // player strip floats in the safe-area inset below it
+        // (`musicPlayerInset`, `MusicPlayerViews.swift:11-36`).
+        // This Form had no bottom margin — its last row sat flush
+        // against the strip / tab bar. `contentMargins` (iOS 17)
+        // adds the same 16pt to the scroll content.
+        .contentMargins(.bottom, 16)
         .scrollContentBackground(.automatic)
     }
 
@@ -455,6 +464,11 @@ struct TTMLMirrorEditorView: View {
             // (1.0.37): system accent, no theme colours — the
             // plain iOS system look (Jack 2026-12-08 15:07 HST).
             .tint(Color.accentColor)
+            // (1.0.53, Task D) Same 16pt bottom margin as the
+            // settings page: Yingxia `pageContainer`'s bottom
+            // gutter (`GlassKit.swift:735-740`). `contentMargins`
+            // (iOS 17) adds it to the Form's scroll content.
+            .contentMargins(.bottom, 16)
             .scrollContentBackground(.automatic)
             .navigationTitle(L.string("settings.ttml.address"))
             .navigationBarTitleDisplayMode(.inline)

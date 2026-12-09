@@ -411,7 +411,7 @@ struct MusicCollectionView: View {
             tracks: tracks,
             source: tracks.first?.source
         )
-        viewModel.player.playShuffled(playlist: playlist)
+        viewModel.player.playShuffled(playlist: playlist, collection: collection)
     }
 
     private func playTracks(from index: Int) {
@@ -424,7 +424,7 @@ struct MusicCollectionView: View {
             tracks: tracks,
             source: tracks.first?.source
         )
-        viewModel.player.play(playlist: playlist, at: index)
+        viewModel.player.play(playlist: playlist, at: index, collection: collection)
     }
 
     /// Download every track in order, one at a time. A single

@@ -228,15 +228,19 @@ final class AlohaViewModel: ObservableObject {
 
     /// Play one recently played track (an ephemeral one-track
     /// playlist, never saved). Resume picks up where the track
-    /// last stopped, when the setting is on.
+    /// last stopped, when the setting is on. A collection entry
+    /// has no track — its row is a link to the collection page,
+    /// not a play action (Yingxia `MusicCollectionRow`,
+    /// `MusicView.swift:820`), so this is a no-op for it.
     func playHistoryEntry(_ entry: PlaybackHistoryEntry) {
+        guard let track = entry.track else { return }
         let playlist = SavedPlaylist(
             playlistId: "history",
             title: L.string("history.title"),
             sourceInput: "",
             isComplete: true,
-            tracks: [entry.track],
-            source: entry.track.source
+            tracks: [track],
+            source: track.source
         )
         player.play(playlist: playlist, at: 0)
     }
@@ -245,14 +249,21 @@ final class AlohaViewModel: ObservableObject {
     /// per-entry delete, so this rebuilds the list from the
     /// remaining entries (clear, then re-record in order — the
     /// positions survive, the played-at stamps are refreshed).
+    /// Entries are matched by `id` (collection id, else track
+    /// key), and re-recorded by kind: a collection entry goes
+    /// back as a collection, a track entry as a track.
     func deleteHistoryEntry(_ entry: PlaybackHistoryEntry) async {
-        let key = PlaybackHistoryStore.trackKey(entry.track)
+        let id = entry.id
         let remaining = await historyStore.recent(limit: PlaybackHistoryStore.maxEntries)
-            .filter { PlaybackHistoryStore.trackKey($0.track) != key }
+            .filter { $0.id != id }
         do {
             try await historyStore.clear()
             for item in remaining.reversed() {
-                try await historyStore.record(track: item.track, position: item.lastPositionSeconds)
+                if let collection = item.collection {
+                    try await historyStore.record(collection: collection)
+                } else if let track = item.track {
+                    try await historyStore.record(track: track, position: item.lastPositionSeconds)
+                }
             }
         } catch {
             context.logger.log("Delete history entry failed: \(error.localizedDescription)", level: .warn, tag: "AlohaPlugin")
@@ -695,8 +706,6 @@ struct AlohaHomeView: View {
     @State private var searchSubmitToken = 0
     @State private var showSettings = false
     @State private var showImport = false
-    @State private var showAllHistory = false
-    @State private var showMyPlaylists = false
     /// The list being renamed (1.0.13): the alert edits its name.
     @State private var renamingPlaylist: SavedPlaylist?
     @State private var renameText = ""
@@ -841,12 +850,20 @@ struct AlohaHomeView: View {
             .sheet(isPresented: $showImport) {
                 importSheet
             }
-            .navigationDestination(isPresented: $showAllHistory) {
-                HistoryAllView(viewModel: viewModel)
-            }
-            .navigationDestination(isPresented: $showMyPlaylists) {
-                MyPlaylistsView(viewModel: viewModel)
-            }
+            // (1.0.53) No `.navigationDestination(isPresented:)`
+            // for the history-all and my-playlists rows any more:
+            // they are plain NavigationLinks now (see
+            // `recentSection` and `playlistsShelf`). Yingxia
+            // pushes these through its path-based `RouteLink`
+            // (`App/RootView.swift:781`, `App/MusicView.swift:489`),
+            // and this stack's own liked/downloads rows — plain
+            // NavigationLinks — always worked; the `isPresented:`
+            // destinations on the same stack are the odd ones out,
+            // and mixing the two mechanisms is the known failure
+            // mode (a push can land underneath the current page).
+            // The album/artist destinations stay `isPresented:`:
+            // they are set programmatically from pushed pages, and
+            // Jack has not reported them landing wrong.
             // The album/artist destinations live on the root
             // stack: any pushed page (track list, collection
             // page) can set them through the shared view model
@@ -1106,8 +1123,14 @@ struct AlohaHomeView: View {
     /// long-press refreshes or deletes it, as on the list page.
     private var playlistsShelf: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button {
-                showMyPlaylists = true
+            // (1.0.53) A plain NavigationLink, like the liked and
+            // downloads rows and like Yingxia's `RouteLink` for
+            // this shelf (`App/MusicView.swift:489`) — the old
+            // Button + `.navigationDestination(isPresented:)` is
+            // the same mixed-mechanism pattern that sent the
+            // history See All to the wrong page (Bug 1).
+            NavigationLink {
+                MyPlaylistsView(viewModel: viewModel)
             } label: {
                 HStack(spacing: 4) {
                     Text(L.string("home.myPlaylists"))
@@ -1330,22 +1353,51 @@ struct AlohaHomeView: View {
                 .buttonStyle(GlassButtonStyle())
             }
             .padding(.bottom, 8)
-            ForEach(viewModel.recentHistory, id: \.track) { entry in
-                historyRow(entry)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        viewModel.playHistoryEntry(entry)
+            ForEach(viewModel.recentHistory, id: \.id) { entry in
+                // Yingxia `MusicHome` (`MusicView.swift:480-487`):
+                // a history row is a collection row when the entry
+                // has a collection, a track row when it has a
+                // track. (1.0.53) Entries are keyed by `\.id`
+                // (collection id, else track key): keying by the
+                // track would collide on nil for collection entries.
+                if let collection = entry.collection {
+                    NavigationLink {
+                        MusicCollectionView(collection: collection, viewModel: viewModel)
+                    } label: {
+                        HistoryCollectionRow(collection: collection)
                     }
+                    .buttonStyle(.plain)
                     .contextMenu {
-                        TrackRowMenu(
-                            viewModel: viewModel,
-                            track: entry.track,
-                            play: { viewModel.playHistoryEntry(entry) },
-                            removeFromHistory: {
-                                Task { await viewModel.deleteHistoryEntry(entry) }
-                            }
-                        )
+                        Button {
+                            Task { await viewModel.toggleLike(collection: collection) }
+                        } label: {
+                            Label(
+                                L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
+                                systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
+                        }
+                        Button(role: .destructive) {
+                            Task { await viewModel.deleteHistoryEntry(entry) }
+                        } label: {
+                            Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
+                        }
                     }
+                } else if let track = entry.track {
+                    historyRow(track)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            viewModel.playHistoryEntry(entry)
+                        }
+                        .contextMenu {
+                            TrackRowMenu(
+                                viewModel: viewModel,
+                                track: track,
+                                play: { viewModel.playHistoryEntry(entry) },
+                                removeFromHistory: {
+                                    Task { await viewModel.deleteHistoryEntry(entry) }
+                                }
+                            )
+                        }
+                }
             }
             // Yingxia `MusicHome` (App/MusicView.swift:417): the
             // "See All" row shows when the history holds MORE than
@@ -1353,8 +1405,22 @@ struct AlohaHomeView: View {
             // 20-entry cap (at exactly 20 there is nothing more
             // to see).
             if viewModel.historyTotalCount > 20 {
-                Button {
-                    showAllHistory = true
+                // (1.0.53, Bug 1) A plain NavigationLink, exactly
+                // like Yingxia's See All, which is a `RouteLink`
+                // (`App/MusicView.swift:489-500`) — `RouteLink` is
+                // a `NavigationLink(value:)` on the stack's path
+                // (`App/RootView.swift:781-801`). The old Button +
+                // `.navigationDestination(isPresented:)` on this
+                // same stack landed on the Now Playing page on
+                // device: this stack mixes value-less
+                // NavigationLinks (liked, downloads) with
+                // `isPresented:` destinations, and mixing the two
+                // is the known failure mode — a push can land
+                // underneath the current page, and the visible
+                // page is whatever was already on top. The
+                // sibling NavigationLink rows always landed right.
+                NavigationLink {
+                    HistoryAllView(viewModel: viewModel)
                 } label: {
                     HStack(spacing: 14) {
                         Text(L.string("home.viewAll"))
@@ -1376,8 +1442,7 @@ struct AlohaHomeView: View {
     /// `.headline` (theme accent when current), subtitle artist + album `.subheadline` secondary, download
     /// slot, activity mark, heart.fill 13pt semibold rose when liked, duration `.subheadline` monospaced with a hidden
     /// "00:00" for a steady column, row `.padding(.vertical, 6)`.
-    private func historyRow(_ entry: PlaybackHistoryEntry) -> some View {
-        let track = entry.track
+    private func historyRow(_ track: PlaylistTrack) -> some View {
         let isCurrent = viewModel.player.currentTrack?.videoId == track.videoId
         return HStack(spacing: 14) {
             if let cover = track.coverURL {
@@ -1727,6 +1792,15 @@ struct MyPlaylistsView: View {
         // first row is 20 + 2 + 1 + 6 = 29pt
         // (Yingxia: 20 + 2 + 6 = 28pt).
         .listSectionSpacing(2)
+        // (1.0.53, Task D) The page's bottom margin: Yingxia's
+        // pages are ScrollViews with `pageContainer`'s 16pt
+        // bottom gutter (`GlassKit.swift:735-740`), and the
+        // player strip floats in the safe-area inset below it
+        // (`musicPlayerInset`, `MusicPlayerViews.swift:11-36`).
+        // This List had no bottom margin — its last row sat flush
+        // against the strip / tab bar. `contentMargins` (iOS 17)
+        // adds the same 16pt to the scroll content.
+        .contentMargins(.bottom, 16)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
@@ -1778,6 +1852,69 @@ struct MyPlaylistsView: View {
 
 /// The full recent list (up to the store's 50), with per-entry
 /// delete. Reached from the home "View all" row.
+/// A history collection row, shared by the home history list and
+/// the Recently Played page (Yingxia `MusicCollectionRow`,
+/// `App/MusicView.swift:820-847`): a `RouteLink` to the collection
+/// page, HStack gap 14, 48pt art (album `square.stack`, playlist
+/// `music.note.list` when no cover), VStack spacing 3, title
+/// `.headline` 1 line primary, details `.subheadline` secondary 1
+/// line, chevron `.subheadline` semibold tertiary, row
+/// `.padding(.vertical, 6)`. Details are Yingxia
+/// `MusicCollectionRow.details()` (`MusicView.swift:863`):
+/// subtitle · count · year · platform, joined \" · \".
+private struct HistoryCollectionRow: View {
+    let collection: MusicCollection
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if let url = collection.artworkURL {
+                AsyncImage(url: url) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.2)
+                }
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                Image(systemName: collection.kind == .album ? "square.stack" : "music.note.list")
+                    .frame(width: 48, height: 48)
+                    .background(Color.secondary.opacity(0.2))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(collection.title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(Self.detailsText(collection))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 6)
+    }
+
+    static func detailsText(_ collection: MusicCollection) -> String {
+        var parts: [String] = []
+        if let subtitle = collection.subtitle, !subtitle.isEmpty {
+            parts.append(subtitle)
+        }
+        if let count = collection.trackCount {
+            parts.append(String(format: L.string("home.tracksCount"), count))
+        }
+        if let year = collection.year {
+            parts.append(year)
+        }
+        parts.append(L.platformName(collection.platform))
+        return parts.joined(separator: " · ")
+    }
+}
+
 struct HistoryAllView: View {
     @ObservedObject var viewModel: AlohaViewModel
     /// The downloads store is observed directly so a downloaded
@@ -1818,13 +1955,44 @@ struct HistoryAllView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
-            ForEach(entries, id: \.track) { entry in
+            ForEach(entries, id: \.id) { entry in
+                // Yingxia `MusicRecentlyPlayedView`
+                // (`MusicView.swift:1488+`): a row is a collection
+                // row when the entry has a collection, a track row
+                // when it has a track — the same branch as the home
+                // history list (`MusicView.swift:480-487`). (1.0.53)
+                // Entries are keyed by `\.id`, not `\.track`:
+                // collection entries have no track.
+                if let collection = entry.collection {
+                    NavigationLink {
+                        MusicCollectionView(collection: collection, viewModel: viewModel)
+                    } label: {
+                        HistoryCollectionRow(collection: collection)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button {
+                            Task { await viewModel.toggleLike(collection: collection) }
+                        } label: {
+                            Label(
+                                L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
+                                systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
+                        }
+                        Button(role: .destructive) {
+                            Task {
+                                await viewModel.deleteHistoryEntry(entry)
+                                entries = await viewModel.loadAllHistory()
+                            }
+                        } label: {
+                            Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
+                        }
+                    }
+                } else if let track = entry.track {
                 // Yingxia `MusicTrackRow` (`MusicView.swift:473`), same as the home history rows:
                 // HStack gap 14, VStack spacing 3, title `.headline` (theme accent when current), subtitle
                 // artist + album `.subheadline` secondary, download slot, activity mark, heart 13pt when liked,
                 // duration `.subheadline` monospaced with a hidden "00:00" for a steady column, row
                 // `.padding(.vertical, 6)`.
-                let track = entry.track
                 let isCurrent = viewModel.player.currentTrack?.videoId == track.videoId
                 HStack(spacing: 14) {
                     if let cover = track.coverURL {
@@ -1887,7 +2055,7 @@ struct HistoryAllView: View {
                 .contextMenu {
                     TrackRowMenu(
                         viewModel: viewModel,
-                        track: entry.track,
+                        track: track,
                         play: { viewModel.playHistoryEntry(entry) },
                         removeFromHistory: {
                             Task {
@@ -1896,6 +2064,7 @@ struct HistoryAllView: View {
                             }
                         }
                     )
+                }
                 }
             }
             // (1.0.39) Rows sit on the theme canvas: this
@@ -1935,6 +2104,15 @@ struct HistoryAllView: View {
         // first row is 8 + 2 + 1 + 6 = 17pt
         // (Yingxia: 8 + 2 + 6 = 16pt).
         .listSectionSpacing(2)
+        // (1.0.53, Task D) The page's bottom margin: Yingxia's
+        // pages are ScrollViews with `pageContainer`'s 16pt
+        // bottom gutter (`GlassKit.swift:735-740`), and the
+        // player strip floats in the safe-area inset below it
+        // (`musicPlayerInset`, `MusicPlayerViews.swift:11-36`).
+        // This List had no bottom margin — its last row sat flush
+        // against the strip / tab bar. `contentMargins` (iOS 17)
+        // adds the same 16pt to the scroll content.
+        .contentMargins(.bottom, 16)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
@@ -2211,6 +2389,15 @@ struct TrackListView: View {
         // inset, header to first row is 20 + 2 + 1 + 6 = 29pt
         // (Yingxia: 20 + 2 + 6 = 28pt).
         .listSectionSpacing(2)
+        // (1.0.53, Task D) The page's bottom margin: Yingxia's
+        // pages are ScrollViews with `pageContainer`'s 16pt
+        // bottom gutter (`GlassKit.swift:735-740`), and the
+        // player strip floats in the safe-area inset below it
+        // (`musicPlayerInset`, `MusicPlayerViews.swift:11-36`).
+        // This List had no bottom margin — its last row sat flush
+        // against the strip / tab bar. `contentMargins` (iOS 17)
+        // adds the same 16pt to the scroll content.
+        .contentMargins(.bottom, 16)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }

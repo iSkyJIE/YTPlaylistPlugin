@@ -579,6 +579,15 @@ struct MusicSearchView: View {
         // the first row's 1pt top inset, the gap above the first
         // result row is 2 + 1 + 6 = 9pt (Yingxia: 2 + 6 = 8pt).
         .listSectionSpacing(2)
+        // (1.0.53, Task D) The page's bottom margin: Yingxia's
+        // pages are ScrollViews with `pageContainer`'s 16pt
+        // bottom gutter (`GlassKit.swift:735-740`), and the
+        // player strip floats in the safe-area inset below it
+        // (`musicPlayerInset`, `MusicPlayerViews.swift:11-36`).
+        // This List had no bottom margin — its last row sat flush
+        // against the strip / tab bar. `contentMargins` (iOS 17)
+        // adds the same 16pt to the scroll content.
+        .contentMargins(.bottom, 16)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }

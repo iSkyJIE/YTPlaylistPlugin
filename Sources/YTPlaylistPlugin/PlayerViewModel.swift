@@ -191,6 +191,16 @@ public final class PlayerViewModel {
 
     public private(set) var playlist: SavedPlaylist?
     public private(set) var queue: PlaybackQueue?
+    /// The album or playlist the CURRENT track is playing from
+    /// (Yingxia `MusicQueue.collection`, `MusicQueue.swift:11`),
+    /// set when a track starts and read by
+    /// `recordHistoryPosition`: a track of a collection is not
+    /// recorded on its own — the collection is recorded instead.
+    /// It follows `currentTrack`, not `queue`: `recordHistoryPosition`
+    /// runs for the outgoing track before the new queue is in place,
+    /// so it must read the collection the outgoing track played
+    /// from, not the new queue's.
+    private var currentCollection: MusicCollection?
     /// (1.0.45) `didSet` notifies the home view model when
     /// the track actually changes, so the continue card can
     /// hide while playing without the old Combine bridge
@@ -486,13 +496,18 @@ public final class PlayerViewModel {
 
     // MARK: - Playback entry points
 
-    /// Start a playlist at a track index.
-    public func play(playlist: SavedPlaylist, at index: Int) {
+    /// Start a playlist at a track index. `collection` is the
+    /// album or playlist the tracks come from (Yingxia
+    /// `MusicQueue.collection`, `MusicQueue.swift:11`): when set,
+    /// Recently Played records the collection instead of each song.
+    /// Nil for loose track lists (search results, saved playlists,
+    /// history) — those record the track.
+    public func play(playlist: SavedPlaylist, at index: Int, collection: MusicCollection? = nil) {
         self.playlist = playlist
         detachedTrack = nil
         clearPrefetch()
         // PlaybackQueue's init already positions at `index`.
-        self.queue = PlaybackQueue(tracks: playlist.tracks, startIndex: index)
+        self.queue = PlaybackQueue(tracks: playlist.tracks, startIndex: index, collection: collection)
         Task { await playCurrent() }
     }
 
@@ -502,7 +517,7 @@ public final class PlayerViewModel {
     /// shuffle the rest": the first track is random too. (The
     /// mid-playback `toggleShuffle` still keeps the current track
     /// first — that one matches Yingxia and stays.)
-    public func playShuffled(playlist: SavedPlaylist) {
+    public func playShuffled(playlist: SavedPlaylist, collection: MusicCollection? = nil) {
         self.playlist = playlist
         detachedTrack = nil
         clearPrefetch()
@@ -512,7 +527,8 @@ public final class PlayerViewModel {
             tracks: playlist.tracks,
             startIndex: order.first ?? 0,
             isShuffling: true,
-            order: order)
+            order: order,
+            collection: collection)
         Task { await playCurrent() }
     }
 
@@ -957,6 +973,7 @@ public final class PlayerViewModel {
         guard let track = queue?.currentTrack else { return }
         configureAudioSession()
         currentTrack = track
+        currentCollection = queue?.collection
         // Lyrics follow the track (Phase 4): the panel displays
         // whatever this loads, or nothing when there is no lyric.
         Task { await lyricsStore?.load(for: track) }
@@ -999,6 +1016,7 @@ public final class PlayerViewModel {
                 player.play()
                 isPlaying = true
                 resumeIfNeeded(for: track, at: resumePosition)
+                recordStartedPlaying()
                 updateNowPlaying()
                 fetchArtwork(for: track)
                 log("Playing \(track.videoId) -> \(videoId) (\(media.audio.label), resolved at play time)")
@@ -1031,6 +1049,7 @@ public final class PlayerViewModel {
                 player.play()
                 isPlaying = true
                 resumeIfNeeded(for: track, at: resumePosition)
+                recordStartedPlaying()
                 updateNowPlaying()
                 fetchArtwork(for: track)
                 log("Playing \(track.videoId) via \(stream.upstream ?? "unknown") (resolved at play time)")
@@ -1259,11 +1278,40 @@ public final class PlayerViewModel {
         }
     }
 
+    /// Record what started playing in Recently Played (Yingxia
+    /// `MusicPlaybackSession.statusChanged`,
+    /// `App/MusicPlaybackSession.swift:1536-1539`: on `.playing`,
+    /// once per track — `if let collection = queue?.collection {
+    /// library.recordPlay(collection) } else if track.source == nil
+    /// { library.recordPlay(track) }`). A song of an album or
+    /// playlist records the album or playlist instead of the song
+    /// (`MusicQueue.collection`, `MusicQueue.swift:11`). Only on
+    /// success: a track that failed to resolve records nothing.
+    /// `playCurrent` runs once per track start, so no extra
+    /// once-per-track flag is needed — re-recording the same
+    /// collection or track just moves it to the top.
+    private func recordStartedPlaying() {
+        guard let track = currentTrack else { return }
+        Task {
+            if let collection = queue?.collection {
+                try? await historyStore?.record(collection: collection)
+            } else if track.source == nil {
+                try? await historyStore?.recordPlay(track: track)
+            }
+            onHistoryChanged?()
+        }
+    }
+
     /// Record the current track's position in the history store
     /// (its resume point). Called on pause, stop, and track
     /// change. A finished track (last 10 s) has no resume point -
-    /// see PlaybackHistoryStore.
+    /// see PlaybackHistoryStore. (1.0.53) A track of an album or
+    /// playlist is NOT recorded on its own — Yingxia records the
+    /// collection instead of each song (`MusicQueue.collection`,
+    /// `MusicQueue.swift:11`); the position lives in the resume
+    /// point (`PlaybackResumePoint`), not in a per-track entry.
     private func recordHistoryPosition() {
+        guard currentCollection == nil else { return }
         guard let track = currentTrack, currentTime > 0 else { return }
         let position = currentTime
         Task {
@@ -1296,7 +1344,8 @@ public final class PlayerViewModel {
             position: position,
             isShuffling: queue.isShuffling,
             order: queue.order,
-            source: playlist?.displayTitle
+            source: playlist?.displayTitle,
+            collection: queue.collection
         )
         Task {
             try? await historyStore?.saveResumePoint(point)
@@ -1335,7 +1384,8 @@ public final class PlayerViewModel {
             tracks: point.tracks,
             startIndex: point.currentIndex,
             isShuffling: point.isShuffling,
-            order: point.order
+            order: point.order,
+            collection: point.collection
         )
         Task { await playCurrent(resumePosition: point.position) }
     }
