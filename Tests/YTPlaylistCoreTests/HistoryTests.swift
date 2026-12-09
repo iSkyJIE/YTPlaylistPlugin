@@ -21,8 +21,8 @@ final class HistoryTests: XCTestCase {
         let recent = await store.recent()
         XCTAssertEqual(recent.count, 2)
         // Newest first.
-        XCTAssertEqual(recent[0].track.videoId, "b")
-        XCTAssertEqual(recent[1].track.videoId, "a")
+        XCTAssertEqual(recent[0].track?.videoId, "b")
+        XCTAssertEqual(recent[1].track?.videoId, "a")
         XCTAssertEqual(recent[0].lastPositionSeconds, 30, accuracy: 0.01)
     }
 
@@ -33,7 +33,7 @@ final class HistoryTests: XCTestCase {
         try await store.record(track: track("a"), position: 100)
         let recent = await store.recent()
         XCTAssertEqual(recent.count, 2)
-        XCTAssertEqual(recent[0].track.videoId, "a")
+        XCTAssertEqual(recent[0].track?.videoId, "a")
         XCTAssertEqual(recent[0].lastPositionSeconds, 100, accuracy: 0.01)
     }
 
@@ -71,7 +71,7 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(all.count, 50)
         // The newest survives.
         let newest = await store.recent()
-        XCTAssertEqual(newest.first?.track.videoId, "t59")
+        XCTAssertEqual(newest.first?.track?.videoId, "t59")
     }
 
     func testPersistenceAcrossInstances() async throws {
@@ -158,6 +158,84 @@ final class HistoryTests: XCTestCase {
         try await store.saveResumePoint(point())
         let kept = await store.resumePoint()
         XCTAssertEqual(kept, point())
+    }
+
+    // MARK: - Collection entries (1.0.53, Yingxia MusicHistoryEntry)
+
+    private func collection() -> MusicCollection {
+        MusicCollection(
+            kind: .playlist, platform: .qq, collectionID: "123",
+            title: "粤语男声", subtitle: "腾讯音乐人", trackCount: 206)
+    }
+
+    func testRecordCollectionMovesToFront() async throws {
+        let store = PlaybackHistoryStore(directory: tempDir())
+        let c = collection()
+        try await store.record(collection: c)
+        var recent = await store.recent()
+        XCTAssertEqual(recent.count, 1)
+        XCTAssertEqual(recent[0].collection?.title, "粤语男声")
+        XCTAssertNil(recent[0].track)
+        XCTAssertEqual(recent[0].id, c.id)
+        // A track recorded after it goes below, not above.
+        try await store.record(track: track("a"), position: 10)
+        recent = await store.recent()
+        XCTAssertEqual(recent.count, 2)
+        XCTAssertEqual(recent[0].track?.videoId, "a")
+        XCTAssertEqual(recent[1].collection?.title, "粤语男声")
+        // Re-recording the same collection moves it to the top,
+        // once — no duplicate.
+        try await store.record(collection: c)
+        recent = await store.recent()
+        XCTAssertEqual(recent.count, 2)
+        XCTAssertEqual(recent[0].collection?.title, "粤语男声")
+    }
+
+    func testRecordPlayTrackPreservesPosition() async throws {
+        let store = PlaybackHistoryStore(directory: tempDir())
+        let t = track("a")
+        try await store.record(track: t, position: 120)
+        try await store.recordPlay(track: t)
+        let recent = await store.recent()
+        XCTAssertEqual(recent.count, 1)
+        XCTAssertEqual(recent[0].track?.videoId, "a")
+        XCTAssertEqual(recent[0].lastPositionSeconds, 120, accuracy: 0.01)
+        // And the resume point still reads back.
+        let resumed = await store.resumePosition(for: t)
+        XCTAssertEqual(resumed ?? -1, 120, accuracy: 0.01)
+    }
+
+    func testOldFileWithoutCollectionDecodes() async throws {
+        // A file saved before 1.0.53 has no collection key on its
+        // entries: it reads as track-only, collection nil.
+        let dir = tempDir()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let json = """
+        {"entries":[{"track":{"videoId":"a","title":"晴天 a","artist":"周杰伦","durationSeconds":269,"source":"qq"},"lastPositionSeconds":120,"playedAt":"2026-12-08T00:00:00Z"}]}
+        """
+        try json.write(to: dir.appendingPathComponent("playback-history.json"), atomically: true, encoding: .utf8)
+        let store = PlaybackHistoryStore(directory: dir)
+        let recent = await store.recent()
+        XCTAssertEqual(recent.count, 1)
+        XCTAssertEqual(recent[0].track?.videoId, "a")
+        XCTAssertNil(recent[0].collection)
+    }
+
+    func testResumePointCarriesCollection() async throws {
+        let store = PlaybackHistoryStore(directory: tempDir())
+        let c = collection()
+        let p = PlaybackResumePoint(
+            tracks: [track("a"), track("b")],
+            currentIndex: 0,
+            position: 30,
+            savedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            source: "粤语男声",
+            collection: c
+        )
+        try await store.saveResumePoint(p)
+        let loaded = await store.resumePoint()
+        XCTAssertEqual(loaded, p)
+        XCTAssertEqual(loaded?.collection?.title, "粤语男声")
     }
 
     func testResumePointIsResumable() {
