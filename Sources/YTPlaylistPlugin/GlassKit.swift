@@ -248,12 +248,47 @@ struct GlassChipStyle: ButtonStyle {
     }
 }
 
+/// Icon + single-line text for a `GlassButtonStyle` button, with
+/// Yingxia's rendered geometry spelled out: 8pt between icon and
+/// text, both at `.subheadline` semibold, symbols at medium scale.
+/// Yingxia writes these labels as `Label`
+/// (`MusicView.swift:1091-1093`), but in this plugin a `Label`
+/// inside a List row renders its icon ~1.27× too large (shuffle
+/// 22×17.7pt vs Yingxia's 17×14pt) and its icon–text gap at
+/// ~18–21pt instead of ~8–12pt — measured on Jack's 1.0.46
+/// liked-page screenshot against Yingxia's, with no in-plugin
+/// cause (no `imageScale`, no ancestor font; the search
+/// magnifier and the back chevron measure identical — 16.0pt and
+/// 10.3×18.3pt — in both apps, so it is not a global scale).
+/// Spelling the label out reproduces Yingxia's measured rendering
+/// exactly (Play 80pt, Shuffle ~114pt, Add to Up Next ~160pt, all
+/// single-line); `Label` stays everywhere the label is not a
+/// `GlassButtonStyle` button.
+struct ControlButtonLabel: View {
+    var title: String
+    var systemImage: String
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: systemImage)
+                .font(.subheadline.weight(.semibold))
+                .imageScale(.medium)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+        }
+    }
+}
+
 /// Capsule action buttons on iOS (Yingxia `ContentControlStyle`,
 /// non-large variant): a glass capsule; prominent ones are
-/// tinted with the accent colour and carry white text.
+/// tinted with the accent colour and carry white text. Disabled
+/// buttons dim to 0.38, as Yingxia's style does
+/// (`GlassKit.swift:2179`).
 struct GlassButtonStyle: ButtonStyle {
     var prominent: Bool = false
     var tint: Color = .accentColor
+    @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.semibold))
@@ -263,7 +298,7 @@ struct GlassButtonStyle: ButtonStyle {
             .frame(minHeight: 44)
             .glassSurface(prominent ? .regular.tint(tint).interactive() : .regular.interactive(), in: Capsule())
             .contentShape(Capsule())
-            .opacity(configuration.isPressed ? 0.72 : 1)
+            .opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.38)
     }
 }
 

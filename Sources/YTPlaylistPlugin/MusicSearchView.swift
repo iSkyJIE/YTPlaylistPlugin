@@ -86,6 +86,14 @@ struct MusicSearchView: View {
     /// An Apple album pushed from an Apple song row (the song's
     /// own album, synthesized from its collection ID).
     @State private var appleAlbumDestination: AppleMusicMetadata?
+    /// The album/playlist whose page is open from the search
+    /// results (1.0.47): a Button + `.navigationDestination`, NOT a
+    /// NavigationLink — a List draws its own disclosure chevron
+    /// beside every NavigationLink row, which stacked on
+    /// `collectionRow`'s hand-drawn chevron (Yingxia's
+    /// `MusicCollectionRow`, `MusicView.swift:817`) as a double `>>`.
+    /// Same pattern as `appleAlbumDestination` above.
+    @State private var selectedCollection: MusicCollection?
     /// The track offered to "Add to playlist".
     @State private var addToPlaylistTrack: PlaylistTrack?
 
@@ -245,6 +253,10 @@ struct MusicSearchView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                     }
+                    // (1.0.47) 0 vertical insets, 16 horizontal, so
+                    // the title and the chips below it line up with
+                    // the 16-inset result rows.
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     ScrollStrip {
@@ -273,6 +285,9 @@ struct MusicSearchView: View {
                     // it is a ScrollView + LazyVStack on the canvas
                     // (`MusicView`, MusicView.swift:50), rows with
                     // no separators.
+                    // (1.0.47) 0 vertical insets, 16 horizontal, as
+                    // the title row above it.
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
@@ -298,6 +313,10 @@ struct MusicSearchView: View {
                         .glassSurface(.regular.tint(viewModel.settingsStore.settings.themeAmber.opacity(0.12)), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .padding(.bottom, 10)
                     }
+                    // (1.0.47) 0 vertical insets, 16 horizontal, so
+                    // the notice lines up with the 16-inset result
+                    // rows below it.
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
@@ -382,6 +401,13 @@ struct MusicSearchView: View {
         // on the Section instead; CI plugin-ios rejected that
         // (Build #255), so they now sit on each row / ForEach.
         .listStyle(.plain)
+        // (1.0.47) Yingxia's sections sit 2pt apart
+        // (`MusicLayout.rowSpacing`, `MusicView.swift:387`): the
+        // List default put ~37pt between the chips/filter rows and
+        // the first result row. With the 2pt section spacing and
+        // the first row's 1pt top inset, the gap above the first
+        // result row is 2 + 1 + 6 = 9pt (Yingxia: 2 + 6 = 8pt).
+        .listSectionSpacing(2)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
@@ -431,6 +457,14 @@ struct MusicSearchView: View {
                 AppleMusicAlbumView(metadata: album, viewModel: viewModel)
             }
         }
+        .navigationDestination(isPresented: Binding(
+            get: { selectedCollection != nil },
+            set: { if !$0 { selectedCollection = nil } }
+        )) {
+            if let collection = selectedCollection {
+                MusicCollectionView(collection: collection, viewModel: viewModel)
+            }
+        }
         .sheet(item: $addToPlaylistTrack) { track in
             AddToPlaylistSheet(track: track, viewModel: viewModel)
         }
@@ -459,6 +493,10 @@ struct MusicSearchView: View {
                 .padding(.vertical, 4)
             }
             .padding(.bottom, 8)
+            // (1.0.47) The chips row's own insets are 0 vertical
+            // (they must not add to the 8) and 16 horizontal, so it
+            // lines up with the 16-inset result rows below it.
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         }
@@ -495,6 +533,11 @@ struct MusicSearchView: View {
                     }
                 }
             }
+            // (1.0.47) 0 vertical insets, 16 horizontal: the chips
+            // row carries no bottom padding of its own, so the
+            // section gap below it is the 2pt section spacing
+            // alone, as in Yingxia's LazyVStack.
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             if selectedKind == .albums || selectedKind == .songs {
@@ -565,6 +608,9 @@ struct MusicSearchView: View {
                         .accessibilityLabel(L.string("search.filter.clearAll"))
                     }
                 }
+                // (1.0.47) 0 vertical insets, 16 horizontal, as the
+                // platform-chips row above it.
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -618,6 +664,10 @@ struct MusicSearchView: View {
                     }
                     .disabled(playlistTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+                // (1.0.47) 0 vertical insets, 16 horizontal, so the
+                // save row lines up with the 16-inset track rows
+                // below it.
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 if let saveMessageKey {
@@ -639,6 +689,14 @@ struct MusicSearchView: View {
                             searchTrackMenu(track, index: index)
                         }
                 }
+                // (1.0.47) Yingxia's row rhythm
+                // (`MusicView.swift:387,521`): 2pt between rows, 6pt
+                // above and below an unnumbered row, so cover to
+                // cover is 6 + 2 + 6 = 14pt. A List stacks its rows
+                // at 0, so each row takes 1pt of inset top and
+                // bottom (6 + 1 + 1 + 6 = 14pt). Leading/trailing
+                // 16 is `Layout.gutter`.
+                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -653,6 +711,7 @@ struct MusicSearchView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             } header: {
@@ -674,6 +733,11 @@ struct MusicSearchView: View {
                         artistRow(artist)
                     }
                 }
+                // (1.0.47) Same 1pt/16pt row insets as the song
+                // rows: 6pt of row padding above and below, 2pt
+                // between rows (6 + 1 + 1 + 6 = 14pt cover to
+                // cover, Yingxia `MusicView.swift:387,521`).
+                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -686,15 +750,21 @@ struct MusicSearchView: View {
         if !albums.isEmpty {
             Section {
                 ForEach(albums) { collection in
-                    NavigationLink {
-                        MusicCollectionView(collection: collection, viewModel: viewModel)
+                    Button {
+                        selectedCollection = collection
                     } label: {
                         collectionRow(collection)
                     }
+                    .buttonStyle(.plain)
                     .contextMenu {
                         collectionRowMenu(collection)
                     }
                 }
+                // (1.0.47) Same 1pt/16pt row insets as the song
+                // rows: Yingxia's collection rows sit 6pt above
+                // and below with 2pt between them
+                // (`MusicView.swift:387,801-830`).
+                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -708,6 +778,7 @@ struct MusicSearchView: View {
                         appleRow(album)
                     }
                 }
+                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             } header: {
@@ -724,15 +795,21 @@ struct MusicSearchView: View {
         if !playlists.isEmpty {
             Section {
                 ForEach(playlists) { collection in
-                    NavigationLink {
-                        MusicCollectionView(collection: collection, viewModel: viewModel)
+                    Button {
+                        selectedCollection = collection
                     } label: {
                         collectionRow(collection)
                     }
+                    .buttonStyle(.plain)
                     .contextMenu {
                         collectionRowMenu(collection)
                     }
                 }
+                // (1.0.47) Same 1pt/16pt row insets as the song
+                // rows: Yingxia's collection rows sit 6pt above
+                // and below with 2pt between them
+                // (`MusicView.swift:387,801-830`).
+                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -1146,6 +1223,14 @@ struct MusicSearchView: View {
                 .foregroundStyle(.secondary)
             }
         }
+        // (1.0.47) 6pt above and below, like every other result
+        // row on this page (`collectionRow`, Yingxia
+        // `MusicCollectionRow`, `MusicView.swift:801-830`): this
+        // row had no vertical padding, so artist rows stacked
+        // 2pt apart. Yingxia has no artist-results row in search
+        // — kind `.artists` shows tracks (`MusicView.swift:301`)
+        // — so the 6pt follows this page's own collection rows.
+        .padding(.vertical, 6)
     }
 
     /// An Apple Music metadata row: title, artist, album and (for
@@ -1193,6 +1278,14 @@ struct MusicSearchView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        // (1.0.47) 6pt above and below, like every other result
+        // row on this page (`collectionRow`, Yingxia
+        // `MusicCollectionRow`, `MusicView.swift:801-830`): this
+        // row had no vertical padding, so Apple rows stacked 2pt
+        // apart. Apple is an intentional iTunes substitute with no
+        // Yingxia source, so the 6pt follows this page's own
+        // collection rows.
+        .padding(.vertical, 6)
     }
 }
 

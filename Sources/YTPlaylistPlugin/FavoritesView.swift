@@ -52,12 +52,29 @@ struct LikedSongsView: View {
     }
 
     var body: some View {
-        List {
+        // (1.0.47) Yingxia's container, not a List:
+        // `MusicLikedView` (`MusicView.swift:1021`) is a ScrollView
+        // + LazyVStack with `.pageContainer()` (16pt gutter,
+        // maxWidth 1240). A List row here is only ~361pt wide — the
+        // List respects the Duo side bar's safe area, while Yingxia's
+        // ScrollView lays out on the full 466pt window — so even
+        // Yingxia's own button widths (374pt) would not fit, and
+        // ours wrapped. The ScrollView gives 434pt of room; the
+        // same change also removes the List's ~37pt of section
+        // spacing that pushed the first row 62.7pt below the header
+        // (Yingxia: 27.7pt — 20 header padding + 2 stack spacing +
+        // 6 row padding). The pinned search field, title, sheet and
+        // task attach to the ScrollView exactly as they did to the
+        // List (`PushedSearchField` is a plain `safeAreaInset`
+        // modifier, no List needed).
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+            // Yingxia `MusicLayout.rowSpacing` = 2
+            // (`MusicView.swift:387`).
             // Page header — Yingxia `MusicLikedView.header`: VStack
             // spacing 14, count `.subheadline` monospacedDigit
             // secondary, then the buttons in an HStack spacing 10,
             // all disabled while the shown list is empty.
-            Section {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(String(format: L.string("home.likedSongsCount"), filteredTracks.count))
                         .font(.subheadline)
@@ -67,7 +84,7 @@ struct LikedSongsView: View {
                         Button {
                             playFiltered(from: 0)
                         } label: {
-                            Label(L.string("collection.play"), systemImage: "play.fill")
+                            ControlButtonLabel(title: L.string("collection.play"), systemImage: "play.fill")
                         }
                         // Yingxia `.controlButton(prominent:)`: the
                         // prominent Play button is tinted with the theme
@@ -77,53 +94,40 @@ struct LikedSongsView: View {
                         Button {
                             playShuffledFiltered()
                         } label: {
-                            Label(L.string("collection.shuffle"), systemImage: "shuffle")
+                            ControlButtonLabel(title: L.string("collection.shuffle"), systemImage: "shuffle")
                         }
                         .buttonStyle(GlassButtonStyle())
                         .disabled(filteredTracks.isEmpty)
                         Button {
                             viewModel.player.enqueue(tracks: filteredTracks)
                         } label: {
-                            Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
+                            ControlButtonLabel(title: L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
                         }
                         .buttonStyle(GlassButtonStyle())
                         .disabled(filteredTracks.isEmpty)
                     }
                     // NO `.fixedSize()` here (1.0.44): Yingxia's header
                     // (`MusicLikedView.header`, `MusicView.swift:1079`)
-                    // has it, but Yingxia's page is a ScrollView +
-                    // LazyVStack — its row proposes the full page width,
-                    // so the buttons measure at their ideal width. This
-                    // page is a List: its row proposes an unspecified
-                    // width, and under `.fixedSize()` the Liquid Glass
-                    // buttons measured their labels at ~zero width — the
-                    // text wrapped one character per line and vanished,
-                    // leaving tall icon-only ovals whose heights scaled
-                    // with the label length (2/4/7 chars → ~57/97/150pt
-                    // on Jack's 1.0.43 screenshot). 1.0.41 had no
-                    // `.fixedSize()` and passed; the collection page's
-                    // identical buttons without it render correctly in
-                    // the same build. Without it the HStack takes its
-                    // ideal width from the row's finite proposal, as in
-                    // Yingxia's ScrollView.
+                    // has it, but under `.fixedSize()` in a List row the
+                    // Liquid Glass buttons measured their labels at
+                    // ~zero width — the text wrapped one character per
+                    // line and vanished, leaving tall icon-only ovals
+                    // (Jack's 1.0.43 screenshot). The ScrollView row
+                    // proposes the full page width (434pt) as Yingxia's
+                    // does, and the buttons' ideal width (374pt with
+                    // `ControlButtonLabel`) fits it with 60pt to spare,
+                    // so no `.fixedSize()` is needed to keep them on
+                    // one line.
                 }
                 // Yingxia's header carries `.padding(.bottom, 20)`
                 // before the first row.
                 .padding(.bottom, 20)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
 
             if viewModel.favorites.tracks.isEmpty {
-                Section {
                     emptyState(symbol: "heart", title: L.string("favorites.noSongs"), message: L.string("favorites.noSongsMessage"))
-                }
             } else if filteredTracks.isEmpty {
-                Section {
                     emptyState(symbol: "magnifyingglass", title: L.string("favorites.noMatchingSongs"), message: nil)
-                }
             } else {
-                Section {
                     ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { index, track in
                         // Yingxia `MusicLikedView` (`MusicView.swift:1042-1050`):
                         // the row (with no favorite mark of its own) and
@@ -201,48 +205,26 @@ struct LikedSongsView: View {
                             .accessibilityLabel(L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"))
                         }
                     }
-                    .onDelete { offsets in
-                        // Capture the tracks first: each unlike
-                        // reloads the published list, so indices
-                        // would shift under a one-by-one loop.
-                        let tracks = offsets.map { filteredTracks[$0] }
-                        Task {
-                            for track in tracks {
-                                await viewModel.toggleLike(track: track)
-                            }
-                        }
-                    }
-                    // (1.0.40) Rows sit on the theme canvas: the
-                    // background/separator modifiers live ON each
-                    // row, never on the Section or the List — the
-                    // 1.0.39 round put them on the Section and CI
-                    // plugin-ios rejected them (Build #255). Yingxia's
-                    // liked page has no white boxes at all — it is a
-                    // ScrollView + LazyVStack on the canvas
-                    // (`MusicLikedView`, MusicView.swift:1021), rows
-                    // with no separators.
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                    // (1.0.47) No `.onDelete` here any more:
+                    // swipe-to-delete is a List feature, and
+                    // Yingxia's liked page unlikes from the row's
+                    // menu or on its page (`MusicView.swift:1042-1050`)
+                    // — the menu's Unlike stays, as before. A
+                    // ScrollView has no separators or row backgrounds
+                    // to clear, so the `.listRowBackground` /
+                    // `.listRowSeparator` modifiers are gone with the
+                    // List.
                 }
             }
+            // Yingxia `pageContainer` (`GlassKit.swift:735-740`): 16pt
+            // on all sides, content capped at 1240pt wide.
+            .padding(16)
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity)
         }
-        // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
-        // a plain List, so its rows stay transparent and the
-        // canvas shows — the default grouped List drew opaque
-        // section cards over it, and this page showed no theme
-        // on device (Jack 2026-12-08 15:17 HST). The frame is
-        // Yingxia's `screenBackdrop` itself, which sizes the
-        // canvas to the whole page. (1.0.39) The 1.0.37 round
-        // put `.listRowBackground(Color.clear)` on the List
-        // itself; that never reaches the rows — the modifier
-        // belongs on the row — so on device every section still
-        // rendered as a white box with hairline separators
-        // (Jack 2026-12-08 15:39 HST). (1.0.40) The 1.0.39 fix
-        // put the modifiers on the Section instead; CI
-        // plugin-ios rejected that (Build #255), so they now
-        // sit on each row / ForEach.
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
+        // The theme canvas (1.0.35, Yingxia `screenBackdrop`): the
+        // ScrollView sits on it directly — no List, so no opaque
+        // section cards and no separators to clear.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .modifier(PushedSearchField(query: $filter, prompt: L.string("favorites.searchPlaceholder")))
@@ -298,6 +280,16 @@ struct LikedSongsView: View {
 /// has neither.
 struct LikedCollectionsView: View {
     @ObservedObject var viewModel: AlohaViewModel
+    /// The collection whose page is open (1.0.47): a Button +
+    /// `.navigationDestination`, NOT a NavigationLink. A List draws
+    /// its own disclosure chevron beside every NavigationLink row,
+    /// which stacked on top of the hand-drawn chevron Yingxia's
+    /// `MusicCollectionRow` draws (`MusicView.swift:817`) and showed
+    /// as a double `>>` on device (Jack 2026-12-08). With no
+    /// NavigationLink in the row the system draws nothing, and only
+    /// Yingxia's single hand-drawn chevron remains. Same pattern as
+    /// `appleAlbumDestination` in `MusicSearchView`.
+    @State private var selectedCollection: MusicCollection?
 
     /// Yingxia `MusicCollectionRow.details()` (`MusicView.swift:863`):
     /// subtitle · "%lld songs" · year · platform, joined " · ".
@@ -325,15 +317,15 @@ struct LikedCollectionsView: View {
             } else {
                 Section {
                     ForEach(viewModel.favorites.collections) { collection in
-                        NavigationLink {
-                            MusicCollectionView(collection: collection, viewModel: viewModel)
+                        Button {
+                            selectedCollection = collection
                         } label: {
                             // Yingxia `MusicCollectionRow`
-                            // (`MusicView.swift:674`): HStack gap 14,
+                            // (`MusicView.swift:801-830`): HStack gap 14,
                             // 48pt art, VStack spacing 3, title
                             // `.headline`, subtitle `.subheadline`
                             // secondary, chevron `.subheadline`
-                            // semibold tertiary, row
+                            // semibold tertiary at :817, row
                             // `.padding(.vertical, 6)`.
                             HStack(spacing: 14) {
                                 if let cover = collection.artworkURL {
@@ -381,6 +373,14 @@ struct LikedCollectionsView: View {
                     }
                     // Row modifiers on the ForEach, never on the
                     // Section — see the note on `LikedSongsView`.
+                    // (1.0.47) Yingxia's collection-row rhythm
+                    // (`MusicView.swift:387,801-830`): 2pt between
+                    // rows, 6pt above and below, so cover to cover
+                    // is 6 + 2 + 6 = 14pt. A List stacks its rows at
+                    // 0, so each row takes 1pt of inset top and
+                    // bottom (6 + 1 + 1 + 6 = 14pt).
+                    // Leading/trailing 16 is `Layout.gutter`.
+                    .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
@@ -394,6 +394,14 @@ struct LikedCollectionsView: View {
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("home.likedCollections"))
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: Binding(
+            get: { selectedCollection != nil },
+            set: { if !$0 { selectedCollection = nil } }
+        )) {
+            if let collection = selectedCollection {
+                MusicCollectionView(collection: collection, viewModel: viewModel)
+            }
+        }
         .task {
             await viewModel.reloadFavorites()
         }

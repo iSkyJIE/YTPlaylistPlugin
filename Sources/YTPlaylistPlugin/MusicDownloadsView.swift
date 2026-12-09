@@ -61,6 +61,11 @@ struct MusicDownloadsView: View {
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .padding(.bottom, 20)
+                    // (1.0.47) The header row's own insets are 0
+                    // vertical (they must not add to the 20) and 16
+                    // horizontal, so it lines up with the 16-inset
+                    // track rows below it.
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
             }
@@ -122,7 +127,12 @@ struct MusicDownloadsView: View {
                             }
                             if viewModel.isLikedSync(track: playlistTrack) {
                                 Image(systemName: "heart.fill")
-                                    .font(.system(size: 24, weight: .semibold))
+                                    // (1.0.47) Yingxia's row heart is
+                                    // 17pt on iOS (`MusicRowHeart`,
+                                    // `MusicView.swift:650-652`) — this
+                                    // row drew it at 24pt, visibly
+                                    // bigger than every other song row.
+                                    .font(.system(size: 17, weight: .medium))
                                     // Yingxia `Brand.rose` (App/GlassKit.swift:613), fixed across themes.
                                     .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42))
                                     .accessibilityHidden(true)
@@ -188,6 +198,14 @@ struct MusicDownloadsView: View {
                     // (`MusicDownloadsView`,
                     // MusicDownloadsView.swift:20 `.screenBackdrop()`,
                     // list at :54), rows with no separators.
+                    // (1.0.47) Yingxia's row rhythm
+                    // (`MusicView.swift:387,521`): 2pt between rows,
+                    // 6pt above and below an unnumbered row, so
+                    // cover to cover is 6 + 2 + 6 = 14pt. A List
+                    // stacks its rows at 0, so each row takes 1pt
+                    // of inset top and bottom (6 + 1 + 1 + 6 = 14pt).
+                    // Leading/trailing 16 is `Layout.gutter`.
+                    .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
@@ -209,6 +227,13 @@ struct MusicDownloadsView: View {
         // plugin-ios rejected that (Build #255), so they now
         // sit on each row / ForEach.
         .listStyle(.plain)
+        // (1.0.47) Yingxia's sections sit 2pt apart
+        // (`MusicLayout.rowSpacing`, `MusicView.swift:387`).
+        // With the header's 20pt bottom padding, the 2pt section
+        // spacing and the first row's 1pt top inset, header to
+        // first row is 20 + 2 + 1 + 6 = 29pt
+        // (Yingxia: 20 + 2 + 6 = 28pt).
+        .listSectionSpacing(2)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: player.themeSettings) }

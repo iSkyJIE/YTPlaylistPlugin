@@ -93,7 +93,7 @@ struct MusicCollectionView: View {
                         Button {
                             playAll()
                         } label: {
-                            Label(L.string("collection.play"), systemImage: "play.fill")
+                            ControlButtonLabel(title: L.string("collection.play"), systemImage: "play.fill")
                         }
                         // Yingxia `.controlButton(prominent:)`:
                         // the prominent Play button is tinted with
@@ -102,7 +102,7 @@ struct MusicCollectionView: View {
                         Button {
                             playShuffled()
                         } label: {
-                            Label(L.string("collection.shuffle"), systemImage: "shuffle")
+                            ControlButtonLabel(title: L.string("collection.shuffle"), systemImage: "shuffle")
                         }
                         .buttonStyle(GlassButtonStyle())
                         // Yingxia `MusicDownloadButton`
@@ -137,6 +137,19 @@ struct MusicCollectionView: View {
                     }
                     .disabled(tracks.isEmpty)
                 }
+                // (1.0.47) The 24pt below the header that Yingxia's
+                // `MusicCollectionView.header` carries
+                // (`MusicView.swift:868-889`) — the comment above
+                // always claimed it, but no padding existed, so the
+                // first track sat ~25pt too high. Numbered rows
+                // carry 10pt of their own padding, so header to
+                // first row is 24 + 2 + 1 + 10 = 37pt (Yingxia:
+                // 24 + 2 + 10 = 36pt). The row's own insets are
+                // 0 vertical (they must not add to the 24) and 16
+                // horizontal, so the header lines up with the
+                // 16-inset track rows below it.
+                .padding(.bottom, 24)
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 // NO "+ 保存到收藏歌单" row (1.0.44): Yingxia's
@@ -248,6 +261,17 @@ struct MusicCollectionView: View {
                                 }
                             }
                     }
+                    // (1.0.47) Yingxia's row rhythm
+                    // (`MusicView.swift:387,521`): the LazyVStack
+                    // holds the rows 2pt apart and a numbered row
+                    // carries 10pt above and below, so cover to
+                    // cover is 10 + 2 + 10 = 22pt. A List stacks its
+                    // rows at 0, so each row takes 1pt of inset top
+                    // and bottom — the two insets stand in for
+                    // Yingxia's 2pt stack spacing (10 + 1 + 1 + 10
+                    // = 22pt). Leading/trailing 16 is
+                    // `Layout.gutter` (`GlassKit.swift:627`).
+                    .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
@@ -289,6 +313,15 @@ struct MusicCollectionView: View {
         // page background — the default inset-grouped List drew
         // the header as a white rounded card.
         .listStyle(.plain)
+        // (1.0.47) Yingxia's sections sit 2pt apart
+        // (`MusicLayout.rowSpacing`, `MusicView.swift:387`): the
+        // List default put ~37pt between the header section and
+        // the first track (the liked page measured 62.7pt from
+        // buttons to first cover; Yingxia: 27.7pt). With the
+        // header's 24pt bottom padding, the 2pt section spacing
+        // and the first row's 1pt top inset, header to first
+        // numbered row is 24 + 2 + 1 + 10 = 37pt (Yingxia 36pt).
+        .listSectionSpacing(2)
         .scrollContentBackground(.hidden)
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
         // this used to paint the system grouped background,

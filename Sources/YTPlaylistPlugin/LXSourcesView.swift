@@ -6,8 +6,10 @@ import UniformTypeIdentifiers
 // Lives inside the settings page: one row per imported LX source
 // script (toggle + name + version/platforms + delete), a
 // long-press menu (move to top / update from origin / delete),
-// and three ways to add a source — paste a URL, paste the script
-// text, or pick a `.js` file.
+// and two ways to add a source — paste a URL, or pick a `.js`
+// file. (1.0.47: the paste-script sheet is deleted — Yingxia
+// `MusicLXSourcesSection` adds by address or file only,
+// `MusicPlayerViews.swift:913-1005`.)
 //
 // Scripts are third-party code: the footer says so, and only
 // scripts the user explicitly adds here ever run (see
@@ -17,8 +19,6 @@ import UniformTypeIdentifiers
 struct LXSourcesSection: View {
     @ObservedObject var store: LXSourceLibraryStore
     @State private var urlText = ""
-    @State private var isShowingPaste = false
-    @State private var pasteText = ""
     @State private var isShowingFileImporter = false
     @State private var isBusy = false
     @State private var statusMessage: String?
@@ -30,13 +30,6 @@ struct LXSourcesSection: View {
         Section {
             ForEach(store.sources) { source in
                 sourceRow(source)
-            }
-            .onDelete { offsets in
-                Task {
-                    for index in offsets {
-                        await store.remove(store.sources[index])
-                    }
-                }
             }
             // Yingxia `MusicLXSourcesSection` (`MusicPlayerViews.swift:959-968`): the address
             // field, the file button and the status message live in the same section as the
@@ -58,11 +51,6 @@ struct LXSourcesSection: View {
                     .disabled(urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            Button(L.string("lx.addFromPaste")) {
-                pasteText = ""
-                isShowingPaste = true
-            }
-            .disabled(isBusy)
             Button(L.string("lx.addFromFile109")) {
                 isShowingFileImporter = true
             }
@@ -84,9 +72,6 @@ struct LXSourcesSection: View {
                     Text(L.string("lx.footerOrder109"))
                 }
             }
-        }
-        .sheet(isPresented: $isShowingPaste) {
-            pasteSheet
         }
         .fileImporter(
             isPresented: $isShowingFileImporter,
@@ -127,6 +112,15 @@ struct LXSourcesSection: View {
         }
         // Yingxia `settingsSwitch`: switches are iOS's own green.
         .tint(.green)
+        // Yingxia `MusicLXSourcesSection`
+        // (`MusicPlayerViews.swift:961-962`): VoiceOver actions
+        // for remove and move-to-top.
+        .accessibilityAction(named: L.string("lx.delete")) {
+            Task { await store.remove(source) }
+        }
+        .accessibilityAction(named: L.string("lx.moveToTop")) {
+            Task { await store.moveToTop(source) }
+        }
         .contextMenu {
             // "Move to Top" only when this is not already the
             // first source (Yingxia `MusicPlayerViews.swift:949-951`).
@@ -231,53 +225,6 @@ struct LXSourcesSection: View {
         } catch {
             statusMessage = L.string("lx.import.loadFailed")
             statusFailed = true
-        }
-    }
-
-    // MARK: Paste sheet
-
-    private var pasteSheet: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                TextEditor(text: $pasteText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .padding(4)
-                if let statusMessage {
-                    Text(statusMessage)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal)
-                }
-            }
-            .navigationTitle(L.string("lx.pasteTitle"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L.string("lx.cancel")) { isShowingPaste = false }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L.string("lx.add")) {
-                        Task {
-                            isBusy = true
-                            defer { isBusy = false }
-                            do {
-                                let added = try await store.importScript(pasteText)
-                                statusMessage = String(format: L.string("lx.import.added"), added.info.name)
-                                statusFailed = false
-                                isShowingPaste = false
-                            } catch let error as LXImportError {
-                                statusMessage = L.string(error.localizationKey)
-                                statusFailed = true
-                            } catch {
-                                statusMessage = L.string("lx.import.loadFailed")
-                                statusFailed = true
-                            }
-                        }
-                    }
-                    .disabled(isBusy || pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
         }
     }
 }

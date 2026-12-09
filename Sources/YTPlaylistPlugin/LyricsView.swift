@@ -290,14 +290,19 @@ struct LyricsPanelView: View {
                 }
             } else {
                 // Yingxia `EmptyResults` (`MusicNowPlayingPanels.swift:51-53`):
-                // symbol + title + message, filling the panel. The
-                // message has no strings key yet — see the report.
+                // symbol + title + message, filling the panel.
                 VStack(alignment: .center, spacing: 12) {
                     Image(systemName: "quote.bubble")
                         .font(.largeTitle)
                         .foregroundStyle(.secondary)
                     Text(L.string("lyrics.none"))
                         .font(.title2.bold())
+                        .multilineTextAlignment(.center)
+                    // Yingxia `StateMessage` (`StateViews.swift:89`):
+                    // the message is 15pt secondary, centred.
+                    Text(L.string("lyrics.noneMessage"))
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -382,7 +387,7 @@ struct LyricsTimeAdjustRow: View {
             Button {
                 store.adjustTimeOffset(by: -0.5)
             } label: {
-                Image(systemName: "minus")
+                Label(L.string("lyrics.later"), systemImage: "minus")
             }
             .buttonStyle(GlassButtonStyle())
             Text(offsetLabel)
@@ -392,7 +397,7 @@ struct LyricsTimeAdjustRow: View {
             Button {
                 store.adjustTimeOffset(by: 0.5)
             } label: {
-                Image(systemName: "plus")
+                Label(L.string("lyrics.earlier"), systemImage: "plus")
             }
             .buttonStyle(GlassButtonStyle())
             if store.timeOffset != 0 {
@@ -402,13 +407,16 @@ struct LyricsTimeAdjustRow: View {
                 .buttonStyle(GlassButtonStyle())
             }
         }
+        .labelStyle(.titleAndIcon)
         .frame(maxWidth: .infinity)
     }
 
     private var offsetLabel: String {
-        // Yingxia shows "Lyrics in sync" here at zero — no
-        // strings key exists for it yet (see the report).
-        if store.timeOffset == 0 { return "0.0s" }
+        // Yingxia `MusicLyricsTiming`
+        // (`MusicPlayerViews.swift:708`): "Lyrics in sync" at
+        // zero — the key exists (`lyrics.inSync`, matching
+        // Yingxia's zh "歌词未调整").
+        if store.timeOffset == 0 { return L.string("lyrics.inSync") }
         return String(format: "%+.1f s", store.timeOffset)
     }
 }
@@ -422,10 +430,10 @@ struct LyricsTimeAdjustView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 20) {
-                Text(L.string("lyrics.timeHint"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                // (1.0.47: the hint line is deleted — Yingxia
+                // has no timing sheet and no such hint; the
+                // "歌词延后 / 歌词提前" buttons explain the row
+                // themselves.)
                 LyricsTimeAdjustRow(store: store)
                 Spacer()
             }

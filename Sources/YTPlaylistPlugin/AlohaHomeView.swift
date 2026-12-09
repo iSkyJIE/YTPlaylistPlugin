@@ -1513,6 +1513,13 @@ struct MyPlaylistsView: View {
     @ObservedObject var viewModel: AlohaViewModel
     /// The list being renamed (1.0.13): the alert edits its name.
     @State private var renamingPlaylist: SavedPlaylist?
+    /// The playlist whose track list is open (1.0.47): a Button +
+    /// `.navigationDestination`, NOT a NavigationLink — a List draws
+    /// its own disclosure chevron beside every NavigationLink row,
+    /// which stacked on Yingxia's single hand-drawn chevron
+    /// (`MusicPlaylistViews.swift:189`) as a double `>>` on device
+    /// (Jack 2026-12-08). Same pattern as `LikedCollectionsView`.
+    @State private var selectedPlaylist: SavedPlaylist?
     @State private var renameText = ""
     /// The list being created ("New Playlist" below): the alert
     /// asks for its name.
@@ -1533,6 +1540,11 @@ struct MyPlaylistsView: View {
                 }
                 .buttonStyle(GlassButtonStyle())
                 .padding(.bottom, 20)
+                // (1.0.47) The button row's own insets are 0
+                // vertical (they must not add to the 20) and 16
+                // horizontal, so it lines up with the 16-inset
+                // rows below it.
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -1567,13 +1579,17 @@ struct MyPlaylistsView: View {
                 }
             } else {
                 ForEach(viewModel.playlists) { playlist in
-                    NavigationLink {
-                        TrackListView(playlist: playlist, viewModel: viewModel)
+                    Button {
+                        selectedPlaylist = playlist
                     } label: {
                         // Yingxia `MusicPlaylistsView` row
-                        // (App/MusicPlaylistViews.swift:122-136):
+                        // (App/MusicPlaylistViews.swift:180-191):
                         // the cover, the name, and "%lld songs" —
-                        // nothing else in the subtitle.
+                        // nothing else in the subtitle — plus the
+                        // single hand-drawn chevron at :189
+                        // (`.subheadline` semibold tertiary). The
+                        // row is a Button, not a NavigationLink, so
+                        // the List draws no second chevron (1.0.47).
                         HStack(spacing: 14) {
                             if let cover = playlist.tracks.first?.coverURL {
                                 AsyncImage(url: cover) { image in
@@ -1609,6 +1625,7 @@ struct MyPlaylistsView: View {
                         }
                         .padding(.vertical, 6)
                     }
+                    .buttonStyle(.plain)
                     .contextMenu {
                         Button {
                             viewModel.player.play(playlist: playlist, at: 0)
@@ -1641,6 +1658,14 @@ struct MyPlaylistsView: View {
                 // a ScrollView + LazyVStack on the canvas
                 // (`MusicRecentlyPlayedView`,
                 // MusicView.swift:1188), rows with no separators.
+                // (1.0.47) Yingxia's collection-row rhythm
+                // (`MusicView.swift:387,801-830`): 2pt between rows,
+                // 6pt above and below, so cover to cover is
+                // 6 + 2 + 6 = 14pt. A List stacks its rows at 0, so
+                // each row takes 1pt of inset top and bottom
+                // (6 + 1 + 1 + 6 = 14pt). Leading/trailing 16 is
+                // `Layout.gutter`.
+                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -1658,11 +1683,26 @@ struct MyPlaylistsView: View {
         // the playlist rows still rendered as one white box
         // with hairline separators (Jack 2026-12-08 15:39 HST).
         .listStyle(.plain)
+        // (1.0.47) Yingxia's sections sit 2pt apart
+        // (`MusicLayout.rowSpacing`, `MusicView.swift:387`).
+        // With the button's 20pt bottom padding, the 2pt section
+        // spacing and the first row's 1pt top inset, button to
+        // first row is 20 + 2 + 1 + 6 = 29pt
+        // (Yingxia: 20 + 2 + 6 = 28pt).
+        .listSectionSpacing(2)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("home.myPlaylists"))
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: Binding(
+            get: { selectedPlaylist != nil },
+            set: { if !$0 { selectedPlaylist = nil } }
+        )) {
+            if let playlist = selectedPlaylist {
+                TrackListView(playlist: playlist, viewModel: viewModel)
+            }
+        }
         .alert(
             L.string("search.newPlaylist"),
             isPresented: $creatingPlaylist
@@ -1733,6 +1773,11 @@ struct HistoryAllView: View {
                     .buttonStyle(GlassButtonStyle())
                 }
                 .padding(.bottom, 8)
+                // (1.0.47) The header row's own insets are 0
+                // vertical (they must not add to the 8) and 16
+                // horizontal, so it lines up with the 16-inset
+                // track rows below it.
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -1822,6 +1867,14 @@ struct HistoryAllView: View {
             // + LazyVStack on the canvas
             // (`MusicRecentlyPlayedView`,
             // MusicView.swift:1188), rows with no separators.
+            // (1.0.47) Yingxia's row rhythm
+            // (`MusicView.swift:387,521`): 2pt between rows, 6pt
+            // above and below an unnumbered row, so cover to cover
+            // is 6 + 2 + 6 = 14pt. A List stacks its rows at 0, so
+            // each row takes 1pt of inset top and bottom
+            // (6 + 1 + 1 + 6 = 14pt). Leading/trailing 16 is
+            // `Layout.gutter`.
+            .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         }
@@ -1838,6 +1891,13 @@ struct HistoryAllView: View {
         // the history rows still rendered as a white box with
         // hairline separators (Jack 2026-12-08 15:39 HST).
         .listStyle(.plain)
+        // (1.0.47) Yingxia's sections sit 2pt apart
+        // (`MusicLayout.rowSpacing`, `MusicView.swift:387`).
+        // With the header's 8pt bottom padding, the 2pt section
+        // spacing and the first row's 1pt top inset, header to
+        // first row is 8 + 2 + 1 + 6 = 17pt
+        // (Yingxia: 8 + 2 + 6 = 16pt).
+        .listSectionSpacing(2)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
@@ -2106,6 +2166,14 @@ struct TrackListView: View {
         // + LazyVStack on the canvas (`MusicCollectionView`,
         // MusicView.swift:854), rows with no separators.
         .listStyle(.plain)
+        // (1.0.47) Yingxia's sections sit 2pt apart
+        // (`MusicLayout.rowSpacing`, `MusicView.swift:387`): the
+        // List default put ~37pt between the header section and
+        // the first track. With the header's 20pt bottom padding,
+        // the 2pt section spacing and the first row's 1pt top
+        // inset, header to first row is 20 + 2 + 1 + 6 = 29pt
+        // (Yingxia: 20 + 2 + 6 = 28pt).
+        .listSectionSpacing(2)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
@@ -2163,13 +2231,13 @@ struct TrackListView: View {
                     Button {
                         player.play(playlist: currentPlaylist, at: 0)
                     } label: {
-                        Label(L.string("collection.play"), systemImage: "play.fill")
+                        ControlButtonLabel(title: L.string("collection.play"), systemImage: "play.fill")
                     }
                     .buttonStyle(GlassButtonStyle(prominent: true))
                     Button {
                         player.playShuffled(playlist: currentPlaylist)
                     } label: {
-                        Label(L.string("collection.shuffle"), systemImage: "shuffle")
+                        ControlButtonLabel(title: L.string("collection.shuffle"), systemImage: "shuffle")
                     }
                     .buttonStyle(GlassButtonStyle())
                     Menu {
@@ -2212,6 +2280,10 @@ struct TrackListView: View {
                 .disabled(currentPlaylist.tracks.isEmpty)
             }
             .padding(.bottom, 20)
+            // (1.0.47) The header row's own insets are 0 vertical
+            // (they must not add to the 20) and 16 horizontal, so it
+            // lines up with the 16-inset track rows below it.
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         }
@@ -2306,6 +2378,14 @@ struct TrackListView: View {
                         )
                     }
             }
+            // (1.0.47) Yingxia's row rhythm
+            // (`MusicView.swift:387,521`): 2pt between rows, 6pt
+            // above and below an unnumbered row, so cover to cover
+            // is 6 + 2 + 6 = 14pt. A List stacks its rows at 0, so
+            // each row takes 1pt of inset top and bottom
+            // (6 + 1 + 1 + 6 = 14pt). Leading/trailing 16 is
+            // `Layout.gutter`.
+            .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         }
@@ -2468,13 +2548,19 @@ struct NowPlayingPresenter: View {
 /// padding 14, `contentPanel(cornerRadius: 20)`, max width 1240
 /// (`Layout.maxWidth`), outer gutter 16 (`Layout.gutter`) and
 /// 10pt bottom. The lyric line and the lyrics button open Now
-/// Playing; the panel has no channels sheet of its own (channel
-/// switching lives in Settings), so the video button appears
-/// only when the track has video.
+/// Playing. (1.0.47) The header's last-but-one button is the
+/// video button when the track has video, else the channels
+/// button opening the `ChannelsSheet` — Yingxia's
+/// `MusicNowPlaying.controls` (`MusicPlayerViews.swift:234-238`)
+/// shows exactly one of the two, never neither.
 struct NowPlayingPanel: View {
     let player: PlayerViewModel
     @State private var scrubbing: Double?
     @State private var scrubOrigin: (position: Double, x: CGFloat)?
+    /// The channels sheet (1.0.47, Yingxia `showsChannels`):
+    /// opened from the header's channels button when the track
+    /// has no video.
+    @State private var showsChannels = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -2508,6 +2594,7 @@ struct NowPlayingPanel: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 16)
         .padding(.bottom, 10)
+        .sheet(isPresented: $showsChannels) { ChannelsSheet(player: player) }
     }
 
     private var cover: some View {
@@ -2579,6 +2666,17 @@ struct NowPlayingPanel: View {
                 }
                 .buttonStyle(GlassButtonStyle())
                 .accessibilityLabel(L.string("nowplaying.playMV"))
+            } else {
+                // Yingxia `MusicNowPlaying.controls`
+                // (`MusicPlayerViews.swift:234-238`): a track with
+                // no video stream gets the channels button instead
+                // (the `ChannelsSheet`, Yingxia
+                // `MusicChannelsView`, `MusicPlayerViews.swift:468`).
+                Button { showsChannels = true } label: {
+                    Image(systemName: "antenna.radiowaves.left.and.right").frame(width: 22)
+                }
+                .buttonStyle(GlassButtonStyle())
+                .accessibilityLabel(L.string("nowplaying.menu.channels"))
             }
             Button { player.stop() } label: {
                 Image(systemName: "xmark").frame(width: 22)
@@ -2663,10 +2761,25 @@ struct NowPlayingPanel: View {
         }
     }
 
-    /// The format actually read ("HLS" / "itag 140" / channel),
-    /// resolving, or the failure — its own full-width line, so
-    /// the format is never cut short beside the controls.
-    @ViewBuilder private var statusLine: some View {
+    /// Yingxia `MusicNowPlaying`'s bottom line
+    /// (`MusicPlayerViews.swift:147-151, 155-182`): status and
+    /// source share one line when they fit (`ViewThatFits`: an
+    /// `HStack(spacing: 12)` with a spacer between them, else a
+    /// `VStack` spacing 4). The status is always rendered — a
+    /// failure in amber, resolving, the format actually read,
+    /// else "Quality to be confirmed"
+    /// (`nowplaying.qualityToBeConfirmed`; Yingxia's zh-Hans is
+    /// "音质待确认"). The source is the playing channel's credit
+    /// line (`.caption2` tertiary), shown only when that channel
+    /// asks to be named and the track did not fail.
+    private var statusLine: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { statusText; Spacer(minLength: 0); sourceText }
+            VStack(alignment: .leading, spacing: 4) { statusText; sourceText }
+        }
+    }
+
+    @ViewBuilder private var statusText: some View {
         if let errorKey = player.errorKey {
             Text(L.string(errorKey))
                 .font(.caption.weight(.medium))
@@ -2679,12 +2792,21 @@ struct NowPlayingPanel: View {
                 .monospacedDigit()
                 .lineLimit(2)
                 .foregroundStyle(.secondary)
-        } else if let label = player.audioSourceLabel {
-            Text(label)
+        } else {
+            Text(player.audioSourceLabel ?? L.string("nowplaying.qualityToBeConfirmed"))
                 .font(.caption.weight(.medium))
                 .monospacedDigit()
                 .lineLimit(2)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var sourceText: some View {
+        if let credit = player.currentChannelCredit {
+            Text(credit)
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
         }
     }
 }
@@ -2823,7 +2945,16 @@ struct PlayerBar: View {
             }
             .font(.title3)
         }
-        .frame(height: 56)
+        // (1.0.47) 48pt, not 56pt: Yingxia's strip is a 48pt
+        // capsule beside the minimized tab bar
+        // (`MusicMiniPlayer.swift:87-89`) — "Beside the minimized
+        // tab bar the strip is a 48 pt capsule: 14 pt in, the cover
+        // sits clear of the round end". The 56pt frame was the
+        // floating form (`MusicPlayerInset`, `MusicPlayerViews.swift:30`),
+        // which is taller. Width stays the 16pt gutter on each
+        // side: the accessory slot's width is system-determined
+        // and Yingxia gives no number for it.
+        .frame(height: 48)
         .padding(.leading, 14)
         .padding(.trailing, 8)
         .glassSurface(.regular.interactive(), in: Capsule())

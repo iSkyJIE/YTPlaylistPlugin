@@ -81,19 +81,20 @@ struct MusicArtistView: View {
                         Button {
                             playSongs(from: 0)
                         } label: {
-                            Label(L.string("collection.play"), systemImage: "play.fill")
+                            ControlButtonLabel(title: L.string("collection.play"), systemImage: "play.fill")
                         }
                         .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
                         Button {
                             playShuffledSongs()
                         } label: {
-                            Label(L.string("collection.shuffle"), systemImage: "shuffle")
+                            ControlButtonLabel(title: L.string("collection.shuffle"), systemImage: "shuffle")
                         }
                         .buttonStyle(GlassButtonStyle())
                     }
                     .disabled(songs.isEmpty)
                 }
                 .padding(.bottom, 20)
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -196,10 +197,22 @@ struct MusicArtistView: View {
                                 }
                             }
                     }
+                    // (1.0.47) No "Top Songs" section header here:
+                    // Yingxia's `MusicArtistView` (`MusicView.swift:914-933`)
+                    // goes from `header(tracks).padding(.bottom, 20)`
+                    // straight to the track rows — the header was an
+                    // invented label that added its own height and
+                    // spacing between the header and the first row.
+                    // Yingxia's row rhythm (`MusicView.swift:387,521`):
+                    // 2pt between rows, 6pt above and below an
+                    // unnumbered row, so cover to cover is
+                    // 6 + 2 + 6 = 14pt. A List stacks its rows at 0,
+                    // so each row takes 1pt of inset top and bottom
+                    // (6 + 1 + 1 + 6 = 14pt). Leading/trailing 16 is
+                    // `Layout.gutter`.
+                    .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-                } header: {
-                    Text(L.string("artist.topSongs"))
                 }
             }
 
@@ -268,6 +281,14 @@ struct MusicArtistView: View {
         // (1.0.12): Yingxia's artist page lays its header,
         // actions and tracks straight on the page background.
         .listStyle(.plain)
+        // (1.0.47) Yingxia's sections sit 2pt apart
+        // (`MusicLayout.rowSpacing`, `MusicView.swift:387`): the
+        // List default put ~37pt between the header section and
+        // the first track. With the header's 20pt bottom padding,
+        // the 2pt section spacing and the first row's 1pt top
+        // inset, header to first row is 20 + 2 + 1 + 6 = 29pt
+        // (Yingxia: 20 + 2 + 6 = 28pt).
+        .listSectionSpacing(2)
         .scrollContentBackground(.hidden)
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
         // The frame is Yingxia's `screenBackdrop` itself, which
