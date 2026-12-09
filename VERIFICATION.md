@@ -1189,3 +1189,8 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - Not touched: the 2-consecutive-failures rule, the 1.0.46 more menu, 1.0.47 spacing/mini bar/settings/double chevron, 1.0.48's four items, "Download" vs "Cache" wording, plaintext settings keys.
 - Gap, stated plainly: extensions as a fallback for catalog songs have no Yingxia source (Yingxia only plays extension-owned songs via ext), so that was not built. LX fallback works when sources are imported.
 - Awaiting CI plugin-ios and Jack device test: a QQ/NetEase playlist song that vkeys/gdstudio lacks should now play through the twin's channel (NetEase/Kuwo/Migu), and the Channels sheet should show the twin's channel tried. Songs with no twin anywhere still fail with the last channel's error, as before.
+
+## 1.0.51
+- Fixes Build #277 (1.0.49): plugin-ios exit 65, one Swift error, no artifact. `MusicSearchView.swift:1118` — the 1.0.48 pick-mark row's `.foregroundStyle` ternary mixes `Color` (`themeAccent`) with `ShapeStyle` (`.tertiary`); both branches are now `AnyShapeStyle`, the same idiom as `ColorThemes.swift:640`. The 1.0.49 `matchesLanguage` fix is confirmed in place. Changed files: `MusicSearchView.swift` (1 line) + version/docs only. Strings unchanged: 378 keys each, parity holds.
+- Local verification: swiftc -parse (PARSE-OK), swift build complete, swift test 362 tests / 10 skipped / 0 failures, check-project.py all project checks passed. Linux cannot type-check iOS SwiftUI code; CI plugin-ios is the compile authority.
+- Awaiting CI plugin-ios and Jack device test: the four 1.0.48 items plus the 1.0.50 QQ/NetEase companion fallback (1.0.50's Build #279 will fail on the same line; 1.0.51 supersedes it).
