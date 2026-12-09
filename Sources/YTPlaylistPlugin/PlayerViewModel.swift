@@ -611,6 +611,64 @@ public final class PlayerViewModel {
         Task { await playCurrent() }
     }
 
+    /// Play the downloaded table from a track (1.0.77). Yingxia
+    /// `MusicDownloadsView.list` (`App/MusicDownloadsView.swift:90`):
+    /// `store.music.play(MusicQueue(tracks: tracks, start: index,
+    /// source: Self.title))` — the whole table is the queue, so
+    /// Next / Previous keep working and each song plays from its
+    /// file (`playCurrent`'s local branch, Yingxia `loadCurrent`,
+    /// `MusicPlaybackSession.swift:784-790`). The synthetic
+    /// playlist is the collection pages' pattern
+    /// (`MusicCollectionView`, `playTracks(from:)`): it only names
+    /// the queue, so the resume point reads "Cached Songs"
+    /// instead of a stale playlist's title.
+    public func playLocalTracks(_ tracks: [PlaylistTrack], at index: Int) {
+        guard !tracks.isEmpty else { return }
+        playlist = SavedPlaylist(
+            playlistId: "downloads",
+            title: L.string("downloads.title"),
+            sourceInput: "",
+            isComplete: true,
+            tracks: tracks,
+            source: tracks.first?.source
+        )
+        detachedTrack = nil
+        clearPrefetch()
+        self.queue = PlaybackQueue(tracks: tracks, startIndex: index)
+        // (1.0.64) Stage the track synchronously, in the tap's own
+        // transaction, like `play(playlist:at:)`.
+        stagedRun = stageCurrentTrack()
+        Task { await playCurrent() }
+    }
+
+    /// Shuffle the downloaded table (1.0.77). Yingxia header
+    /// (`App/MusicDownloadsView.swift:145-147`):
+    /// `MusicQueue.shuffled(tracks, source: Self.title)` — the
+    /// whole list shuffled, first track random too
+    /// (`playShuffled`'s shape, 1.0.42).
+    public func playLocalTracksShuffled(_ tracks: [PlaylistTrack]) {
+        guard !tracks.isEmpty else { return }
+        playlist = SavedPlaylist(
+            playlistId: "downloads",
+            title: L.string("downloads.title"),
+            sourceInput: "",
+            isComplete: true,
+            tracks: tracks,
+            source: tracks.first?.source
+        )
+        detachedTrack = nil
+        clearPrefetch()
+        var order = Array(tracks.indices)
+        order.shuffle()
+        self.queue = PlaybackQueue(
+            tracks: tracks,
+            startIndex: order.first ?? 0,
+            isShuffling: true,
+            order: order)
+        stagedRun = stageCurrentTrack()
+        Task { await playCurrent() }
+    }
+
     /// Jump to a track inside the current queue.
     public func playTrack(at index: Int) {
         guard var queue else { return }
@@ -1009,6 +1067,10 @@ public final class PlayerViewModel {
             errorKey = "play.error"
             return
         }
+        // (1.0.77) The outgoing track's position, before anything
+        // changes — the `stageCurrentTrack` order (`playCurrent`
+        // stages it; this path does not stage).
+        recordHistoryPosition()
         configureAudioSession()
         if let queue, let index = queue.tracks.firstIndex(where: { $0.videoId == track.videoId }) {
             var copy = queue
@@ -1040,6 +1102,45 @@ public final class PlayerViewModel {
         player.play()
         isPlaying = true
         resumeIfNeeded(for: track)
+        // (1.0.77) A local start records Recently Played too —
+        // the `playCurrent` success tail, same call order.
+        recordStartedPlaying()
+        updateNowPlaying()
+        fetchArtwork(for: track)
+        log("Playing local file for \(track.videoId)")
+    }
+
+    /// The saved file for a track, when it is on this device
+    /// (1.0.77) — the store's `localFileURL(for:)`, Yingxia
+    /// `MusicDownloadLibrary.localSelection(for:)` (`Sources/TVCore/MusicDownloads.swift:299-306`).
+    private func localFileURL(for track: PlaylistTrack) -> URL? {
+        downloadsStore?.localFileURL(for: track)
+    }
+
+    /// Start a downloaded file for the queue's current track
+    /// (1.0.77): the `playLocalFile` tail, without its queue
+    /// handling — the queue is already the whole table (or whatever
+    /// the listener was playing), and `playCurrent` staged the
+    /// track. Mirrors the network branches' success tail: play,
+    /// resume position, record the start in Recently Played, Now
+    /// Playing, artwork. No channel lookup, no prefetch of the next
+    /// track's stream — the next song takes this same branch when
+    /// it is saved too (`prefetchNext` skips saved tracks).
+    private func startLocalFile(url: URL, track: PlaylistTrack, resumePosition: Double? = nil) {
+        detachedTrack = nil
+        clearPrefetch()
+        consecutiveFailures = 0
+        resolvedMedia = nil
+        resolvedChannelLabel = nil
+        trustedDuration = track.durationSeconds
+        let item = AVPlayerItem(url: url)
+        player.replaceCurrentItem(with: item)
+        currentTime = 0
+        duration = trustedDuration ?? 0
+        player.play()
+        isPlaying = true
+        resumeIfNeeded(for: track, at: resumePosition)
+        recordStartedPlaying()
         updateNowPlaying()
         fetchArtwork(for: track)
         log("Playing local file for \(track.videoId)")
@@ -1196,6 +1297,16 @@ public final class PlayerViewModel {
         // returning at a guard below must not clear a newer load's
         // spinner — and a plain stop clears it in `stop()` itself.
         defer { if playGeneration == run { isResolving = false } }
+        // (1.0.77) A downloaded song plays from its file, with no
+        // channel to find — Yingxia `loadCurrent`
+        // (`App/MusicPlaybackSession.swift:784-790`):
+        // `MusicDownloadLibrary.shared.localSelection(for: track)`,
+        // checked before any channel lookup. The queue stays the
+        // whole table, so the next song takes the same branch.
+        if let url = localFileURL(for: track) {
+            startLocalFile(url: url, track: track, resumePosition: resumePosition)
+            return
+        }
         do {
             switch track.effectiveSource {
             case .youtube, .spotify:
@@ -1488,6 +1599,11 @@ public final class PlayerViewModel {
         guard let next = copy.next(),
               let current = queue.currentTrack,
               prefetchKey(for: next) != prefetchKey(for: current) else { return }
+        // (1.0.77) A saved next song plays from its file
+        // (`playCurrent`'s local branch) — resolving its stream
+        // over the network would be wasted, and the prefetched
+        // stream would sit unused.
+        guard localFileURL(for: next) == nil else { return }
         prefetchTask = Task {
             switch next.effectiveSource {
             case .youtube, .spotify:
