@@ -1115,7 +1115,7 @@ struct MusicSearchView: View {
     private func pickMark(for track: PlaylistTrack) -> some View {
         Image(systemName: pickedIDs.contains(track.id) ? "checkmark.circle.fill" : "circle")
             .font(.system(size: 22, weight: .regular))
-            .foregroundStyle(pickedIDs.contains(track.id) ? viewModel.player.themeAccent : .tertiary)
+            .foregroundStyle(pickedIDs.contains(track.id) ? AnyShapeStyle(viewModel.player.themeAccent) : AnyShapeStyle(.tertiary))
             .contentTransition(.symbolEffect(.replace))
             .accessibilityHidden(true)
     }
