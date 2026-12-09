@@ -38,6 +38,25 @@ public struct PlaybackQueue: Sendable {
         self.order = Array(tracks.indices)
     }
 
+    /// Restore a saved queue, e.g. from a resume point (1.0.41):
+    /// the canonical track list, the current index, and the
+    /// saved play order — the shuffled permutation when
+    /// shuffling, sequential otherwise. Repeat is not part of
+    /// Yingxia's resume point, so it restarts at `.off`. An
+    /// `order` that is not a permutation of the track indices
+    /// falls back to sequential order rather than trusting it.
+    public init(tracks: [PlaylistTrack], startIndex: Int, isShuffling: Bool, order: [Int]) {
+        self.tracks = tracks
+        self.currentIndex = tracks.isEmpty ? 0 : min(max(startIndex, 0), tracks.count - 1)
+        self.isShuffling = isShuffling
+        self.repeatMode = .off
+        if order.count == tracks.count, Set(order) == Set(tracks.indices) {
+            self.order = order
+        } else {
+            self.order = Array(tracks.indices)
+        }
+    }
+
     /// Position of the current track inside `order`.
     private var orderPosition: Int {
         order.firstIndex(of: currentIndex) ?? 0

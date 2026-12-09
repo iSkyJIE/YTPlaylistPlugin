@@ -77,6 +77,6 @@
 
 ## 移植约束（必须遵守）
 
-- 映匣音乐依赖整套应用状态机（`Store` / `musicBrowse` / `musicSearch` / `MusicPlaybackSession` / `CloudMusic` 订阅）且目标 iOS 17+、大量 iOS 26 API（Liquid Glass、`.searchable` 胶囊、`tabViewBottomAccessory`、zoom 转场）。插件部署目标是 **iOS 16**：照搬时这些 API 要降级或替代（`.searchable` 在 iOS 16 可用，只是没有 Liquid Glass 胶囊外观；`tabViewBottomAccessory` 是 iOS 26，用 `safeAreaInset` 兜底；zoom 转场用 `fullScreenCover` 兜底）。不要为此升部署目标。
+- 映匣音乐依赖整套应用状态机（`Store` / `musicBrowse` / `musicSearch` / `MusicPlaybackSession` / `CloudMusic` 订阅）且目标 iOS 17+、大量 iOS 26 API（Liquid Glass、`.searchable` 胶囊、`tabViewBottomAccessory`、zoom 转场）。插件部署目标自 1.0.41 起也是 **iOS 17**（Jack 2026-12-08 17:01 HST 定：与映匣同目标；iOS 16 设备装不了插件；此前“不要为此升部署目标”的限制已被这条决定取代）：照搬时 iOS 26 API 仍要降级或替代（`tabViewBottomAccessory` 是 iOS 26，用 `safeAreaInset` 兜底；zoom 转场用 `fullScreenCover` 兜底），但 iOS 17 API 不再需要降级。
 - YouTube 歌单直播、Spotify 匹配播放、六通道、LX、.ext、歌词、健康探测、预取、历史断点等已实现的功能全部保留，不得以“像映匣”为名删功能。YouTube 歌单入口保留在首页（映匣首页没有粘贴框：把粘贴入口做成首页顶部一个“导入外部歌单”行/卡片，点开再贴链接，不要占一个大输入框）。
-- 先前 1.0.5–1.0.8 的 CI 教训继续有效：Linux 编不过插件目标，`plugin-ios` 才是准绳；`navigationDestination(item:)` 是 iOS 17，部署目标 iOS 16 只能用 `isPresented:`；`.onChange(of:initial:)` 是 iOS 17；`ForEach` 非 Identifiable 元素要加 `id: \.self`；`await` 不能写在二元运算符后面；三元式里闭包类型推不出来时改 if/else + 显式标注闭包参数。
+- 先前 1.0.5–1.0.8 的 CI 教训继续有效：Linux 编不过插件目标，`plugin-ios` 才是准绳；自 1.0.41 起部署目标是 iOS 17，`navigationDestination(item:)` 与 `.onChange(of:initial:)` 可直接用；`ForEach` 非 Identifiable 元素要加 `id: \.self`；`await` 不能写在二元运算符后面；三元式里闭包类型推不出来时改 if/else + 显式标注闭包参数。

@@ -30,11 +30,66 @@ public struct PlaybackHistoryEntry: Codable, Sendable, Equatable {
     }
 }
 
+/// Where listening stopped, to continue from: the WHOLE queue
+/// and the second within its current song — Yingxia
+/// `MusicResumePoint` (`Sources/TVCore/MusicQueue.swift:202-211`,
+/// ported 1.0.41). `shuffled` records whether the queue is in
+/// shuffled order, and `order` the play order to put back
+/// (Yingxia keeps the shuffled tracks in `queue` and the
+/// unshuffled list in `unshuffled`; this plugin's queue keeps
+/// the canonical list in `tracks` and the play order in a
+/// separate `order` permutation — `tracks` IS the unshuffled
+/// list, `order` the shuffled one). `source` is the queue's
+/// name (the playlist/album title) for the continue card's
+/// subtitle — Yingxia's `MusicQueue.source` (`MusicQueue.swift:13`).
+public struct PlaybackResumePoint: Codable, Sendable, Equatable {
+    public var tracks: [PlaylistTrack]
+    public var currentIndex: Int
+    public var position: Double
+    public var savedAt: Date
+    public var isShuffling: Bool
+    /// Play order as indices into `tracks` (sequential when not
+    /// shuffling, the shuffled permutation when shuffling).
+    public var order: [Int]
+    public var source: String?
+
+    public init(tracks: [PlaylistTrack], currentIndex: Int, position: Double, savedAt: Date = Date(), isShuffling: Bool = false, order: [Int]? = nil, source: String? = nil) {
+        self.tracks = tracks
+        self.currentIndex = tracks.isEmpty ? 0 : min(max(currentIndex, 0), tracks.count - 1)
+        self.position = position
+        self.savedAt = savedAt
+        self.isShuffling = isShuffling
+        self.order = order ?? Array(tracks.indices)
+        self.source = source
+    }
+
+    public var currentTrack: PlaylistTrack? {
+        tracks.indices.contains(currentIndex) ? tracks[currentIndex] : nil
+    }
+
+    /// Whether this point is a real resume point — the same
+    /// Phase-4 rule as `PlaybackHistoryStore.resumePosition`:
+    /// past 10 s, and not within the last 10 s of the track (a
+    /// finished track has no resume point, so the continue card
+    /// hides once the queue's last track ends).
+    public var isResumable: Bool {
+        guard position > 10, let track = currentTrack else { return false }
+        if let duration = track.durationSeconds, position > duration - 10 {
+            return false
+        }
+        return true
+    }
+}
+
 public struct PlaybackHistory: Codable, Sendable {
     public var entries: [PlaybackHistoryEntry]
+    /// Where listening stopped (whole queue). Absent in files
+    /// saved before 1.0.41 — decodes as nil, so old saves load.
+    public var resumePoint: PlaybackResumePoint?
 
-    public init(entries: [PlaybackHistoryEntry] = []) {
+    public init(entries: [PlaybackHistoryEntry] = [], resumePoint: PlaybackResumePoint? = nil) {
         self.entries = entries
+        self.resumePoint = resumePoint
     }
 }
 
@@ -95,6 +150,23 @@ public actor PlaybackHistoryStore {
 
     public func clear() throws {
         try save(PlaybackHistory())
+    }
+
+    /// The saved resume point (whole queue), or nil when there
+    /// is none.
+    public func resumePoint() -> PlaybackResumePoint? {
+        load().resumePoint
+    }
+
+    /// Save (or clear, with nil) the resume point. A no-op when
+    /// it is unchanged — Yingxia's `MusicLibrary.saveResumePoint`
+    /// (`MusicQueue.swift:295-298`) skips the write the same way.
+    /// The history entries are untouched.
+    public func saveResumePoint(_ point: PlaybackResumePoint?) throws {
+        var history = load()
+        guard history.resumePoint != point else { return }
+        history.resumePoint = point
+        try save(history)
     }
 
     /// Track identity, same key as FavoritesStore.trackKey.
