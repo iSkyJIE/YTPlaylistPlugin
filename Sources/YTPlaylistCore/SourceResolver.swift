@@ -82,11 +82,17 @@ public struct ResolveAttempt: Sendable, Equatable {
 //     a positively-bad address counts as `.noResource` and the
 //     chain moves on.
 //   - Cross-platform companion: when every route for the track's
-//     own IDs fails, the catalogs are searched for the same
-//     recording on other platforms (`MusicMatching.sameRecording`)
-//     and those IDs are tried in turn — a QQ-only song can still
-//     play through a NetEase channel when its NetEase twin is
-//     found.
+//     own IDs fails, the catalogs for the platforms the track has
+//     NO id for are searched for the same recording
+//     (`MusicMatching.sameRecording`) and the IDs found are merged
+//     across catalogs — a QQ-only song can still play through a
+//     NetEase channel when its NetEase twin is found. The lookup
+//     runs beside the own channels (see `select`): it starts after
+//     `companionLookupDelay`, is capped at `companionLookupTimeout`,
+//     and is cancelled when the own channels answer — looked for
+//     only after they had all failed, there was no time left when
+//     they failed by timing out, and every song of a QQ Music or
+//     NetEase album was skipped in turn (Yingxia #2505).
 //
 // The resolver is an actor because it owns the mutable budget; all
 // of its state is Sendable, so it can be used from any task.
@@ -94,6 +100,15 @@ public struct ResolveAttempt: Sendable, Equatable {
 public actor SourceResolver {
     /// Overall budget for one selection, as in Yingxia.
     public static let selectionTimeout: TimeInterval = 15
+    /// How long the song's own channels have before the other
+    /// catalogs are searched for it: most answer well within it,
+    /// and a search for every song played or prepared is more than
+    /// the catalogs allow (Yingxia `MusicResolver.lookupDelay`,
+    /// `MusicResolution.swift:288-292`, #2662).
+    public static let companionLookupDelay: TimeInterval = 2.5
+    /// The companion lookup's own cap (Yingxia
+    /// `MusicResolution.swift:395`: `min(6, deadline - 1.5)`).
+    public static let companionLookupTimeout: TimeInterval = 6
     /// Routes in the first parallel wave. Yingxia's primaries
     /// count, read from the subscription listing — not a
     /// hardcoded 4, so a listing change is picked up
@@ -228,6 +243,37 @@ public actor SourceResolver {
         }
         var lastError: SourceError = .noResource
 
+        // Companion lookup, Yingxia `MusicResolver.select`
+        // (`MusicResolution.swift:383-400`): the other catalogs are
+        // searched beside the own channels, starting after
+        // `companionLookupDelay` (or at once when none is left to
+        // ask — here the waves below are that "left to ask"), capped
+        // at `min(6, deadline - 1.5)`, and cancelled when the own
+        // channels answer. A search for every song is more than the
+        // catalogs allow (#2662), so the task only searches after
+        // the delay, and the delay is spent sleeping — cancelled
+        // before it elapses when the own channels answer first.
+        let companionTask: Task<[MusicPlatform: String]?, Never>? = {
+            guard let track, !catalogs.isEmpty else { return nil }
+            return Task {
+                try? await Task.sleep(for: .seconds(Self.companionLookupDelay))
+                guard !Task.isCancelled else { return nil }
+                let timeout = max(0.5, min(Self.companionLookupTimeout, deadline.timeIntervalSinceNow - 1.5))
+                guard timeout >= 0.5 else { return nil }
+                return await withTaskGroup(of: [MusicPlatform: String]?.self) { group in
+                    group.addTask { await self.companionIDs(for: track, deadline: deadline) }
+                    group.addTask {
+                        try? await Task.sleep(for: .seconds(timeout))
+                        return nil
+                    }
+                    let first = await group.next() ?? nil
+                    group.cancelAll()
+                    return first
+                }
+            }
+        }()
+        defer { companionTask?.cancel() }
+
         // First wave: the first `primaries` routes in parallel,
         // first answer wins. The rest are cancelled on success.
         let firstWave = Array(usable.prefix(firstWaveSize))
@@ -257,9 +303,12 @@ public actor SourceResolver {
         }
 
         // Companion: the same recording on another platform, then
-        // its routes. Only runs when the track itself is known.
-        if let track, Date() <= deadline,
-           let companionIDs = await companionIDs(for: track, deadline: deadline) {
+        // its routes. The lookup already ran beside the own
+        // channels (above); only its result is awaited here, so a
+        // slow own channel cannot starve it of the budget
+        // (Yingxia #2505). Only runs when the track itself is known.
+        if Date() <= deadline,
+           let companionIDs = await companionTask?.value {
             var attemptedKeys = Set(usable.map { "\($0.route.provider)|\($0.route.platform.rawValue)" })
             for route in order {
                 if Date() > deadline { throw SourceError.timeout }
@@ -426,26 +475,42 @@ public actor SourceResolver {
     /// catalog for "<title> <artist>", take the first
     /// `sameRecording` hit's IDs. The query is built from the
     /// track itself — no hardcoded song IDs anywhere.
+    ///
+    /// Yingxia `MusicCompanionFinder.find`
+    /// (`MusicResolution.swift:748-771`): only the catalogs for
+    /// platforms the track has NO id for are searched — the track's
+    /// own catalog is never asked, so its own id can never come
+    /// back as the "companion". Matches merge across catalogs
+    /// (one catalog's twin adds NetEase, another's adds Kuwo) and
+    /// the result only counts when it adds a platform
+    /// (`wider.ids.count > track.ids.count`). The old code searched
+    /// every catalog and returned the first hit's ids at once, so
+    /// the home catalog usually answered first with the song
+    /// itself and the twin on the other platforms was never tried.
     private func companionIDs(
         for track: PlaylistTrack, deadline: Date
     ) async -> [MusicPlatform: String]? {
-        guard !catalogs.isEmpty else { return nil }
+        guard Date() <= deadline else { return nil }
+        let missing = catalogs.filter { track.allSongIDs[$0.platform] == nil }
+        guard !missing.isEmpty else { return nil }
         let query = [track.title, track.artist].compactMap { $0 }.joined(separator: " ")
         guard !query.isEmpty else { return nil }
-        let found = await withTaskGroup(of: [PlaylistTrack].self) { group in
-            for catalog in catalogs {
-                group.addTask { (try? await catalog.search(query, page: 1)) ?? [] }
+        let found = await withTaskGroup(of: (Int, [PlaylistTrack]).self) { group in
+            for (index, catalog) in missing.enumerated() {
+                group.addTask { (index, (try? await catalog.search(query, page: 1)) ?? []) }
             }
-            var all: [[PlaylistTrack]] = []
-            for await list in group { all.append(list) }
-            return all
+            var found: [Int: [PlaylistTrack]] = [:]
+            for await (index, list) in group { found[index] = list }
+            return found
         }
-        for list in found {
-            for candidate in list where MusicMatching.sameRecording(candidate, track) {
-                let ids = candidate.allSongIDs
-                if !ids.isEmpty { return ids }
+        var merged = track.allSongIDs
+        for index in missing.indices {
+            guard let list = found[index],
+                  let match = list.first(where: { MusicMatching.sameRecording($0, track) }) else { continue }
+            for (platform, id) in match.allSongIDs where merged[platform] == nil {
+                merged[platform] = id
             }
         }
-        return nil
+        return merged.count > track.allSongIDs.count ? merged : nil
     }
 }
