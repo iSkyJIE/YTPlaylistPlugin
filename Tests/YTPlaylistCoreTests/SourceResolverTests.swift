@@ -251,6 +251,53 @@ final class SourceResolverTests: XCTestCase {
         XCTAssertLessThan(elapsed, 1.0)
     }
 
+    func testTailRoutesRaceInParallel() async throws {
+        // (1.0.68) Every usable route races in one wave: the 8th
+        // route — past the old first-4 window — wins fast. The
+        // old first-4 + serial rest would have needed ~1.7 s
+        // here (0.4 s first wave, then three 0.4 s serial
+        // failures before the tail was even asked).
+        var providers: [any MusicStreamProvider] = []
+        var order: [MusicRoutes.Route] = []
+        for i in 1...7 {
+            providers.append(DelayedProvider(id: "r\(i)", platforms: [.qq], delayNanoseconds: 400_000_000, result: .failure(.noResource)))
+            order.append(MusicRoutes.Route(.qq, "r\(i)"))
+        }
+        providers.append(DelayedProvider(id: "tail", platforms: [.qq], delayNanoseconds: 50_000_000, result: .success(Self.stream("https://example.com/tail.mp3", provider: "tail"))))
+        order.append(MusicRoutes.Route(.qq, "tail"))
+        let resolver = SourceResolver(providers: providers, order: order)
+        let start = Date()
+        let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/tail.mp3")
+        XCTAssertEqual(stream.upstream, "tail")
+        XCTAssertLessThan(elapsed, 1.0)
+    }
+
+    func testParallelWaveEnforcesDeadline() async {
+        // (1.0.68) The wave's timer ends the selection at the
+        // deadline: one route that hangs 30 s must not hold the
+        // wave open — the selection throws .timeout after ~1 s
+        // (injected budget), not after the route answers.
+        let resolver = SourceResolver(
+            providers: [
+                DelayedProvider(id: "hang", platforms: [.qq], delayNanoseconds: 30_000_000_000, result: .failure(.noResource)),
+            ],
+            order: [MusicRoutes.Route(.qq, "hang")],
+            selectionTimeout: 1
+        )
+        let start = Date()
+        do {
+            _ = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
+            XCTFail("a hanging route must time out")
+        } catch let error as SourceError {
+            XCTAssertEqual(error, .timeout)
+        } catch {
+            XCTFail("wrong error type: \(error)")
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5.0)
+    }
+
     func testCompanionFindsOtherPlatformID() async throws {
         // QQ fails for this song; the NetEase catalog has the same
         // recording, so the NetEase channel resolves it.
