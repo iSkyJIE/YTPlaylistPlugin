@@ -48,14 +48,11 @@
 //     within 1.5pt of full size / viewDidAppear / 1s fallback),
 //     never after a fixed sleep. 1.0.25 built after a fixed
 //     0.25s sleep — mid-transition, at a half-way size.
-//   - The DBG readout stays ON (1.0.26): it is read by
-//     non-layout background GeometryReaders only. It never
-//     feeds layout — 1.0.25's root GeometryReader +
-//     containerSize state + explicit frames + passed sizes
-//     were themselves a deviation from Yingxia and did not
-//     control the layout on device (standard shifted ~+300pt
-//     right, glass left, studio right, all with a correct
-//     DBG container).
+//   - The 1.0.23 diagnostic readout (yellow DBG numbers
+//     on black, fed by background GeometryReaders) was
+//     removed in 1.0.40 (Jack 2026-12-08 15:58 HST: it was
+//     for testing and never left): Yingxia has no such
+//     readout, and the layout was proven on device.
 //   - Skins (glass / studio / turntable) live in
 //     MusicPlayerSkins.swift, ported the same way; this file
 //     keeps the standard page plus the shared subviews the
@@ -89,9 +86,6 @@ struct NowPlayingView: View {
     }
 
     @State private var panel: Panel = .none
-    @State private var showingLyricsEditor = false
-    @State private var showingLyricsTiming = false
-    @State private var showingSongInfo = false
     @State private var breathing = false
     @StateObject private var averageColor = CoverAverageColor()
     /// Yingxia's matched-geometry namespace for the cover:
@@ -116,47 +110,13 @@ struct NowPlayingView: View {
     /// Yingxia's `coversScreen` is true.
     private var coversScreen: Bool { true }
 
-    /// Temporary diagnostic readout (1.0.23, kept ON for
-    /// 1.0.26): the container's size and safe-area insets
-    /// and the cover placeholder's real size, read off a
-    /// screenshot. These are filled ONLY by non-layout
-    /// background GeometryReaders (see `body` and
-    /// `coverPlaceholder`) and NEVER feed layout — the
-    /// 1.0.25 root GeometryReader + containerSize state +
-    /// explicit frames + passed sizes were a deviation from
-    /// Yingxia that did not control the layout on device.
-    /// Remove once the layout is proven.
-    @State private var containerSize: CGSize?
-    @State private var safeInsets = EdgeInsets()
-    @State private var placeholderSize: CGSize?
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.horizontalSizeClass) private var inheritedHorizontal
-
-    /// Temporary 1.0.23 diagnostic readout: container size,
-    /// safe-area insets, size classes, the sideways decision
-    /// and the cover placeholder's real size, in yellow mono
-    /// on black at the top of the player (all four skins —
-    /// it sits on the root, above `content()`). Read it off
-    /// a screenshot; delete it once the layout is proven.
-    private var diagnosticsOverlay: some View {
-        let size = containerSize ?? .zero
-        let place = placeholderSize ?? .zero
-        let label: (UserInterfaceSizeClass?) -> String = {
-            switch $0 {
-            case .compact: return "c"
-            case .regular: return "r"
-            default: return "?"
-            }
-        }
-        return VStack(alignment: .leading, spacing: 2) {
-            Text("DBG \(Int(size.width))x\(Int(size.height)) safe L\(Int(safeInsets.leading)) R\(Int(safeInsets.trailing)) T\(Int(safeInsets.top)) B\(Int(safeInsets.bottom))")
-            Text("DBG V:\(label(verticalSizeClass)) H:\(label(inheritedHorizontal)) side:\(sideways ? "Y" : "N") x\(displayScale) place:\(Int(place.width))x\(Int(place.height))")
-        }
-        .font(.system(size: 11, weight: .bold, design: .monospaced))
-        .foregroundStyle(.yellow)
-        .padding(6)
-        .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
-    }
+    /// The 1.0.23 diagnostic readout and its feeding
+    /// GeometryReaders were removed in 1.0.40 (Jack
+    /// 2026-12-08 15:58 HST: testing-only numbers, never
+    /// to ship): Yingxia has no such readout. The state
+    /// and the background readers fed only the readout
+    /// and never fed layout, so removing them changes
+    /// nothing about the layout.
 
     var body: some View {
         // 1.0.26: Yingxia's page has NO root GeometryReader,
@@ -165,47 +125,19 @@ struct NowPlayingView: View {
         // (host-root fullScreenCover, see AlohaModule).
         // The 1.0.25 root GeometryReader + containerSize state
         // + explicit frames + passed sizes were a deviation
-        // that did not control the layout on device. The only
-        // GeometryReader left here is in `.background` below:
-        // it fills the DBG readout and never feeds layout.
+        // that did not control the layout on device.
+        // 1.0.40 removed the last background GeometryReader
+        // with the DBG readout: it fed only the readout.
+        // The three sheets the "..." menu opens (song info,
+        // lyrics editor, lyrics timing) live on
+        // `NowPlayingMoreMenu` itself now, not here: the menu
+        // is its own view and cannot reach this view's @State
+        // without a binding, and a binding would defeat the
+        // stability that keeps its scroll position (see there).
         content()
-        .background {
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear {
-                        containerSize = proxy.size
-                        safeInsets = proxy.safeAreaInsets
-                    }
-                    .onChange(of: proxy.size) { newSize in
-                        containerSize = newSize
-                        safeInsets = proxy.safeAreaInsets
-                    }
-            }
-        }
-        .overlay(alignment: .top) {
-            // Temporary 1.0.23 diagnostic readout (see the
-            // state above): the real numbers on screen, so a
-            // screenshot settles the container/safe-area
-            // question instead of another guessed layout.
-            diagnosticsOverlay
-                .padding(.top, 56)
-        }
         .preferredColorScheme(.dark)
         .foregroundStyle(.white)
         .interactiveDismissDisabled(player.presentedStyle == .turntable)
-        .sheet(isPresented: $showingLyricsEditor) {
-            if let track = player.currentTrack, let store = player.lyricsStore {
-                LyricsEditorView(store: store, track: track)
-            }
-        }
-        .sheet(isPresented: $showingLyricsTiming) {
-            if let store = player.lyricsStore {
-                LyricsTimeAdjustView(store: store)
-            }
-        }
-        .sheet(isPresented: $showingSongInfo) {
-            SongInfoSheet(player: player)
-        }
         .onAppear {
             averageColor.load(url: player.currentTrack?.coverURL)
             withAnimation(.easeInOut(duration: 6).repeatForever(autoreverses: true)) {
@@ -237,19 +169,13 @@ struct NowPlayingView: View {
             standardPage
         case .glass:
             // Yingxia passes the same `moreMenu` in with the skin's own label (17pt in 34pt).
-            GlassSkinView(player: player, menu: AnyView(moreMenu {
-                Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
-            }))
+            GlassSkinView(player: player, menu: moreMenu(labelStyle: .glass))
         case .studio:
             // Yingxia passes the same `moreMenu` in with the skin's own label (15pt in 36pt).
-            StudioSkinView(player: player, menu: AnyView(moreMenu {
-                Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
-            }))
+            StudioSkinView(player: player, menu: moreMenu(labelStyle: .studio))
         case .turntable:
             // Yingxia passes the same `moreMenu` in with the skin's own label (17pt in 40pt).
-            TurntableSkinView(player: player, menu: AnyView(moreMenu {
-                Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
-            }))
+            TurntableSkinView(player: player, menu: moreMenu(labelStyle: .turntable))
         }
     }
 
@@ -429,20 +355,13 @@ struct NowPlayingView: View {
     /// size can never drive the layout — 1.0.25 put the
     /// AsyncImage inside the box and the 16:9 intrinsic size
     /// drove it on device (place 490x274 / 530x297 /
-    /// 832x465 / 774x433). The background GeometryReader only
-    /// reports the slot's size for the DBG readout; it does
-    /// not affect layout.
+    /// 832x465 / 774x433). The background GeometryReader
+    /// that used to report the slot's size for the DBG
+    /// readout was removed with it in 1.0.40.
     private var coverPlaceholder: some View {
         Color.clear
             .aspectRatio(1, contentMode: .fit)
             .matchedGeometryEffect(id: "cover", in: cover)
-            .background {
-                GeometryReader { proxy in
-                    Color.clear
-                        .onAppear { placeholderSize = proxy.size }
-                        .onChange(of: proxy.size) { newSize in placeholderSize = newSize }
-                }
-            }
     }
 
     /// Yingxia's `artwork(music)`: the cover, drawn once over
@@ -546,153 +465,30 @@ struct NowPlayingView: View {
             }
             .disabled(player.currentTrack == nil)
             .accessibilityLabel(L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"))
-            moreMenu {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: compact ? 20 : 22, weight: .bold))
-                    .frame(width: 40, height: 40)
-                    .background(.white.opacity(0.16), in: Circle())
-                    // Yingxia makes the whole round button
-                    // tappable with an explicit content shape.
-                    .contentShape(.rect)
-            }
+            moreMenu(labelStyle: .standard(compact: compact))
         }
         .padding(.bottom, compact ? 14 : 0)
     }
 
-    /// Yingxia's `moreMenu(music)`: ONE menu for every skin — the standard page uses it inline here, and the
-    /// glass, studio and turntable skins take it passed in (1.0.34: the three skins used to carry their own
-    /// short menus — glass 4 items, studio like/stop only, turntable 4 items — so options were missing
-    /// there, Jack 2026-12-08 13:37 HST). Each skin keeps only its own "..." button look (Yingxia's sizes).
-    private func moreMenu<Label: View>(@ViewBuilder label: () -> Label) -> some View {
-        Menu {
-            moreMenuContent
-        } label: {
-            label()
-        }
-        .accessibilityLabel(L.string("player.more"))
-    }
-
-    /// The "..." menu: like, song info, add to playlist, view
-    /// artist / album, play MV, choose lyrics, lyric timing
-    /// (synced lyrics only), simplified/traditional (Chinese
-    /// lyrics only), open in video player, download, repeat
-    /// picker, style picker, sleep timer, stop (red).
-    @ViewBuilder
-    private var moreMenuContent: some View {
-        if let track = player.currentTrack {
-            Button {
-                player.toggleLikeCurrentTrack()
-            } label: {
-                Label(
-                    L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"),
-                    systemImage: player.isCurrentTrackLiked ? "heart.fill" : "heart")
-            }
-            Button {
-                showingSongInfo = true
-            } label: {
-                Label(L.string("nowplaying.menu.songInfo"), systemImage: "info.circle")
-            }
-            if let addToPlaylist = player.onAddToPlaylist {
-                Button {
-                    addToPlaylist(track)
-                } label: {
-                    Label(L.string("nowplaying.menu.addToPlaylist"), systemImage: "plus")
-                }
-            }
-            if let viewArtist = player.onViewArtist {
-                Button {
-                    viewArtist(track)
-                } label: {
-                    Label(L.string("nowplaying.menu.viewArtist"), systemImage: "person")
-                }
-            }
-            if let viewAlbum = player.onViewAlbum {
-                Button {
-                    viewAlbum(track)
-                } label: {
-                    Label(L.string("nowplaying.menu.viewAlbum"), systemImage: "square.stack")
-                }
-            }
-            if player.showsMVAction {
-                Button {
-                    player.openMusicVideo()
-                } label: {
-                    Label(L.string("nowplaying.playMV"), systemImage: "music.note.tv")
-                }
-                .disabled(player.isResolving)
-            }
-            if player.lyricsStore != nil {
-                Button {
-                    showingLyricsEditor = true
-                } label: {
-                    Label(L.string("nowplaying.chooseLyrics"), systemImage: "text.quote")
-                }
-                if player.lyricsStore?.hasSyncedLyrics == true {
-                    Button {
-                        showingLyricsTiming = true
-                    } label: {
-                        Label(L.string("nowplaying.lyricsTime"), systemImage: "timer")
-                    }
-                }
-                if player.lyricsStore?.lyricsContainChinese == true {
-                    Button {
-                        player.lyricsStore?.useSimplifiedChinese.toggle()
-                    } label: {
-                        Label(L.string("nowplaying.convertScript"), systemImage: "character.book.closed")
-                    }
-                }
-            }
-            if player.showsVideoAction {
-                Button {
-                    player.openVideoPlayer()
-                } label: {
-                    Label(L.string("nowplaying.menu.openInVideoPlayer"), systemImage: "play.rectangle")
-                }
-                .disabled(player.isResolving)
-            }
-            Button {
-                Task { await player.download(track: track) }
-            } label: {
-                Label(L.string("nowplaying.menu.download"), systemImage: "arrow.down.circle")
-            }
-            .disabled(player.isDownloading)
-            Picker(L.string("nowplaying.menu.repeat"), selection: Binding(
-                get: { player.queue?.repeatMode ?? .off },
-                set: { player.setRepeatMode($0) }
-            )) {
-                Text(L.string("nowplaying.repeat.off")).tag(RepeatMode.off)
-                Text(L.string("nowplaying.repeat.all")).tag(RepeatMode.all)
-                Text(L.string("nowplaying.repeat.one")).tag(RepeatMode.one)
-            }
-            Picker(L.string("nowplaying.menu.playerStyle"), selection: Binding(
-                get: { player.presentedStyle },
-                set: { player.setPlayerStyle($0) }
-            )) {
-                ForEach(PlayerStyle.allCases, id: \.self) { style in
-                    Text(playerStyleName(style)).tag(style)
-                }
-            }
-            Menu(L.string("nowplaying.menu.sleepTimer")) {
-                Button(L.string("nowplaying.sleep.15")) { player.setSleepTimer(minutes: 15) }
-                Button(L.string("nowplaying.sleep.30")) { player.setSleepTimer(minutes: 30) }
-                Button(L.string("nowplaying.sleep.60")) { player.setSleepTimer(minutes: 60) }
-                Button(L.string("nowplaying.sleep.off")) { player.setSleepTimer(minutes: nil) }
-            }
-            Button(role: .destructive) {
-                player.stop()
-            } label: {
-                Label(L.string("player.stop"), systemImage: "xmark")
-            }
-        }
-    }
-
-    private func playerStyleName(_ style: PlayerStyle) -> String {
-        switch style {
-        case .standard: return L.string("settings.playerStyle.standard")
-        case .glass: return L.string("settings.playerStyle.glass")
-        case .studio: return L.string("settings.playerStyle.studio")
-        case .turntable: return L.string("settings.playerStyle.turntable")
-        }
+    /// Build the "..." menu for a skin: snapshots of everything
+    /// the menu shows, taken now (see `NowPlayingMoreMenu`).
+    private func moreMenu(labelStyle: NowPlayingMoreMenu.LabelStyle) -> NowPlayingMoreMenu {
+        NowPlayingMoreMenu(
+            player: player,
+            track: player.currentTrack,
+            isLiked: player.isCurrentTrackLiked,
+            hasAddToPlaylist: player.onAddToPlaylist != nil,
+            hasViewArtist: player.onViewArtist != nil,
+            hasViewAlbum: player.onViewAlbum != nil,
+            hasLyricsStore: player.lyricsStore != nil,
+            hasSyncedLyrics: player.lyricsStore?.hasSyncedLyrics == true,
+            lyricsContainChinese: player.lyricsStore?.lyricsContainChinese == true,
+            isResolving: player.isResolving,
+            isDownloading: player.isDownloading,
+            repeatMode: player.queue?.repeatMode ?? .off,
+            presentedStyle: player.presentedStyle,
+            labelStyle: labelStyle
+        )
     }
 
     // MARK: - Status row
@@ -1672,5 +1468,253 @@ struct PlayerLayerView: UIViewRepresentable {
     final class PlayerVideoView: UIView {
         override static var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+}
+
+// MARK: - The "..." menu (Yingxia `moreMenu`, one menu for every skin)
+
+/// Yingxia's `moreMenu(music)` (`MusicNowPlayingScreen.swift:292`): ONE menu for every skin — the standard
+/// page uses it inline, and the glass, studio and turntable skins take it passed in (1.0.34: the three skins
+/// used to carry their own short menus — glass 4 items, studio like/stop only, turntable 4 items — so options
+/// were missing there, Jack 2026-12-08 13:37 HST). Each skin keeps only its own "..." button look (Yingxia's
+/// sizes: standard 20/22pt in a 40pt white-0.16 circle, glass 17pt in 34pt, studio 15pt in 36pt, turntable
+/// 17pt in 40pt).
+///
+/// WHY this is its own view, not a helper on `NowPlayingView` (1.0.40): the menu used to be built inline in
+/// this view's body, and that body re-evaluates twice a second while a song plays — the player's 0.5s time
+/// observer publishes `currentTime` / `duration` / `isPlaying` on every tick (`PlayerViewModel:243`), and an
+/// `ObservableObject` publish re-runs the WHOLE body, menu content included. Every re-evaluation rebuilt the
+/// underlying UIMenu, so the menu's scroll position reset to the top on every tick: Jack 2026-12-08 16:08 HST,
+/// "播放器界面的更多列表不能滚动，一滚动就会自动回列表顶部". Yingxia never rebuilds it: its session is
+/// `@Observable` (`MusicPlaybackSession.swift:14`), so only views that actually read `position` re-render on
+/// ticks — the menu content, which reads only the track and its flags, never does.
+///
+/// This view therefore takes NO observed object: only the player reference (for actions, never observed) plus
+/// value snapshots of everything the menu shows. Across playback ticks none of them change, so SwiftUI sees
+/// an identical view value and never re-runs this body — the UIMenu is built once and keeps its scroll
+/// position. It re-runs only when a snapshot really changes (new track, like toggled, repeat/style changed,
+/// lyrics loaded), which is exactly when the menu should update. No closures or bindings are stored: a fresh
+/// closure on every parent evaluation would count as "changed" and defeat the stability. The three sheets the
+/// menu opens live here as `@State` for the same reason — the parent's `@State` cannot be reached without a
+/// binding. (The plugin still targets iOS 16, so Yingxia's `@Observable` session itself cannot be ported.)
+struct NowPlayingMoreMenu: View {
+    /// The player, for actions only — deliberately NOT `@ObservedObject`: observing it would re-run this
+    /// body on every 0.5s playback tick, which is the bug.
+    let player: PlayerViewModel
+    /// Everything the menu shows, snapshotted by the parent when it builds this view.
+    let track: PlaylistTrack?
+    let isLiked: Bool
+    let hasAddToPlaylist: Bool
+    let hasViewArtist: Bool
+    let hasViewAlbum: Bool
+    let hasLyricsStore: Bool
+    let hasSyncedLyrics: Bool
+    let lyricsContainChinese: Bool
+    let isResolving: Bool
+    let isDownloading: Bool
+    let repeatMode: RepeatMode
+    let presentedStyle: PlayerStyle
+    let labelStyle: LabelStyle
+
+    @State private var showingSongInfo = false
+    @State private var showingLyricsEditor = false
+    @State private var showingLyricsTiming = false
+
+    /// The skin's own "..." button look (Yingxia's sizes).
+    enum LabelStyle: Equatable {
+        /// Standard: 20pt when a panel is open, 22pt otherwise, in a 40pt white-0.16 circle.
+        case standard(compact: Bool)
+        /// Glass: 17pt (the skin frames it 34pt).
+        case glass
+        /// Studio: 15pt (the skin frames it 36pt).
+        case studio
+        /// Turntable: 17pt (the skin frames it 40pt).
+        case turntable
+    }
+
+    var body: some View {
+        Menu {
+            content
+        } label: {
+            label
+        }
+        .accessibilityLabel(L.string("player.more"))
+        .sheet(isPresented: $showingLyricsEditor) {
+            if let track, let store = player.lyricsStore {
+                LyricsEditorView(store: store, track: track)
+            }
+        }
+        .sheet(isPresented: $showingLyricsTiming) {
+            if let store = player.lyricsStore {
+                LyricsTimeAdjustView(store: store)
+            }
+        }
+        .sheet(isPresented: $showingSongInfo) {
+            SongInfoSheet(player: player)
+        }
+    }
+
+    @ViewBuilder
+    private var label: some View {
+        switch labelStyle {
+        case .standard(let compact):
+            Image(systemName: "ellipsis")
+                .font(.system(size: compact ? 20 : 22, weight: .bold))
+                .frame(width: 40, height: 40)
+                .background(.white.opacity(0.16), in: Circle())
+                // Yingxia makes the whole round button
+                // tappable with an explicit content shape.
+                .contentShape(.rect)
+        case .glass:
+            Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
+        case .studio:
+            Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
+        case .turntable:
+            Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
+        }
+    }
+
+    /// The "..." menu: like, song info, add to playlist, view
+    /// artist / album, play MV, choose lyrics, lyric timing
+    /// (synced lyrics only), simplified/traditional (Chinese
+    /// lyrics only), open in video player, download, repeat
+    /// picker, style picker, sleep timer, stop (red).
+    @ViewBuilder
+    private var content: some View {
+        if let track {
+            Button {
+                player.toggleLikeCurrentTrack()
+            } label: {
+                Label(
+                    L.string(isLiked ? "favorites.unlike" : "favorites.like"),
+                    systemImage: isLiked ? "heart.fill" : "heart")
+            }
+            Button {
+                showingSongInfo = true
+            } label: {
+                Label(L.string("nowplaying.menu.songInfo"), systemImage: "info.circle")
+            }
+            if hasAddToPlaylist, let addToPlaylist = player.onAddToPlaylist {
+                Button {
+                    addToPlaylist(track)
+                } label: {
+                    Label(L.string("nowplaying.menu.addToPlaylist"), systemImage: "plus")
+                }
+            }
+            if hasViewArtist, let viewArtist = player.onViewArtist {
+                Button {
+                    viewArtist(track)
+                } label: {
+                    Label(L.string("nowplaying.menu.viewArtist"), systemImage: "person")
+                }
+            }
+            if hasViewAlbum, let viewAlbum = player.onViewAlbum {
+                Button {
+                    viewAlbum(track)
+                } label: {
+                    Label(L.string("nowplaying.menu.viewAlbum"), systemImage: "square.stack")
+                }
+            }
+            if showsMVAction {
+                Button {
+                    player.openMusicVideo()
+                } label: {
+                    Label(L.string("nowplaying.playMV"), systemImage: "music.note.tv")
+                }
+                .disabled(isResolving)
+            }
+            if hasLyricsStore {
+                // (1.0.40) This opens the per-track lyric editor, not Yingxia's "Choose Lyrics…"
+                // candidate picker (`MusicLyricsPicker`) — the plugin has no candidate picker (see the
+                // 1.0.40 gap note), so the item carries the editor's own title, not the picker's label.
+                Button {
+                    showingLyricsEditor = true
+                } label: {
+                    Label(L.string("lyrics.editorTitle"), systemImage: "text.quote")
+                }
+                if hasSyncedLyrics {
+                    Button {
+                        showingLyricsTiming = true
+                    } label: {
+                        Label(L.string("nowplaying.lyricsTime"), systemImage: "timer")
+                    }
+                }
+                if lyricsContainChinese {
+                    Button {
+                        player.lyricsStore?.useSimplifiedChinese.toggle()
+                    } label: {
+                        Label(L.string("nowplaying.convertScript"), systemImage: "character.book.closed")
+                    }
+                }
+            }
+            if showsVideoAction {
+                Button {
+                    player.openVideoPlayer()
+                } label: {
+                    Label(L.string("nowplaying.menu.openInVideoPlayer"), systemImage: "play.rectangle")
+                }
+                .disabled(isResolving)
+            }
+            Button {
+                Task { await player.download(track: track) }
+            } label: {
+                Label(L.string("nowplaying.menu.download"), systemImage: "arrow.down.circle")
+            }
+            .disabled(isDownloading)
+            Picker(L.string("nowplaying.menu.repeat"), selection: Binding(
+                get: { repeatMode },
+                set: { player.setRepeatMode($0) }
+            )) {
+                Text(L.string("nowplaying.repeat.off")).tag(RepeatMode.off)
+                Text(L.string("nowplaying.repeat.all")).tag(RepeatMode.all)
+                Text(L.string("nowplaying.repeat.one")).tag(RepeatMode.one)
+            }
+            Picker(L.string("nowplaying.menu.playerStyle"), selection: Binding(
+                get: { presentedStyle },
+                set: { player.setPlayerStyle($0) }
+            )) {
+                ForEach(PlayerStyle.allCases, id: \.self) { style in
+                    Text(playerStyleName(style)).tag(style)
+                }
+            }
+            Menu(L.string("nowplaying.menu.sleepTimer")) {
+                Button(L.string("nowplaying.sleep.15")) { player.setSleepTimer(minutes: 15) }
+                Button(L.string("nowplaying.sleep.30")) { player.setSleepTimer(minutes: 30) }
+                Button(L.string("nowplaying.sleep.60")) { player.setSleepTimer(minutes: 60) }
+                Button(L.string("nowplaying.sleep.off")) { player.setSleepTimer(minutes: nil) }
+            }
+            Button(role: .destructive) {
+                player.stop()
+            } label: {
+                Label(L.string("player.stop"), systemImage: "xmark")
+            }
+        }
+    }
+
+    /// Whether the "Play MV" action applies to the current track: sourced tracks are audio-only, so their
+    /// video is the artist's music video found on YouTube — the same rule as `PlayerViewModel.showsMVAction`
+    /// (PlayerViewModel.swift:959), read from the snapshotted track.
+    private var showsMVAction: Bool {
+        guard let track else { return false }
+        switch track.effectiveSource {
+        case .qq, .netease, .kuwo, .migu, .ext: return true
+        case .youtube, .spotify: return false
+        }
+    }
+
+    /// Whether the "Open in Video Player" action applies: YouTube / Spotify tracks already have their own
+    /// video — the same rule as `PlayerViewModel.showsVideoAction` (PlayerViewModel.swift:949).
+    private var showsVideoAction: Bool {
+        guard let track else { return false }
+        return track.effectiveSource == .youtube || track.effectiveSource == .spotify
+    }
+
+    private func playerStyleName(_ style: PlayerStyle) -> String {
+        switch style {
+        case .standard: return L.string("settings.playerStyle.standard")
+        case .glass: return L.string("settings.playerStyle.glass")
+        case .studio: return L.string("settings.playerStyle.studio")
+        case .turntable: return L.string("settings.playerStyle.turntable")
+        }
     }
 }

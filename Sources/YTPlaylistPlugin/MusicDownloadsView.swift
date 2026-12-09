@@ -4,13 +4,11 @@ import UIKit
 // MARK: - Downloads (1.0.9)
 //
 // The downloaded tracks, from the downloads store (model layer).
-// Each row shows a cover placeholder, title, artist, size and
-// date, with an export button. Swipe to delete. Tapping a row
-// plays the local file through `player.playLocalFile`; the
-// export button shares the file instead.
-// playing it; the footer says so. Once the player adds
-// `playLocalFile`, the tap should play and the export stays on
-// the button.
+// Each row is Yingxia's `MusicTrackRow` (`MusicView.swift:473`):
+// 48pt placeholder art, title, artist, activity mark, liked
+// heart, duration; export lives in the row's menu. Swipe to
+// delete. Tapping a row plays the local file through
+// `player.playLocalFile`; the footer says so.
 
 struct MusicDownloadsView: View {
     @ObservedObject var downloadsStore: DownloadsStore
@@ -18,19 +16,16 @@ struct MusicDownloadsView: View {
     /// `playLocalFile(url:track:)`, the row tap plays through it
     /// instead of exporting. Not used yet — see the file header.
     @ObservedObject var player: PlayerViewModel
+    /// For the theme accent and the per-row liked check (1.0.40).
+    @ObservedObject var viewModel: AlohaViewModel
     @State private var shareURL: URL?
     @State private var showShare = false
 
-    init(downloadsStore: DownloadsStore, player: PlayerViewModel) {
+    init(downloadsStore: DownloadsStore, player: PlayerViewModel, viewModel: AlohaViewModel) {
         self.downloadsStore = downloadsStore
         self.player = player
+        self.viewModel = viewModel
     }
-
-    private static let sizeFormatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        return formatter
-    }()
 
     var body: some View {
         List {
@@ -38,49 +33,77 @@ struct MusicDownloadsView: View {
                 Section {
                     Text(L.string("downloads.empty"))
                         .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             } else {
                 Section {
                     ForEach(downloadsStore.tracks) { track in
-                        HStack(spacing: 12) {
+                        // Yingxia `MusicTrackRow` (`MusicView.swift:473`): HStack gap 14, 48pt art, VStack
+                        // spacing 3, title `.headline` (theme accent when current), subtitle `.subheadline`
+                        // secondary, activity mark, heart when liked, duration `.subheadline` monospaced
+                        // with a hidden "00:00", row `.padding(.vertical, 6)`; export lives in the row's
+                        // menu, as in Yingxia. (1.0.40: the size · date third line and the visible share
+                        // button were invented; the downloaded file has no album, so the subtitle is the
+                        // artist alone.)
+                        let isCurrent = player.currentTrack?.videoId == track.id
+                        HStack(spacing: 14) {
                             Image(systemName: "music.note")
                                 .frame(width: 48, height: 48)
                                 .background(Color.secondary.opacity(0.2))
                                 .clipShape(RoundedRectangle(cornerRadius: 6))
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 3) {
                                 Text(track.title)
-                                    .font(.subheadline)
+                                    .font(.headline)
+                                    .foregroundStyle(isCurrent ? player.themeAccent : .primary)
                                     .lineLimit(1)
                                 Text(track.displayArtist ?? L.string("player.unknownArtist"))
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                Text("\(Self.sizeFormatter.string(fromByteCount: Int64(track.size))) · \(track.date.formatted(date: .abbreviated, time: .omitted))")
-                                    .font(.footnote)
+                                    .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
-                            Spacer()
+                            Spacer(minLength: 8)
+                            if isCurrent {
+                                Group {
+                                    if player.isResolving {
+                                        ProgressView()
+                                    } else if player.isPlaying {
+                                        Image(systemName: "waveform")
+                                            .foregroundStyle(player.themeAccent)
+                                    } else {
+                                        Image(systemName: "speaker.wave.2.fill")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .frame(width: 24, height: 24)
+                            }
+                            if viewModel.isLikedSync(track: PlaylistTrack(videoId: track.id, title: track.title, artist: track.artist, durationSeconds: track.duration)) {
+                                Image(systemName: "heart.fill")
+                                    .font(.system(size: 24, weight: .semibold))
+                                    // Yingxia `Brand.rose` (App/GlassKit.swift:613), fixed across themes.
+                                    .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42))
+                                    .accessibilityHidden(true)
+                            }
                             if let duration = track.duration {
-                                Text(formatTrackDuration(duration))
-                                    .font(.footnote.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                                ZStack(alignment: .trailing) {
+                                    Text("00:00").hidden()
+                                    Text(formatTrackDuration(duration))
+                                }
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
                             }
-                            Button {
-                                share(track)
-                            } label: {
-                                Image(systemName: "square.and.arrow.up")
-                                    .frame(width: 36, height: 36)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(L.string("downloads.export"))
                         }
+                        .padding(.vertical, 6)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             play(track)
+                        }
+                        .contextMenu {
+                            Button {
+                                share(track)
+                            } label: {
+                                Label(L.string("downloads.export"), systemImage: "square.and.arrow.up")
+                            }
                         }
                     }
                     .onDelete { offsets in
@@ -90,18 +113,21 @@ struct MusicDownloadsView: View {
                         }
                         downloadsStore.refresh()
                     }
+                    // (1.0.40) Rows sit on the theme canvas: the
+                    // background/separator modifiers live ON the
+                    // ForEach, never on the Section or the List —
+                    // the 1.0.39 round put them on the Section
+                    // and CI plugin-ios rejected them (Build
+                    // #255). Yingxia's downloads page is a
+                    // ScrollView + LazyVStack on the canvas
+                    // (`MusicDownloadsView`,
+                    // MusicDownloadsView.swift:20 `.screenBackdrop()`,
+                    // list at :54), rows with no separators.
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 } footer: {
                     Text(L.string("downloads.localPlayNote"))
                 }
-                // (1.0.39) Rows sit on the theme canvas: this
-                // Section clears its rows and hides their
-                // separators. Yingxia's downloads page is a
-                // ScrollView + LazyVStack on the canvas
-                // (`MusicDownloadsView`,
-                // MusicDownloadsView.swift:20 `.screenBackdrop()`,
-                // list at :54), rows with no separators.
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             }
         }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
@@ -113,9 +139,12 @@ struct MusicDownloadsView: View {
         // canvas to the whole page. (1.0.39) The 1.0.37 round
         // put `.listRowBackground(Color.clear)` on the List
         // itself; that never reaches the rows — the modifier
-        // belongs on the row, here each Section — so on device
-        // the rows still rendered as a white box with hairline
-        // separators (Jack 2026-12-08 15:39 HST).
+        // belongs on the row — so on device the rows still
+        // rendered as a white box with hairline separators
+        // (Jack 2026-12-08 15:39 HST). (1.0.40) The 1.0.39 fix
+        // put the modifiers on the Section instead; CI
+        // plugin-ios rejected that (Build #255), so they now
+        // sit on each row / ForEach.
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

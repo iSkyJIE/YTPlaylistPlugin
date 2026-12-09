@@ -142,6 +142,21 @@ final class AlohaViewModel: ObservableObject {
         player.$currentTrack.sink { [weak self] _ in
             self?.objectWillChange.send()
         }.store(in: &cancellables)
+        // Forward recent-search changes (1.0.40): the home
+        // chips and the search page read
+        // `recentSearches.queries`, but both observe this
+        // view model, not the store — the same gap as the
+        // 1.0.35 theme and 1.0.36 continue-card fixes. Without
+        // this, 清空 clears the data (the chips come back
+        // empty after a restart) but never redraws the home,
+        // so the chips stay on screen (Jack 2026-12-08
+        // 16:01 HST: 清空键没有作用). Yingxia's Clear sets
+        // view state (`historyData = Data()`, MusicView
+        // `recentSearches`), so its view redraws; here the
+        // forwarding is the equivalent.
+        recentSearches.objectWillChange.sink { [weak self] in
+            self?.objectWillChange.send()
+        }.store(in: &cancellables)
         // Refresh the channel subscription in the background (the
         // bundled snapshot covers the offline case).
         Task { await subscription.refresh() }
@@ -279,7 +294,7 @@ final class AlohaViewModel: ObservableObject {
         guard !favorites.tracks.isEmpty else { return }
         let playlist = SavedPlaylist(
             playlistId: "favorites",
-            title: L.string("favorites.title"),
+            title: L.string("home.likedSongs"),
             sourceInput: "",
             isComplete: true,
             tracks: favorites.tracks,
@@ -872,11 +887,10 @@ struct AlohaHomeView: View {
         case .likedSongs:
             if !viewModel.favorites.tracks.isEmpty {
                 NavigationLink {
-                    FavoritesView(viewModel: viewModel)
+                    LikedSongsView(viewModel: viewModel)
                 } label: {
                     homeLinkRow(
-                        systemImage: "heart.fill",
-                        gradient: [Color.pink, Color.red],
+                        glyph: SectionGlyph(icon: "heart.fill", tint: Self.favoritesRose),
                         title: L.string("home.likedSongs"),
                         subtitle: String(format: L.string("home.likedSongsCount"), viewModel.favorites.tracks.count)
                     )
@@ -886,11 +900,10 @@ struct AlohaHomeView: View {
         case .likedCollections:
             if !viewModel.favorites.collections.isEmpty {
                 NavigationLink {
-                    FavoritesView(viewModel: viewModel)
+                    LikedCollectionsView(viewModel: viewModel)
                 } label: {
                     homeLinkRow(
-                        systemImage: "square.stack.fill",
-                        gradient: [Color.pink, Color.red],
+                        glyph: likedCollectionsGlyph,
                         title: L.string("home.likedCollections"),
                         subtitle: String(format: L.string("home.likedCollectionsCount"), viewModel.favorites.collections.count)
                     )
@@ -904,13 +917,12 @@ struct AlohaHomeView: View {
         case .downloads:
             if downloadsStore.hasDownloads {
                 NavigationLink {
-                    MusicDownloadsView(downloadsStore: viewModel.downloadsStore, player: viewModel.player)
+                    MusicDownloadsView(downloadsStore: viewModel.downloadsStore, player: viewModel.player, viewModel: viewModel)
                 } label: {
                     homeLinkRow(
-                        systemImage: "arrow.down.to.line",
-                        gradient: [Color.blue, Color.teal],
+                        glyph: SectionGlyph(icon: "arrow.down.circle.fill", tint: viewModel.settingsStore.settings.themeTeal),
                         title: L.string("home.downloads"),
-                        subtitle: String(format: L.string("home.tracksCount"), downloadsStore.tracks.count)
+                        subtitle: downloadsSubtitle
                     )
                 }
                 .buttonStyle(.plain)
@@ -1000,29 +1012,81 @@ struct AlohaHomeView: View {
         }
     }
 
-    /// A link row: coloured gradient square with a white icon,
-    /// title + subtitle, chevron.
-    private func homeLinkRow(systemImage: String, gradient: [Color], title: String, subtitle: String) -> some View {
-        HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 10)
-                .fill(LinearGradient(colors: gradient, startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: 44, height: 44)
-                .overlay {
-                    Image(systemName: systemImage)
-                        .foregroundStyle(.white)
-                }
-            VStack(alignment: .leading, spacing: 2) {
+    /// Yingxia `Brand.rose` (App/GlassKit.swift:613): the
+    /// favorites glyph tint, fixed across themes.
+    private static let favoritesRose = Color(red: 0.95, green: 0.38, blue: 0.42)
+
+    /// The downloads subtitle (Yingxia `MusicDownloadsLink.
+    /// details`, App/MusicDownloadsView.swift): "%lld songs",
+    /// plus the total size when there is one, joined with
+    /// " · ". Yingxia also appends "%lld caching" while
+    /// downloads are running; this plugin's store holds
+    /// finished files only, so there is no caching part.
+    private var downloadsSubtitle: String {
+        var parts = [String(format: L.string("home.tracksCount"), downloadsStore.tracks.count)]
+        let totalSize = downloadsStore.tracks.reduce(Int64(0)) { $0 + $1.size }
+        if totalSize > 0 { parts.append(Self.sizeFormatter.string(fromByteCount: totalSize)) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Byte count in file style (Yingxia
+    /// `DownloadFormat.size`): same formatter as the
+    /// downloads page.
+    private static let sizeFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
+    /// The liked-collections tile (Yingxia
+    /// `MusicLikedCollectionsLink`, App/MusicView.swift:705):
+    /// `square.stack.fill`, white, size art*0.42, semibold,
+    /// on a `Brand.rose.gradient` squircle, corner radius
+    /// art*0.3 — the collections link does NOT use
+    /// `SectionGlyph` (only the songs link does).
+    private var likedCollectionsGlyph: some View {
+        Image(systemName: "square.stack.fill")
+            .font(.system(size: 48 * 0.42, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 48, height: 48)
+            .background(Self.favoritesRose.gradient, in: RoundedRectangle(cornerRadius: 48 * 0.3, style: .continuous))
+            .accessibilityHidden(true)
+    }
+
+    /// A home link row (Yingxia `MusicLikedLink` /
+    /// `MusicLikedCollectionsLink` / `MusicDownloadsLink`,
+    /// App/MusicView.swift:972, :705 and
+    /// App/MusicDownloadsView.swift:442): the glyph, title
+    /// `.headline`, subtitle `.subheadline` +
+    /// `.monospacedDigit()`, chevron `.subheadline`
+    /// semibold + `.tertiary`, vertical padding 6. The
+    /// 1.0.12–1.0.39 version was self-drawn (44pt tile,
+    /// corner radius 10, invented pink→red / blue→teal
+    /// gradients, `.subheadline` title, `.footnote`
+    /// subtitle, `.secondary` chevron) — Jack 2026-12-08
+    /// 15:48/15:54 HST. The NavigationLink around the row
+    /// already carries `.buttonStyle(.plain)`, which IS
+    /// Yingxia's `glassRow()` on iOS (see GlassKit).
+    private func homeLinkRow<Glyph: View>(glyph: Glyph, title: String, subtitle: String) -> some View {
+        HStack(spacing: 14) {
+            glyph
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.headline)
+                    .lineLimit(1)
+                    .foregroundStyle(.primary)
                 Text(subtitle)
-                    .font(.footnote)
+                    .font(.subheadline)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            Spacer()
+            Spacer(minLength: 8)
             Image(systemName: "chevron.right")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.tertiary)
         }
+        .padding(.vertical, 6)
         .contentShape(Rectangle())
     }
 
@@ -1035,22 +1099,22 @@ struct AlohaHomeView: View {
         return Button {
             viewModel.playHistoryEntry(entry)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 14) {
                 if let cover = track.coverURL {
                     AsyncImage(url: cover) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
                         Color.secondary.opacity(0.2)
                     }
-                    .frame(width: 67, height: 67)
+                    .frame(width: 48 * 1.4, height: 48 * 1.4)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 } else {
                     Image(systemName: "music.note")
-                        .frame(width: 67, height: 67)
+                        .frame(width: 48 * 1.4, height: 48 * 1.4)
                         .background(Color.secondary.opacity(0.2))
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 4) {
                     // Yingxia `MusicContinueCard`: the caption and
                     // the play mark both take the theme accent
                     // (`Brand.accent`) — never a fixed purple, so
@@ -1068,9 +1132,9 @@ struct AlohaHomeView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 Image(systemName: "play.circle.fill")
-                    .font(.system(size: 29))
+                    .font(.system(size: 48 * 0.6))
                     .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
             }
             .padding(14)
@@ -1081,18 +1145,21 @@ struct AlohaHomeView: View {
 
     /// "最近播放": title row with a Clear button, up to 20 rows,
     /// a "View all" row past 20 (the store caps at 50), per-row
-    /// long-press delete.
+    /// long-press delete. Yingxia's home history (`MusicView.swift:400-433`): `SectionHeader` title,
+    /// Clear `.controlButton()`, header `.padding(.bottom, 8)`, rows are `MusicTrackRow`s, "See All"
+    /// past 20 (here `>= 20`: the home list is capped at 20, so `> 20` would never show).
     private var recentSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text(L.string("history.title"))
-                    .font(.title3.bold())
+                    .font(.title2.bold())
                 Spacer()
                 Button(L.string("home.clear")) {
                     Task { await viewModel.clearHistory() }
                 }
                 .buttonStyle(GlassButtonStyle())
             }
+            .padding(.bottom, 8)
             ForEach(viewModel.recentHistory, id: \.track) { entry in
                 historyRow(entry)
                     .contentShape(Rectangle())
@@ -1111,23 +1178,30 @@ struct AlohaHomeView: View {
                 Button {
                     showAllHistory = true
                 } label: {
-                    HStack {
+                    HStack(spacing: 14) {
                         Text(L.string("home.viewAll"))
-                            .font(.subheadline)
-                        Spacer()
+                            .font(.headline)
+                        Spacer(minLength: 8)
                         Image(systemName: "chevron.right")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.tertiary)
                     }
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
     }
 
+    /// Yingxia `MusicTrackRow` (`MusicView.swift:473`): HStack gap 14, 48pt art, VStack spacing 3, title
+    /// `.headline` (theme accent when current), subtitle artist + album `.subheadline` secondary, activity
+    /// mark, heart.fill 24pt semibold rose when liked, duration `.subheadline` monospaced with a hidden
+    /// "00:00" for a steady column, row `.padding(.vertical, 6)`.
     private func historyRow(_ entry: PlaybackHistoryEntry) -> some View {
         let track = entry.track
-        return HStack(spacing: 12) {
+        let isCurrent = viewModel.player.currentTrack?.videoId == track.videoId
+        return HStack(spacing: 14) {
             if let cover = track.coverURL {
                 AsyncImage(url: cover) { image in
                     image.resizable().scaledToFill()
@@ -1142,31 +1216,49 @@ struct AlohaHomeView: View {
                     .background(Color.secondary.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(track.title)
-                    .font(.subheadline)
+                    .font(.headline)
+                    .foregroundStyle(isCurrent ? viewModel.settingsStore.settings.themeAccent : .primary)
                     .lineLimit(1)
-                Text("\(track.displayArtist ?? L.string("player.unknownArtist")) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(entry.lastPositionSeconds)))")
-                    .font(.footnote)
+                Text([track.displayArtist, track.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Spacer()
-            if viewModel.player.currentTrack?.videoId == track.videoId {
-                if viewModel.player.isResolving {
-                    ProgressView()
-                } else {
-                    // Yingxia `MusicActivityMark`: the playing
-                    // waveform takes the theme accent.
-                    Image(systemName: "waveform")
-                        .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
+            Spacer(minLength: 8)
+            if isCurrent {
+                // Yingxia `MusicActivityMark` (`MusicPlayerViews.swift:45`): busy → ProgressView, playing →
+                // waveform in the theme accent, paused → speaker icon secondary; 24×24.
+                Group {
+                    if viewModel.player.isResolving {
+                        ProgressView()
+                    } else if viewModel.player.isPlaying {
+                        Image(systemName: "waveform")
+                            .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
+                    } else {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .foregroundStyle(.secondary)
+                    }
                 }
-            } else if let duration = track.durationSeconds {
-                Text(formatTrackDuration(duration))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                .frame(width: 24, height: 24)
+            }
+            if viewModel.isLikedSync(track: track) {
+                Image(systemName: "heart.fill")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(Self.favoritesRose)
+                    .accessibilityHidden(true)
+            }
+            if let duration = track.durationSeconds {
+                ZStack(alignment: .trailing) {
+                    Text("00:00").hidden()
+                    Text(formatTrackDuration(duration))
+                }
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
             }
         }
+        .padding(.vertical, 6)
     }
 
     /// Empty state: note icon, "Search for songs", the copy, and
@@ -1265,6 +1357,20 @@ struct MyPlaylistsView: View {
     @State private var renamingPlaylist: SavedPlaylist?
     @State private var renameText = ""
 
+    /// The list's source name, mirroring the home view's `sourceName(for:)`: YouTube / Spotify by brand
+    /// name, sourced lists by their platform's localised name.
+    private func sourceName(_ source: PlaylistSource) -> String {
+        switch source {
+        case .youtube: return "YouTube"
+        case .spotify: return "Spotify"
+        case .qq: return L.platformName(.qq)
+        case .netease: return L.platformName(.netease)
+        case .kuwo: return L.platformName(.kuwo)
+        case .migu: return L.platformName(.migu)
+        case .ext: return L.platformName(.ext)
+        }
+    }
+
     var body: some View {
         List {
             if viewModel.playlists.isEmpty {
@@ -1277,7 +1383,11 @@ struct MyPlaylistsView: View {
                     NavigationLink {
                         TrackListView(playlist: playlist, viewModel: viewModel)
                     } label: {
-                        HStack(spacing: 12) {
+                        // Yingxia `MusicCollectionRow` (`MusicView.swift:674`): HStack gap 14, 48pt art,
+                        // VStack spacing 3, title `.headline`, subtitle `.subheadline` secondary (Yingxia's
+                        // `details`: subtitle · "%lld songs" · year · platform — here count · source), chevron
+                        // `.subheadline` semibold tertiary, row `.padding(.vertical, 6)`.
+                        HStack(spacing: 14) {
                             if let cover = playlist.tracks.first?.coverURL {
                                 AsyncImage(url: cover) { image in
                                     image.resizable().scaledToFill()
@@ -1292,19 +1402,24 @@ struct MyPlaylistsView: View {
                                     .background(Color.secondary.opacity(0.2))
                                     .clipShape(RoundedRectangle(cornerRadius: 6))
                             }
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 3) {
                                 Text(playlist.displayTitle)
-                                    .font(.subheadline)
+                                    .font(.headline)
                                     .lineLimit(1)
-                                Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
-                                    .font(.footnote)
+                                Text("\(String(format: L.string("home.tracksCount"), playlist.tracks.count)) · \(sourceName(playlist.effectiveSource))")
+                                    .font(.subheadline)
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
-                            Spacer()
+                            Spacer(minLength: 8)
                             if viewModel.refreshingPlaylistId == playlist.playlistId {
                                 ProgressView()
                             }
+                            Image(systemName: "chevron.right")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.tertiary)
                         }
+                        .padding(.vertical, 6)
                     }
                     .contextMenu {
                         Button {
@@ -1385,8 +1500,15 @@ struct HistoryAllView: View {
     var body: some View {
         List {
             ForEach(entries, id: \.track) { entry in
-                HStack(spacing: 12) {
-                    if let cover = entry.track.coverURL {
+                // Yingxia `MusicTrackRow` (`MusicView.swift:473`), same as the home history rows:
+                // HStack gap 14, VStack spacing 3, title `.headline` (theme accent when current), subtitle
+                // artist + album `.subheadline` secondary, activity mark, heart when liked, duration
+                // `.subheadline` monospaced with a hidden "00:00" for a steady column, row
+                // `.padding(.vertical, 6)`.
+                let track = entry.track
+                let isCurrent = viewModel.player.currentTrack?.videoId == track.videoId
+                HStack(spacing: 14) {
+                    if let cover = track.coverURL {
                         AsyncImage(url: cover) { image in
                             image.resizable().scaledToFill()
                         } placeholder: {
@@ -1400,22 +1522,49 @@ struct HistoryAllView: View {
                             .background(Color.secondary.opacity(0.2))
                             .clipShape(RoundedRectangle(cornerRadius: 6))
                     }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.track.title)
-                            .font(.subheadline)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(track.title)
+                            .font(.headline)
+                            .foregroundStyle(isCurrent ? viewModel.settingsStore.settings.themeAccent : .primary)
                             .lineLimit(1)
-                        Text("\(entry.track.displayArtist ?? L.string("player.unknownArtist")) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(entry.lastPositionSeconds)))")
-                            .font(.footnote)
+                        Text([track.displayArtist, track.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                    Spacer()
-                    if let duration = entry.track.durationSeconds {
-                        Text(formatTrackDuration(duration))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    if isCurrent {
+                        Group {
+                            if viewModel.player.isResolving {
+                                ProgressView()
+                            } else if viewModel.player.isPlaying {
+                                Image(systemName: "waveform")
+                                    .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
+                            } else {
+                                Image(systemName: "speaker.wave.2.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(width: 24, height: 24)
+                    }
+                    if viewModel.isLikedSync(track: track) {
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 24, weight: .semibold))
+                            // Yingxia `Brand.rose` (App/GlassKit.swift:613), fixed across themes — the same
+                            // value as the home view's `favoritesRose`.
+                            .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42))
+                            .accessibilityHidden(true)
+                    }
+                    if let duration = track.durationSeconds {
+                        ZStack(alignment: .trailing) {
+                            Text("00:00").hidden()
+                            Text(formatTrackDuration(duration))
+                        }
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
                     }
                 }
+                .padding(.vertical, 6)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     viewModel.playHistoryEntry(entry)
@@ -1517,18 +1666,18 @@ struct TrackListView: View {
                     Label(L.string("tracklist.incompleteNote"), systemImage: "exclamationmark.triangle")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             }
             if currentPlaylist.effectiveSource == .spotify {
                 Section {
                     Label(L.string("tracklist.spotifyNote"), systemImage: "info.circle")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             }
             // Sourced playlists (QQ / NetEase / Kuwo / Migu / ext)
             // come from search results, not from a pasted link, so
@@ -1541,9 +1690,9 @@ struct TrackListView: View {
                     Label(L.string("tracklist.sourceNote"), systemImage: "info.circle")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             }
             Section {
                 ForEach(Array(currentPlaylist.tracks.enumerated()), id: \.element.id) { index, track in
@@ -1576,11 +1725,11 @@ struct TrackListView: View {
                             }
                         }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             } header: {
                 Text(String(format: L.string("tracklist.header"), currentPlaylist.tracks.count))
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
         }
         // The theme canvas (1.0.39, Yingxia `screenBackdrop`):
         // this page never had one — a bare List, so it drew the
@@ -1589,13 +1738,14 @@ struct TrackListView: View {
         // other pages showed the canvas (Jack 2026-12-08 15:39
         // HST). The frame is Yingxia's `screenBackdrop`
         // itself, which sizes the canvas to the whole page.
-        // The rows are cleared on each Section, not on the
-        // List: a List-level `.listRowBackground` never
-        // reaches the rows (see FavoritesView, 1.0.39).
-        // Yingxia's equivalent track-list page is its
-        // collection page, a ScrollView + LazyVStack on the
-        // canvas (`MusicCollectionView`, MusicView.swift:854),
-        // rows with no separators.
+        // The rows are cleared on each row / ForEach, not on
+        // the List or the Section: a List-level
+        // `.listRowBackground` never reaches the rows, and a
+        // Section-level one was rejected by CI plugin-ios
+        // (Build #255, fixed 1.0.40). Yingxia's equivalent
+        // track-list page is its collection page, a ScrollView
+        // + LazyVStack on the canvas (`MusicCollectionView`,
+        // MusicView.swift:854), rows with no separators.
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1627,49 +1777,72 @@ struct TrackListView: View {
         }
     }
 
+    /// Yingxia `MusicTrackRow` (`MusicView.swift:473`), same as the home history rows: 48pt art, HStack
+    /// gap 14, VStack spacing 3, title `.headline` (theme accent when current), subtitle artist + album
+    /// `.subheadline` secondary, activity mark, heart when liked, duration `.subheadline` monospaced with
+    /// a hidden "00:00" for a steady column, row `.padding(.vertical, 6)`. (1.0.40: the 56×42 cover,
+    /// `.subheadline` title and `.footnote` subtitle/duration were invented.)
     private func trackRow(_ track: PlaylistTrack, index: Int) -> some View {
-        HStack(spacing: 12) {
+        let isCurrent = player.currentTrack?.videoId == track.videoId
+        return HStack(spacing: 14) {
             if let cover = track.coverURL {
                 AsyncImage(url: cover) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.secondary.opacity(0.2)
                 }
-                .frame(width: 56, height: 42)
+                .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             } else {
                 Image(systemName: "music.note")
-                    .frame(width: 56, height: 42)
+                    .frame(width: 48, height: 48)
                     .background(Color.secondary.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(track.title)
+                    .font(.headline)
+                    .foregroundStyle(isCurrent ? viewModel.settingsStore.settings.themeAccent : .primary)
+                    .lineLimit(1)
+                Text([track.displayArtist, track.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.subheadline)
-                    .lineLimit(2)
-                if let artist = track.artist {
-                    Text(artist)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            Spacer()
-            if player.currentTrack?.videoId == track.videoId {
-                if player.isResolving {
-                    ProgressView()
-                } else {
-                    // The playing-track mark in the theme's
-                    // accent (1.0.31), not the host's.
-                    Image(systemName: "waveform")
-                        .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
-                }
-            } else if let duration = track.durationSeconds {
-                Text(formatDuration(duration))
-                    .font(.footnote)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if isCurrent {
+                Group {
+                    if player.isResolving {
+                        ProgressView()
+                    } else if player.isPlaying {
+                        // The playing-track mark in the theme's
+                        // accent (1.0.31), not the host's.
+                        Image(systemName: "waveform")
+                            .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
+                    } else {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 24, height: 24)
+            }
+            if viewModel.isLikedSync(track: track) {
+                Image(systemName: "heart.fill")
+                    .font(.system(size: 24, weight: .semibold))
+                    // Yingxia `Brand.rose` (App/GlassKit.swift:613), fixed across themes.
+                    .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42))
+                    .accessibilityHidden(true)
+            }
+            if let duration = track.durationSeconds {
+                ZStack(alignment: .trailing) {
+                    Text("00:00").hidden()
+                    Text(formatDuration(duration))
+                }
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
             }
         }
+        .padding(.vertical, 6)
     }
 
     private func formatDuration(_ seconds: Double) -> String {

@@ -487,6 +487,20 @@ public final class PlayerViewModel: ObservableObject {
         self.queue = queue
     }
 
+    /// Append tracks to the end of the queue (1.0.40, liked-songs
+    /// "Add to Up Next" — Yingxia `MusicLikedView.header` adds the
+    /// shown list with `store.music.addToUpNext(tracks)`). Tracks
+    /// already in the queue are not duplicated.
+    public func enqueue(tracks newTracks: [PlaylistTrack]) {
+        guard var queue else { return }
+        var tracks = queue.tracks
+        for track in newTracks where !tracks.contains(where: { $0.videoId == track.videoId }) {
+            tracks.append(track)
+        }
+        _ = queue.replaceTracks(tracks)
+        self.queue = queue
+    }
+
     /// Retry the current track (1.0.9): the transport's retry
     /// button when a track failed to resolve.
     public func retryCurrentTrack() {

@@ -401,6 +401,18 @@ extension PluginSettings {
         let dark = regions?.decorDark[3] ?? ThemeRegions.standardDecor[3]
         return Color(light: light, dark: dark)
     }
+    /// The downloads glyph tint (Yingxia `Brand.teal`): a
+    /// mixed theme's third decor colour, otherwise the
+    /// standard teal (0.20/0.84/0.80), light and dark —
+    /// the same pattern as `themeAmber` (fourth decor).
+    /// Used by the home downloads link row
+    /// (`SectionGlyph(section: .downloads)`).
+    var themeTeal: Color {
+        let regions = themePalette.regions
+        let light = regions?.decorLight[2] ?? ThemeRegions.standardDecor[2]
+        let dark = regions?.decorDark[2] ?? ThemeRegions.standardDecor[2]
+        return Color(light: light, dark: dark)
+    }
     /// Settings rows on the theme canvas (Yingxia
     /// `SettingsStyle.rowFill`): white on light pages, the
     /// theme's panel in dark mode.

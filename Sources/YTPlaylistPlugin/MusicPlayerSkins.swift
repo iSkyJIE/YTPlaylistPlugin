@@ -89,7 +89,9 @@ private func skinStyleName(_ style: PlayerStyle) -> String {
 struct GlassSkinView: View {
     @ObservedObject var player: PlayerViewModel
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
-    let menu: AnyView
+    /// (1.0.40) The concrete `NowPlayingMoreMenu`, not `AnyView`: the menu is its own stable view so the
+    /// 0.5s playback ticks never rebuild its UIMenu and reset its scroll position (see there).
+    let menu: NowPlayingMoreMenu
     @State private var showsQueue = false
 
     /// Yingxia's `MusicGlassPhone.card(in:insets:)` (GPL-3.0),
@@ -485,7 +487,9 @@ struct GlassSkinView: View {
 struct StudioSkinView: View {
     @ObservedObject var player: PlayerViewModel
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
-    let menu: AnyView
+    /// (1.0.40) The concrete `NowPlayingMoreMenu`, not `AnyView`: the menu is its own stable view so the
+    /// 0.5s playback ticks never rebuild its UIMenu and reset its scroll position (see there).
+    let menu: NowPlayingMoreMenu
     @State private var showingQueue = false
     /// The system volume, after Yingxia's `MusicStudioPhone`
     /// verbatim: a `@State` level plus the shared hidden
@@ -1424,7 +1428,9 @@ private struct TurntableSync: Equatable {
 struct TurntableSkinView: View {
     @ObservedObject var player: PlayerViewModel
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
-    let menu: AnyView
+    /// (1.0.40) The concrete `NowPlayingMoreMenu`, not `AnyView`: the menu is its own stable view so the
+    /// 0.5s playback ticks never rebuild its UIMenu and reset its scroll position (see there).
+    let menu: NowPlayingMoreMenu
     /// Yingxia's `TurntableDirector` panel state: records and
     /// lyrics are mutually exclusive, both off = deck only.
     /// Default records (Yingxia: `browsing = true`).

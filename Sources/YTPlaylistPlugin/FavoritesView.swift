@@ -1,20 +1,35 @@
 import SwiftUI
 
-// MARK: - Favorites ("喜欢", 1.0.9 spec §5)
+// MARK: - Liked Songs / Liked Albums & Playlists (1.0.40 split)
 //
-// Liked songs (tap to play, swipe to unlike) and liked collections
-// (a shelf of cards, like the home shelf). The list comes from the
-// view model's published favorites, reloaded whenever a like
-// toggles anywhere (track rows, collection pages, Now Playing).
-// Top: a search box filtering the liked songs, the count, and
-// Play / Shuffle over the filtered list. Each song row carries its
-// own heart button beside the row.
+// Jack 2026-12-08 16:27 HST: the old single `FavoritesView` lumped
+// liked songs and liked collections into one page with no
+// categorization. Yingxia has two separate pages — `MusicLikedView`
+// (`MusicView.swift:1021`, "Liked Songs") and
+// `MusicLikedCollectionsView` (:731, "Liked Albums & Playlists") —
+// reached by their own home links, so this file now holds the two
+// pages separately. Both keep the 1.0.37/1.0.39 theme treatment
+// (plain transparent List, clear rows, canvas) and the 1.0.40
+// Build #255 correction (row modifiers on the row/ForEach,
+// never on a Section).
 
-struct FavoritesView: View {
+// MARK: Liked Songs
+
+/// Liked songs only — Yingxia's `MusicLikedView`
+/// (`MusicView.swift:1021`): page header with the count and
+/// Play / Shuffle / Add to Up Next, then the songs as
+/// `MusicTrackRow`s (tap to play the shown list from the row).
+/// Search is Yingxia's `musicLikedSearch` (`MusicView.swift:1114`):
+/// a pinned Liquid Glass field on iOS 26+, the system
+/// `.searchable` drawer below (the shared `PushedSearchField`).
+/// Empty states are Yingxia's `EmptyResults` (symbol + title +
+/// message); the row's own heart button is the unlike affordance
+/// (the row menu also has Unlike), as in Yingxia.
+struct LikedSongsView: View {
     @ObservedObject var viewModel: AlohaViewModel
     @State private var filter = ""
 
-    /// Liked songs matching the search box (title or artist).
+    /// Liked songs matching the search field (title or artist).
     private var filteredTracks: [PlaylistTrack] {
         let text = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return viewModel.favorites.tracks }
@@ -25,53 +40,62 @@ struct FavoritesView: View {
         }
     }
 
-    /// Liked collections matching the search box (title).
-    private var filteredCollections: [MusicCollection] {
-        let text = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return viewModel.favorites.collections }
-        let wanted = SourcedSearch.normalize(text)
-        return viewModel.favorites.collections.filter { collection in
-            SourcedSearch.normalize(collection.title).contains(wanted)
-        }
-    }
-
     var body: some View {
         List {
+            // Page header — Yingxia `MusicLikedView.header`: VStack
+            // spacing 14, count `.subheadline` monospacedDigit
+            // secondary, then the buttons in an HStack spacing 10,
+            // all disabled while the shown list is empty.
             Section {
-                TextField(L.string("favorites.searchPlaceholder"), text: $filter)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                HStack(spacing: 12) {
-                    Button {
-                        playFiltered(from: 0)
-                    } label: {
-                        Label(L.string("collection.play"), systemImage: "play.fill")
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(String(format: L.string("home.likedSongsCount"), filteredTracks.count))
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Button {
+                            playFiltered(from: 0)
+                        } label: {
+                            Label(L.string("collection.play"), systemImage: "play.fill")
+                        }
+                        // Yingxia `.controlButton(prominent:)`: the
+                        // prominent Play button is tinted with the theme
+                        // accent (`Brand.accent`).
+                        .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
+                        .disabled(filteredTracks.isEmpty)
+                        Button {
+                            playFiltered(from: 0)
+                            viewModel.player.toggleShuffle()
+                        } label: {
+                            Label(L.string("collection.shuffle"), systemImage: "shuffle")
+                        }
+                        .buttonStyle(GlassButtonStyle())
+                        .disabled(filteredTracks.isEmpty)
+                        Button {
+                            viewModel.player.enqueue(tracks: filteredTracks)
+                        } label: {
+                            Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
+                        }
+                        .buttonStyle(GlassButtonStyle())
+                        .disabled(filteredTracks.isEmpty)
                     }
-                    // Yingxia `.controlButton(prominent:)`: the
-                    // prominent Play button is tinted with the theme
-                    // accent (`Brand.accent`).
-                    .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
-                    .disabled(filteredTracks.isEmpty)
-                    Button {
-                        playFiltered(from: 0)
-                        viewModel.player.toggleShuffle()
-                    } label: {
-                        Label(L.string("collection.shuffle"), systemImage: "shuffle")
-                    }
-                    .buttonStyle(GlassButtonStyle())
-                    .disabled(filteredTracks.isEmpty)
                 }
+                // Yingxia's header carries `.padding(.bottom, 20)`
+                // before the first row.
+                .padding(.bottom, 20)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
-            // (1.0.39) Rows sit on the theme canvas: each
-            // Section clears its rows and hides their
-            // separators. Yingxia's liked page has no white
-            // boxes at all — it is a ScrollView + LazyVStack
-            // on the canvas (`MusicLikedView`,
-            // MusicView.swift:1021), rows with no separators.
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
 
-            if !filteredTracks.isEmpty {
+            if viewModel.favorites.tracks.isEmpty {
+                Section {
+                    emptyState(symbol: "heart", title: L.string("favorites.noSongs"), message: L.string("favorites.noSongsMessage"))
+                }
+            } else if filteredTracks.isEmpty {
+                Section {
+                    emptyState(symbol: "magnifyingglass", title: L.string("favorites.noMatchingSongs"), message: nil)
+                }
+            } else {
                 Section {
                     ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { index, track in
                         MusicTrackRow(track: track, viewModel: viewModel, showsLikeButton: true)
@@ -116,51 +140,18 @@ struct FavoritesView: View {
                             }
                         }
                     }
-                } header: {
-                    Text(String(format: L.string("favorites.songsHeader"), filteredTracks.count))
+                    // (1.0.40) Rows sit on the theme canvas: the
+                    // background/separator modifiers live ON each
+                    // row, never on the Section or the List — the
+                    // 1.0.39 round put them on the Section and CI
+                    // plugin-ios rejected them (Build #255). Yingxia's
+                    // liked page has no white boxes at all — it is a
+                    // ScrollView + LazyVStack on the canvas
+                    // (`MusicLikedView`, MusicView.swift:1021), rows
+                    // with no separators.
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
-            }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-
-            if !filteredCollections.isEmpty {
-                Section {
-                    ScrollStrip {
-                        HStack(alignment: .top, spacing: 12) {
-                            ForEach(filteredCollections) { collection in
-                                NavigationLink {
-                                    MusicCollectionView(collection: collection, viewModel: viewModel)
-                                } label: {
-                                    CollectionCard(collection: collection, width: 160)
-                                }
-                                .buttonStyle(.plain)
-                                .contextMenu {
-                                    Button(role: .destructive) {
-                                        Task { await viewModel.toggleLike(collection: collection) }
-                                    } label: {
-                                        Label(L.string("favorites.unlike"), systemImage: "heart.slash")
-                                    }
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 2)
-                        .padding(.vertical, 2)
-                    }
-                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                } header: {
-                    Text(L.string("favorites.collectionsHeader"))
-                }
-            }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-
-            if filteredTracks.isEmpty, filteredCollections.isEmpty {
-                Section {
-                    Text(L.string("favorites.empty"))
-                        .foregroundStyle(.secondary)
-                }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             }
         }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
@@ -172,14 +163,18 @@ struct FavoritesView: View {
         // canvas to the whole page. (1.0.39) The 1.0.37 round
         // put `.listRowBackground(Color.clear)` on the List
         // itself; that never reaches the rows — the modifier
-        // belongs on the row, here each Section — so on device
-        // every section still rendered as a white box with
-        // hairline separators (Jack 2026-12-08 15:39 HST).
+        // belongs on the row — so on device every section still
+        // rendered as a white box with hairline separators
+        // (Jack 2026-12-08 15:39 HST). (1.0.40) The 1.0.39 fix
+        // put the modifiers on the Section instead; CI
+        // plugin-ios rejected that (Build #255), so they now
+        // sit on each row / ForEach.
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(L.string("favorites.title"))
+        .modifier(PushedSearchField(query: $filter, prompt: L.string("favorites.searchPlaceholder")))
+        .navigationTitle(L.string("home.likedSongs"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await viewModel.reloadFavorites()
@@ -192,7 +187,7 @@ struct FavoritesView: View {
         guard !filteredTracks.isEmpty else { return }
         let playlist = SavedPlaylist(
             playlistId: "favorites",
-            title: L.string("favorites.title"),
+            title: L.string("home.likedSongs"),
             sourceInput: "",
             isComplete: true,
             tracks: filteredTracks,
@@ -200,4 +195,138 @@ struct FavoritesView: View {
         )
         viewModel.player.play(playlist: playlist, at: index)
     }
+}
+
+// MARK: Liked Albums & Playlists
+
+/// Liked albums and playlists only — Yingxia's
+/// `MusicLikedCollectionsView` (`MusicView.swift:731`): the liked
+/// collections, newest first, as `MusicCollectionRow`s (tap opens
+/// the collection page; unlike from the row's menu or on its page).
+/// No search field and no Play/Shuffle: Yingxia's collections page
+/// has neither.
+struct LikedCollectionsView: View {
+    @ObservedObject var viewModel: AlohaViewModel
+
+    /// Yingxia `MusicCollectionRow.details()` (`MusicView.swift:863`):
+    /// subtitle · "%lld songs" · year · platform, joined " · ".
+    private func detailsText(_ collection: MusicCollection) -> String {
+        var parts: [String] = []
+        if let subtitle = collection.subtitle, !subtitle.isEmpty {
+            parts.append(subtitle)
+        }
+        if let count = collection.trackCount {
+            parts.append(String(format: L.string("home.tracksCount"), count))
+        }
+        if let year = collection.year {
+            parts.append(year)
+        }
+        parts.append(L.platformName(collection.platform))
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        List {
+            if viewModel.favorites.collections.isEmpty {
+                Section {
+                    emptyState(symbol: "heart", title: L.string("favorites.noCollections"), message: L.string("favorites.noCollectionsMessage"))
+                }
+            } else {
+                Section {
+                    ForEach(viewModel.favorites.collections) { collection in
+                        NavigationLink {
+                            MusicCollectionView(collection: collection, viewModel: viewModel)
+                        } label: {
+                            // Yingxia `MusicCollectionRow`
+                            // (`MusicView.swift:674`): HStack gap 14,
+                            // 48pt art, VStack spacing 3, title
+                            // `.headline`, subtitle `.subheadline`
+                            // secondary, chevron `.subheadline`
+                            // semibold tertiary, row
+                            // `.padding(.vertical, 6)`.
+                            HStack(spacing: 14) {
+                                if let cover = collection.artworkURL {
+                                    AsyncImage(url: cover) { image in
+                                        image.resizable().scaledToFill()
+                                    } placeholder: {
+                                        Color.secondary.opacity(0.2)
+                                    }
+                                    .frame(width: 48, height: 48)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                                } else {
+                                    Image(systemName: collection.kind == .album ? "opticaldisc" : "music.note.list")
+                                        .frame(width: 48, height: 48)
+                                        .background(Color.secondary.opacity(0.2))
+                                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                                }
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(collection.title)
+                                        .font(.headline)
+                                        .lineLimit(1)
+                                    Text(detailsText(collection))
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                Image(systemName: "chevron.right")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                Task { await viewModel.toggleLike(collection: collection) }
+                            } label: {
+                                Label(L.string("favorites.unlike"), systemImage: "heart.slash")
+                            }
+                        }
+                    }
+                    // Row modifiers on the ForEach, never on the
+                    // Section — see the note on `LikedSongsView`.
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            }
+        }
+        // Same plain transparent List + theme canvas as the songs
+        // page (1.0.35/1.0.37/1.0.39, Yingxia `screenBackdrop`).
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .navigationTitle(L.string("home.likedCollections"))
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            await viewModel.reloadFavorites()
+        }
+    }
+}
+
+// MARK: - Shared empty state
+
+/// Yingxia's `EmptyResults` (symbol + title + message), centred —
+/// the shape `AlohaHomeView.emptyState` already uses. Shared by
+/// both liked pages.
+private func emptyState(symbol: String, title: String, message: String?) -> some View {
+    VStack(alignment: .center, spacing: 12) {
+        Image(systemName: symbol)
+            .font(.largeTitle)
+            .foregroundStyle(.secondary)
+        Text(title)
+            .font(.title2.bold())
+            .multilineTextAlignment(.center)
+        if let message {
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+    }
+    .frame(maxWidth: .infinity)
+    .padding(.vertical, 24)
+    .listRowBackground(Color.clear)
+    .listRowSeparator(.hidden)
 }
