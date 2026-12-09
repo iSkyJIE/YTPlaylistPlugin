@@ -2863,21 +2863,54 @@ extension View {
 struct PlayerStrip: View {
     let player: PlayerViewModel
     @Environment(\.horizontalSizeClass) private var sizeClass
-    /// The strip's measured width (1.0.17): on Duo the
-    /// environment size class can stay at the folded screen's
-    /// compact after unfolding, so the strip showed the small
-    /// capsule on the inner screen instead of Yingxia's panel
-    /// (Jack 2026-12-07 21:06: the big-screen mini player is
-    /// not Yingxia's). Measure the real width instead: outer
-    /// 466pt, inner 626pt, threshold 600pt (the Duo skill's
-    /// expanded-width threshold). The environment class is
-    /// only the fallback before the first measurement; both
-    /// children span the full width, so the measurement
-    /// cannot loop.
-    @State private var measuredWidth: CGFloat?
+    /// The live horizontal size class from the view's own window
+    /// scene (1.0.60, Jack 2026-12-09 03:40 HST): the strip
+    /// branches exactly like Yingxia — compact shows the 48pt
+    /// capsule bar, regular shows the `NowPlayingPanel`
+    /// (`MusicPlayerViews.swift:12,23,31-32` at the official
+    /// release 36053c0: `@Environment(\.horizontalSizeClass)`,
+    /// `if sizeClass == .compact` → `MusicMiniPlayer`, else
+    /// `MusicNowPlaying`). The class comes from
+    /// `LiveTraitsReader`, which reads the live window scene's
+    /// `traitCollection` — Yingxia's `WatchPage.isLargeDisplay`
+    /// pattern (`App/SitesView.swift:5385-5388` at 36053c0:
+    /// "inside `onDisappear` after unfolding iPhone Duo,
+    /// SwiftUI's `@Environment` on the removed view can still
+    /// hold the outer display's compact size class (#1967,
+    /// #1528, #2103)"). 1.0.17's GeometryReader width
+    /// measurement (≥600pt → panel) was a workaround for that
+    /// stale class, but it measured a frame after the strip
+    /// appeared: with a stale compact class the strip first
+    /// showed the 56pt bar, then flipped to the ~175pt panel
+    /// once the width arrived — a late height change written
+    /// into the page's bottom safe area, the candidate trigger
+    /// for the home content push-off (unproven; needs Jack's
+    /// device test). The trait report fires on
+    /// `traitCollectionDidChange`, so the switch follows the
+    /// live class instead of a post-layout width read. The
+    /// `@Environment` class is only the fallback before the
+    /// first report (nil = not reported yet, per
+    /// `LiveScene.swift`).
+    ///
+    /// Behavior change vs 1.0.17, stated plainly (Jack
+    /// approved the switch knowing this): outer landscape
+    /// (left/right, 678pt) now shows the 48pt bar, not the
+    /// panel — its horizontal size class is compact
+    /// (LCDuoGeometry + audit, memory 2026-12-07: outer
+    /// portrait compact H/regular V, outer landscape
+    /// compact/compact, inner regular/regular; BUILD_LOG
+    /// 1.0.45 already recorded that Yingxia's size-class
+    /// rule shows the capsule there). The 1.0.17 ≥600pt rule
+    /// showed the panel on outer landscape deliberately, as a
+    /// stale-class workaround; with live traits that deviation
+    /// from Yingxia is gone. The other five morphologies are
+    /// unchanged: outer portrait (466pt, compact) bar, inner
+    /// portrait (626/669pt, regular) panel, inner landscape
+    /// left/right (951pt, regular) panel.
+    @State private var liveHorizontal: UserInterfaceSizeClass?
 
     private var showsPanel: Bool {
-        if let measuredWidth { return measuredWidth >= 600 }
+        if let liveHorizontal { return liveHorizontal == .regular }
         return sizeClass == .regular
     }
 
@@ -2892,10 +2925,8 @@ struct PlayerStrip: View {
             }
         }
         .background {
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { measuredWidth = proxy.size.width }
-                    .onChange(of: proxy.size.width) { measuredWidth = $0 }
+            LiveTraitsReader { horizontal, _ in
+                liveHorizontal = horizontal
             }
         }
     }
