@@ -262,10 +262,6 @@
 "search.filter.clearAll" = "清除筛选";
 "search.failed" = "无法搜索音乐";
 "search.retry" = "重试";
-"search.select" = "选择";
-"search.selectedCount" = "已选 %lld 首";
-"search.selectAll" = "全选";
-"search.deselectAll" = "取消全选";
 "search.noFilteredResults" = "没有匹配的结果";
 "search.noFilteredResultsHint" = "没有符合这些筛选条件的结果。只有 QQ 音乐收录的歌曲带有年份、流派和语言信息。";
 "search.failedMessage" = "请检查网络连接，然后重试。";
