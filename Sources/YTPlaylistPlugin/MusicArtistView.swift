@@ -145,7 +145,7 @@ struct MusicArtistView: View {
 
             if !albums.isEmpty {
                 Section {
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    ScrollStrip {
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(Array(albums.enumerated()), id: \.element.id) { _, album in
                                 NavigationLink {
@@ -167,7 +167,7 @@ struct MusicArtistView: View {
 
             if !appleAlbums.isEmpty {
                 Section {
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    ScrollStrip {
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(Array(appleAlbums.enumerated()), id: \.element.id) { _, album in
                                 NavigationLink {
@@ -309,6 +309,11 @@ struct AppleAlbumCard: View {
                 .frame(width: width, height: width)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                // The cover lifts off the canvas, as Yingxia's
+                // shelf tile does (`MusicCollectionTile`,
+                // App/MusicMacBrowse.swift: `.shadow(color:
+                // .black.opacity(0.12), radius: 6, y: 3)`).
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             } else {
                 Image(systemName: "opticaldisc")
                     .font(.title)
@@ -316,6 +321,7 @@ struct AppleAlbumCard: View {
                     .frame(width: width, height: width)
                     .background(Color.secondary.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(metadata.title)

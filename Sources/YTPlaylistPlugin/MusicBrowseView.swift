@@ -94,7 +94,7 @@ struct MusicBrowseShelves: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    ScrollStrip {
                         HStack(alignment: .top, spacing: 14) {
                             ForEach(section.collections) { collection in
                                 NavigationLink {
@@ -273,6 +273,11 @@ struct CollectionCard: View {
                 .frame(width: width, height: width)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                // The cover lifts off the canvas (Yingxia
+                // `MusicCollectionTile`, App/MusicMacBrowse.swift:
+                // `.shadow(color: .black.opacity(0.12), radius: 6,
+                // y: 3)` on the artwork).
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             } else {
                 Image(systemName: collection.kind == .album ? "opticaldisc" : "music.note.list")
                     .font(.title)
@@ -280,6 +285,7 @@ struct CollectionCard: View {
                     .frame(width: width, height: width)
                     .background(Color.secondary.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(collection.title)

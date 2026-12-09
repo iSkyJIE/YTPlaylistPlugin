@@ -83,6 +83,94 @@ struct GlassGroup<Content: View>: View {
     }
 }
 
+/// A horizontal row of chips or cards (Yingxia `ScrollStrip`,
+/// App/DiscoveryView.swift): a plain horizontal scroll view
+/// whose ends fade into the page as it scrolls — a 20pt fade at
+/// the leading edge once scrolled right, a 28pt fade at the
+/// trailing edge while more content waits there. The fade is a
+/// mask on the strip, so the cards dissolve into the theme
+/// canvas instead of being cut hard at the screen edge.
+///
+/// Ported parts: the mask, the edge state, and the scroll
+/// tracking (`onScrollGeometryChange` on iOS 18+, the
+/// `onGeometryChange` content measurement on iOS 17, plain
+/// content on iOS 16 where neither API exists — the fade then
+/// stays off). Omitted: the Mac-only drag-to-scroll gesture,
+/// overlay/side arrow buttons, `ScrollPosition`, the `scrollTo`
+/// parameter (our strips never scroll a chip into view), and
+/// the `stripDrag` environment (Mac drags only).
+private struct ScrollStripMetrics: Equatable {
+    var offset: CGFloat, viewport: CGFloat, maximum: CGFloat
+}
+
+struct ScrollStrip<Content: View>: View {
+    @ViewBuilder let content: Content
+    @State private var edges = Edges()
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    private struct Edges: Equatable { var leading = false, trailing = false }
+
+    var body: some View {
+        measured(
+            ScrollView(.horizontal, showsIndicators: false) {
+                measuredContent
+            }
+        )
+        .mask {
+            HStack(spacing: 0) {
+                LinearGradient(colors: [edges.leading ? .clear : .black, .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 20)
+                Rectangle()
+                LinearGradient(colors: [.black, edges.trailing ? .clear : .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 28)
+            }
+        }
+    }
+
+    private func update(_ metrics: ScrollStripMetrics) {
+        let next = Self.edges(metrics)
+        if next != edges { edges = next }
+    }
+
+    private static func edges(_ metrics: ScrollStripMetrics) -> Edges {
+        Edges(leading: metrics.offset > 1, trailing: metrics.offset < metrics.maximum - 1)
+    }
+
+    @ViewBuilder private func measured(_ scrollView: some View) -> some View {
+        if #available(iOS 18, *) {
+            scrollView.onScrollGeometryChange(for: ScrollStripMetrics.self) { geometry in
+                ScrollStripMetrics(offset: geometry.contentOffset.x + geometry.contentInsets.leading,
+                        viewport: geometry.containerSize.width,
+                        maximum: max(0, geometry.contentSize.width + geometry.contentInsets.leading
+                            + geometry.contentInsets.trailing - geometry.containerSize.width))
+            } action: { _, metrics in update(metrics) }
+        } else {
+            scrollView
+        }
+    }
+
+    /// Before iOS 18 the scroll view cannot report its geometry,
+    /// so the content measures the part of itself that is on
+    /// screen (Yingxia's fallback; `onGeometryChange` is iOS 17+,
+    /// so on iOS 16 the content is unmeasured and the fade stays
+    /// off).
+    @ViewBuilder private var measuredContent: some View {
+        if #available(iOS 18, *) {
+            content
+        } else if #available(iOS 17, *) {
+            content.onGeometryChange(for: ScrollStripMetrics.self) { geometry in
+                let visible = geometry.bounds(of: .scrollView(axis: .horizontal)) ?? .zero
+                return ScrollStripMetrics(offset: visible.minX, viewport: visible.width, maximum: max(0, geometry.size.width - visible.width))
+            } action: { update($0) }
+        } else {
+            content
+        }
+    }
+}
+
 extension View {
     /// The glass behind a button, chip or card, or the frosted
     /// material fallback below iOS 26.
