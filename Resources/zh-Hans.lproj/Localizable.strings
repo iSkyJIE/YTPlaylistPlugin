@@ -87,6 +87,7 @@
 "search.savePlaylist" = "保存到收藏歌单";
 "search.saved" = "已保存到收藏歌单。";
 "search.saveFailed" = "保存失败，请重试。";
+"search.recentTitle" = "搜索历史";
 
 "source.error.noResource" = "这个音源没有这首歌，正在试下一个通道。";
 "source.error.rateLimited" = "请求太频繁，正在试下一个通道。";
