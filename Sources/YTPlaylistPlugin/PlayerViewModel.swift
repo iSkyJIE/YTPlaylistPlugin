@@ -134,6 +134,14 @@ public final class PlayerViewModel {
     /// — download / local playback then report "not ready".
     /// Internal: DownloadsStore is a plugin-internal type.
     let downloadsStore: DownloadsStore?
+    /// The pending-download queue (1.0.76): where `download(track:)`
+    /// enqueues a song instead of downloading it one-shot. Nil
+    /// when there is no downloads store. The view reads its
+    /// `pending` list for the "Caching" section. A `var` (not a
+    /// `let`) so the queue can be created at the end of init: its
+    /// closures capture self, which a `let` assigned in the same
+    /// statement could not do.
+    public private(set) var downloadQueue: DownloadQueue? = nil
     /// Called after the player records a history entry, so the
     /// home view model can reload its published recent list. Set
     /// by the view model that owns the player.
@@ -525,6 +533,37 @@ public final class PlayerViewModel {
         // receiver alongside MPRemoteCommandCenter below.
         UIApplication.shared.beginReceivingRemoteControlEvents()
         registerRemoteCommands()
+        // The pending-download queue (1.0.76): the transfer resolves
+        // the track's direct audio URL and streams its bytes into a
+        // `.part` file; the finisher adopts the file into the store.
+        // Created here, at the end of init, so the closures can
+        // capture self — and the queue's own init resumes whatever
+        // was queued when the app last ran.
+        downloadQueue = downloadsStore.map { store in
+            DownloadQueue(
+                directory: store.directory,
+                transfer: { [weak self] item, report in
+                    guard let self else { throw CancellationError() }
+                    return try await self.downloadTransfer(item: item, report: report)
+                },
+                onFinished: { [weak self] item, result in
+                    guard let self, let store = self.downloadsStore else { return }
+                    _ = try await store.save(
+                        track: item.track,
+                        from: result.fileURL,
+                        fileExtension: DownloadsStore.fileExtension(forMimeType: result.mimeType)
+                    )
+                }
+            )
+        }
+        // `isDownloading` follows the queue (the Now Playing
+        // download button disables while anything is on its way,
+        // 1.0.9) — including whatever the queue resumed in its init.
+        downloadQueue?.onPendingChange = { [weak self] in
+            guard let self else { return }
+            self.isDownloading = !(self.downloadQueue?.pending.isEmpty ?? true)
+        }
+        isDownloading = !(downloadQueue?.pending.isEmpty ?? true)
     }
 
     // MARK: - Playback entry points
@@ -854,45 +893,84 @@ public final class PlayerViewModel {
     /// extension comes from the download response's MIME type
     /// (1.0.71): the temp file is `CFNetworkDownload_*.tmp` and its
     /// URL carries no usable extension.
+    /// Queue a track's audio for caching (1.0.76): the song joins
+    /// the downloads queue (`DownloadQueue`) and the queue fetches
+    /// it two at a time, with progress on the downloads page. The
+    /// call returns once the song is queued — it no longer waits
+    /// for the file. Only a direct (progressive / file) link is
+    /// downloadable — an HLS media playlist is a playlist, not a
+    /// file, and downloading a whole HLS package (master +
+    /// segments) is not implemented: that song fails in the queue
+    /// with `download.hlsUnsupported` (audit item 7). The saved
+    /// extension comes from the download response's MIME type
+    /// (1.0.71).
     public func download(track: PlaylistTrack) async {
-        guard let store = downloadsStore else {
+        guard let queue = downloadQueue else {
             errorKey = "download.notReady"
             return
         }
-        isDownloading = true
-        defer { isDownloading = false }
-        do {
-            let direct = try await directAudioURL(for: track)
-            var request = URLRequest(url: direct.url)
-            for (field, value) in direct.headers {
-                request.setValue(value, forHTTPHeaderField: field)
-            }
-            // (1.0.71) Keep the response: throwing it away is what
-            // saved every cached song as `<id>.tmp` — `fileName`
-            // took the temp file's extension — and made the export
-            // share sheet open blank (Jack 2026-12-09 09:32 HST).
-            let (tmpURL, response) = try await URLSession.shared.download(for: request)
-            _ = try await store.save(
-                track: track,
-                from: tmpURL,
-                fileExtension: DownloadsStore.fileExtension(forMimeType: response.mimeType)
-            )
-            errorKey = nil
-            log("Downloaded \(track.videoId) to library")
-        } catch let failure as DownloadFailure {
-            switch failure {
-            case .hlsOnly: errorKey = "download.hlsUnsupported"
-            }
-            log("Download failed: \(failure)")
-        } catch {
-            errorKey = "download.failed"
-            log("Download failed: \(error)")
-        }
+        queue.enqueue(track)
+        log("Queued \(track.videoId) for download")
     }
 
-    private enum DownloadFailure: Error {
+    /// The queue's byte transfer (1.0.76): resolve the track's
+    /// direct audio URL as the old one-shot `download()` did, then
+    /// stream the bytes into a `.part` file in the downloads
+    /// directory, reporting `(received, expected)` as each 64 KB
+    /// lands. The queue deletes the part file once the finisher
+    /// has adopted it (or failed to). Cancelling the task ends the
+    /// byte loop with `CancellationError` — that is how pausing
+    /// and cancelling stop a transfer.
+    private func downloadTransfer(item: PendingDownload, report: @escaping (Int64, Int64?) -> Void) async throws -> DownloadTransferResult {
+        let track = item.track
+        let direct = try await directAudioURL(for: track)
+        var request = URLRequest(url: direct.url)
+        for (field, value) in direct.headers {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let expected: Int64? = response.expectedContentLength > 0 ? response.expectedContentLength : nil
+        guard let store = downloadsStore else { throw CancellationError() }
+        let partURL = DownloadQueue.partURL(for: track.videoId, in: store.directory)
+        try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: partURL)
+        _ = FileManager.default.createFile(atPath: partURL.path, contents: nil)
+        guard let handle = FileHandle(forWritingAtPath: partURL.path) else {
+            throw URLError(.cannotWriteToFile)
+        }
+        defer { try? handle.close() }
+        var buffer = Data()
+        buffer.reserveCapacity(64 * 1024)
+        var received: Int64 = 0
+        for try await byte in bytes {
+            buffer.append(byte)
+            if buffer.count >= 64 * 1024 {
+                try handle.write(contentsOf: buffer)
+                received += Int64(buffer.count)
+                buffer.removeAll(keepingCapacity: true)
+                report(received, expected)
+            }
+        }
+        if !buffer.isEmpty {
+            try handle.write(contentsOf: buffer)
+            received += Int64(buffer.count)
+            report(received, expected)
+        }
+        return DownloadTransferResult(fileURL: partURL, mimeType: response.mimeType)
+    }
+
+    private enum DownloadFailure: Error, LocalizedError {
         /// The only resolution is an HLS playlist (no direct file).
         case hlsOnly
+
+        /// The failure text the queue's row shows:
+        /// `localizedDescription` is what the queue stores
+        /// (`DownloadQueue.fail`).
+        var errorDescription: String? {
+            switch self {
+            case .hlsOnly: return L.string("download.hlsUnsupported")
+            }
+        }
     }
 
     /// The direct audio file URL for a track, with the request

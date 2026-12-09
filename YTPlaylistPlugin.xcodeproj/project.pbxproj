@@ -40,7 +40,8 @@
 		200000000000000000000075 /* MusicExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000075 /* MusicExtensions.swift */; };
 		200000000000000000000076 /* PlaybackHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000076 /* PlaybackHistory.swift */; };
 		200000000000000000000077 /* DownloadsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000077 /* DownloadsStore.swift */; };
-		200000000000000000000078 /* MusicHomeSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000078 /* MusicHomeSections.swift */; };
+		200000000000000000000078 /* DownloadQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000078 /* DownloadQueue.swift */; };
+		200000000000000000000079 /* MusicHomeSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000079 /* MusicHomeSections.swift */; };
 		20000000000000000000000B /* AlohaPluginEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000B /* AlohaPluginEntry.swift */; };
 		20000000000000000000000C /* AlohaModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000C /* AlohaModule.swift */; };
 		20000000000000000000000D /* AlohaHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000D /* AlohaHomeView.swift */; };
@@ -120,7 +121,8 @@
 		300000000000000000000075 /* MusicExtensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicExtensions.swift; sourceTree = "<group>"; };
 		300000000000000000000076 /* PlaybackHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackHistory.swift; sourceTree = "<group>"; };
 		300000000000000000000077 /* DownloadsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsStore.swift; sourceTree = "<group>"; };
-		300000000000000000000078 /* MusicHomeSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicHomeSections.swift; sourceTree = "<group>"; };
+		300000000000000000000078 /* DownloadQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadQueue.swift; sourceTree = "<group>"; };
+		300000000000000000000079 /* MusicHomeSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicHomeSections.swift; sourceTree = "<group>"; };
 		30000000000000000000000B /* AlohaPluginEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginEntry.swift; sourceTree = "<group>"; };
 		30000000000000000000000C /* AlohaModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaModule.swift; sourceTree = "<group>"; };
 		30000000000000000000000D /* AlohaHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaHomeView.swift; sourceTree = "<group>"; };
@@ -235,7 +237,8 @@
 				300000000000000000000075 /* MusicExtensions.swift */,
 				300000000000000000000076 /* PlaybackHistory.swift */,
 				300000000000000000000077 /* DownloadsStore.swift */,
-				300000000000000000000078 /* MusicHomeSections.swift */
+				300000000000000000000078 /* DownloadQueue.swift */,
+				300000000000000000000079 /* MusicHomeSections.swift */
 			);
 			path = YTPlaylistCore;
 			sourceTree = "<group>";
@@ -419,7 +422,8 @@
 				200000000000000000000075 /* MusicExtensions.swift in Sources */,
 				200000000000000000000076 /* PlaybackHistory.swift in Sources */,
 				200000000000000000000077 /* DownloadsStore.swift in Sources */,
-				200000000000000000000078 /* MusicHomeSections.swift in Sources */,
+				200000000000000000000078 /* DownloadQueue.swift in Sources */,
+				200000000000000000000079 /* MusicHomeSections.swift in Sources */,
 				20000000000000000000000B /* AlohaPluginEntry.swift in Sources */,
 				20000000000000000000000C /* AlohaModule.swift in Sources */,
 				20000000000000000000000D /* AlohaHomeView.swift in Sources */,

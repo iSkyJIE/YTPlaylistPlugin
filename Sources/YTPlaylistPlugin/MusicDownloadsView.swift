@@ -12,14 +12,19 @@ import UIKit
 // `playCurrent` resolves every queue track through the network —
 // so Play would stream the songs instead of playing the saved
 // files, and Delete All needs strings this file may not add (see
-// the handoff). Each row is Yingxia's `MusicTrackRow`
-// (`MusicView.swift:473`): 48pt placeholder art, title, artist,
-// activity mark, liked heart, duration; export lives in the row's
-// menu, with Like and View Artist ahead of it, as in Yingxia's
-// row menu. Swipe to delete. Tapping a row plays the local file
-// through `player.playLocalFile` — the whole list as a queue has
-// no port, for the same no-local-queue reason as the missing Play
-// button.
+// the handoff). The "Caching" section is here (1.0.76): Yingxia
+// `MusicDownloadsView.list` (`MusicDownloadsView.swift:116-156`),
+// `MusicPendingActions` (`:666-727`) and `MusicPendingRow`
+// (`:730-855`) — one row per song on its way, with progress,
+// pause, resume, retry and cancel, two at a time. A finished
+// song leaves the queue for the list below. Each row is Yingxia's
+// `MusicTrackRow` (`MusicView.swift:473`): 48pt placeholder art,
+// title, artist, activity mark, liked heart, duration; export
+// lives in the row's menu, with Like and View Artist ahead of it,
+// as in Yingxia's row menu. Swipe to delete. Tapping a row plays
+// the local file through `player.playLocalFile` — the whole list
+// as a queue has no port, for the same no-local-queue reason as
+// the missing Play button.
 
 struct MusicDownloadsView: View {
     @ObservedObject var downloadsStore: DownloadsStore
@@ -62,6 +67,67 @@ struct MusicDownloadsView: View {
         return formatter
     }()
 
+    /// The "Caching" title with Pause/Resume All, Retry All and
+    /// Cancel All — Yingxia `MusicPendingActions`
+    /// (`App/MusicDownloadsView.swift:666-727`): the buttons go
+    /// under the title when a phone has no room beside it
+    /// (`ViewThatFits`, `MusicDownloadsView.swift:126-146`). The
+    /// title is Aloha's own section-title style (`.title2.bold()`,
+    /// as the home page's `recentSectionHeader`) — Yingxia's
+    /// `SectionHeader` has no separate size to port here.
+    private func pendingHeader(queue: DownloadQueue) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(L.string("downloads.caching"))
+                    .font(.title2.bold())
+                Spacer(minLength: 8)
+                pendingActions(queue: queue)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text(L.string("downloads.caching"))
+                    .font(.title2.bold())
+                pendingActions(queue: queue)
+            }
+        }
+        .padding(.bottom, 8)
+    }
+
+    /// Pause All (Resume All once paused), Retry All when more
+    /// than one song failed, Cancel All — Yingxia
+    /// `MusicPendingActions` (`App/MusicDownloadsView.swift:668-725`).
+    private func pendingActions(queue: DownloadQueue) -> some View {
+        let pending = queue.pending
+        let paused = queue.isPaused
+        return HStack(spacing: 8) {
+            // Failed songs wait for Retry: with only those left
+            // there is nothing to pause.
+            if pending.contains(where: { $0.status != .failed }) {
+                Button {
+                    if paused { queue.resumeAll() } else { queue.pauseAll() }
+                } label: {
+                    Label(L.string(paused ? "downloads.resumeAll" : "downloads.pauseAll"),
+                          systemImage: paused ? "play.fill" : "pause.fill")
+                }
+            }
+            // Busy channels fail a run of songs at once; one press
+            // tries them all again.
+            if pending.filter({ $0.status == .failed }).count > 1 {
+                Button { queue.retryFailed() } label: {
+                    Label(L.string("downloads.retryAll"), systemImage: "arrow.clockwise")
+                }
+            }
+            Button(role: .destructive) { queue.remove(pending.map(\.id)) } label: {
+                Label(L.string("downloads.cancelAll"), systemImage: "xmark")
+            }
+        }
+        .labelStyle(.titleAndIcon)
+        .font(.subheadline.weight(.semibold))
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
+        .fixedSize()
+    }
+
     var body: some View {
         List {
             Section {
@@ -77,7 +143,34 @@ struct MusicDownloadsView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
             }
-            if downloadsStore.tracks.isEmpty {
+            // The "Caching" section (1.0.76) — Yingxia
+            // `MusicDownloadsView.list` (`App/MusicDownloadsView.swift:116-156`):
+            // its own stack above the saved songs, so a finished
+            // song moving to the list below leaves this section
+            // instead of lingering in it (in one lazy stack its
+            // old row stayed on screen). Songs on their way show
+            // here with progress, pause, resume, retry and cancel;
+            // a failed song stays visible with its reason and a
+            // retry — it is not hidden in the Now Playing error bar.
+            if let queue = player.downloadQueue, !queue.pending.isEmpty {
+                Section {
+                    pendingHeader(queue: queue)
+                        .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    ForEach(queue.pending) { item in
+                        MusicPendingRow(item: item, queue: queue, player: player)
+                    }
+                    .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            }
+            // The empty state shows only when there is nothing
+            // saved AND nothing on its way — Yingxia's
+            // `EmptyResults` guards on the whole library
+            // (`MusicDownloadsView.swift:56-58`), pending included.
+            if downloadsStore.tracks.isEmpty && (player.downloadQueue?.pending.isEmpty ?? true) {
                 Section {
                     // Yingxia's empty state
                     // (`MusicDownloadsView.swift:56-58`): an
@@ -354,6 +447,129 @@ struct MusicDownloadsView: View {
                 showExportFailed = true
             }
         }
+    }
+}
+
+/// A song on its way: how far it got, or why it stopped, with
+/// Retry and Cancel — Yingxia `MusicPendingRow`
+/// (`App/MusicDownloadsView.swift:730-855`).
+private struct MusicPendingRow: View {
+    let item: PendingDownload
+    let queue: DownloadQueue
+    let player: PlayerViewModel
+
+    var body: some View {
+        HStack(spacing: 14) {
+            // The same 48pt art as the saved rows (Yingxia
+            // `MusicPendingRow`, `MusicDownloadsView.swift:770`:
+            // `MusicArtwork(url: item.track.artwork, size:
+            // MusicLayout.art)`).
+            if let cover = item.track.coverURL {
+                AsyncImage(url: cover) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.2)
+                }
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                Image(systemName: "music.note")
+                    .frame(width: 48, height: 48)
+                    .background(Color.secondary.opacity(0.2))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.track.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(statusText)
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .lineLimit(2)
+                    .foregroundStyle(item.status == .failed
+                        ? Color(red: 0.95, green: 0.38, blue: 0.42) // Yingxia `Brand.rose`
+                        : Color.secondary)
+            }
+            Spacer(minLength: 8)
+            if item.status == .failed {
+                Button { queue.retry(item.id) } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(L.string("player.retry"))
+            } else {
+                DownloadState(status: item.status, fraction: item.fraction, accent: player.themeAccent)
+            }
+            Button { queue.remove([item.id]) } label: {
+                Image(systemName: "xmark")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(L.string("downloads.cancelCaching"))
+        }
+        .padding(.vertical, 6)
+    }
+
+    /// Yingxia `MusicPendingRow.status`
+    /// (`App/MusicDownloadsView.swift:825-853`).
+    private var statusText: String {
+        switch item.status {
+        case .queued: L.string("downloads.waiting")
+        case .paused: L.string("downloads.paused")
+        case .downloading:
+            if let expected = item.expected, expected > 0 {
+                String(format: L.string("downloads.progressOf"),
+                       ByteCountFormatter.string(fromByteCount: item.received, countStyle: .file),
+                       ByteCountFormatter.string(fromByteCount: expected, countStyle: .file))
+            } else {
+                L.string("downloads.caching")
+            }
+        case .finishing: L.string("downloads.finishing")
+        case .failed: item.failure ?? L.string("downloads.failed")
+        }
+    }
+}
+
+/// A download's state beside a song name: progress, waiting or
+/// failed — Yingxia `DownloadState`
+/// (`App/DownloadsView.swift:2856-2914`). The ring is 13pt on iOS:
+/// `DownloadState.size` is `DownloadMetrics.thumb > 60 ? 24 : 13`
+/// (`:2866`) and the iOS thumb is 46 (`:1066`).
+private struct DownloadState: View {
+    let status: PendingDownload.Status
+    let fraction: Double
+    let accent: Color
+
+    var body: some View {
+        Group {
+            switch status {
+            case .failed:
+                Image(systemName: "exclamationmark.circle")
+                    .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42)) // Yingxia `Brand.rose`
+                    .accessibilityLabel(L.string("downloads.failed"))
+            case .downloading, .finishing:
+                ZStack {
+                    Circle().stroke(Color.primary.opacity(0.15), lineWidth: 2)
+                    Circle().trim(from: 0, to: max(0.03, fraction))
+                        .stroke(accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 13, height: 13)
+                .accessibilityLabel(L.string("downloads.caching"))
+            case .queued, .paused:
+                Image(systemName: "arrow.down.circle")
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(L.string("downloads.inQueue"))
+            }
+        }
+        .font(.system(size: 13))
+        .animation(.smooth, value: fraction)
     }
 }
 

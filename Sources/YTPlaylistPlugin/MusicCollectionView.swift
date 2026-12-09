@@ -433,9 +433,11 @@ struct MusicCollectionView: View {
         viewModel.player.play(playlist: playlist, at: index, collection: collection)
     }
 
-    /// Download every track in order, one at a time. A single
-    /// failure only marks the player's error key; the rest still
-    /// download.
+    /// Enqueue every track, in order (1.0.76): `download(track:)`
+    /// only queues now, so this loop returns at once and the queue
+    /// fetches two at a time. A single failure only marks that
+    /// song failed in the queue; the rest still download. (The
+    /// local flag still guards a double tap while the loop runs.)
     private func downloadAll() {
         guard !isDownloading else { return }
         isDownloading = true
