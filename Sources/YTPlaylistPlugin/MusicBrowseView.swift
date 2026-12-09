@@ -7,13 +7,18 @@ import SwiftUI
 // MusicBrowse.merge: shelves with the same id from different
 // catalogs show as one row, items taking turns). A catalog that
 // fails only drops its shelves — the page never fails as a whole.
-// Shelves are cached for the session (6 hours, Yingxia's lifetime);
-// the reload button fetches everything again. Tapping a card opens
-// the collection page; the card style matches the home shelf.
+// The shelves live in the module-shared `MusicBrowseModel`
+// (`AlohaViewModel.browseModel`, Yingxia `Store.musicBrowse`,
+// `App/Store.swift:17`), not in this view's `@State` — before
+// 1.0.74 they did, so a tab switch, a scroll-away or a
+// search-and-clear rebuilt the view, dropped the shelves and
+// re-fetched everything (Jack 2026-12-09 09:34 HST). Tapping a
+// card opens the collection page; the card style matches the home
+// shelf.
 //
 // `MusicBrowseShelves` is the embeddable piece: the home page
 // renders it inline, and `MusicBrowseView` (the full page) wraps
-// it. Each instance loads once, on first display.
+// it. Both share the one model, so the shelves load once and stay.
 
 /// Group order on the page: charts, recommended playlists, new
 /// albums, then any further chart groups.
@@ -30,7 +35,7 @@ struct MusicBrowseView: View {
 
     var body: some View {
         ScrollView {
-            MusicBrowseShelves(viewModel: viewModel)
+            MusicBrowseShelves(viewModel: viewModel, browse: viewModel.browseModel)
                 // Yingxia `pageContainer` (`GlassKit.swift:735-740`):
                 // 16pt on all sides, content capped at 1240pt wide
                 // (was 16 horizontal / 12 vertical, uncapped).
@@ -53,35 +58,42 @@ struct MusicBrowseView: View {
 /// Each group is a title row (title .title3.bold + grey chevron,
 /// opening the whole group as a grid page) over a horizontal strip
 /// of 148pt cards, 14pt apart, 8pt under the title.
+///
+/// The data lives in the shared `MusicBrowseModel` (Yingxia
+/// `MusicBrowseModel`, `Sources/TVCore/MusicBrowse.swift:72`): a
+/// plain `let` here, never `@ObservedObject` — with `@Observable`,
+/// reads in `body` track (the `PlayerViewModel` precedent, 1.0.45).
+/// `gridSection` stays view-local: it is transient navigation
+/// state, not shelf data.
 struct MusicBrowseShelves: View {
     @ObservedObject var viewModel: AlohaViewModel
-    @State private var sections: [MusicBrowseSection] = []
-    @State private var failedPlatforms: [MusicPlatform] = []
-    @State private var isLoading = false
-    @State private var loadedAt: Date?
+    let browse: MusicBrowseModel
     @State private var gridSection: MusicBrowseSection?
-    static let lifetime: TimeInterval = 6 * 60 * 60
 
     /// Sections in display order: charts → recommended playlists →
     /// new albums → anything else the catalogs sent.
     private var orderedSections: [MusicBrowseSection] {
-        sections.sorted { browseGroupIndex($0.id) < browseGroupIndex($1.id) }
+        browse.sections.sorted { browseGroupIndex($0.id) < browseGroupIndex($1.id) }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            if !failedPlatforms.isEmpty, !sections.isEmpty {
+            if !browse.failedPlatforms.isEmpty, !browse.sections.isEmpty {
                 HStack(spacing: 8) {
                     Text(L.string("browse.partialFailed"))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Button(L.string("browse.retry")) {
-                        Task { await load(refresh: true) }
+                        // Yingxia `MusicView.swift:387-388`: the retry
+                        // is a plain `load()` — it re-asks only the
+                        // catalogs whose shelves are missing, the
+                        // shown shelves stay.
+                        Task { await browse.load() }
                     }
                     .font(.footnote)
                 }
             }
-            if isLoading, sections.isEmpty {
+            if browse.loading, browse.sections.isEmpty {
                 ProgressView(L.string("browse.loading"))
                     .frame(maxWidth: .infinity, alignment: .center)
             }
@@ -129,13 +141,16 @@ struct MusicBrowseShelves: View {
                     }
                 }
             }
-            if sections.isEmpty, !isLoading {
-                if !failedPlatforms.isEmpty {
+            if browse.sections.isEmpty, !browse.loading {
+                if !browse.failedPlatforms.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(L.string("browse.partialFailed"))
                             .foregroundStyle(.secondary)
                         Button(L.string("browse.retry")) {
-                            Task { await load(refresh: true) }
+                            // Yingxia `MusicView.swift:387-388`: plain
+                            // `load()` re-asks only the missing
+                            // catalogs.
+                            Task { await browse.load() }
                         }
                         .buttonStyle(.bordered)
                     }
@@ -154,9 +169,12 @@ struct MusicBrowseShelves: View {
             }
         }
         // First display loads the shelves; later displays reuse
-        // the session cache (see `load`).
+        // the shared model — a fresh load inside the lifetime is
+        // a no-op in `MusicBrowseModel.load` (Yingxia
+        // `App/MusicView.swift:136`: `.task(id:
+        // search.query.isEmpty)`, a no-op when fresh).
         .task {
-            await load(refresh: false)
+            await browse.load()
         }
     }
 
@@ -171,35 +189,6 @@ struct MusicBrowseShelves: View {
         case MusicBrowse.albums: return L.string("browse.shelf.albums")
         default: return L.string("browse.shelf.moreCharts")
         }
-    }
-
-    /// Load the shelves (or reload them when `refresh`): each
-    /// catalog answers in parallel; a failure only drops that
-    /// catalog's shelves. A fresh load inside the lifetime is a
-    /// no-op — the page keeps what it already showed.
-    private func load(refresh: Bool) async {
-        let stale = refresh || loadedAt.map { Date().timeIntervalSince($0) > Self.lifetime } ?? true
-        guard stale || sections.isEmpty else { return }
-        guard !isLoading else { return }
-        isLoading = true
-        defer { isLoading = false }
-        let sources: [any MusicBrowseSource] = [QQMusicCatalog(), NeteaseMusicCatalog()]
-        let answers = await withTaskGroup(of: (MusicPlatform, [MusicBrowseSection]?).self) { group in
-            for source in sources {
-                group.addTask { (source.platform, try? await source.browseSections()) }
-            }
-            var collected: [(MusicPlatform, [MusicBrowseSection]?)] = []
-            for await item in group { collected.append(item) }
-            return collected
-        }
-        var lists: [[MusicBrowseSection]] = []
-        var failed: [MusicPlatform] = []
-        for (platform, sections) in answers {
-            if let sections { lists.append(sections) } else { failed.append(platform) }
-        }
-        sections = MusicBrowse.merge(lists)
-        failedPlatforms = failed
-        loadedAt = Date()
     }
 }
 
