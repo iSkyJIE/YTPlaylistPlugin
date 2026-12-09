@@ -826,8 +826,47 @@ struct AlohaHomeView: View {
                         recentSearchChips
                     }
                     ForEach(homeSections, id: \.self) { section in
-                        sectionView(section)
-                            .padding(.bottom, sectionBottomPadding(section))
+                        if section == .history {
+                            // (1.0.66) The history section is NOT one
+                            // view: its title row, each history row
+                            // and the See All row are direct children
+                            // of this LazyVStack, exactly like
+                            // Yingxia's home history (`MusicView.swift:401-421`
+                            // in the 36053c0 checkout — title row,
+                            // `ForEach(library.history.prefix(20))`,
+                            // See All, all inside the home
+                            // `LazyVStack`). Aloha used to wrap the
+                            // whole section in one VStack, so the
+                            // stack saw ~1300pt as ONE item: when a
+                            // song tap shrank the content (the
+                            // Continue card leaving) and the
+                            // framework clamped the offset down, the
+                            // viewport could pass the end of that one
+                            // item and the whole section unloaded at
+                            // once, collapsing the content height to
+                            // a full blank page. As direct children,
+                            // only the 1-2 rows past the viewport
+                            // unload. The stack spacing (2) matches
+                            // the old VStack's `spacing: 2`, and the
+                            // title's `.padding(.bottom, 8)` travels
+                            // with it, so the layout is unchanged.
+                            // (1.0.65) Jack: no longer directly
+                            // blank — the page slides down, then
+                            // blanks; sometimes the tapped song
+                            // jumps up and it does NOT blank.
+                            if !viewModel.recentHistory.isEmpty {
+                                recentSectionHeader
+                                ForEach(viewModel.recentHistory, id: \.id) { entry in
+                                    historyEntryRow(entry)
+                                }
+                                if viewModel.historyTotalCount > 20 {
+                                    historySeeAllRow
+                                }
+                            }
+                        } else {
+                            sectionView(section)
+                                .padding(.bottom, sectionBottomPadding(section))
+                        }
                     }
                 }
                 // Yingxia `pageContainer` (App/GlassKit.swift:735):
@@ -910,7 +949,7 @@ struct AlohaHomeView: View {
             // (1.0.53) No `.navigationDestination(isPresented:)`
             // for the history-all and my-playlists rows any more:
             // they are plain NavigationLinks now (see
-            // `recentSection` and `playlistsShelf`). Yingxia
+            // `historySeeAllRow` and `playlistsShelf`). Yingxia
             // pushes these through its path-based `RouteLink`
             // (`App/RootView.swift:781`, `App/MusicView.swift:489`),
             // and this stack's own liked/downloads rows — plain
@@ -1167,10 +1206,10 @@ struct AlohaHomeView: View {
             }
         case .browse:
             MusicBrowseShelves(viewModel: viewModel)
-        case .history:
-            if !viewModel.recentHistory.isEmpty {
-                recentSection
-            }
+        // `.history` is not here: its title row, rows and See All
+        // are direct children of the home LazyVStack (see the
+        // section loop, 1.0.66) — one VStack holding ~1300pt as a
+        // single lazy item was what let a tap blank the page.
         case .empty:
             emptyState
         }
@@ -1398,143 +1437,158 @@ struct AlohaHomeView: View {
         }
     }
 
-    /// "最近播放": title row with a Clear button, up to 20 rows,
-    /// a "View all" row past 20 (the store caps at 50), per-row
-    /// long-press delete. Yingxia's home history (`MusicView.swift:400-433`): `SectionHeader` title,
-    /// Clear `.controlButton()`, header `.padding(.bottom, 8)`, rows are `MusicTrackRow`s, "See All"
-    /// past 20 (here `>= 20`: the home list is capped at 20, so `> 20` would never show).
-    private var recentSection: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(L.string("history.title"))
-                    .font(.title2.bold())
-                Spacer()
-                Button(L.string("home.clear")) {
-                    Task { await viewModel.clearHistory() }
-                }
-                .buttonStyle(GlassButtonStyle())
+    /// "最近播放" title row with a Clear button. (1.0.66) Yingxia's
+    /// home history (`MusicView.swift:401-405` in the 36053c0
+    /// checkout): the title row, each history row and the See All
+    /// row are direct children of the home `LazyVStack` — not one
+    /// VStack holding them all. The old single-VStack form made
+    /// the stack see ~1300pt as ONE lazy item, so when a tap
+    /// shrank the content and the framework clamped the offset
+    /// down, the viewport could pass the end of that one item and
+    /// the whole section unloaded at once, collapsing the content
+    /// height to a full blank page. As direct children, only the
+    /// 1-2 rows past the viewport unload. The `LazyVStack`
+    /// spacing (2) matches the old VStack's `spacing: 2`, and
+    /// the title's `.padding(.bottom, 8)` travels with it, so
+    /// the layout is unchanged. No scroll anchor (1.0.61/1.0.62
+    /// died in a timing race), no inset change, no tail filler.
+    private var recentSectionHeader: some View {
+        HStack {
+            Text(L.string("history.title"))
+                .font(.title2.bold())
+            Spacer()
+            Button(L.string("home.clear")) {
+                Task { await viewModel.clearHistory() }
             }
-            .padding(.bottom, 8)
-            ForEach(viewModel.recentHistory, id: \.id) { entry in
-                // Yingxia `MusicHome` (`MusicView.swift:480-487`):
-                // a history row is a collection row when the entry
-                // has a collection, a track row when it has a
-                // track. (1.0.53) Entries are keyed by `\.id`
-                // (collection id, else track key): keying by the
-                // track would collide on nil for collection entries.
-                if let collection = entry.collection {
-                    NavigationLink {
-                        MusicCollectionView(collection: collection, viewModel: viewModel)
-                    } label: {
-                        HistoryCollectionRow(collection: collection)
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button {
-                            Task { await viewModel.toggleLike(collection: collection) }
-                        } label: {
-                            Label(
-                                L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
-                                systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
-                        }
-                        Button(role: .destructive) {
-                            Task { await viewModel.deleteHistoryEntry(entry) }
-                        } label: {
-                            Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
-                        }
-                    }
-                } else if let savedPlaylistID = entry.savedPlaylistID,
-                          let playlist = viewModel.playlists.first(where: { $0.playlistId == savedPlaylistID }) {
-                    // (1.0.54, Task H) A saved list played from its
-                    // page: the row opens the saved list's own page
-                    // (`TrackListView`), never the catalog
-                    // collection page. A deleted list resolves to
-                    // nothing and renders no row.
-                    NavigationLink {
-                        TrackListView(playlist: playlist, viewModel: viewModel)
-                    } label: {
-                        HistorySavedPlaylistRow(playlist: playlist)
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        // No Like item: saved lists have no like
-                        // storage anywhere in the app (FavoritesStore
-                        // likes tracks + catalog collections only;
-                        // the My Playlists rows have no Like either)
-                        // — see 1.0.54 docs, Task H gap.
-                        Button {
-                            viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
-                        } label: {
-                            Label(L.string("collection.play"), systemImage: "play.fill")
-                        }
-                        .disabled(playlist.tracks.isEmpty)
-                        Button(role: .destructive) {
-                            Task { await viewModel.deleteHistoryEntry(entry) }
-                        } label: {
-                            Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
-                        }
-                    }
-                } else if let track = entry.track {
-                    // Yingxia `MusicTrackRow` (`MusicView.swift:580-630`): the row IS a Button whose
-                    // action plays the track (`store.music.play(track)`, `:502`) — not a tap gesture
-                    // on a plain row. (1.0.56: the gesture form was the one deviation from Yingxia on
-                    // this tap path; Jack 2026-12-09 02:23 HST still saw a blank page on a song tap.)
-                    Button {
-                        viewModel.playHistoryEntry(entry)
-                    } label: {
-                        historyRow(track)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                            TrackRowMenu(
-                                viewModel: viewModel,
-                                track: track,
-                                play: { viewModel.playHistoryEntry(entry) },
-                                removeFromHistory: {
-                                    Task { await viewModel.deleteHistoryEntry(entry) }
-                                }
-                            )
-                        }
-                }
-            }
-            // Yingxia `MusicHome` (App/MusicView.swift:417): the
-            // "See All" row shows when the history holds MORE than
-            // 20 — the total count, not the home list's own
-            // 20-entry cap (at exactly 20 there is nothing more
-            // to see).
-            if viewModel.historyTotalCount > 20 {
-                // (1.0.53, Bug 1) A plain NavigationLink, exactly
-                // like Yingxia's See All, which is a `RouteLink`
-                // (`App/MusicView.swift:489-500`) — `RouteLink` is
-                // a `NavigationLink(value:)` on the stack's path
-                // (`App/RootView.swift:781-801`). The old Button +
-                // `.navigationDestination(isPresented:)` on this
-                // same stack landed on the Now Playing page on
-                // device: this stack mixes value-less
-                // NavigationLinks (liked, downloads) with
-                // `isPresented:` destinations, and mixing the two
-                // is the known failure mode — a push can land
-                // underneath the current page, and the visible
-                // page is whatever was already on top. The
-                // sibling NavigationLink rows always landed right.
-                NavigationLink {
-                    HistoryAllView(viewModel: viewModel)
-                } label: {
-                    HStack(spacing: 14) {
-                        Text(L.string("home.viewAll"))
-                            .font(.headline)
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.vertical, 6)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
+            .buttonStyle(GlassButtonStyle())
         }
+        .padding(.bottom, 8)
+    }
+
+    /// One history entry as a row: a collection row when the entry
+    /// has a collection, a track row when it has a track. (1.0.66)
+    /// Split out of the old `recentSection` VStack so each row is
+    /// a direct child of the home `LazyVStack` — see
+    /// `recentSectionHeader`.
+    private func historyEntryRow(_ entry: PlaybackHistoryEntry) -> some View {
+        // Yingxia `MusicHome` (`MusicView.swift:480-487`):
+        // a history row is a collection row when the entry
+        // has a collection, a track row when it has a
+        // track. (1.0.53) Entries are keyed by `\.id`
+        // (collection id, else track key): keying by the
+        // track would collide on nil for collection entries.
+        if let collection = entry.collection {
+            NavigationLink {
+                MusicCollectionView(collection: collection, viewModel: viewModel)
+            } label: {
+                HistoryCollectionRow(collection: collection)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button {
+                    Task { await viewModel.toggleLike(collection: collection) }
+                } label: {
+                    Label(
+                        L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
+                        systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
+                }
+                Button(role: .destructive) {
+                    Task { await viewModel.deleteHistoryEntry(entry) }
+                } label: {
+                    Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
+                }
+            }
+        } else if let savedPlaylistID = entry.savedPlaylistID,
+                  let playlist = viewModel.playlists.first(where: { $0.playlistId == savedPlaylistID }) {
+            // (1.0.54, Task H) A saved list played from its
+            // page: the row opens the saved list's own page
+            // (`TrackListView`), never the catalog
+            // collection page. A deleted list resolves to
+            // nothing and renders no row.
+            NavigationLink {
+                TrackListView(playlist: playlist, viewModel: viewModel)
+            } label: {
+                HistorySavedPlaylistRow(playlist: playlist)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                // No Like item: saved lists have no like
+                // storage anywhere in the app (FavoritesStore
+                // likes tracks + catalog collections only;
+                // the My Playlists rows have no Like either)
+                // — see 1.0.54 docs, Task H gap.
+                Button {
+                    viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
+                } label: {
+                    Label(L.string("collection.play"), systemImage: "play.fill")
+                }
+                .disabled(playlist.tracks.isEmpty)
+                Button(role: .destructive) {
+                    Task { await viewModel.deleteHistoryEntry(entry) }
+                } label: {
+                    Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
+                }
+            }
+        } else if let track = entry.track {
+            // Yingxia `MusicTrackRow` (`MusicView.swift:580-630`): the row IS a Button whose
+            // action plays the track (`store.music.play(track)`, `:502`) — not a tap gesture
+            // on a plain row. (1.0.56: the gesture form was the one deviation from Yingxia on
+            // this tap path; Jack 2026-12-09 02:23 HST still saw a blank page on a song tap.)
+            Button {
+                viewModel.playHistoryEntry(entry)
+            } label: {
+                historyRow(track)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                    TrackRowMenu(
+                        viewModel: viewModel,
+                        track: track,
+                        play: { viewModel.playHistoryEntry(entry) },
+                        removeFromHistory: {
+                            Task { await viewModel.deleteHistoryEntry(entry) }
+                        }
+                    )
+                }
+        }
+    }
+
+    /// Yingxia `MusicHome` (App/MusicView.swift:417): the
+    /// "See All" row shows when the history holds MORE than
+    /// 20 — the total count, not the home list's own
+    /// 20-entry cap (at exactly 20 there is nothing more
+    /// to see).
+    private var historySeeAllRow: some View {
+        // (1.0.53, Bug 1) A plain NavigationLink, exactly
+        // like Yingxia's See All, which is a `RouteLink`
+        // (`App/MusicView.swift:489-500`) — `RouteLink` is
+        // a `NavigationLink(value:)` on the stack's path
+        // (`App/RootView.swift:781-801`). The old Button +
+        // `.navigationDestination(isPresented:)` on this
+        // same stack landed on the Now Playing page on
+        // device: this stack mixes value-less
+        // NavigationLinks (liked, downloads) with
+        // `isPresented:` destinations, and mixing the two
+        // is the known failure mode — a push can land
+        // underneath the current page, and the visible
+        // page is whatever was already on top. The
+        // sibling NavigationLink rows always landed right.
+        NavigationLink {
+            HistoryAllView(viewModel: viewModel)
+        } label: {
+            HStack(spacing: 14) {
+                Text(L.string("home.viewAll"))
+                    .font(.headline)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     /// Yingxia `MusicTrackRow` (`MusicView.swift:473`): HStack gap 14, 48pt art, VStack spacing 3, title
