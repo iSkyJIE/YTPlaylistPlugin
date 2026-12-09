@@ -378,8 +378,16 @@ extension PluginSettings {
     }
     /// The theme's palette: Custom's whenever its colours change.
     var themePalette: ThemePalette { theme == .custom ? ThemePalette.custom(customThemeElements) : theme.palette }
-    /// The theme's highlight: the app's tint.
-    var themeAccent: Color { themePalette.accent }
+    /// The theme's highlight: the app's tint. Classic is iOS's
+    /// original colours (Jack 2026-12-08 13:49 HST: Classic is
+    /// not black-and-white) — Yingxia's Classic palette accent
+    /// is grey only because Yingxia's own pre-theme accent was
+    /// grey; this plugin's pre-theme accent is the system/host
+    /// accent, so Classic keeps `Color.accentColor` and changes
+    /// nothing. The Classic tile preview still shows Yingxia's
+    /// palette numbers (dark navy / pale grey), as in Yingxia's
+    /// own picker.
+    var themeAccent: Color { theme == .classic ? Color.accentColor : themePalette.accent }
     /// The theme's page canvas.
     var themeCanvas: Color { themePalette.canvas }
     /// The theme's panel colour.
