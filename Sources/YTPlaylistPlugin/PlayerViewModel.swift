@@ -384,9 +384,23 @@ public final class PlayerViewModel {
         // tracked `themeSettings` above, which is what the
         // views read (through `themeAccent` / `themeAmber`),
         // so a theme pick redraws the player views.
-        settingsStore?.objectWillChange.sink { [weak self] in
+        // (1.0.69) The sink used to hang on
+        // `settingsStore.objectWillChange`: Combine fires
+        // `objectWillChange` in the @Published property's
+        // `willSet`, BEFORE the new value is stored, so the
+        // copy above always read the PREVIOUS theme — every
+        // player-observed page (Now Playing, mini bar,
+        // downloads, lyrics, search facet chips) lagged one
+        // theme pick behind and only caught up after a
+        // container restart re-read the persisted value in
+        // `init`. `$settings` publishes AFTER the new value
+        // lands, so the copy is the new theme and the pages
+        // redraw at once. (Yingxia: `choose` assigns
+        // `current` before persisting, App/ColorThemes.swift:
+        // 412-416 — readers must see the new value.)
+        settingsStore?.$settings.sink { [weak self] settings in
             guard let self else { return }
-            self.themeSettings = self.settingsStore?.settings ?? PluginSettings()
+            self.themeSettings = settings
         }.store(in: &cancellables)
         observationTokens.timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
