@@ -2023,7 +2023,7 @@ struct MusicTrackRow: View {
                 } label: {
                     Image(systemName: viewModel.isLikedSync(track: track) ? "heart.fill" : "heart")
                         .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(viewModel.isLikedSync(track: track) ? Color(red: 0.95, green: 0.38, blue: 0.42) : .tertiary)
+                        .foregroundStyle(viewModel.isLikedSync(track: track) ? Color(red: 0.95, green: 0.38, blue: 0.42) : .secondary)
                         .frame(width: 36, height: 44)
                         .contentShape(.rect)
                 }
