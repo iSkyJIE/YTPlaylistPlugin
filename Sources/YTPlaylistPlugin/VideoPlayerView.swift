@@ -92,32 +92,46 @@ struct VideoPlayerView: View {
     private func bottomBar(insets: EdgeInsets) -> some View {
         VStack(spacing: 12) {
             SeekBar(player: player)
-            HStack(spacing: 48) {
-                Button {
+            // Yingxia's `centerRow` (`MobilePlayer.swift:1539-1560`):
+            // play in a 68pt glass circle, prev/next in 52pt glass
+            // circles, glyphs 0.4x semibold, 20pt apart.
+            HStack(spacing: 20) {
+                circleButton("backward.fill", size: 52, label: L.string("player.previous")) {
                     player.previousTrack()
-                } label: {
-                    Image(systemName: "backward.fill")
-                        .font(.title2)
-                        .foregroundStyle(.white)
                 }
                 Button {
                     player.togglePlayPause()
                 } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 52))
+                        .font(.system(size: 68 * 0.4, weight: .semibold))
                         .foregroundStyle(.white)
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 68, height: 68)
+                        .glassSurface(.regular.interactive(), in: Circle())
+                        .contentShape(Circle())
                 }
-                Button {
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.string(player.isPlaying ? "player.pause" : "player.play"))
+                circleButton("forward.fill", size: 52, label: L.string("player.next")) {
                     player.nextTrack()
-                } label: {
-                    Image(systemName: "forward.fill")
-                        .font(.title2)
-                        .foregroundStyle(.white)
                 }
             }
         }
         .padding(.horizontal, 20)
         .padding(.bottom, insets.bottom + 16)
+    }
+
+    private func circleButton(_ symbol: String, size: CGFloat, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.4, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .glassSurface(.regular.interactive(), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     // MARK: - Auto-hide

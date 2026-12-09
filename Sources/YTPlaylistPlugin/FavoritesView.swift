@@ -28,6 +28,8 @@ import SwiftUI
 struct LikedSongsView: View {
     @ObservedObject var viewModel: AlohaViewModel
     @State private var filter = ""
+    /// The track offered to "Add to playlist" from a row's menu.
+    @State private var addToPlaylistTrack: PlaylistTrack?
 
     /// Liked songs matching the search field. Yingxia
     /// `MusicTrack.matches` (`MusicModels.swift:86-92`): every
@@ -87,6 +89,7 @@ struct LikedSongsView: View {
                         .buttonStyle(GlassButtonStyle())
                         .disabled(filteredTracks.isEmpty)
                     }
+                    .fixedSize()
                 }
                 // Yingxia's header carries `.padding(.bottom, 20)`
                 // before the first row.
@@ -106,46 +109,81 @@ struct LikedSongsView: View {
             } else {
                 Section {
                     ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { index, track in
-                        MusicTrackRow(track: track, viewModel: viewModel, showsLikeButton: true)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                // Play the filtered list from this
-                                // row: the index is into the filtered
-                                // list, so play that list, not the
-                                // full favorites list.
-                                playFiltered(from: index)
-                            }
-                            .contextMenu {
-                                Button(role: .destructive) {
-                                    Task { await viewModel.toggleLike(track: track) }
-                                } label: {
-                                    Label(L.string("favorites.unlike"), systemImage: "heart.slash")
+                        // Yingxia `MusicLikedView` (`MusicView.swift:1042-1050`):
+                        // the row (with no favorite mark of its own) and
+                        // the heart beside it, in an HStack spacing 10.
+                        HStack(spacing: 10) {
+                            MusicTrackRow(track: track, viewModel: viewModel, showsFavoriteMark: false)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    // Play the filtered list from this
+                                    // row: the index is into the filtered
+                                    // list, so play that list, not the
+                                    // full favorites list.
+                                    playFiltered(from: index)
                                 }
-                                if let artist = track.artist, !artist.isEmpty {
-                                    Button {
-                                        viewModel.artistDestination = artist
+                                .contextMenu {
+                                    // Yingxia's row menu (`MusicView.swift:522-544`):
+                                    // Unlike, Play Next, Add to Up Next,
+                                    // Add to Playlist, View Artist,
+                                    // View Album, then Download after a
+                                    // divider.
+                                    Button(role: .destructive) {
+                                        Task { await viewModel.toggleLike(track: track) }
                                     } label: {
-                                        Label(L.string("artist.viewArtist"), systemImage: "person")
+                                        Label(L.string("favorites.unlike"), systemImage: "heart.slash")
+                                    }
+                                    Button {
+                                        viewModel.player.playNext(track: track)
+                                    } label: {
+                                        Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+                                    }
+                                    Button {
+                                        viewModel.player.enqueue(track: track)
+                                    } label: {
+                                        Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
+                                    }
+                                    Button {
+                                        addToPlaylistTrack = track
+                                    } label: {
+                                        Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
+                                    }
+                                    if let artist = track.artist, !artist.isEmpty {
+                                        Button {
+                                            viewModel.artistDestination = artist
+                                        } label: {
+                                            Label(L.string("artist.viewArtist"), systemImage: "music.mic")
+                                        }
+                                    }
+                                    if MusicAlbumLookup.canLook(track) {
+                                        Button {
+                                            Task { await viewModel.openAlbum(for: track) }
+                                        } label: {
+                                            Label(L.string("collection.viewAlbum"), systemImage: "square.stack")
+                                        }
+                                    }
+                                    Divider()
+                                    Button {
+                                        Task { await viewModel.player.download(track: track) }
+                                    } label: {
+                                        Label(L.string("search.download"), systemImage: "arrow.down.to.line")
                                     }
                                 }
-                                if MusicAlbumLookup.canLook(track) {
-                                    Button {
-                                        Task { await viewModel.openAlbum(for: track) }
-                                    } label: {
-                                        Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
-                                    }
-                                }
-                                Button {
-                                    viewModel.player.playNext(track: track)
-                                } label: {
-                                    Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
-                                }
-                                Button {
-                                    viewModel.player.enqueue(track: track)
-                                } label: {
-                                    Label(L.string("search.enqueue"), systemImage: "text.append")
-                                }
+                            // Yingxia `FavoriteHeartButton`
+                            // (`FavoriteControls.swift:4-25`): `.title3`,
+                            // rose when liked, secondary when not.
+                            Button {
+                                Task { await viewModel.toggleLike(track: track) }
+                            } label: {
+                                Image(systemName: viewModel.isLikedSync(track: track) ? "heart.fill" : "heart")
+                                    .font(.title3)
+                                    .foregroundStyle(viewModel.isLikedSync(track: track) ? Color(red: 0.95, green: 0.38, blue: 0.42) : .secondary)
                             }
+                            .buttonStyle(.plain)
+                            .fixedSize()
+                            .accessibilityLabel(L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"))
+                        }
                     }
                     .onDelete { offsets in
                         // Capture the tracks first: each unlike
@@ -194,6 +232,9 @@ struct LikedSongsView: View {
         .modifier(PushedSearchField(query: $filter, prompt: L.string("favorites.searchPlaceholder")))
         .navigationTitle(L.string("home.likedSongs"))
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $addToPlaylistTrack) { track in
+            AddToPlaylistSheet(track: track, viewModel: viewModel)
+        }
         .task {
             await viewModel.reloadFavorites()
         }
@@ -288,7 +329,11 @@ struct LikedCollectionsView: View {
                                     .frame(width: 48, height: 48)
                                     .clipShape(RoundedRectangle(cornerRadius: 6))
                                 } else {
-                                    Image(systemName: collection.kind == .album ? "opticaldisc" : "music.note.list")
+                                    // Yingxia `MusicCollectionRow`
+                                    // (`MusicView.swift:677`): the artwork
+                                    // placeholder is "square.stack" for an
+                                    // album, "music.note.list" for a playlist.
+                                    Image(systemName: collection.kind == .album ? "square.stack" : "music.note.list")
                                         .frame(width: 48, height: 48)
                                         .background(Color.secondary.opacity(0.2))
                                         .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -344,23 +389,51 @@ struct LikedCollectionsView: View {
 /// Yingxia's `EmptyResults` (symbol + title + message), centred —
 /// the shape `AlohaHomeView.emptyState` already uses. Shared by
 /// both liked pages.
-private func emptyState(symbol: String, title: String, message: String?) -> some View {
-    VStack(alignment: .center, spacing: 12) {
+/// Yingxia's `EmptyResults` (`StateViews.swift:171`, section
+/// scale): a 76pt glass disc with the symbol (`StateArt`,
+/// `StateViews.swift:33`), title 20 semibold, message 15
+/// secondary, spacing 16, padding vertical 40, horizontal the
+/// 16pt gutter. The neutral disc ink is `StateTone`'s
+/// (`StateViews.swift:22-27`); a failure uses the problem tone
+/// with a Retry/Reset action button, as Yingxia's `ErrorState`
+/// and filtered-out `EmptyResults` do.
+func emptyState(symbol: String, title: String, message: String?, problem: Bool = false,
+                actionTitle: String? = nil, actionSymbol: String = "arrow.counterclockwise",
+                actionPerform: (() -> Void)? = nil) -> some View {
+    VStack(spacing: 16) {
         Image(systemName: symbol)
-            .font(.largeTitle)
-            .foregroundStyle(.secondary)
-        Text(title)
-            .font(.title2.bold())
-            .multilineTextAlignment(.center)
-        if let message {
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+            .font(.system(size: 76 * 0.4, weight: .semibold))
+            .foregroundStyle(
+                problem
+                    ? Color(light: Color(red: 0.88, green: 0.38, blue: 0.14), dark: .orange)
+                    : Color(light: Color(red: 0.20, green: 0.36, blue: 0.88), dark: Color(red: 0.62, green: 0.84, blue: 1.0))
+            )
+            .frame(width: 76, height: 76)
+            .glassSurface(.regular.tint((problem ? Color.orange : Color.cyan).opacity(0.08)), in: Circle())
+            .accessibilityHidden(true)
+            .padding(.bottom, 6)
+        VStack(spacing: 6) {
+            Text(title)
+                .font(.system(size: 20, weight: .semibold))
+            if let message {
+                Text(message)
+                    .font(.system(size: 15))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 420)
+        if let actionTitle, let actionPerform {
+            Button(action: actionPerform) {
+                Label(actionTitle, systemImage: actionSymbol).padding(.horizontal, 8)
+            }
+            .buttonStyle(GlassButtonStyle())
+            .padding(.top, 6)
         }
     }
     .frame(maxWidth: .infinity)
-    .padding(.vertical, 24)
+    .padding(.vertical, 40)
+    .padding(.horizontal, 16)
     .listRowBackground(Color.clear)
     .listRowSeparator(.hidden)
 }

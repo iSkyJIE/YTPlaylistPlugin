@@ -12,10 +12,12 @@ import GnoixPluginKit
 //      adds a light/dark tint slider (0–100%); footnote +
 //      Pro note (free tries left, one line per Pro style).
 //   3. 自动同步 interval (kept — the setting must not be lost).
-//   4. 播放渠道: one Toggle per channel (name + subtitle;
-//      keyed channels get a TextField for the key right below
-//      the toggle); footer is the subscription file's notes
-//      (multiple paragraphs); "刷新订阅" is the last row.
+//   4. 播放渠道: one Toggle per channel (name + subtitle);
+//      keyed channels get a TextField for the key as a
+//      separate row after the toggles (Yingxia); footer is
+//      the subscription file's notes (multiple paragraphs);
+//      "刷新订阅" is the last row.
+//   4b. 锁屏/车载歌词行 (Yingxia order: after channels).
 //   5. TTML 歌词: "在线 TTML 歌词" switch + "AMLL TTML DB
 //      地址" button (value "AMLL 官方服务" / "自定义镜像",
 //      opens the mirror editor) + "AMLL TTML DB" link; two
@@ -58,12 +60,13 @@ struct SettingsView: View {
     @State private var subscriptionRefreshed: Date?
     @State private var isShowingTTMLMirrorEditor = false
 
-    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil) {
+    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil) {
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
         self.extSources = extSources
         self.healthStore = healthStore
+        self.player = player
     }
 
     private var languageCode: String {
@@ -100,11 +103,11 @@ struct SettingsView: View {
         Form {
             Group {
                 audioQualitySection
-                lyricsInNowPlayingSection
                 playerStyleSection
                 colorThemeSection
                 autoSyncSection
                 channelsSection
+                lyricsInNowPlayingSection
                 ttmlSection
 
                 // LX sources (Phase 2): the user's own imported
@@ -138,8 +141,6 @@ struct SettingsView: View {
                 .tint(.green)
             Toggle(L.string("settings.resumePlayback"), isOn: $settingsStore.settings.resumePlayback)
                 .tint(.green)
-        } header: {
-            Text(L.string("settings.playback"))
         } footer: {
             Text(L.string("settings.audioQualityNote109"))
         }
@@ -186,6 +187,7 @@ struct SettingsView: View {
                     Text(playerStyleLabel(style)).tag(style)
                 }
             }
+            .accessibilityIdentifier("music.playerSkin")
             if settingsStore.settings.playerStyle == .glass {
                 HStack {
                     Text(L.string("settings.glassTint.light"))
@@ -208,8 +210,6 @@ struct SettingsView: View {
                         .frame(minWidth: 36, alignment: .trailing)
                 }
             }
-        } header: {
-            Text(L.string("settings.playerStyle"))
         } footer: {
             Text(L.string("settings.styleFootnote"))
         }
@@ -265,9 +265,21 @@ struct SettingsView: View {
             ForEach(subscription.listing.channels, id: \.self) { channel in
                 channelRow(channel)
             }
-            if subscription.listing.channels.isEmpty {
-                Text(L.string("settings.noChannels"))
-                    .foregroundStyle(.secondary)
+            // Yingxia `MusicSettingsView` (`MusicPlayerViews.swift:620-626`): the key fields are
+            // separate rows after all the toggles, not one field under each toggle.
+            ForEach(subscription.listing.channels.filter { $0.keyLabel(languageCode: languageCode) != nil }, id: \.self) { channel in
+                TextField(
+                    channel.keyLabel(languageCode: languageCode) ?? channel.displayName(languageCode: languageCode),
+                    text: Binding(
+                        get: { settingsStore.settings.channelKeys[channel.id] ?? "" },
+                        set: {
+                            settingsStore.settings.channelKeys[channel.id] = $0
+                            if channel.id == "hyw" { settingsStore.settings.hywKey = $0 }
+                        }
+                    )
+                )
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
             }
             Button {
                 Task {
@@ -292,7 +304,7 @@ struct SettingsView: View {
         } header: {
             Text(L.string("settings.sources"))
         } footer: {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 ForEach(subscription.listing.notes(languageCode: languageCode), id: \.self) { note in
                     Text(note)
                 }
@@ -300,55 +312,32 @@ struct SettingsView: View {
         }
     }
 
-    /// One channel row: toggle + name + platforms + detail, and
-    /// a key field for every channel that declares one (Yingxia
-    /// renders a TextField for every channel with `keyLabel !=
-    /// nil`, `MusicPlayerViews.swift:638-644` — not just HYW).
+    /// One channel row: toggle + name + detail (Yingxia
+    /// `MusicSettingsView`, `MusicPlayerViews.swift:608-613`:
+    /// name unstyled, detail `.caption` secondary). Keyed
+    /// channels get their field as a separate row after the
+    /// toggles (see `channelsSection`), not here.
     /// HYW stays off until a key is entered — the toggle alone
     /// does not enable it (see `PluginSettings.hywKey`).
     @ViewBuilder
     private func channelRow(_ channel: CloudChannel) -> some View {
-        let keyLabel = channel.keyLabel(languageCode: languageCode)
-        let hasKey = !(keyLabel == nil || settingsStore.settings.key(for: channel.id).isEmpty)
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle(isOn: Binding(
-                get: { settingsStore.isChannelEnabled(channel.id) },
-                set: { settingsStore.setChannel(channel.id, enabled: $0) }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(channel.displayName(languageCode: languageCode))
-                        .font(.subheadline)
-                    let detail = channel.detail(languageCode: languageCode)
-                    if !detail.isEmpty {
-                        Text(detail)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    if keyLabel != nil, !hasKey {
-                        Text(L.string("settings.hywKeyRequired"))
-                            .font(.footnote)
-                            .foregroundStyle(settingsStore.settings.themeAmber)
-                    }
+        Toggle(isOn: Binding(
+            get: { settingsStore.isChannelEnabled(channel.id) },
+            set: { settingsStore.setChannel(channel.id, enabled: $0) }
+        )) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(channel.displayName(languageCode: languageCode))
+                let detail = channel.detail(languageCode: languageCode)
+                if !detail.isEmpty {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
-            // Yingxia `settingsSwitch`: switches are iOS's own
-            // green, never the theme accent.
-            .tint(.green)
-            if let keyLabel {
-                SecureField(
-                    keyLabel,
-                    text: Binding(
-                        get: { settingsStore.settings.channelKeys[channel.id] ?? "" },
-                        set: {
-                            settingsStore.settings.channelKeys[channel.id] = $0
-                            if channel.id == "hyw" { settingsStore.settings.hywKey = $0 }
-                        }
-                    )
-                )
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            }
         }
+        // Yingxia `settingsSwitch`: switches are iOS's own
+        // green, never the theme accent.
+        .tint(.green)
     }
 
     // MARK: - 5. TTML lyrics
@@ -383,14 +372,33 @@ struct SettingsView: View {
 
 // MARK: - TTML mirror editor
 
-/// The AMLL TTML DB mirror address: must be an HTTPS address
-/// containing `%s` (`%p` optional). "保存" stores it; "使用官方
-/// 服务" clears it back to the official service.
+/// The AMLL TTML DB mirror address (Yingxia
+/// `MusicLyricsMirrorEditor`, `MusicOnlineLyricsSettings.swift:56-121`): an empty address means the
+/// official service, so an empty draft is valid; otherwise it must be an HTTPS address containing
+/// `%s` (`%p` optional). The hint shows live while the draft is invalid; "Save" is a row button,
+/// disabled until the draft is valid; "Use Official Service" clears the draft and saves.
 struct TTMLMirrorEditorView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @Environment(\.dismiss) private var dismiss
     @State private var urlText = ""
-    @State private var errorMessage: String?
+
+    /// Yingxia `MusicOnlineTTMLSettings.isValidMirrorTemplate`
+    /// (`Sources/TVCore/MusicOnlineTTML.swift:25-35`): empty is
+    /// valid; otherwise at most 2048 bytes, containing `%s`, and
+    /// parsing as an HTTPS URL with a host and no user, password
+    /// or fragment once `%s`/`%p` are substituted.
+    private var isValid: Bool {
+        let template = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if template.isEmpty { return true }
+        guard template.utf8.count <= 2_048, template.contains("%s") else { return false }
+        let sample = template.replacingOccurrences(of: "%s", with: "123")
+            .replacingOccurrences(of: "%p", with: "ncm-lyrics")
+        guard sample.removingPercentEncoding != nil,
+              let url = URLComponents(string: sample), url.scheme?.lowercased() == "https",
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              url.fragment == nil, url.url != nil else { return false }
+        return true
+    }
 
     var body: some View {
         NavigationStack {
@@ -400,19 +408,26 @@ struct TTMLMirrorEditorView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                    if let errorMessage {
-                        Text(errorMessage)
+                        .accessibilityIdentifier("music.lyrics.mirror")
+                    if !isValid {
+                        Text(L.string("settings.ttml.invalid"))
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(.secondary)
                     }
                 } footer: {
                     Text(L.string("settings.ttml.mirrorHint"))
                 }
                 Section {
-                    Button(L.string("settings.ttml.useOfficial")) {
-                        settingsStore.settings.ttmlMirrorURL = nil
-                        dismiss()
+                    Button(L.string("lyrics.save")) {
+                        save()
                     }
+                    .disabled(!isValid)
+                    .accessibilityIdentifier("music.lyrics.save")
+                    Button(L.string("settings.ttml.useOfficial")) {
+                        urlText = ""
+                        save()
+                    }
+                    .accessibilityIdentifier("music.lyrics.official")
                 }
             }
             // Same settings styling as the settings page
@@ -423,24 +438,20 @@ struct TTMLMirrorEditorView: View {
             .navigationTitle(L.string("settings.ttml.address"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L.string("lyrics.cancel")) { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(L.string("lyrics.save")) {
-                        let trimmed = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard trimmed.hasPrefix("https://"), trimmed.contains("%s") else {
-                            errorMessage = L.string("settings.ttml.invalid")
-                            return
-                        }
-                        settingsStore.settings.ttmlMirrorURL = trimmed
-                        dismiss()
-                    }
+                    Button(L.string("settings.done")) { dismiss() }
                 }
             }
             .onAppear {
                 urlText = settingsStore.settings.ttmlMirrorURL ?? ""
             }
         }
+    }
+
+    private func save() {
+        guard isValid else { return }
+        let trimmed = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        settingsStore.settings.ttmlMirrorURL = trimmed.isEmpty ? nil : trimmed
+        dismiss()
     }
 }

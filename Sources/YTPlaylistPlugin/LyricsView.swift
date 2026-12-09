@@ -14,12 +14,21 @@ import Foundation
 // always wins over the online one and is stored locally (see
 // `LyricsMirrorStore`).
 //
-// Panel (§3): 28pt large text, current line bright white, the
-// rest dimmed, anchor at 30% of the panel height, tap a line to
-// jump, footer "歌词来自 %@". The "歌词时间…" adjust bar
-// (±0.5 s / reset) lives in the panel's sheet. (The standalone
-// lyrics page that used to sit here is deleted in 1.0.42 — it
-// had no call sites; see the note above `LyricsTimeAdjustRow`.)
+// Panel (§3, Yingxia `MusicNowPlayingLyrics`,
+// `MusicNowPlayingPanels.swift:10-56`): 28pt bold lines,
+// leading-aligned, the current line bright white, the rest
+// at 0.32; translation 17pt semibold under the line
+// (15pt when the panel renders at 22pt, Yingxia's lyrics
+// sheet size, `MusicPlayerViews.swift:341-342`); lines 24pt
+// apart; the current line held at 30% of the panel height;
+// the panel's edges fade instead of cutting the lines;
+// footer "歌词来自 %@" inside the scroll, `.caption`
+// secondary. The "歌词时间…" adjust bar lives in its own
+// sheet (see `LyricsTimeAdjustView`); the editor opens
+// from the Now Playing "…" menu, not from this panel.
+// (The standalone lyrics page that used to sit here is
+// deleted in 1.0.42 — it had no call sites; see the note
+// above `LyricsTimeAdjustRow`.)
 //
 // TTML: the loader's TTML source (model layer,
 // `TTMLLyricsSource`) does the whole online-TTML path — mirror
@@ -214,27 +223,35 @@ final class LyricsStore: ObservableObject {
 // MARK: - Lyrics panel
 
 /// Scrolling lyric lines for Now Playing. The current line is
-/// bright white and semibold; the rest are dimmed. Word-timed
-/// lines highlight the current word. Tapping a line seeks there.
-/// Auto-scrolls so the current line sits at 30% of the panel
-/// height. Footer: "歌词来自 %@".
+/// bright white and bold; the rest are dimmed to 0.32, all at
+/// the same size. Word-timed lines highlight the current word.
+/// Tapping a line seeks there. Auto-scrolls so the current line
+/// sits at 30% of the panel height. Footer: "歌词来自 %@".
 struct LyricsPanelView: View {
     @ObservedObject var store: LyricsStore
     @ObservedObject var player: PlayerViewModel
     /// Display size: 28pt in the Now Playing panel, 22pt on the
     /// standalone lyrics page.
     var fontSize: CGFloat = 28
-    @State private var isShowingEditor = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The translation size for this panel size (Yingxia
+    /// `MusicNowPlayingPanels.swift:24-25`: 17pt under a 28pt
+    /// line; `MusicPlayerViews.swift:341-342`: 15pt under a 22pt
+    /// line).
+    private var translationSize: CGFloat { fontSize >= 28 ? 17 : 15 }
 
     var body: some View {
         VStack(spacing: 0) {
             if store.isLoading {
-                ProgressView(L.string("lyrics.loading"))
-                    .padding()
+                // Yingxia (`MusicNowPlayingPanels.swift:64-65`): a
+                // bare spinner filling the panel — no label.
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let lyrics = store.lyrics {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(spacing: 14) {
+                        LazyVStack(alignment: .leading, spacing: 24) {
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
                                 lyricLine(line, index: index)
                                     .id(index)
@@ -245,10 +262,22 @@ struct LyricsPanelView: View {
                                         player.seek(to: line.time - store.timeOffset)
                                     }
                             }
+                            // Yingxia's footer, inside the scroll:
+                            // `.caption` secondary, 8pt below the
+                            // last line.
+                            Text(String(format: L.string("lyrics.source"), store.sourceLabel))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 8)
                         }
-                        .padding(.vertical, 24)
-                        .padding(.horizontal, 8)
+                        .padding(.vertical, 28)
                     }
+                    // The lines fade in and out at the panel's
+                    // edges instead of being cut (Yingxia
+                    // `MusicNowPlayingPanels.swift:47-50`).
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.07),
+                                                 .init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
                     .onChange(of: player.currentTime) { _ in
                         // Unsynced lyrics have no current line to
                         // follow — no highlight, no auto-scroll.
@@ -259,28 +288,19 @@ struct LyricsPanelView: View {
                         }
                     }
                 }
-                HStack {
-                    Text(String(format: L.string("lyrics.source"), store.sourceLabel))
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.5))
-                    Spacer()
-                    Button(L.string("lyrics.edit")) {
-                        isShowingEditor = true
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.8))
-                }
-                .padding(.top, 8)
             } else {
-                Text(L.string("lyrics.none"))
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.6))
-                    .padding()
-            }
-        }
-        .sheet(isPresented: $isShowingEditor) {
-            if let track = player.currentTrack {
-                LyricsEditorView(store: store, track: track)
+                // Yingxia `EmptyResults` (`MusicNowPlayingPanels.swift:51-53`):
+                // symbol + title + message, filling the panel. The
+                // message has no strings key yet — see the report.
+                VStack(alignment: .center, spacing: 12) {
+                    Image(systemName: "quote.bubble")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                    Text(L.string("lyrics.none"))
+                        .font(.title2.bold())
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
@@ -288,22 +308,30 @@ struct LyricsPanelView: View {
     /// One line: plain text, or word-by-word when the lyric
     /// carries word timings (the current word is bright, the
     /// rest dimmed). A translation line, when the catalog
-    /// supplied one, sits under the line in smaller dimmed
-    /// text (Yingxia `MusicLyricLine.translation`).
+    /// supplied one, sits under the line in smaller semibold
+    /// text (Yingxia `MusicLyricRow` / `MusicLyricText`,
+    /// `MusicWordLyrics.swift:45-78,119-167`).
     @ViewBuilder
     private func lyricLine(_ line: LyricLine, index: Int) -> some View {
-        // Unsynced lyrics have no current line: every line
-        // renders dimmed, none highlighted.
+        // Yingxia `MusicLyricText` (`MusicWordLyrics.swift:162-165`): a line is lit when it is the
+        // current one OR the lyric is unsynced (`active || !synced`) — unsynced lyrics show every
+        // line at full opacity, none dimmed. Only synced, non-current lines fade to 0.32.
         let synced = store.lyrics?.synced ?? true
         let isCurrent = synced && store.lineIndex(at: player.currentTime + store.timeOffset) == index
-        let lineFont: Font = .system(size: isCurrent ? fontSize : fontSize - 4, weight: isCurrent ? .semibold : .regular)
-        VStack(spacing: 2) {
+        let lit = isCurrent || !synced
+        // Yingxia: every line the same size and bold; only the
+        // opacity separates the line being sung (1) from the
+        // rest (0.32). Word-timed lines use the same bold font
+        // in the canvas (`CTFontCreateUIFontForLanguage
+        // (.emphasizedSystem, ...)`), dimmed the same way.
+        let dimmed = Color.white.opacity(0.32)
+        VStack(alignment: .leading, spacing: 4) {
             if line.words.isEmpty {
-                Text(store.displayText(line.text))
-                    .font(lineFont)
-                    .foregroundStyle(isCurrent ? .white : .white.opacity(0.55))
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
+                Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
+                    .font(.system(size: fontSize, weight: .bold))
+                    .foregroundStyle(lit ? .white : dimmed)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 // The current word is the last one whose start is at
                 // or before now - earlier words go dim again.
@@ -312,22 +340,23 @@ struct LyricsPanelView: View {
                     ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
                         let isWordCurrent = isCurrent && currentWordIndex == wordIndex
                         Text(store.displayText(word.text))
-                            .font(isWordCurrent
-                                  ? .system(size: fontSize, weight: .semibold)
-                                  : .system(size: fontSize - 4))
-                            .foregroundStyle(isWordCurrent ? .white : .white.opacity(0.55))
+                            .font(.system(size: fontSize, weight: .bold))
+                            .foregroundStyle(isWordCurrent ? .white : dimmed)
                     }
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let translation = line.translation, !translation.isEmpty {
                 Text(store.displayText(translation))
-                    .font(.system(size: fontSize - 10))
-                    .foregroundStyle(.white.opacity(0.45))
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
+                    .font(.system(size: translationSize, weight: .semibold))
+                    .foregroundStyle(lit ? .white : dimmed)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        // A word-timed line that is not being sung shrinks a
+        // touch (Yingxia `MusicNowPlayingPanels.swift:39-40`).
+        .scaleEffect(!reduceMotion && synced && !line.words.isEmpty && !isCurrent ? 0.97 : 1, anchor: .leading)
     }
 }
 
@@ -335,43 +364,52 @@ struct LyricsPanelView: View {
 // it had zero call sites (the lyrics live in the Now Playing panel, `LyricsPanelView`), and its
 // "选择歌词…" button opened the editor under the candidate picker's label while no picker exists
 // (Yingxia `MusicLyricsPicker` is still unported — see the 1.0.42 gap note). The editor stays
-// reachable from the panel footer and the "…" menu.
+// reachable from the Now Playing "…" menu.
 
 // MARK: - Lyric time adjust
 
-/// The "歌词时间…" adjuster: ±0.5 s steps and a reset. The
-/// offset shifts which line is current (and where a tap seeks).
+/// The "歌词时间…" adjuster (Yingxia `MusicLyricsTiming`,
+/// `MusicPlayerViews.swift:699-718`): ±0.5 s steps and a reset.
+/// The offset shifts which line is current (and where a tap seeks).
+/// The step buttons are glass capsules (`controlButton`); the
+/// offset reads `.callout` medium monospaced secondary, 110pt
+/// wide; Reset only shows while an offset is set.
 struct LyricsTimeAdjustRow: View {
     @ObservedObject var store: LyricsStore
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 12) {
             Button {
                 store.adjustTimeOffset(by: -0.5)
             } label: {
-                Image(systemName: "minus.circle.fill")
-                    .font(.title2)
+                Image(systemName: "minus")
             }
+            .buttonStyle(GlassButtonStyle())
             Text(offsetLabel)
-                .font(.subheadline.monospacedDigit())
-                .frame(minWidth: 64)
+                .font(.callout.weight(.medium).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 110)
             Button {
                 store.adjustTimeOffset(by: 0.5)
             } label: {
-                Image(systemName: "plus.circle.fill")
-                    .font(.title2)
+                Image(systemName: "plus")
             }
-            Button(L.string("lyrics.timeReset")) {
-                store.resetTimeOffset()
+            .buttonStyle(GlassButtonStyle())
+            if store.timeOffset != 0 {
+                Button(L.string("lyrics.timeReset")) {
+                    store.resetTimeOffset()
+                }
+                .buttonStyle(GlassButtonStyle())
             }
-            .font(.subheadline)
-            .disabled(store.timeOffset == 0)
         }
+        .frame(maxWidth: .infinity)
     }
 
     private var offsetLabel: String {
+        // Yingxia shows "Lyrics in sync" here at zero — no
+        // strings key exists for it yet (see the report).
         if store.timeOffset == 0 { return "0.0s" }
-        return String(format: "%+.1fs", store.timeOffset)
+        return String(format: "%+.1f s", store.timeOffset)
     }
 }
 

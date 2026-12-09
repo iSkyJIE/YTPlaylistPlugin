@@ -75,6 +75,12 @@ final class AlohaViewModel: ObservableObject {
     /// (the home list's cap). Reloaded whenever the player
     /// records a position.
     @Published var recentHistory: [PlaybackHistoryEntry] = []
+    /// How many history entries there are in total (the store
+    /// caps at 50): the home "See All" row shows only past 20
+    /// (Yingxia `MusicHome`, App/MusicView.swift:417 —
+    /// `library.history.count > 20`), so the home list's own
+    /// 20-entry cap cannot answer it.
+    @Published var historyTotalCount = 0
     /// Where listening stopped: the whole saved queue (1.0.41,
     /// Yingxia `MusicLibrary.resumePoint`). Loaded with the
     /// history, so the continue card shows the queue that was
@@ -93,9 +99,14 @@ final class AlohaViewModel: ObservableObject {
         self.store = PlaylistStore(directory: context.storage.dataDirectory)
         self.favoritesStore = FavoritesStore(directory: context.storage.dataDirectory)
         self.downloadsStore = DownloadsStore(directory: context.storage.dataDirectory.appendingPathComponent("Downloads"))
-        self.player = PlayerViewModel(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, favoritesStore: favoritesStore, extSources: extSources, historyStore: historyStore, healthStore: healthStore, lyricsStore: lyricsStore, downloadsStore: downloadsStore) { message in
+        // Typed intermediate: the nine-argument init plus a
+        // trailing closure in one expression is the same shape
+        // that made the compiler give up on `homeSections`
+        // (Build #263, 1.0.42).
+        let log: (String) -> Void = { message in
             context.logger.log(message, level: .info, tag: "AlohaPlugin")
         }
+        self.player = PlayerViewModel(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, favoritesStore: favoritesStore, extSources: extSources, historyStore: historyStore, healthStore: healthStore, lyricsStore: lyricsStore, downloadsStore: downloadsStore, log: log)
         // The player's own like toggle (Now Playing's menu) reloads
         // this view model's published favorites list.
         player.onFavoritesChanged = { [weak self] in
@@ -179,8 +190,13 @@ final class AlohaViewModel: ObservableObject {
     }
 
     /// Reload the published recent list from the history store.
+    /// The whole list is read (the store caps at 50) so the total
+    /// count is known for the home "See All" row; the published
+    /// home list itself stays capped at 20.
     func reloadHistory() async {
-        recentHistory = await historyStore.recent(limit: 20)
+        let all = await historyStore.recent(limit: PlaybackHistoryStore.maxEntries)
+        historyTotalCount = all.count
+        recentHistory = Array(all.prefix(20))
         resumePoint = await historyStore.resumePoint()
     }
 
@@ -308,6 +324,53 @@ final class AlohaViewModel: ObservableObject {
         player.play(playlist: playlist, at: index)
     }
 
+    /// Create an empty playlist (Yingxia `MusicPlaylistsView`
+    /// "New Playlist", App/MusicPlaylistViews.swift:108-112):
+    /// a local list with no upstream, so it never syncs — its id
+    /// carries the `local-` prefix, which the sync guards below
+    /// recognise. A blank name takes the "Untitled Playlist"
+    /// fallback, as Yingxia's create does.
+    func createPlaylist(name: String) async {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let playlist = SavedPlaylist(
+            playlistId: "local-\(UUID().uuidString)",
+            title: title.isEmpty ? L.string("playlist.untitled") : title,
+            sourceInput: "",
+            isComplete: true,
+            tracks: [],
+            source: nil
+        )
+        do {
+            playlists = try await store.add(playlist)
+        } catch {
+            context.logger.log("Create playlist failed: \(error.localizedDescription)", level: .warn, tag: "AlohaPlugin")
+        }
+    }
+
+    /// Remove one track from a saved playlist (Yingxia
+    /// `MusicTrackRow` menu "Remove from Playlist",
+    /// App/MusicView.swift:553-556). The playing queue is left
+    /// alone, as Yingxia's remove only touches the list.
+    func removeTrack(_ track: PlaylistTrack, from playlist: SavedPlaylist) async {
+        let updated = SavedPlaylist(
+            playlistId: playlist.playlistId,
+            title: playlist.title,
+            customTitle: playlist.customTitle,
+            sourceInput: playlist.sourceInput,
+            declaredTotalCount: playlist.declaredTotalCount,
+            isComplete: playlist.isComplete,
+            tracks: playlist.tracks.filter { !($0.videoId == track.videoId && $0.effectiveSource == track.effectiveSource) },
+            savedDate: playlist.savedDate,
+            lastSyncAt: playlist.lastSyncAt,
+            source: playlist.source
+        )
+        do {
+            playlists = try await store.update(updated)
+        } catch {
+            context.logger.log("Remove track from playlist failed: \(error.localizedDescription)", level: .warn, tag: "AlohaPlugin")
+        }
+    }
+
     /// Append one track to a saved playlist (the search row's
     /// "Add to playlist"). A track already in the list is a
     /// no-op success. Returns false when the save failed.
@@ -400,6 +463,9 @@ final class AlohaViewModel: ObservableObject {
     /// Sourced playlists (QQ / NetEase / Kuwo / Migu) never sync:
     /// there is no upstream list to re-fetch. Silent on failure.
     func autoSyncIfNeeded(_ playlist: SavedPlaylist) async {
+        // Local playlists (created with "New Playlist") have no
+        // upstream list to re-fetch.
+        guard !playlist.playlistId.hasPrefix("local-") else { return }
         guard playlist.effectiveSource == .youtube || playlist.effectiveSource == .spotify else { return }
         guard let interval = settingsStore.autoSyncInterval else { return }
         guard playlist.shouldAutoSync(interval: interval) else { return }
@@ -421,6 +487,9 @@ final class AlohaViewModel: ObservableObject {
     /// Manual refresh shows errors as before; an automatic sync
     /// fails silently — it keeps the old list and only logs.
     private func syncPlaylist(_ playlist: SavedPlaylist, manual: Bool) async {
+        // Local playlists (created with "New Playlist") have no
+        // upstream list to re-fetch.
+        guard !playlist.playlistId.hasPrefix("local-") else { return }
         // Sourced playlists have no upstream list to re-fetch.
         guard playlist.effectiveSource == .youtube || playlist.effectiveSource == .spotify else { return }
         guard context.network.isConnected else {
@@ -632,13 +701,22 @@ struct AlohaHomeView: View {
     /// failure UI, so the section is rendered and the shelves
     /// decide what to show.
     private var homeSections: [HomeSection] {
-        MusicHomeSections.sections(
-            hasResume: viewModel.resumablePoint != nil,
-            likedSongCount: viewModel.favorites.tracks.count,
-            likedCollectionCount: viewModel.favorites.collections.count,
-            playlistCount: viewModel.playlists.count,
-            hasDownloads: downloadsStore.hasDownloads,
-            historyCount: viewModel.recentHistory.count,
+        // Typed intermediates: one big call with seven member
+        // accesses made the compiler give up type-checking this
+        // property (Build #263, 1.0.42).
+        let hasResume: Bool = viewModel.resumablePoint != nil
+        let likedSongCount: Int = viewModel.favorites.tracks.count
+        let likedCollectionCount: Int = viewModel.favorites.collections.count
+        let playlistCount: Int = viewModel.playlists.count
+        let hasDownloads: Bool = downloadsStore.hasDownloads
+        let historyCount: Int = viewModel.recentHistory.count
+        return MusicHomeSections.sections(
+            hasResume: hasResume,
+            likedSongCount: likedSongCount,
+            likedCollectionCount: likedCollectionCount,
+            playlistCount: playlistCount,
+            hasDownloads: hasDownloads,
+            historyCount: historyCount,
             browseLoaded: true
         )
     }
@@ -646,8 +724,18 @@ struct AlohaHomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
+                // Yingxia `MusicHome` (App/MusicView.swift:348-350):
+                // the stack itself is tight
+                // (`MusicLayout.rowSpacing` = 2, MusicView.swift:339)
+                // and each section carries its own bottom padding
+                // (20, the shelves 28) — not one even 20pt gap
+                // between all sections.
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    // The import row is the plugin's own entry
+                    // (spec §1: one row at the top that opens the
+                    // paste sheet); it keeps the section rhythm.
                     importRow
+                        .padding(.bottom, 20)
                     // Recent searches, only while the search box is
                     // empty — above the shelves, per spec §1.
                     if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -656,10 +744,15 @@ struct AlohaHomeView: View {
                     }
                     ForEach(homeSections, id: \.self) { section in
                         sectionView(section)
+                            .padding(.bottom, sectionBottomPadding(section))
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                // Yingxia `pageContainer` (App/GlassKit.swift:735):
+                // `Layout.gutter` (16 on iOS) on all sides, content
+                // at most `Layout.maxWidth` (1240).
+                .padding(16)
+                .frame(maxWidth: 1240)
+                .frame(maxWidth: .infinity)
             }
             // The theme canvas (1.0.35, Yingxia
             // `screenBackdrop`): painted on the ScrollView
@@ -740,6 +833,19 @@ struct AlohaHomeView: View {
         }
     }
 
+    /// The bottom padding after one home section (Yingxia
+    /// `MusicHome`, App/MusicView.swift:373-383): 20 after the
+    /// continue card, the liked links, my playlists and
+    /// downloads; 28 after the browse shelves; none after
+    /// recent plays or the empty state.
+    private func sectionBottomPadding(_ section: HomeSection) -> CGFloat {
+        switch section {
+        case .browse: return 28
+        case .history, .empty: return 0
+        default: return 20
+        }
+    }
+
     // MARK: Toolbar
 
     /// Player style picker (standard / glass / studio / turntable).
@@ -797,11 +903,12 @@ struct AlohaHomeView: View {
         .buttonStyle(.plain)
     }
 
-    /// Recent searches (Yingxia `RecentSearches`, GlassKit):
-    /// a bold title row with a Clear button above the chips —
-    /// the title row was missing (Jack 2026-12-08 15:01 HST).
-    /// The chips themselves stay our horizontal strip, as
-    /// Yingxia's `ChipRow` is a horizontal scroll strip too.
+    /// Recent searches (Yingxia `RecentSearches`,
+    /// App/GlassKit.swift:1199-1227): a bold title row with a
+    /// Clear button above the chips; the chips are the newest
+    /// eight (`history.prefix(8)`), in a `ChipRow` — room for
+    /// the glass chips' edges inside the strip (6pt) given back
+    /// outside, so the first chip still lines up with the page.
     private var recentSearchChips: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
@@ -815,7 +922,7 @@ struct AlohaHomeView: View {
             ScrollStrip {
                 GlassGroup(spacing: 8) {
                     HStack(spacing: 8) {
-                        ForEach(viewModel.recentSearches.queries, id: \.self) { query in
+                        ForEach(viewModel.recentSearches.queries.prefix(8), id: \.self) { query in
                             Button {
                                 searchQuery = query
                                 submitHomeSearch()
@@ -826,7 +933,9 @@ struct AlohaHomeView: View {
                         }
                     }
                 }
+                .padding(.horizontal, 6)
             }
+            .padding(.horizontal, -6)
         }
         .padding(.bottom, 8)
     }
@@ -1126,13 +1235,16 @@ struct AlohaHomeView: View {
                         } placeholder: {
                             Color.secondary.opacity(0.2)
                         }
+                        // Yingxia `MusicArtwork` (App/MusicMiniPlayer.swift:6-40):
+                        // a cover's corner radius is `max(4, size * 0.12)` —
+                        // 8.06 here, not 10.
                         .frame(width: 48 * 1.4, height: 48 * 1.4)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .clipShape(RoundedRectangle(cornerRadius: 48 * 1.4 * 0.12, style: .continuous))
                     } else {
                         Image(systemName: "music.note")
                             .frame(width: 48 * 1.4, height: 48 * 1.4)
                             .background(Color.secondary.opacity(0.2))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .clipShape(RoundedRectangle(cornerRadius: 48 * 1.4 * 0.12, style: .continuous))
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         // Yingxia `MusicContinueCard`: the caption and
@@ -1188,14 +1300,22 @@ struct AlohaHomeView: View {
                         viewModel.playHistoryEntry(entry)
                     }
                     .contextMenu {
-                        Button(role: .destructive) {
-                            Task { await viewModel.deleteHistoryEntry(entry) }
-                        } label: {
-                            Label(L.string("home.deleteEntry"), systemImage: "trash")
-                        }
+                        TrackRowMenu(
+                            viewModel: viewModel,
+                            track: entry.track,
+                            play: { viewModel.playHistoryEntry(entry) },
+                            removeFromHistory: {
+                                Task { await viewModel.deleteHistoryEntry(entry) }
+                            }
+                        )
                     }
             }
-            if viewModel.recentHistory.count >= 20 {
+            // Yingxia `MusicHome` (App/MusicView.swift:417): the
+            // "See All" row shows when the history holds MORE than
+            // 20 — the total count, not the home list's own
+            // 20-entry cap (at exactly 20 there is nothing more
+            // to see).
+            if viewModel.historyTotalCount > 20 {
                 Button {
                     showAllHistory = true
                 } label: {
@@ -1216,8 +1336,8 @@ struct AlohaHomeView: View {
     }
 
     /// Yingxia `MusicTrackRow` (`MusicView.swift:473`): HStack gap 14, 48pt art, VStack spacing 3, title
-    /// `.headline` (theme accent when current), subtitle artist + album `.subheadline` secondary, activity
-    /// mark, heart.fill 24pt semibold rose when liked, duration `.subheadline` monospaced with a hidden
+    /// `.headline` (theme accent when current), subtitle artist + album `.subheadline` secondary, download
+    /// slot, activity mark, heart.fill 13pt semibold rose when liked, duration `.subheadline` monospaced with a hidden
     /// "00:00" for a steady column, row `.padding(.vertical, 6)`.
     private func historyRow(_ entry: PlaybackHistoryEntry) -> some View {
         let track = entry.track
@@ -1248,25 +1368,19 @@ struct AlohaHomeView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
+            RowDownloadMark(
+                downloaded: downloadsStore.tracks.contains { $0.id == track.videoId },
+                accent: viewModel.settingsStore.settings.themeAccent
+            )
             if isCurrent {
-                // Yingxia `MusicActivityMark` (`MusicPlayerViews.swift:45`): busy → ProgressView, playing →
-                // waveform in the theme accent, paused → speaker icon secondary; 24×24.
-                Group {
-                    if viewModel.player.isResolving {
-                        ProgressView()
-                    } else if viewModel.player.isPlaying {
-                        Image(systemName: "waveform")
-                            .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
-                    } else {
-                        Image(systemName: "speaker.wave.2.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(width: 24, height: 24)
+                RowActivityMark(
+                    player: viewModel.player,
+                    accent: viewModel.settingsStore.settings.themeAccent
+                )
             }
             if viewModel.isLikedSync(track: track) {
                 Image(systemName: "heart.fill")
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Self.favoritesRose)
                     .accessibilityHidden(true)
             }
@@ -1282,26 +1396,41 @@ struct AlohaHomeView: View {
         .padding(.vertical, 6)
     }
 
-    /// Empty state: note icon, "Search for songs", the copy, and
-    /// a Music settings button.
+    /// The home empty state: Yingxia `EmptyPage` (App/MusicView.swift:430-434
+    /// + App/StateViews.swift:48-105, 144-168) — a `StateMessage` at
+    /// page scale on the canvas, at least 420pt tall: the 96pt glass
+    /// disc, the 24pt bold title, the 15pt message, the prominent
+    /// Music Settings button with its icon. The copy keeps Aloha's
+    /// name (Jack's override), not Yingxia's.
     private var emptyState: some View {
-        VStack(alignment: .center, spacing: 12) {
-            Image(systemName: "music.note")
-                .font(.largeTitle)
-                .foregroundStyle(.secondary)
-            Text(L.string("home.emptyTitle"))
-                .font(.title2.bold())
-            Text(L.string("home.emptyBody"))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button(L.string("home.musicSettings")) {
-                showSettings = true
+        VStack(spacing: 20) {
+            StateArtDisc(
+                symbol: "music.note",
+                size: 96,
+                tint: stateToneTint(settings: viewModel.settingsStore.settings)
+            )
+            .padding(.bottom, 20 * 0.35)
+            VStack(spacing: 20 * 0.4) {
+                Text(L.string("home.emptyTitle"))
+                    .font(.system(size: 24, weight: .bold))
+                Text(L.string("home.emptyBody"))
+                    .font(.system(size: 15))
+                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(GlassButtonStyle())
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 420)
+            Button {
+                showSettings = true
+            } label: {
+                Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
+                    .padding(.horizontal, 8)
+            }
+            .buttonStyle(GlassButtonStyle(prominent: true))
+            .padding(.top, 20 * 0.35)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 32)
+        .frame(minHeight: 420)
+        .padding(16)
     }
 
     /// The shelf card's source name: YouTube / Spotify by brand
@@ -1326,7 +1455,7 @@ private struct PlaylistShelfCard: View {
     let playlist: SavedPlaylist
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             if let cover = playlist.tracks.first?.coverURL {
                 AsyncImage(url: cover) { image in
                     image.resizable().scaledToFill()
@@ -1335,7 +1464,12 @@ private struct PlaylistShelfCard: View {
                 }
                 .frame(width: 148, height: 148)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                // Yingxia `MusicArtwork` (App/MusicMiniPlayer.swift:6-40):
+                // a cover's corner radius is `max(4, size * 0.12)` —
+                // 17.76 here. (The spec §1 "圆角 12" is the tile's
+                // hover overlay, App/MusicMacBrowse.swift:116, not
+                // the cover's own clip.)
+                .clipShape(RoundedRectangle(cornerRadius: 148 * 0.12, style: .continuous))
                 // The cover lifts off the canvas, as Yingxia's
                 // shelf tile does (`MusicCollectionTile`,
                 // App/MusicMacBrowse.swift: `.shadow(color:
@@ -1347,10 +1481,10 @@ private struct PlaylistShelfCard: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 148, height: 148)
                     .background(Color.secondary.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clipShape(RoundedRectangle(cornerRadius: 148 * 0.12, style: .continuous))
                     .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(playlist.displayTitle)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
@@ -1359,7 +1493,6 @@ private struct PlaylistShelfCard: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 2)
         }
         .frame(width: 148, alignment: .top)
     }
@@ -1377,37 +1510,66 @@ struct MyPlaylistsView: View {
     /// The list being renamed (1.0.13): the alert edits its name.
     @State private var renamingPlaylist: SavedPlaylist?
     @State private var renameText = ""
-
-    /// The list's source name, mirroring the home view's `sourceName(for:)`: YouTube / Spotify by brand
-    /// name, sourced lists by their platform's localised name.
-    private func sourceName(_ source: PlaylistSource) -> String {
-        switch source {
-        case .youtube: return "YouTube"
-        case .spotify: return "Spotify"
-        case .qq: return L.platformName(.qq)
-        case .netease: return L.platformName(.netease)
-        case .kuwo: return L.platformName(.kuwo)
-        case .migu: return L.platformName(.migu)
-        case .ext: return L.platformName(.ext)
-        }
-    }
+    /// The list being created ("New Playlist" below): the alert
+    /// asks for its name.
+    @State private var creatingPlaylist = false
+    @State private var createName = ""
 
     var body: some View {
         List {
+            // Yingxia `MusicPlaylistsView` (App/MusicPlaylistViews.swift:94-120):
+            // a "New Playlist" button leads the page, then the
+            // empty state or the rows.
+            Section {
+                Button {
+                    createName = ""
+                    creatingPlaylist = true
+                } label: {
+                    Label(L.string("search.newPlaylist"), systemImage: "plus")
+                }
+                .buttonStyle(GlassButtonStyle())
+                .padding(.bottom, 20)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
             if viewModel.playlists.isEmpty {
-                Text(L.string("home.emptyPlaylists"))
-                    .foregroundStyle(.secondary)
+                // Yingxia `EmptyResults` (App/StateViews.swift:48-105,
+                // 172-198) at section scale: the 76pt glass disc, the
+                // 20pt semibold title, the 15pt message, 40pt of
+                // vertical room.
+                Section {
+                    VStack(spacing: 16) {
+                        StateArtDisc(
+                            symbol: "music.note.list",
+                            size: 76,
+                            tint: stateToneTint(settings: viewModel.settingsStore.settings)
+                        )
+                        .padding(.bottom, 16 * 0.35)
+                        VStack(spacing: 16 * 0.4) {
+                            Text(L.string("myplaylists.noPlaylists"))
+                                .font(.system(size: 20, weight: .semibold))
+                            Text(L.string("myplaylists.noPlaylistsMessage"))
+                                .font(.system(size: 15))
+                                .foregroundStyle(.secondary)
+                        }
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 40)
+                    .padding(.horizontal, 16)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
+                }
             } else {
                 ForEach(viewModel.playlists) { playlist in
                     NavigationLink {
                         TrackListView(playlist: playlist, viewModel: viewModel)
                     } label: {
-                        // Yingxia `MusicCollectionRow` (`MusicView.swift:674`): HStack gap 14, 48pt art,
-                        // VStack spacing 3, title `.headline`, subtitle `.subheadline` secondary (Yingxia's
-                        // `details`: subtitle · "%lld songs" · year · platform — here count · source), chevron
-                        // `.subheadline` semibold tertiary, row `.padding(.vertical, 6)`.
+                        // Yingxia `MusicPlaylistsView` row
+                        // (App/MusicPlaylistViews.swift:122-136):
+                        // the cover, the name, and "%lld songs" —
+                        // nothing else in the subtitle.
                         HStack(spacing: 14) {
                             if let cover = playlist.tracks.first?.coverURL {
                                 AsyncImage(url: cover) { image in
@@ -1427,8 +1589,9 @@ struct MyPlaylistsView: View {
                                 Text(playlist.displayTitle)
                                     .font(.headline)
                                     .lineLimit(1)
-                                Text("\(String(format: L.string("home.tracksCount"), playlist.tracks.count)) · \(sourceName(playlist.effectiveSource))")
+                                Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
                                     .font(.subheadline)
+                                    .monospacedDigit()
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
@@ -1444,6 +1607,12 @@ struct MyPlaylistsView: View {
                     }
                     .contextMenu {
                         Button {
+                            viewModel.player.play(playlist: playlist, at: 0)
+                        } label: {
+                            Label(L.string("collection.play"), systemImage: "play.fill")
+                        }
+                        .disabled(playlist.tracks.isEmpty)
+                        Button {
                             renamingPlaylist = playlist
                             renameText = playlist.displayTitle
                         } label: {
@@ -1454,6 +1623,7 @@ struct MyPlaylistsView: View {
                         } label: {
                             Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
                         }
+                        Divider()
                         Button(role: .destructive) {
                             viewModel.delete(playlist)
                         } label: {
@@ -1490,6 +1660,19 @@ struct MyPlaylistsView: View {
         .navigationTitle(L.string("home.myPlaylists"))
         .navigationBarTitleDisplayMode(.inline)
         .alert(
+            L.string("search.newPlaylist"),
+            isPresented: $creatingPlaylist
+        ) {
+            TextField(L.string("search.newPlaylist"), text: $createName)
+            Button(L.string("playlist.create")) {
+                Task { await viewModel.createPlaylist(name: createName) }
+                creatingPlaylist = false
+            }
+            Button(L.string("home.renameCancel"), role: .cancel) {
+                creatingPlaylist = false
+            }
+        }
+        .alert(
             L.string("home.renameTitle"),
             isPresented: Binding(
                 get: { renamingPlaylist != nil },
@@ -1516,15 +1699,44 @@ struct MyPlaylistsView: View {
 /// delete. Reached from the home "View all" row.
 struct HistoryAllView: View {
     @ObservedObject var viewModel: AlohaViewModel
+    /// The downloads store is observed directly so a downloaded
+    /// track's mark appears as soon as the download lands.
+    @ObservedObject private var downloadsStore: DownloadsStore
     @State private var entries: [PlaybackHistoryEntry] = []
+
+    init(viewModel: AlohaViewModel) {
+        self.viewModel = viewModel
+        _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
+    }
 
     var body: some View {
         List {
+            // Yingxia `MusicRecentlyPlayedView`
+            // (App/MusicView.swift:1188-1202): the page repeats the
+            // home header — "Recently Played" with a Clear button —
+            // above the same rows.
+            Section {
+                HStack {
+                    Text(L.string("history.title"))
+                        .font(.title2.bold())
+                    Spacer()
+                    Button(L.string("home.clear")) {
+                        Task {
+                            await viewModel.clearHistory()
+                            entries = await viewModel.loadAllHistory()
+                        }
+                    }
+                    .buttonStyle(GlassButtonStyle())
+                }
+                .padding(.bottom, 8)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
             ForEach(entries, id: \.track) { entry in
                 // Yingxia `MusicTrackRow` (`MusicView.swift:473`), same as the home history rows:
                 // HStack gap 14, VStack spacing 3, title `.headline` (theme accent when current), subtitle
-                // artist + album `.subheadline` secondary, activity mark, heart when liked, duration
-                // `.subheadline` monospaced with a hidden "00:00" for a steady column, row
+                // artist + album `.subheadline` secondary, download slot, activity mark, heart 13pt when liked,
+                // duration `.subheadline` monospaced with a hidden "00:00" for a steady column, row
                 // `.padding(.vertical, 6)`.
                 let track = entry.track
                 let isCurrent = viewModel.player.currentTrack?.videoId == track.videoId
@@ -1554,23 +1766,19 @@ struct HistoryAllView: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
+                    RowDownloadMark(
+                        downloaded: downloadsStore.tracks.contains { $0.id == track.videoId },
+                        accent: viewModel.settingsStore.settings.themeAccent
+                    )
                     if isCurrent {
-                        Group {
-                            if viewModel.player.isResolving {
-                                ProgressView()
-                            } else if viewModel.player.isPlaying {
-                                Image(systemName: "waveform")
-                                    .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
-                            } else {
-                                Image(systemName: "speaker.wave.2.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .frame(width: 24, height: 24)
+                        RowActivityMark(
+                            player: viewModel.player,
+                            accent: viewModel.settingsStore.settings.themeAccent
+                        )
                     }
                     if viewModel.isLikedSync(track: track) {
                         Image(systemName: "heart.fill")
-                            .font(.system(size: 24, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                             // Yingxia `Brand.rose` (App/GlassKit.swift:613), fixed across themes — the same
                             // value as the home view's `favoritesRose`.
                             .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42))
@@ -1591,23 +1799,17 @@ struct HistoryAllView: View {
                     viewModel.playHistoryEntry(entry)
                 }
                 .contextMenu {
-                    Button(role: .destructive) {
-                        Task {
-                            await viewModel.deleteHistoryEntry(entry)
-                            entries = await viewModel.loadAllHistory()
+                    TrackRowMenu(
+                        viewModel: viewModel,
+                        track: entry.track,
+                        play: { viewModel.playHistoryEntry(entry) },
+                        removeFromHistory: {
+                            Task {
+                                await viewModel.deleteHistoryEntry(entry)
+                                entries = await viewModel.loadAllHistory()
+                            }
                         }
-                    } label: {
-                        Label(L.string("home.deleteEntry"), systemImage: "trash")
-                    }
-                }
-            }
-            .onDelete { offsets in
-                let doomed = offsets.map { entries[$0] }
-                Task {
-                    for entry in doomed {
-                        await viewModel.deleteHistoryEntry(entry)
-                    }
-                    entries = await viewModel.loadAllHistory()
+                    )
                 }
             }
             // (1.0.39) Rows sit on the theme canvas: this
@@ -1635,7 +1837,10 @@ struct HistoryAllView: View {
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(L.string("home.historyAll"))
+        // Yingxia `MusicRecentlyPlayedView` (App/MusicView.swift:1188):
+        // the page is titled "Recently Played", the same as the home
+        // section — not "全部最近播放".
+        .navigationTitle(L.string("history.title"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
             entries = await viewModel.loadAllHistory()
@@ -1645,16 +1850,197 @@ struct HistoryAllView: View {
 
 // MARK: - Duration formatting (shared by the home rows)
 
-/// "m:ss" (or "h:mm:ss" past an hour).
+/// Yingxia `MusicTime.text` (App/MusicPlayerViews.swift:57-62):
+/// "m:ss", the minutes running past 59 — no hour part —
+/// and "--:--" when the value is not finite.
 func formatTrackDuration(_ seconds: Double) -> String {
-    let total = Int(seconds)
-    let hours = total / 3600
-    let minutes = (total % 3600) / 60
-    let secs = total % 60
-    if hours > 0 {
-        return String(format: "%d:%02d:%02d", hours, minutes, secs)
+    guard seconds.isFinite else { return "--:--" }
+    let total = Int(max(0, seconds).rounded(.down))
+    return String(format: "%d:%02d", total / 60, total % 60)
+}
+
+/// Yingxia `MusicActivityMark` (App/MusicPlayerViews.swift:45-58):
+/// busy → spinner, playing → waveform in the theme accent,
+/// failed → amber exclamation mark, else the paused speaker;
+/// in a fixed 24×24 square, so the row never shifts as the
+/// mark changes. The waveform animates (`variableColor`).
+private struct RowActivityMark: View {
+    let player: PlayerViewModel
+    let accent: Color
+
+    var body: some View {
+        Group {
+            if player.isResolving {
+                ProgressView()
+            } else if player.isPlaying {
+                Image(systemName: "waveform")
+                    .foregroundStyle(accent)
+                    .symbolEffect(.variableColor.iterative)
+            } else if player.errorKey != nil {
+                Image(systemName: "exclamationmark.circle")
+                    .foregroundStyle(player.themeAmber)
+            } else {
+                Image(systemName: "speaker.wave.2.fill")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 24, height: 24)
     }
-    return String(format: "%d:%02d", minutes, secs)
+}
+
+/// Yingxia `MusicTrackRow`'s download slot
+/// (App/MusicView.swift:498-503, App/DownloadsView.swift:1468-1482):
+/// the slot is always reserved (`DownloadState.size * 1.2` —
+/// 13 * 1.2 on iOS, where `DownloadMetrics.thumb` is 46, so
+/// `DownloadState.size` is 13, not 24), and a finished download
+/// shows the accent `arrow.down.circle.fill`. This plugin's store
+/// holds finished files only, so there is no in-progress state.
+private struct RowDownloadMark: View {
+    let downloaded: Bool
+    let accent: Color
+
+    var body: some View {
+        Group {
+            if downloaded {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(accent)
+                    .accessibilityLabel(L.string("downloads.cached"))
+            }
+        }
+        .frame(width: 13 * 1.2)
+    }
+}
+
+/// Yingxia `MusicTrackRow`'s context menu
+/// (App/MusicView.swift:536-556), in its order: like, play next,
+/// add to up next, add to playlist, go to artist, go to album,
+/// play MV, download, then the destructive remove — from recent
+/// plays, or from the playlist. Export is left out on purpose:
+/// Yingxia only passes it on the downloads page. Play MV follows
+/// the search page's rule (the player only plays the MV of the
+/// current track, so a non-playing row starts playing first and
+/// its MV opens once the track is current).
+private struct TrackRowMenu: View {
+    let viewModel: AlohaViewModel
+    let track: PlaylistTrack
+    /// Play this track, in its own list.
+    let play: () -> Void
+    var removeFromHistory: (() -> Void)?
+    var removeFromPlaylist: (() -> Void)?
+
+    var body: some View {
+        Button {
+            Task { await viewModel.toggleLike(track: track) }
+        } label: {
+            Label(
+                L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
+                systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+        }
+        Button {
+            viewModel.player.playNext(track: track)
+        } label: {
+            Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+        }
+        Button {
+            viewModel.player.enqueue(track: track)
+        } label: {
+            Label(L.string("search.enqueue"), systemImage: "text.append")
+        }
+        Button {
+            viewModel.addToPlaylistTrack = track
+        } label: {
+            Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
+        }
+        if let artist = track.artist, !artist.isEmpty {
+            Button {
+                viewModel.artistDestination = artist
+            } label: {
+                Label(L.string("artist.viewArtist"), systemImage: "music.mic")
+            }
+        }
+        if MusicAlbumLookup.canLook(track) {
+            Button {
+                Task { await viewModel.openAlbum(for: track) }
+            } label: {
+                Label(L.string("collection.viewAlbum"), systemImage: "square.stack")
+            }
+        }
+        Button {
+            playMusicVideo()
+        } label: {
+            Label(L.string("search.playMV"), systemImage: "play.rectangle")
+        }
+        Divider()
+        Button {
+            Task { await viewModel.player.download(track: track) }
+        } label: {
+            Label(L.string("search.download"), systemImage: "arrow.down.to.line")
+        }
+        if let removeFromHistory {
+            Divider()
+            Button(role: .destructive, action: removeFromHistory) {
+                Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
+            }
+        }
+        if let removeFromPlaylist {
+            Divider()
+            Button(role: .destructive, action: removeFromPlaylist) {
+                Label(L.string("tracklist.removeFromPlaylist"), systemImage: "minus.circle")
+            }
+        }
+    }
+
+    private func playMusicVideo() {
+        let player = viewModel.player
+        if player.currentTrack?.videoId == track.videoId {
+            player.openMusicVideo()
+            return
+        }
+        play()
+        Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            if player.currentTrack?.videoId == track.videoId {
+                player.openMusicVideo()
+            }
+        }
+    }
+}
+
+/// Yingxia `StateTone.neutral` ink (App/StateViews.swift:21-27):
+/// a fixed deep blue, light and dark — the symbol colour on an
+/// empty state's glass disc.
+private let stateToneInk = Color(
+    light: Color(red: 0.20, green: 0.36, blue: 0.88),
+    dark: Color(red: 0.62, green: 0.84, blue: 1.0))
+
+/// Yingxia `StateTone.neutral` tint (App/StateViews.swift:15-20):
+/// `Brand.cyan` — the theme's first decor colour, else the
+/// standard cyan — the faint tint of an empty state's disc.
+private func stateToneTint(settings: PluginSettings) -> Color {
+    let regions = settings.themePalette.regions
+    let light = regions?.decorLight[0] ?? ThemeRegions.standardDecor[0]
+    let dark = regions?.decorDark[0] ?? ThemeRegions.standardDecor[0]
+    return Color(light: light, dark: dark)
+}
+
+/// Yingxia `StateArt` (App/StateViews.swift:33-45): a symbol on a
+/// Liquid Glass disc tinted with the tone's colour. `size` is the
+/// page scale (96) or the section scale (76) —
+/// `StateMessage.art` (StateViews.swift:68-80).
+private struct StateArtDisc: View {
+    let symbol: String
+    let size: CGFloat
+    let tint: Color
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.4, weight: .semibold))
+            .foregroundStyle(stateToneInk)
+            .frame(width: size, height: size)
+            .glassSurface(.regular.tint(tint.opacity(0.08)), in: Circle())
+            .accessibilityHidden(true)
+    }
 }
 
 // MARK: - Track list
@@ -1666,11 +2052,19 @@ struct TrackListView: View {
     /// playing indicator (waveform / resolving spinner) must update
     /// when the player changes, not only when the list re-renders.
     @ObservedObject private var player: PlayerViewModel
+    /// The downloads store is observed directly so a downloaded
+    /// track's mark appears as soon as the download lands.
+    @ObservedObject private var downloadsStore: DownloadsStore
+    /// The list being renamed (from the header's More menu).
+    @State private var renamingPlaylist: SavedPlaylist?
+    @State private var renameText = ""
+    @Environment(\.dismiss) private var dismiss
 
     init(playlist: SavedPlaylist, viewModel: AlohaViewModel) {
         self.playlist = playlist
         self.viewModel = viewModel
         _player = ObservedObject(wrappedValue: viewModel.player)
+        _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
     }
 
     /// The list as saved right now: after a background sync the
@@ -1681,76 +2075,14 @@ struct TrackListView: View {
     }
 
     var body: some View {
+        // Split into one section per computed view (Build #263:
+        // one giant List expression is the shape that made the
+        // compiler give up type-checking `homeSections`).
         List {
-            if !currentPlaylist.isComplete {
-                Section {
-                    Label(L.string("tracklist.incompleteNote"), systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
-            }
-            if currentPlaylist.effectiveSource == .spotify {
-                Section {
-                    Label(L.string("tracklist.spotifyNote"), systemImage: "info.circle")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
-            }
-            // Sourced playlists (QQ / NetEase / Kuwo / Migu / ext)
-            // come from search results, not from a pasted link, so
-            // they show a note. A `switch` with a `break`-only case
-            // is not allowed inside a ViewBuilder — it makes the
-            // compiler fail with "failed to produce diagnostic for
-            // expression" — so this is a plain `if`.
-            if [.qq, .netease, .kuwo, .migu, .ext].contains(currentPlaylist.effectiveSource) {
-                Section {
-                    Label(L.string("tracklist.sourceNote"), systemImage: "info.circle")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
-            }
-            Section {
-                ForEach(Array(currentPlaylist.tracks.enumerated()), id: \.element.id) { index, track in
-                    trackRow(track, index: index)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            player.play(playlist: currentPlaylist, at: index)
-                        }
-                        .contextMenu {
-                            Button {
-                                Task { await viewModel.toggleLike(track: track) }
-                            } label: {
-                                Label(
-                                    L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
-                                    systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
-                            }
-                            if let artist = track.artist, !artist.isEmpty {
-                                Button {
-                                    viewModel.artistDestination = artist
-                                } label: {
-                                    Label(L.string("artist.viewArtist"), systemImage: "person")
-                                }
-                            }
-                            if MusicAlbumLookup.canLook(track) {
-                                Button {
-                                    Task { await viewModel.openAlbum(for: track) }
-                                } label: {
-                                    Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
-                                }
-                            }
-                        }
-                }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            } header: {
-                Text(String(format: L.string("tracklist.header"), currentPlaylist.tracks.count))
-            }
+            playlistHeaderSection
+            noteSections
+            emptyStateSection
+            tracksSection
         }
         // The theme canvas (1.0.39, Yingxia `screenBackdrop`):
         // this page never had one — a bare List, so it drew the
@@ -1783,25 +2115,190 @@ struct TrackListView: View {
                         .glassCircleButton()
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    player.play(playlist: currentPlaylist, at: 0)
-                } label: {
-                    Label(L.string("tracklist.playAll"), systemImage: "play.fill")
-                        .labelStyle(.iconOnly)
-                        .glassCircleButton()
-                }
-            }
         }
         .onAppear {
             Task { await viewModel.autoSyncIfNeeded(playlist) }
+        }
+        // Rename, from the header's More menu (the same alert as
+        // the shelf and the My Playlists page).
+        .alert(
+            L.string("home.renameTitle"),
+            isPresented: Binding(
+                get: { renamingPlaylist != nil },
+                set: { if !$0 { renamingPlaylist = nil } }
+            )
+        ) {
+            TextField(L.string("home.rename"), text: $renameText)
+            Button(L.string("home.renameSave")) {
+                if let playlist = renamingPlaylist {
+                    viewModel.rename(playlist, to: renameText)
+                }
+                renamingPlaylist = nil
+            }
+            Button(L.string("home.renameCancel"), role: .cancel) {
+                renamingPlaylist = nil
+            }
+        }
+    }
+
+    /// Yingxia `MusicPlaylistView.header`
+    /// (App/MusicPlaylistViews.swift:263-296): the count line,
+    /// then Play / Shuffle / More in a fixed-size row, the whole
+    /// row disabled while the list is empty; the header sits 20pt
+    /// above the tracks.
+    private var playlistHeaderSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(String(format: L.string("tracklist.header"), currentPlaylist.tracks.count))
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Button {
+                        player.play(playlist: currentPlaylist, at: 0)
+                    } label: {
+                        Label(L.string("collection.play"), systemImage: "play.fill")
+                    }
+                    .buttonStyle(GlassButtonStyle(prominent: true))
+                    Button {
+                        player.playShuffled(playlist: currentPlaylist)
+                    } label: {
+                        Label(L.string("collection.shuffle"), systemImage: "shuffle")
+                    }
+                    .buttonStyle(GlassButtonStyle())
+                    Menu {
+                        Button {
+                            player.enqueue(tracks: currentPlaylist.tracks)
+                        } label: {
+                            Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
+                        }
+                        .disabled(currentPlaylist.tracks.isEmpty)
+                        Button {
+                            renamingPlaylist = currentPlaylist
+                            renameText = currentPlaylist.displayTitle
+                        } label: {
+                            Label(L.string("home.rename"), systemImage: "pencil")
+                        }
+                        Divider()
+                        Button(role: .destructive) {
+                            viewModel.delete(currentPlaylist)
+                            dismiss()
+                        } label: {
+                            Label(L.string("tracklist.deletePlaylist"), systemImage: "trash")
+                        }
+                    } label: {
+                        Label(L.string("player.more"), systemImage: "ellipsis")
+                            .labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(GlassButtonStyle())
+                }
+                .fixedSize()
+                .disabled(currentPlaylist.tracks.isEmpty)
+            }
+            .padding(.bottom, 20)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+    }
+
+    /// The plugin's own list notes (incomplete / Spotify /
+    /// sourced), kept after the header.
+    @ViewBuilder private var noteSections: some View {
+        if !currentPlaylist.isComplete {
+            Section {
+                Label(L.string("tracklist.incompleteNote"), systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+        }
+        if currentPlaylist.effectiveSource == .spotify {
+            Section {
+                Label(L.string("tracklist.spotifyNote"), systemImage: "info.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+        }
+        // Sourced playlists (QQ / NetEase / Kuwo / Migu / ext)
+        // come from search results, not from a pasted link, so
+        // they show a note. A `switch` with a `break`-only case
+        // is not allowed inside a ViewBuilder — it makes the
+        // compiler fail with "failed to produce diagnostic for
+        // expression" — so this is a plain `if`.
+        if [.qq, .netease, .kuwo, .migu, .ext].contains(currentPlaylist.effectiveSource) {
+            Section {
+                Label(L.string("tracklist.sourceNote"), systemImage: "info.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+        }
+    }
+
+    /// Yingxia `MusicPlaylistView` empty state
+    /// (App/MusicPlaylistViews.swift:200-203): "No Songs Yet" at
+    /// `EmptyResults` section scale.
+    @ViewBuilder private var emptyStateSection: some View {
+        if currentPlaylist.tracks.isEmpty {
+            Section {
+                VStack(spacing: 16) {
+                    StateArtDisc(
+                        symbol: "music.note.list",
+                        size: 76,
+                        tint: stateToneTint(settings: viewModel.settingsStore.settings)
+                    )
+                    .padding(.bottom, 16 * 0.35)
+                    VStack(spacing: 16 * 0.4) {
+                        Text(L.string("tracklist.noSongs"))
+                            .font(.system(size: 20, weight: .semibold))
+                        Text(L.string("tracklist.noSongsMessage"))
+                            .font(.system(size: 15))
+                            .foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 40)
+                .padding(.horizontal, 16)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+        }
+    }
+
+    private var tracksSection: some View {
+        Section {
+            ForEach(Array(currentPlaylist.tracks.enumerated()), id: \.element.id) { index, track in
+                trackRow(track, index: index)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        player.play(playlist: currentPlaylist, at: index)
+                    }
+                    .contextMenu {
+                        TrackRowMenu(
+                            viewModel: viewModel,
+                            track: track,
+                            play: { player.play(playlist: currentPlaylist, at: index) },
+                            removeFromPlaylist: {
+                                Task { await viewModel.removeTrack(track, from: currentPlaylist) }
+                            }
+                        )
+                    }
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
     }
 
     /// Yingxia `MusicTrackRow` (`MusicView.swift:473`), same as the home history rows: 48pt art, HStack
     /// gap 14, VStack spacing 3, title `.headline` (theme accent when current), subtitle artist + album
-    /// `.subheadline` secondary, activity mark, heart when liked, duration `.subheadline` monospaced with
-    /// a hidden "00:00" for a steady column, row `.padding(.vertical, 6)`. (1.0.40: the 56×42 cover,
+    /// `.subheadline` secondary, download slot, activity mark, heart 13pt when liked, duration `.subheadline`
+    /// monospaced with a hidden "00:00" for a steady column, row `.padding(.vertical, 6)`. (1.0.40: the 56×42 cover,
     /// `.subheadline` title and `.footnote` subtitle/duration were invented.)
     private func trackRow(_ track: PlaylistTrack, index: Int) -> some View {
         let isCurrent = player.currentTrack?.videoId == track.videoId
@@ -1831,25 +2328,19 @@ struct TrackListView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
+            RowDownloadMark(
+                downloaded: downloadsStore.tracks.contains { $0.id == track.videoId },
+                accent: viewModel.settingsStore.settings.themeAccent
+            )
             if isCurrent {
-                Group {
-                    if player.isResolving {
-                        ProgressView()
-                    } else if player.isPlaying {
-                        // The playing-track mark in the theme's
-                        // accent (1.0.31), not the host's.
-                        Image(systemName: "waveform")
-                            .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
-                    } else {
-                        Image(systemName: "speaker.wave.2.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(width: 24, height: 24)
+                RowActivityMark(
+                    player: player,
+                    accent: viewModel.settingsStore.settings.themeAccent
+                )
             }
             if viewModel.isLikedSync(track: track) {
                 Image(systemName: "heart.fill")
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     // Yingxia `Brand.rose` (App/GlassKit.swift:613), fixed across themes.
                     .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42))
                     .accessibilityHidden(true)
@@ -1857,24 +2348,13 @@ struct TrackListView: View {
             if let duration = track.durationSeconds {
                 ZStack(alignment: .trailing) {
                     Text("00:00").hidden()
-                    Text(formatDuration(duration))
+                    Text(formatTrackDuration(duration))
                 }
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 6)
-    }
-
-    private func formatDuration(_ seconds: Double) -> String {
-        let total = Int(seconds)
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let secs = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, secs)
-        }
-        return String(format: "%d:%02d", minutes, secs)
     }
 }
 
@@ -2222,7 +2702,7 @@ struct PlayerBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            // Track info: tap to expand into Now Playing.
+            // Track info.
             HStack(spacing: 12) {
                 if let cover = player.currentTrack?.coverURL {
                     AsyncImage(url: cover) { image in
@@ -2247,7 +2727,10 @@ struct PlayerBar: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                     if let errorKey = player.errorKey {
-                        Button(L.string(errorKey)) { player.clearError() }
+                        // Yingxia `MusicMiniPlayer` (`App/MusicMiniPlayer.swift:60-61`): plain
+                        // amber text, no tap — the retry is the middle button, not this line.
+                        // The colour stays the theme amber (1.0.36 approved).
+                        Text(L.string(errorKey))
                             .font(.caption)
                             .foregroundStyle(player.themeAmber)
                             .lineLimit(1)
@@ -2259,8 +2742,6 @@ struct PlayerBar: View {
                     }
                 }
             }
-            .contentShape(Rectangle())
-            .onTapGesture { player.openNowPlaying() }
             // Swipe: the cover and title follow the finger and
             // fade; past the ends of the queue it only gives a
             // little (resistance), as in Yingxia.
@@ -2271,19 +2752,21 @@ struct PlayerBar: View {
             .animation(.easeInOut(duration: 0.35), value: player.currentTrack?.coverURL)
 
             Group {
-                if player.isResolving, !player.isPlaying {
-                    ProgressView()
-                        .frame(width: 36, height: 36)
-                } else if player.errorKey != nil {
+                // Yingxia `MusicMiniPlayer` (`App/MusicMiniPlayer.swift:76-81`): failure
+                // first (retry), then resolving-and-not-playing (spinner), then play/pause.
+                if player.errorKey != nil {
                     Button {
-                        player.clearError()
-                        player.togglePlayPause()
+                        player.retryCurrentTrack()
                     } label: {
                         Image(systemName: "arrow.clockwise")
                             .frame(width: 36, height: 36)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(L.string("player.retry"))
+                } else if player.isResolving, !player.isPlaying {
+                    ProgressView()
+                        .frame(width: 36, height: 36)
                 } else {
                     Button {
                         player.togglePlayPause()
@@ -2294,6 +2777,7 @@ struct PlayerBar: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(L.string(player.isPlaying ? "player.pause" : "player.play"))
                 }
                 Button {
                     player.nextTrack()
@@ -2323,6 +2807,12 @@ struct PlayerBar: View {
         .padding(.leading, 14)
         .padding(.trailing, 8)
         .glassSurface(.regular.interactive(), in: Capsule())
+        // A tap anywhere on the strip opens Now Playing
+        // (Yingxia `MusicMiniPlayer`, `App/MusicMiniPlayer.swift:96-98`:
+        // `.contentShape(.rect)` + `onTapGesture` on the whole
+        // strip — the buttons on it still take their own taps).
+        .contentShape(.rect)
+        .onTapGesture { player.openNowPlaying() }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
         // A swipe across the strip changes the song: left for the

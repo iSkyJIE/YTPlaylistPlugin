@@ -124,8 +124,6 @@ struct MusicBrowseShelves: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, 2)
-                        .padding(.vertical, 2)
                     }
                 }
             }
@@ -264,18 +262,25 @@ struct MusicCollectionsPage: View {
     }
 }
 
-/// One collection card (spec §1): square cover (corner radius
-/// 12) + title (.subheadline.medium, one line) + subtitle
-/// (.caption grey, one line, `subtitle ?? platform name`). Shared
-/// by Browse, Favorites and the artist page. Yingxia
+/// One collection card (spec §1): square cover + title
+/// (.subheadline.medium, one line) + subtitle (.caption grey,
+/// one line, `subtitle ?? platform name`). Shared by Browse,
+/// Favorites and the artist page. Yingxia
 /// `MusicCollectionTile` (`MusicMacBrowse.swift:98`): VStack
 /// spacing 7, captions spacing 2, no caption padding, shadow
-/// black 0.12 r6 y3 on the artwork. A nil width fills the
-/// available width (Yingxia's adaptive grid passes no size —
-/// `MusicArtwork` with no size grows square in place).
+/// black 0.12 r6 y3 on the artwork. The cover's corner radius
+/// is Yingxia `MusicArtwork`'s (`App/MusicMiniPlayer.swift:38`):
+/// `size.map { max(4, $0 * 0.12) } ?? 12` — 17.76pt on a 148pt
+/// shelf card, 12pt in the grid, where no size is passed. A nil
+/// width fills the available width (Yingxia's adaptive grid
+/// passes no size — `MusicArtwork` with no size grows square in
+/// place).
 struct CollectionCard: View {
     let collection: MusicCollection
     let width: CGFloat?
+
+    /// Yingxia `MusicArtwork`'s radius rule (see above).
+    private var artworkRadius: CGFloat { width.map { max(4, $0 * 0.12) } ?? 12 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -289,7 +294,7 @@ struct CollectionCard: View {
                 .frame(width: width, height: width)
                 .frame(maxWidth: width == nil ? .infinity : nil)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: artworkRadius, style: .continuous))
                 // The cover lifts off the canvas (Yingxia
                 // `MusicCollectionTile`, App/MusicMacBrowse.swift:
                 // `.shadow(color: .black.opacity(0.12), radius: 6,
@@ -298,14 +303,14 @@ struct CollectionCard: View {
             } else {
                 ZStack {
                     Color.secondary.opacity(0.2)
-                    Image(systemName: collection.kind == .album ? "opticaldisc" : "music.note.list")
+                    Image(systemName: collection.kind == .album ? "square.stack" : "music.note.list")
                         .font(.title)
                         .foregroundStyle(.secondary)
                 }
                 .aspectRatio(1, contentMode: .fit)
                 .frame(width: width, height: width)
                 .frame(maxWidth: width == nil ? .infinity : nil)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: artworkRadius, style: .continuous))
                 .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             }
             VStack(alignment: .leading, spacing: 2) {
