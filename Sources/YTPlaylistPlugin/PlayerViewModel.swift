@@ -241,6 +241,14 @@ public final class PlayerViewModel {
     /// closing first): a track change, a stop, or a close bumps it
     /// and the pending open is discarded.
     private var videoOpenGeneration = 0
+    /// Guards a track load (1.0.58, Yingxia
+    /// `MusicPlaybackSession.generation`,
+    /// `MusicPlaybackSession.swift:157`): `playCurrent` claims a run
+    /// at its start and checks it after every await; a stop — or a
+    /// newer load — bumps it, and the in-flight load discards its
+    /// result instead of starting playback under a stopped or
+    /// superseded track. Same pattern as `videoOpenGeneration`.
+    private var playGeneration = 0
 
     /// The observation tokens (see `PlayerObservationTokens`):
     /// held in a plain non-actor holder because `deinit` is a
@@ -729,6 +737,18 @@ public final class PlayerViewModel {
     public func stop() {
         recordHistoryPosition()
         saveResumePoint(force: true)
+        // (1.0.58) Invalidate any in-flight load: a track still
+        // resolving when the listener hits Stop must not start
+        // playing once its stream arrives (Jack 2026-12-09 03:14 HST:
+        // the song played with no mini bar). Yingxia
+        // `MusicPlaybackSession.stop()`
+        // (`MusicPlaybackSession.swift:724-726`) rotates its
+        // `generation` the same way; `playCurrent` checks it after
+        // every await. The resolving spinner ends here too, so the
+        // stale load's `defer` (guarded on the same generation)
+        // cannot leave it stuck on — or clear a newer load's.
+        playGeneration += 1
+        isResolving = false
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimerRemaining = nil
@@ -976,6 +996,14 @@ public final class PlayerViewModel {
         // (Phase 4) - recorded before the current track changes.
         recordHistoryPosition()
         guard let track = queue?.currentTrack else { return }
+        // (1.0.58) Claim this load's run (Yingxia `loadCurrent`,
+        // `MusicPlaybackSession.swift:807`: `let run = UUID();
+        // generation = run`). A stop — or a newer load — bumps
+        // `playGeneration`, and every guard below abandons this load
+        // before it touches the player. (This class is `@MainActor`,
+        // so the bump-and-claim cannot interleave with `stop()`.)
+        playGeneration += 1
+        let run = playGeneration
         configureAudioSession()
         currentTrack = track
         currentCollection = queue?.collection
@@ -997,11 +1025,20 @@ public final class PlayerViewModel {
         videoPresented = false
         mvMedia = nil
         audioItemBeforeVideo = nil
-        defer { isResolving = false }
+        // (1.0.58) Only this run clears the spinner: a stale load
+        // returning at a guard below must not clear a newer load's
+        // spinner — and a plain stop clears it in `stop()` itself.
+        defer { if playGeneration == run { isResolving = false } }
         do {
             switch track.effectiveSource {
             case .youtube, .spotify:
                 let videoId = try await youTubeVideoID(for: track)
+                // (1.0.58) Stopped or superseded while resolving:
+                // drop the result — never start playback under a
+                // stopped track (Yingxia `loadCurrent`,
+                // `MusicPlaybackSession.swift:854`: `guard
+                // self.generation == run else { return }`).
+                guard playGeneration == run else { return }
                 // A prefetched resolution (Phase 4) skips the
                 // InnerTube call entirely.
                 let media: ResolvedMedia
@@ -1010,6 +1047,7 @@ public final class PlayerViewModel {
                     prefetchedMedia = nil
                 } else {
                     media = try await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality)
+                    guard playGeneration == run else { return }
                 }
                 consecutiveFailures = 0
                 resolvedMedia = media
@@ -1035,6 +1073,9 @@ public final class PlayerViewModel {
                     resolvedChannelLabel = stream.upstream
                 } else {
                     stream = try await resolveSourced(track)
+                    // (1.0.58) Same guard as the YouTube branch above:
+                    // stopped or superseded while resolving.
+                    guard playGeneration == run else { return }
                 }
                 consecutiveFailures = 0
                 resolvedMedia = nil
@@ -1062,6 +1103,11 @@ public final class PlayerViewModel {
                 prefetchNext()
             }
         } catch let error as PlaylistError {
+            // (1.0.58) A stopped or superseded load must not count
+            // this failure, give up, or advance to the next track
+            // (Yingxia `loadCurrent`, `MusicPlaybackSession.swift:859`:
+            // the catch path guards the generation too).
+            guard playGeneration == run else { return }
             errorKey = error.localizationKey
             log("Play failed: \(error)")
             consecutiveFailures += 1
@@ -1070,9 +1116,12 @@ public final class PlayerViewModel {
                 giveUpOnCurrentTrack()
             } else {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
+                // Stopped during the retry wait: do not advance.
+                guard playGeneration == run else { return }
                 nextTrack()
             }
         } catch let error as SourceError {
+            guard playGeneration == run else { return }
             errorKey = error.localizationKey
             log("Play failed: \(error)")
             consecutiveFailures += 1
@@ -1081,9 +1130,11 @@ public final class PlayerViewModel {
                 giveUpOnCurrentTrack()
             } else {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard playGeneration == run else { return }
                 nextTrack()
             }
         } catch {
+            guard playGeneration == run else { return }
             errorKey = "play.error"
             log("Play failed: \(error)")
             consecutiveFailures += 1
@@ -1092,6 +1143,7 @@ public final class PlayerViewModel {
                 giveUpOnCurrentTrack()
             } else {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard playGeneration == run else { return }
                 nextTrack()
             }
         }
