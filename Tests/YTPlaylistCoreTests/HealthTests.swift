@@ -44,16 +44,36 @@ final class HealthTests: XCTestCase {
         XCTAssertEqual(record.lastOK, true)
         XCTAssertEqual(record.consecutiveFailures, 0)
         XCTAssertNil(record.cooldownUntil)
-        // A counting failure raises the streak and sets a cooldown.
+        // A first counting failure raises the streak but only
+        // notes it — Yingxia cools from the second consecutive
+        // failure (`MusicSourceHealth.swift:80-91`).
         try await store.recordFailure("catalog:qq", error: .invalidResponse("bad"))
         record = await store.record(for: "catalog:qq")
         XCTAssertEqual(record.lastOK, false)
         XCTAssertEqual(record.consecutiveFailures, 1)
+        XCTAssertNil(record.cooldownUntil)
+        // The second consecutive counting failure sets a cooldown.
+        try await store.recordFailure("catalog:qq", error: .timeout)
+        record = await store.record(for: "catalog:qq")
+        XCTAssertEqual(record.consecutiveFailures, 2)
         XCTAssertNotNil(record.cooldownUntil)
         // A non-counting failure (network) stamps the time only.
         try await store.recordFailure("catalog:qq", error: .network("offline"))
         record = await store.record(for: "catalog:qq")
-        XCTAssertEqual(record.consecutiveFailures, 1)
+        XCTAssertEqual(record.consecutiveFailures, 2)
+    }
+
+    func testUpstreamRiskCooldownAtLeastTenMinutes() async throws {
+        // Yingxia `MusicSourceHealth.swift:28`: `riskCooldown`
+        // is 10 minutes minimum, even though the doubling ladder
+        // would give 60 s for the second failure.
+        let store = SourceHealthStore(directory: tempDir())
+        let now = Date()
+        try await store.recordFailure("channel:vkeys", error: .timeout, now: now)
+        try await store.recordFailure("channel:vkeys", error: .upstreamRisk, now: now)
+        let record = await store.record(for: "channel:vkeys")
+        let cooldown = record.cooldownUntil?.timeIntervalSince(now) ?? 0
+        XCTAssertGreaterThanOrEqual(cooldown, 10 * 60 - 1)
     }
 
     func testRecordProbe() async throws {

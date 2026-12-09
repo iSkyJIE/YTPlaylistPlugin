@@ -168,4 +168,35 @@ final class SpotifyParsingTests: XCTestCase {
         XCTAssertNil(InnerTubeClient.firstVideoId(in: ["contents": ["sectionListRenderer": ["contents": []]]]))
         XCTAssertNil(InnerTubeClient.firstVideoId(in: "not an object"))
     }
+
+    func testVideoCandidatesParseTitleAndDuration() {
+        let candidates = InnerTubeClient.videoCandidates(in: searchJSON)
+        // Only the titled renderer parses; the untitled one is skipped.
+        XCTAssertEqual(candidates.count, 1)
+        XCTAssertEqual(candidates[0].videoId, "TESTVIDEOID01")
+        XCTAssertEqual(candidates[0].title, "Test Song")
+        XCTAssertNil(candidates[0].durationSeconds)
+    }
+
+    func testVideoCandidatesParseDuration() {
+        let json: [String: Any] = [
+            "contents": [
+                "sectionListRenderer": [
+                    "contents": [
+                        [
+                            "itemSectionRenderer": [
+                                "contents": [
+                                    ["videoRenderer": ["videoId": "VIDEODUR0001", "title": ["simpleText": "Song"], "lengthText": ["simpleText": "3:45"], "longBylineText": ["runs": [["text": "Artist"]]]]],
+                                ]
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ]
+        let candidates = InnerTubeClient.videoCandidates(in: json)
+        XCTAssertEqual(candidates.count, 1)
+        XCTAssertEqual(candidates[0].durationSeconds, 225)
+        XCTAssertEqual(candidates[0].artist, "Artist")
+    }
 }

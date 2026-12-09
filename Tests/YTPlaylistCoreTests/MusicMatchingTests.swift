@@ -41,9 +41,36 @@ final class MusicMatchingTests: XCTestCase {
         let a = track("a", title: "晴天", duration: 269)
         let b = track("b", title: "晴天", duration: 271, platform: .netease)
         XCTAssertTrue(MusicMatching.sameRecording(a, b))
-        // 4 s apart is a different cut.
-        let c = track("c", title: "晴天", duration: 274, platform: .netease)
-        XCTAssertFalse(MusicMatching.sameRecording(a, c))
+        // Tolerance is `max(3s, 2%)` (Yingxia `MusicMatching.swift:91`):
+        // 5 s apart on a 269 s track is still the same recording.
+        let close = track("c", title: "晴天", duration: 274, platform: .netease)
+        XCTAssertTrue(MusicMatching.sameRecording(a, close))
+        // 11 s apart is a different cut.
+        let far = track("d", title: "晴天", duration: 280, platform: .netease)
+        XCTAssertFalse(MusicMatching.sameRecording(a, far))
+    }
+
+    func testSameRecordingArtistSetIntersects() {
+        // Yingxia intersects the artist sets: a duet listed with
+        // both artists still matches a listing with one of them.
+        let duet = track("a", title: "晴天", artist: "周杰伦, 费玉清")
+        let solo = track("b", title: "晴天", artist: "周杰伦", platform: .netease)
+        XCTAssertTrue(MusicMatching.sameRecording(duet, solo))
+        // No shared artist is still a mismatch.
+        let other = track("c", title: "晴天", artist: "林俊杰", platform: .netease)
+        XCTAssertFalse(MusicMatching.sameRecording(duet, other))
+    }
+
+    func testPinyinFold() {
+        XCTAssertEqual(MusicMatching.pinyin("晴天"), "qingtian")
+        XCTAssertEqual(MusicMatching.pinyin("周杰伦"), "zhoujielun")
+        XCTAssertEqual(MusicMatching.pinyin("Hello"), "hello")
+    }
+
+    func testDirectHitByPinyin() {
+        let t = track("a", title: "晴天")
+        XCTAssertTrue(MusicMatching.isDirectHit(t, query: "qingtian"))
+        XCTAssertTrue(MusicMatching.isDirectHit(t, query: "晴天"))
     }
 
     func testSameRecordingVersionTagsDisambiguate() {

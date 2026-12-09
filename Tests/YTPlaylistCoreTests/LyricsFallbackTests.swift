@@ -341,7 +341,7 @@ final class LyricsFallbackTests: XCTestCase {
         }
         let track = youtubeTrack(
             title: "《不能成情人》- 深情粤语女声翻唱 | 和你竟不能绵绵情深，不能成情人 | (High-Quality Audio)",
-            artist: "ZEROCHORD", duration: 215)
+            artist: "ZEROCHORD", duration: 203)
         let lyrics = await sut.load(track: track)
         XCTAssertNotNil(lyrics)
         let fetched = await log.fetched
@@ -361,10 +361,10 @@ final class LyricsFallbackTests: XCTestCase {
             artist: "ZEROCHORD", duration: 215)
         XCTAssertTrue(LyricsLoader.isLyricMatch(
             track: track,
-            candidate: candidate(platform: .netease, songID: "1", title: "不能成情人", artist: "邓岳章", duration: 201)))
+            candidate: candidate(platform: .netease, songID: "1", title: "不能成情人", artist: "邓岳章", duration: 213)))
         XCTAssertFalse(LyricsLoader.isLyricMatch(
             track: track,
-            candidate: candidate(platform: .netease, songID: "1", title: "(High-Quality Audio)", artist: "邓岳章", duration: 201)))
+            candidate: candidate(platform: .netease, songID: "1", title: "(High-Quality Audio)", artist: "邓岳章", duration: 213)))
     }
 
     func testFallbackSearchesCleanTitleForQualityTag() async {
@@ -434,13 +434,15 @@ final class LyricsFallbackTests: XCTestCase {
         XCTAssertTrue(fetched.isEmpty)
     }
 
-    func testIsLyricMatchNoArtist45sWindow() {
-        // No artist signal: 29 s apart is close enough now, 69 s
-        // is not.
+    func testIsLyricMatchNoArtistDurationTolerance() {
+        // No artist signal: the duration tolerance is Yingxia's
+        // `max(3s, 2%)` (269s track → 5.4s), not the old 45s
+        // window — two versions of one song routinely sit within
+        // 45s of each other. 2s apart matches, 9s apart does not.
         let track = youtubeTrack(artist: nil)
         XCTAssertTrue(LyricsLoader.isLyricMatch(
-            track: track, candidate: candidate(platform: .netease, songID: "1", duration: 240)))
+            track: track, candidate: candidate(platform: .netease, songID: "1", duration: 267)))
         XCTAssertFalse(LyricsLoader.isLyricMatch(
-            track: track, candidate: candidate(platform: .netease, songID: "1", duration: 200)))
+            track: track, candidate: candidate(platform: .netease, songID: "1", duration: 260)))
     }
 }

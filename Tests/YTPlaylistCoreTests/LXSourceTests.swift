@@ -187,7 +187,9 @@ final class LXSourceTests: XCTestCase {
         XCTAssertEqual(LXMusicInfo.intervalString(nil), "")
         XCTAssertEqual(LXMusicInfo.intervalString(0), "")
         XCTAssertEqual(LXMusicInfo.intervalString(59), "0:59")
-        XCTAssertEqual(LXMusicInfo.intervalString(3661), "1:01:01")
+        // Yingxia is always MM:SS (`%02d:%02d`), never H:MM:SS
+        // past an hour.
+        XCTAssertEqual(LXMusicInfo.intervalString(3661), "61:01")
     }
 
     // MARK: LXSource model
