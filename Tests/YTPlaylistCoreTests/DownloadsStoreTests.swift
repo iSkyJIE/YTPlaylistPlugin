@@ -112,4 +112,99 @@ final class DownloadsStoreTests: XCTestCase {
         let store = DownloadsStore(directory: directory)
         XCTAssertTrue(store.tracks.isEmpty)
     }
+
+    // MARK: - 1.0.71 export fix
+
+    func testFileNameRejectsTmpExtension() {
+        // The regression (Jack 2026-12-09 09:32 HST): a download
+        // temp file is `CFNetworkDownload_*.tmp` and `fileName`
+        // kept `.tmp` verbatim, so every cached file was `<id>.tmp`
+        // and the export share sheet opened blank.
+        XCTAssertEqual(
+            DownloadsStore.fileName(for: "abc123", sourceURL: URL(fileURLWithPath: "/tmp/CFNetworkDownload_abc123.tmp")),
+            "abc123.m4a")
+        XCTAssertEqual(
+            DownloadsStore.fileName(for: "abc123", sourceURL: URL(string: "https://example.com/a.bin")!),
+            "abc123.m4a")
+        XCTAssertEqual(
+            DownloadsStore.fileName(for: "abc123", sourceURL: URL(string: "https://example.com/a.mp3")!),
+            "abc123.mp3")
+    }
+
+    func testMimeTypeExtensionMapping() {
+        XCTAssertEqual(DownloadsStore.fileExtension(forMimeType: "audio/mp4"), "m4a")
+        XCTAssertEqual(DownloadsStore.fileExtension(forMimeType: "audio/mpeg"), "mp3")
+        XCTAssertEqual(DownloadsStore.fileExtension(forMimeType: "audio/flac"), "flac")
+        XCTAssertEqual(DownloadsStore.fileExtension(forMimeType: "audio/x-wav"), "wav")
+        XCTAssertEqual(DownloadsStore.fileExtension(forMimeType: "audio/mp4; codecs=\"mp4a.40.2\""), "m4a")
+        XCTAssertEqual(DownloadsStore.fileExtension(forMimeType: "AUDIO/MPEG"), "mp3")
+        XCTAssertNil(DownloadsStore.fileExtension(forMimeType: "application/octet-stream"))
+        XCTAssertNil(DownloadsStore.fileExtension(forMimeType: nil))
+    }
+
+    func testSaveFromTmpSourceUsesGivenExtension() async throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
+        // The download path: a `CFNetworkDownload_*.tmp` source plus
+        // the response MIME type.
+        let tmpSource = try writeSource("CFNetworkDownload_12345.tmp", bytes: [1, 2, 3])
+        let saved = try await store.save(track: track, from: tmpSource, fileExtension: "mp3")
+        XCTAssertEqual(saved.fileName, "song-1.mp3")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.fileURL(for: saved).path))
+        // Without a known type the `.tmp` must still not leak through.
+        let directory2 = tempDirectory()
+        let store2 = DownloadsStore(directory: directory2)
+        let saved2 = try await store2.save(track: track, from: tmpSource)
+        XCTAssertEqual(saved2.fileName, "song-1.m4a")
+    }
+
+    func testExportFileNameUsesTitle() async throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "My Song / Live", artist: "Artist")
+        let saved = try await store.save(track: track, from: try writeSource("a.m4a", bytes: [1]))
+        XCTAssertEqual(store.exportFileName(for: saved), "My Song Live.m4a")
+        // An old `.tmp` cache exports under `.m4a` (Yingxia's
+        // no-extension fallback), not `.tmp`.
+        let old = DownloadedTrack(id: "old-1", title: "Old Song", artist: "", fileName: "old-1.tmp",
+                                  size: 1, date: Date())
+        XCTAssertEqual(store.exportFileName(for: old), "Old Song.m4a")
+        // A title that sanitises to nothing takes the fallback.
+        let blank = DownloadedTrack(id: "b-1", title: "...", artist: "", fileName: "b-1.m4a",
+                                    size: 1, date: Date())
+        XCTAssertEqual(store.exportFileName(for: blank, untitled: "Offline Cache"), "Offline Cache.m4a")
+        XCTAssertEqual(DownloadsStore.exportSafeName("a/b:c?d*e\"f<g>h|i"), "a b c d e f g h i")
+    }
+
+    func testPrepareExportCopiesWithTitleName() async throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "My Song", artist: "Artist")
+        let saved = try await store.save(track: track, from: try writeSource("a.m4a", bytes: [1, 2, 3]))
+        let prepared = try store.prepareExport(for: saved)
+        XCTAssertEqual(prepared.url.lastPathComponent, "My Song.m4a")
+        XCTAssertEqual(try Data(contentsOf: prepared.url), Data([1, 2, 3]))
+        // The copy lives outside the store directory…
+        XCTAssertFalse(prepared.url.path.hasPrefix(directory.path))
+        let folder = prepared.url.deletingLastPathComponent()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+        prepared.cleanup()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        // …and the cache file itself is untouched.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.fileURL(for: saved).path))
+    }
+
+    func testPrepareExportThrowsForMissingFile() async throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
+        let saved = try await store.save(track: track, from: try writeSource("a.m4a", bytes: [1]))
+        try FileManager.default.removeItem(at: store.fileURL(for: saved))
+        XCTAssertThrowsError(try store.prepareExport(for: saved)) { error in
+            guard case ExportError.fileMissing = error else {
+                return XCTFail("expected ExportError.fileMissing, got \(error)")
+            }
+        }
+    }
 }

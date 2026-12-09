@@ -293,6 +293,8 @@
 "downloads.cached" = "已缓存";
 "downloads.emptyMessage" = "在歌曲、专辑或歌单的菜单中选择“缓存”，没有网络时也能收听。";
 "downloads.export" = "导出";
+"downloads.exportPreparing" = "正在准备导出…";
+"downloads.exportUntitled" = "离线缓存";
 "downloads.localPlayNote" = "点按一行播放本地文件，导出按钮分享文件。";
 "player.openNowPlaying" = "正在播放";
 "player.next" = "下一首";
@@ -344,6 +346,7 @@
 "nowplaying.info.quality" = "音质";
 "download.notReady" = "下载尚未就绪";
 "download.failed" = "下载失败";
+"download.exportFailed" = "导出失败";
 "download.hlsUnsupported" = "此音频为流媒体，无法下载";
 "studio.endsIn" = "%@ 后结束";
 "studio.dragToSeek" = "拖动以跳转";

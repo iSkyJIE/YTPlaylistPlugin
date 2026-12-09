@@ -293,6 +293,8 @@
 "downloads.cached" = "Cached";
 "downloads.emptyMessage" = "Cache a song, album or playlist from its menu to listen without a connection.";
 "downloads.export" = "Export";
+"downloads.exportPreparing" = "Preparing to export…";
+"downloads.exportUntitled" = "Offline Cache";
 "downloads.localPlayNote" = "Tap a row to play the local file; the export button shares it.";
 "player.openNowPlaying" = "Now Playing";
 "player.next" = "Next";
@@ -344,6 +346,7 @@
 "nowplaying.info.quality" = "Audio Quality";
 "download.notReady" = "Downloads are not ready yet";
 "download.failed" = "Download failed";
+"download.exportFailed" = "Export failed";
 "download.hlsUnsupported" = "This audio is a stream and cannot be downloaded";
 "studio.endsIn" = "Ends in %@";
 "studio.dragToSeek" = "Drag to Seek";

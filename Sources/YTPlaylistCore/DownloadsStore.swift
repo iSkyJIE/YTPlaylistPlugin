@@ -147,10 +147,12 @@ public final class DownloadsStore {
     }
 
     /// Download `url`'s data and save it as this track's file.
-    /// The file name is the sanitized track id plus the extension
-    /// taken from the URL, or `.m4a` when the URL has none. The
-    /// list is refreshed before returning.
-    public func save(track: PlaylistTrack, from url: URL) async throws -> DownloadedTrack {
+    /// The file name is the sanitized track id plus `fileExtension`
+    /// when the caller knows it (the download response's MIME type,
+    /// 1.0.71), else the extension taken from the URL, or `.m4a`
+    /// when the URL has none or a non-audio one. The list is
+    /// refreshed before returning.
+    public func save(track: PlaylistTrack, from url: URL, fileExtension: String? = nil) async throws -> DownloadedTrack {
         let data: Data
         if url.isFileURL {
             data = try Data(contentsOf: url)
@@ -158,7 +160,7 @@ public final class DownloadsStore {
             let (fetched, _) = try await URLSession.shared.fetchData(for: URLRequest(url: url))
             data = fetched
         }
-        let fileName = Self.fileName(for: track.videoId, sourceURL: url)
+        let fileName = Self.fileName(for: track.videoId, sourceURL: url, fileExtension: fileExtension)
         let fileURL = directory.appendingPathComponent(fileName)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: fileURL, options: .atomic)
@@ -200,7 +202,16 @@ public final class DownloadsStore {
     /// The file name a track id + source URL maps to: the id with
     /// every non-filename character replaced by `_`, plus the URL's
     /// extension (or `.m4a`). Pure, covered by tests.
-    public static func fileName(for trackID: String, sourceURL: URL) -> String {
+    ///
+    /// (1.0.71) The extension is `fileExtension` when the caller
+    /// knows it (the download response's MIME type); otherwise it
+    /// is the URL's extension — but only when it is an audio
+    /// extension. A download temp file is `CFNetworkDownload_*.tmp`
+    /// and its `.tmp` used to be kept verbatim, so every cached
+    /// file was `<id>.tmp` and the share sheet could not tell its
+    /// type (Jack 2026-12-09 09:32 HST: export opens a blank page).
+    /// A non-audio extension is treated as no extension.
+    public static func fileName(for trackID: String, sourceURL: URL, fileExtension: String? = nil) -> String {
         let safe = trackID.map { ch -> Character in
             if ch.isLetter || ch.isNumber || ch == "-" || ch == "_" || ch == "." { return ch }
             return "_"
@@ -208,8 +219,107 @@ public final class DownloadsStore {
         let base = String(safe)
         let stemmed = base.trimmingCharacters(in: CharacterSet(charactersIn: "._"))
         let stem = stemmed.isEmpty ? "track" : stemmed
-        let ext = sourceURL.pathExtension.lowercased()
-        return stem + "." + (ext.isEmpty ? "m4a" : ext)
+        let ext: String
+        if let fileExtension, Self.audioExtensions.contains(fileExtension.lowercased()) {
+            ext = fileExtension.lowercased()
+        } else {
+            let raw = sourceURL.pathExtension.lowercased()
+            ext = (raw.isEmpty || !Self.audioExtensions.contains(raw)) ? "m4a" : raw
+        }
+        return stem + "." + ext
+    }
+
+    /// The audio extension a download response's MIME type stands
+    /// for (1.0.71): `download()` keeps the `URLResponse` it used
+    /// to throw away and asks here, instead of letting `fileName`
+    /// guess from the temp file's URL. `nil` when the type is
+    /// unknown or not audio — the caller then falls back to the
+    /// URL extension / `.m4a`. Parameters (`; codecs=…`) are
+    /// stripped before matching.
+    public static func fileExtension(forMimeType mimeType: String?) -> String? {
+        guard let mimeType else { return nil }
+        let type = mimeType.split(separator: ";").first
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() } ?? ""
+        switch type {
+        case "audio/mp4", "audio/m4a", "audio/x-m4a": return "m4a"
+        case "audio/mpeg", "audio/mp3": return "mp3"
+        case "audio/flac", "audio/x-flac": return "flac"
+        case "audio/x-wav", "audio/wav", "audio/wave": return "wav"
+        case "audio/aac": return "aac"
+        case "audio/ogg": return "ogg"
+        case "audio/opus": return "opus"
+        case "audio/aiff", "audio/x-aiff": return "aiff"
+        default: return nil
+        }
+    }
+
+    /// A title as a file name everywhere the file may be copied to,
+    /// Yingxia `CachedExport.name` (`CachedExport.swift:62-74`): no
+    /// separators, Finder's hidden colon, or the characters SMB and
+    /// Windows refuse; long titles are cut short so the whole path
+    /// stays under the system limit. Empty stays empty — the caller
+    /// substitutes its own fallback.
+    public static func exportSafeName(_ text: String) -> String {
+        var value = text
+        for character in ["/", "\\", ":", "?", "%", "*", "|", "\"", "<", ">"] {
+            value = value.replacingOccurrences(of: character, with: " ")
+        }
+        value = value.components(separatedBy: .controlCharacters).joined(separator: " ")
+        while value.contains("  ") { value = value.replacingOccurrences(of: "  ", with: " ") }
+        value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        while value.hasPrefix(".") { value.removeFirst() }
+        while value.hasSuffix(".") { value.removeLast() }
+        value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(value.prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A cached song's export file name, Yingxia `CachedExport.songs`
+    /// (`CachedExport.swift:46-55`): the song title made file-safe,
+    /// plus the saved file's own audio extension — `.m4a` when the
+    /// stored name has none (an old `.tmp` cache, whose content type
+    /// was never recorded, exports as `.m4a`, the same fallback
+    /// Yingxia uses when a file has no extension).
+    public func exportFileName(for track: DownloadedTrack, untitled: String = "Offline Cache") -> String {
+        let stored = URL(fileURLWithPath: track.fileName).pathExtension.lowercased()
+        let suffix = Self.audioExtensions.contains(stored) ? stored : "m4a"
+        let name = Self.exportSafeName(track.title)
+        return (name.isEmpty ? untitled : name) + "." + suffix
+    }
+
+    /// Copy a cached song into a fresh temporary folder under its
+    /// export name, for a share sheet to read — Yingxia
+    /// `CachedExportWriter.prepare` (`CachedExport.swift:110-131`):
+    /// the share sheet gets the copy, never the cache file itself,
+    /// so an old `<id>.tmp` cache still exports under a
+    /// correctly-named audio file. The copy is a hard link first
+    /// (`materialize`, `CachedExport.swift:155-161`) and a real copy
+    /// when the link fails; the caller owns the folder through
+    /// `PreparedExport.cleanup()`.
+    ///
+    /// Completed-only guard, Yingxia `exportAction`
+    /// (`App/MusicDownloadsView.swift:166-172`): only a finished
+    /// file exports. Aloha's list holds finished files only (there
+    /// is no in-progress download model), so the guard here is the
+    /// file still being on disk — a missing file throws instead of
+    /// handing the share sheet a dead URL.
+    public func prepareExport(for track: DownloadedTrack, untitled: String = "Offline Cache") throws -> PreparedExport {
+        let source = fileURL(for: track)
+        guard FileManager.default.fileExists(atPath: source.path) else { throw ExportError.fileMissing }
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Aloha Export \(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do {
+            let target = folder.appendingPathComponent(exportFileName(for: track, untitled: untitled))
+            do {
+                try FileManager.default.linkItem(at: source, to: target)
+            } catch {
+                try FileManager.default.copyItem(at: source, to: target)
+            }
+            return PreparedExport(url: target, folder: folder)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
     }
 
     private func fileSize(of url: URL) -> Int64? {
@@ -236,6 +346,31 @@ public final class DownloadsStore {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: indexURL, options: .atomic)
     }
+}
+
+/// A cached song prepared for a share sheet, in a folder of its own
+/// that is removed once the sheet has gone — Yingxia
+/// `PreparedCachedExport` (`CachedExport.swift:81-96`).
+public struct PreparedExport: Identifiable, Sendable {
+    public let id = UUID()
+    public let url: URL
+    private let folder: URL?
+
+    public init(url: URL, folder: URL?) {
+        self.url = url
+        self.folder = folder
+    }
+
+    public func cleanup() {
+        guard let folder else { return }
+        try? FileManager.default.removeItem(at: folder)
+    }
+}
+
+/// Why an export cannot be prepared.
+public enum ExportError: Error {
+    /// The cached file is no longer on disk.
+    case fileMissing
 }
 
 #if canImport(Combine)
