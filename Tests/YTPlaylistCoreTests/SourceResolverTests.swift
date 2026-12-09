@@ -446,6 +446,118 @@ final class SourceResolverTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 1.0)
     }
 
+    // MARK: - 1.0.73: cancelled waits forward to the load task
+
+    func testWaveExitsPromptlyAfterWinDespiteColdLoad() async throws {
+        // (1.0.73) The 1.0.70 shape, still broken: a fast channel
+        // wins at 0.05 s, but a cold LX load — an unstructured
+        // task + await task.value, the shape of
+        // JSCSourceRuntime.load — held the wave open until the
+        // load finished (~20 s in production, 5 s here) because
+        // awaiting a task's value does not respond to the wave's
+        // cancel. With the 1.0.73 forwarding in load, the loser
+        // ends at once and select returns in well under 1 s.
+        // The cold provider below mirrors the fixed shape;
+        // written in the old shape (plain await task.value) this
+        // test takes ~5 s and fails the 2 s watchdog — verified
+        // by running it that way first.
+        struct ColdLoadProvider: MusicStreamProvider {
+            let id: String = "lx:cold"
+            let platforms: Set<MusicPlatform> = [.qq]
+            func resolve(_ songID: String, platform: MusicPlatform, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
+                let task = Task<String, Error> {
+                    try await Task.sleep(for: .seconds(5))
+                    return "https://example.com/lx.mp3"
+                }
+                let urlString = try await withTaskCancellationHandler {
+                    try await task.value
+                } onCancel: {
+                    task.cancel()
+                }
+                return ResolvedSourceStream(url: URL(string: urlString)!, claimedQuality: "128k", upstream: "lx:cold")
+            }
+        }
+        let resolver = SourceResolver(
+            providers: [
+                DelayedProvider(id: "fast", platforms: [.qq], delayNanoseconds: 50_000_000, result: .success(Self.stream("https://example.com/fast.mp3", provider: "fast"))),
+                ColdLoadProvider(),
+            ],
+            order: [
+                MusicRoutes.Route(.qq, "fast"),
+                MusicRoutes.Route(.qq, "lx:cold"),
+            ]
+        )
+        let start = Date()
+        let result = await Self.race(
+            { try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "") },
+            timeout: 2
+        )
+        guard let result else {
+            XCTFail("select did not return within 2 s after the fast win")
+            return
+        }
+        let stream = try result.get()
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/fast.mp3")
+        XCTAssertEqual(stream.upstream, "fast")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.0)
+    }
+
+    func testAwaitTaskValueIgnoresCancellation() async {
+        // (1.0.73) The premise the fix rests on, pinned:
+        // awaiting an unstructured task's value does NOT respond
+        // to the waiting task being cancelled — the waiter still
+        // waits for the inner task to finish (the investigation
+        // measured ~10 s with a 10 s load; 5 s here to keep the
+        // suite fast — the semantics, not the duration, is
+        // what's pinned). If this ever returns promptly, the
+        // premise of the 1.0.73 forwarding is wrong.
+        let start = Date()
+        let waiter = Task<String, Error> {
+            let inner = Task<String, Error> {
+                try await Task.sleep(for: .seconds(5))
+                return "done"
+            }
+            return try await inner.value
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        waiter.cancel()
+        let value = try? await waiter.value
+        XCTAssertEqual(value, "done")
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 4.0, "the waiter returned before the inner task finished — await task.value responded to cancel")
+    }
+
+    func testForwardedCancellationEndsPromptly() async {
+        // (1.0.73) The same wait with the cancel forwarded to
+        // the inner task ends at once — this is the shape
+        // JSCSourceRuntime.load and LXSourceLibraryStore
+        // .checkForUpdates now use. If the forwarding is ever
+        // removed, this test fails.
+        let start = Date()
+        let waiter = Task<String, Error> {
+            let inner = Task<String, Error> {
+                try await Task.sleep(for: .seconds(5))
+                return "done"
+            }
+            return try await withTaskCancellationHandler {
+                try await inner.value
+            } onCancel: {
+                inner.cancel()
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        waiter.cancel()
+        do {
+            _ = try await waiter.value
+            XCTFail("the forwarded wait should have thrown on cancel")
+        } catch is CancellationError {
+            // Expected: the inner sleep threw on cancel and the
+            // wait rethrew it.
+        } catch {
+            XCTFail("wrong error type: \(error)")
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2.0)
+    }
+
     func testCompanionFindsOtherPlatformID() async throws {
         // QQ fails for this song; the NetEase catalog has the same
         // recording, so the NetEase channel resolves it.
