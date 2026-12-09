@@ -54,6 +54,13 @@ final class AlohaViewModel: ObservableObject {
     /// reads the tracks. Created here so the home and downloads
     /// pages share one store.
     let downloadsStore: DownloadsStore
+    /// Browse shelves (1.0.74): the module-shared `MusicBrowseModel`
+    /// (Yingxia `Store.musicBrowse`, `App/Store.swift:17`) — the
+    /// shelves live here, not in the view's `@State`, so a tab
+    /// switch, a scroll-away or a search-and-clear no longer drops
+    /// them and re-fetches. The home page and the full browse page
+    /// share this one model.
+    let browseModel = MusicBrowseModel()
     /// Recent searches (1.0.9): home chips + search page share it.
     let recentSearches = RecentSearches()
     let player: PlayerViewModel
@@ -1205,7 +1212,7 @@ struct AlohaHomeView: View {
                 .buttonStyle(.plain)
             }
         case .browse:
-            MusicBrowseShelves(viewModel: viewModel)
+            MusicBrowseShelves(viewModel: viewModel, browse: viewModel.browseModel)
         case .history:
             // `.history` never reaches here: its title row, rows and See All
             // are direct children of the home LazyVStack (see the
