@@ -239,6 +239,14 @@ struct MusicSearchView: View {
                         }
                     }
                 }
+                // (1.0.39) Rows sit on the theme canvas: each
+                // Section clears its rows and hides their
+                // separators. Yingxia's search page has no white
+                // boxes — it is a ScrollView + LazyVStack on the
+                // canvas (`MusicView`, MusicView.swift:50), rows
+                // with no separators.
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
 
             if hasSearched, !failures.isEmpty {
@@ -252,12 +260,16 @@ struct MusicSearchView: View {
                         .foregroundStyle(viewModel.settingsStore.settings.themeAmber)
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
 
             if isSearching {
                 Section {
                     ProgressView(L.string("search.searching"))
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
 
             switch selectedKind {
@@ -280,6 +292,8 @@ struct MusicSearchView: View {
                             clearFilters()
                         }
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 } else if results.isEmpty, collections.isEmpty, artists.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty {
                     if !failures.isEmpty {
                         // Every platform failed: a failure state
@@ -290,6 +304,8 @@ struct MusicSearchView: View {
                                 Task { await runSearch() }
                             }
                         }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     } else {
                         Section {
                             Text(L.string("search.noSongs"))
@@ -297,6 +313,8 @@ struct MusicSearchView: View {
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
                 }
             }
@@ -309,12 +327,16 @@ struct MusicSearchView: View {
         // canvas, and this page showed no theme on device
         // (Jack 2026-12-08 15:17 HST). The frame is Yingxia's
         // `screenBackdrop` itself, which sizes the canvas to
-        // the whole page.
+        // the whole page. (1.0.39) The 1.0.37 round put
+        // `.listRowBackground(Color.clear)` on the List itself;
+        // that never reaches the rows — the modifier belongs on
+        // the row, here each Section — so on device the
+        // sections still rendered as white boxes with hairline
+        // separators (Jack 2026-12-08 15:39 HST).
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .listRowBackground(Color.clear)
         .navigationTitle(L.string("search.title"))
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: L.string("search.prompt"))
@@ -385,6 +407,8 @@ struct MusicSearchView: View {
                 }
             }
         }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
     /// Platform chips (which catalogs to ask) + the filter menus
@@ -468,6 +492,8 @@ struct MusicSearchView: View {
         } header: {
             Text(L.string("search.filter.title"))
         }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
     /// A filter menu's label: the menu name, or the chosen value
@@ -503,6 +529,8 @@ struct MusicSearchView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
             Section {
                 ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { index, track in
                     MusicTrackRow(track: track, viewModel: viewModel)
@@ -517,6 +545,8 @@ struct MusicSearchView: View {
             } header: {
                 Text(String(format: L.string("search.resultsHeader"), filteredTracks.count))
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
         if !filteredAppleSongs.isEmpty {
             Section {
@@ -533,6 +563,8 @@ struct MusicSearchView: View {
             } footer: {
                 Text(L.string("apple.metadataOnlyNote"))
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
     }
 
@@ -550,6 +582,8 @@ struct MusicSearchView: View {
             } header: {
                 Text(L.string("search.artistsHeader"))
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
     }
 
@@ -568,6 +602,8 @@ struct MusicSearchView: View {
             } header: {
                 Text(L.string("search.collectionsHeader"))
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
         if !filteredAppleAlbums.isEmpty {
             Section {
@@ -583,6 +619,8 @@ struct MusicSearchView: View {
             } footer: {
                 Text(L.string("apple.metadataOnlyNote"))
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
     }
 
@@ -601,6 +639,8 @@ struct MusicSearchView: View {
             } header: {
                 Text(L.string("search.collectionsHeader"))
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
     }
 
@@ -1161,6 +1201,8 @@ struct AddToPlaylistSheet: View {
                 } label: {
                     Label(L.string("search.newPlaylist"), systemImage: "plus")
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                 ForEach(viewModel.playlists) { playlist in
                     Button {
                         Task {
@@ -1181,10 +1223,14 @@ struct AddToPlaylistSheet: View {
                         }
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                 if let messageKey {
                     Text(L.string(messageKey))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
             }
             // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
@@ -1192,12 +1238,14 @@ struct AddToPlaylistSheet: View {
             // canvas shows — the default grouped List drew opaque
             // section cards over it (Jack 2026-12-08 15:17 HST).
             // The frame is Yingxia's `screenBackdrop` itself,
-            // which sizes the canvas to the whole page.
+            // which sizes the canvas to the whole page. (1.0.39)
+            // The rows are cleared on each row, not on the List:
+            // a List-level `.listRowBackground` never reaches
+            // the rows (see FavoritesView, 1.0.39).
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-            .listRowBackground(Color.clear)
             .navigationTitle(L.string("search.choosePlaylist"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
