@@ -214,9 +214,20 @@ final class SourceResolverTests: XCTestCase {
         let platform: MusicPlatform
         let tracks: [PlaylistTrack]
         var seenQuery: String?
+        /// Answer delay, to pin which catalog completes first
+        /// (the companion tests use it to make the old first-hit
+        /// code fail deterministically).
+        let delayNanoseconds: UInt64
+
+        init(platform: MusicPlatform, tracks: [PlaylistTrack], delayNanoseconds: UInt64 = 0) {
+            self.platform = platform
+            self.tracks = tracks
+            self.delayNanoseconds = delayNanoseconds
+        }
 
         func search(_ query: String, page: Int) async throws -> [PlaylistTrack] {
-            tracks
+            if delayNanoseconds > 0 { try await Task.sleep(nanoseconds: delayNanoseconds) }
+            return tracks
         }
     }
 
@@ -264,6 +275,84 @@ final class SourceResolverTests: XCTestCase {
         let stream = try await resolver.select(
             trackIDs: track.allSongIDs, track: track, quality: .high, key: "")
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/gd.mp3")
+    }
+
+    func testCompanionSkipsOwnPlatformCatalog() async throws {
+        // The bug (1.0.50): the companion lookup searched every
+        // catalog and returned the first hit's ids at once, so the
+        // QQ catalog usually answered first with the song itself
+        // and the NetEase twin was never tried. Yingxia
+        // `MusicCompanionFinder.find` only searches catalogs for
+        // platforms the track has no id for, and merges across
+        // them. The QQ twin here carries only the QQ id (the real
+        // shape); the NetEase twin only the NetEase id. The
+        // NetEase catalog answers 200 ms after the QQ one, so the
+        // old first-hit code deterministically returned the QQ-only
+        // ids and threw; the fixed code never asks the QQ catalog.
+        let track = PlaylistTrack(
+            videoId: "t1", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .qq, catalogIDs: [.qq: "qq-1"])
+        let qqTwin = PlaylistTrack(
+            videoId: "t1", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .qq, catalogIDs: [.qq: "qq-1"])
+        let neTwin = PlaylistTrack(
+            videoId: "t1", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .netease, catalogIDs: [.netease: "ne-2"])
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "vkeys", platforms: [.qq], result: .failure(.noResource)),
+                FakeProvider(id: "gdstudio", platforms: [.netease], result: .success(Self.stream("https://example.com/gd.mp3", provider: "gdstudio"))),
+            ],
+            order: [
+                MusicRoutes.Route(.qq, "vkeys"),
+                MusicRoutes.Route(.netease, "gdstudio"),
+            ],
+            catalogs: [
+                FakeCatalog(platform: .qq, tracks: [qqTwin]),
+                FakeCatalog(platform: .netease, tracks: [neTwin], delayNanoseconds: 200_000_000),
+            ]
+        )
+        let stream = try await resolver.select(
+            trackIDs: track.allSongIDs, track: track, quality: .high, key: "")
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/gd.mp3")
+    }
+
+    func testCompanionMergesAcrossCatalogs() async throws {
+        // Matches merge across catalogs (Yingxia `find` merges
+        // every missing catalog's hit): the NetEase twin's channel
+        // fails, so the Kuwo twin's channel must still be tried.
+        // The old first-hit code returned only one catalog's ids
+        // and would have thrown after gdstudio failed. The NetEase
+        // catalog answers first here, so the old code
+        // deterministically returned only the NetEase id.
+        let track = PlaylistTrack(
+            videoId: "t1", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .qq, catalogIDs: [.qq: "qq-1"])
+        let neTwin = PlaylistTrack(
+            videoId: "t1", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .netease, catalogIDs: [.netease: "ne-2"])
+        let kwTwin = PlaylistTrack(
+            videoId: "t1", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .kuwo, catalogIDs: [.kuwo: "kw-3"])
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "vkeys", platforms: [.qq], result: .failure(.noResource)),
+                FakeProvider(id: "gdstudio", platforms: [.netease], result: .failure(.noResource)),
+                FakeProvider(id: "nianxin", platforms: [.kuwo], result: .success(Self.stream("https://example.com/kw.mp3", provider: "nianxin"))),
+            ],
+            order: [
+                MusicRoutes.Route(.qq, "vkeys"),
+                MusicRoutes.Route(.netease, "gdstudio"),
+                MusicRoutes.Route(.kuwo, "nianxin"),
+            ],
+            catalogs: [
+                FakeCatalog(platform: .netease, tracks: [neTwin]),
+                FakeCatalog(platform: .kuwo, tracks: [kwTwin], delayNanoseconds: 200_000_000),
+            ]
+        )
+        let stream = try await resolver.select(
+            trackIDs: track.allSongIDs, track: track, quality: .high, key: "")
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/kw.mp3")
     }
 
     func testVerifierVetoFailsTheRoute() async {
