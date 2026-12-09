@@ -65,6 +65,7 @@ PLUGIN_FILES = [
     "PlayerViewModel.swift",
     "Localization.swift",
     "NowPlayingView.swift",
+    "StableMoreMenuButton.swift",
     "VideoPlayerView.swift",
     "PluginSettingsStore.swift",
     "CloudMusicSubscription.swift",
