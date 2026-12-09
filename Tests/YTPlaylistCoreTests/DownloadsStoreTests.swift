@@ -242,4 +242,33 @@ final class DownloadsStoreTests: XCTestCase {
         XCTAssertNil(store.tracks.first?.coverURLString)
         XCTAssertNil(store.tracks.first?.album)
     }
+
+    // (1.0.77) The player's local-play check: the saved file for a
+    // track, nil when it was never saved or its file is gone.
+    // These pin the new contract (they call the new method, so old
+    // code does not compile); they are not old-code-fails /
+    // new-code-passes runtime regressions.
+    func testLocalFileURLReturnsSavedFile() async throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
+        let saved = try await store.save(track: track, from: try writeSource("a.m4a", bytes: [1, 2]))
+        XCTAssertEqual(store.localFileURL(for: track), store.fileURL(for: saved))
+    }
+
+    func testLocalFileURLReturnsNilForUnsavedTrack() {
+        let store = DownloadsStore(directory: tempDirectory())
+        let track = PlaylistTrack(videoId: "never-saved", title: "Nope", artist: "Nobody")
+        XCTAssertNil(store.localFileURL(for: track))
+    }
+
+    func testLocalFileURLReturnsNilWhenFileGone() async throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
+        let saved = try await store.save(track: track, from: try writeSource("a.m4a", bytes: [1]))
+        try FileManager.default.removeItem(at: store.fileURL(for: saved))
+        // No refresh() — the lookup itself must notice the file is gone.
+        XCTAssertNil(store.localFileURL(for: track))
+    }
 }
