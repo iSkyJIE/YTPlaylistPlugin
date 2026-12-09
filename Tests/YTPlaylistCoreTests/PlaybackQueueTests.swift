@@ -78,4 +78,36 @@ final class PlaybackQueueTests: XCTestCase {
         XCTAssertEqual(queue.queuePosition.index, 5)
         XCTAssertEqual(PlaybackQueue(tracks: []).queuePosition.total, 0)
     }
+
+    // MARK: - Restore from a resume point (1.0.41)
+
+    func testRestoreShuffledOrder() {
+        var original = PlaybackQueue(tracks: tracks(10), startIndex: 3)
+        original.toggleShuffle()
+        let order = original.order
+        XCTAssertTrue(original.isShuffling)
+        XCTAssertEqual(order.first, 3, "current track stays first")
+
+        var restored = PlaybackQueue(tracks: tracks(10), startIndex: 3, isShuffling: true, order: order)
+        XCTAssertTrue(restored.isShuffling)
+        XCTAssertEqual(restored.order, order, "the saved play order comes back")
+        XCTAssertEqual(restored.currentTrack?.title, "Track 3")
+        // Advancing follows the restored order, not playlist order.
+        XCTAssertEqual(restored.next()?.videoId, tracks(10)[order[1]].videoId)
+    }
+
+    func testRestoreSequentialOrder() {
+        var restored = PlaybackQueue(tracks: tracks(5), startIndex: 2, isShuffling: false, order: [0, 1, 2, 3, 4])
+        XCTAssertFalse(restored.isShuffling)
+        XCTAssertEqual(restored.currentTrack?.title, "Track 2")
+        XCTAssertEqual(restored.next()?.title, "Track 3")
+    }
+
+    func testRestoreInvalidOrderFallsBackToSequential() {
+        // Duplicated / short order: not a permutation, so the queue
+        // plays in playlist order rather than trusting it.
+        var restored = PlaybackQueue(tracks: tracks(4), startIndex: 1, isShuffling: true, order: [1, 1, 2])
+        XCTAssertEqual(restored.order, [0, 1, 2, 3])
+        XCTAssertEqual(restored.currentTrack?.title, "Track 1")
+    }
 }
