@@ -233,6 +233,10 @@ extension View {
 /// Search kind / platform chips on iOS (Yingxia
 /// `FilterChipStyle`): a glass capsule, tinted with the accent
 /// colour while selected, with white text on the tint.
+/// (1.0.52) The default tint is the SYSTEM accent: every
+/// selected/prominent music control must pass the theme accent
+/// explicitly, or it fills blue under a colour theme while the
+/// same control elsewhere fills the theme colour.
 struct GlassChipStyle: ButtonStyle {
     var selected: Bool
     var tint: Color = .accentColor
@@ -285,6 +289,9 @@ struct ControlButtonLabel: View {
 /// tinted with the accent colour and carry white text. Disabled
 /// buttons dim to 0.38, as Yingxia's style does
 /// (`GlassKit.swift:2179`).
+/// (1.0.52) The default tint is the SYSTEM accent: every
+/// prominent music control must pass the theme accent
+/// explicitly (see `GlassChipStyle` above).
 struct GlassButtonStyle: ButtonStyle {
     var prominent: Bool = false
     var tint: Color = .accentColor

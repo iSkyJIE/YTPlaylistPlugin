@@ -686,7 +686,13 @@ struct AlohaHomeView: View {
     /// entry row appears as soon as the first download lands.
     @ObservedObject private var downloadsStore: DownloadsStore
     @State private var searchQuery = ""
-    @State private var showSearch = false
+    /// Bumped when Return is pressed in the search field: the
+    /// embedded search view runs its submit search (remember,
+    /// immediate run, direct-hit autoplay — Yingxia
+    /// `.onSearchSubmit`, `MusicView.swift:98-101`). The field
+    /// lives on this page, so the submit travels down as a token
+    /// instead of a push.
+    @State private var searchSubmitToken = 0
     @State private var showSettings = false
     @State private var showImport = false
     @State private var showAllHistory = false
@@ -727,10 +733,21 @@ struct AlohaHomeView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                // Yingxia `MusicHome` (App/MusicView.swift:348-350):
+            // Yingxia has no search page: the Music page IS the
+            // search page (`MusicView.swift:83` —
+            // `.catalogSearchable` on the page itself; typing
+            // live-searches, `MusicView.swift:90-97`). The field,
+            // the title and the toolbar sit on this stack, above
+            // the branch, so they never unmount: typing swaps the
+            // home shelves for the search results inline, with
+            // the field and the keyboard staying where they are.
+            // Clearing the field swaps the shelves back in.
+            Group {
+                if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ScrollView {
+                // Yingxia `MusicHome` (App/MusicView.swift:409):
                 // the stack itself is tight
-                // (`MusicLayout.rowSpacing` = 2, MusicView.swift:339)
+                // (`MusicLayout.rowSpacing` = 2, MusicView.swift:400-404)
                 // and each section carries its own bottom padding
                 // (20, the shelves 28) — not one even 20pt gap
                 // between all sections.
@@ -757,29 +774,48 @@ struct AlohaHomeView: View {
                 .padding(16)
                 .frame(maxWidth: 1240)
                 .frame(maxWidth: .infinity)
+                    }
+                    // The theme canvas (1.0.35, Yingxia
+                    // `screenBackdrop`): painted on the ScrollView
+                    // itself, inside the navigation stack, so it shows.
+                    .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+                } else {
+                    // Searching: the search view, embedded — its
+                    // own List carries the theme canvas.
+                    MusicSearchView(viewModel: viewModel, query: $searchQuery, submitToken: $searchSubmitToken)
+                }
             }
-            // The theme canvas (1.0.35, Yingxia
-            // `screenBackdrop`): painted on the ScrollView
-            // itself, inside the navigation stack, so it shows.
-            .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
             .navigationTitle(L.string("plugin.title"))
             // The search field floats as a glass capsule under
             // the navigation bar while the page scrolls (Yingxia
             // `catalogSearchable`, App/GlassKit.swift: `placement:
             // .navigationBarDrawer(displayMode: .always)`); the
-            // default placement scrolls away with the page.
+            // default placement scrolls away with the page. It
+            // sits above the branch, so typing swaps the content
+            // below it without moving the field or the keyboard.
             .searchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .always), prompt: L.string("search.prompt"))
             .onSubmit(of: .search) {
-                submitHomeSearch()
-            }
-            .onChange(of: showSearch) { isShown in
-                // Back from the search page: clear the box so the
-                // chips come back.
-                if !isShown { searchQuery = "" }
+                searchSubmitToken += 1
             }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     styleMenu
+                }
+                // Yingxia's Music toolbar (`MusicView.swift:185-197`)
+                // carries Import beside style and settings; the
+                // home page's import row is hidden while
+                // searching, so the button shows only then.
+                if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            showImport = true
+                        } label: {
+                            Label(L.string("home.importPlaylist"), systemImage: "square.and.arrow.down")
+                                .labelStyle(.iconOnly)
+                                .glassCircleButton()
+                        }
+                        .accessibilityLabel(L.string("home.importPlaylist"))
+                    }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -805,9 +841,6 @@ struct AlohaHomeView: View {
             .sheet(isPresented: $showImport) {
                 importSheet
             }
-            .navigationDestination(isPresented: $showSearch) {
-                MusicSearchView(viewModel: viewModel, initialQuery: searchQuery)
-            }
             .navigationDestination(isPresented: $showAllHistory) {
                 HistoryAllView(viewModel: viewModel)
             }
@@ -815,9 +848,9 @@ struct AlohaHomeView: View {
                 MyPlaylistsView(viewModel: viewModel)
             }
             // The album/artist destinations live on the root
-            // stack: any pushed page (track list, search,
-            // collection page) can set them through the shared
-            // view model and the stack pushes the page.
+            // stack: any pushed page (track list, collection
+            // page) can set them through the shared view model
+            // and the stack pushes the page.
             .navigationDestination(isPresented: Binding(
                 get: { viewModel.albumDestination != nil },
                 set: { if !$0 { viewModel.albumDestination = nil } }
@@ -928,8 +961,15 @@ struct AlohaHomeView: View {
                     HStack(spacing: 8) {
                         ForEach(viewModel.recentSearches.queries.prefix(8), id: \.self) { query in
                             Button {
+                                // Yingxia's recent-search tap
+                                // (`MusicView.swift:46-56`): the
+                                // query goes in the field, it is
+                                // remembered, and it searches at
+                                // once — here the field fills, the
+                                // search view mounts, and its
+                                // debounced run follows (350 ms).
                                 searchQuery = query
-                                submitHomeSearch()
+                                viewModel.recentSearches.add(query)
                             } label: {
                                 Text(query)
                             }
@@ -942,13 +982,6 @@ struct AlohaHomeView: View {
             .padding(.horizontal, -6)
         }
         .padding(.bottom, 8)
-    }
-
-    private func submitHomeSearch() {
-        let text = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        viewModel.recentSearches.add(text)
-        showSearch = true
     }
 
     private var importSheet: some View {
@@ -1429,7 +1462,11 @@ struct AlohaHomeView: View {
                 Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
                     .padding(.horizontal, 8)
             }
-            .buttonStyle(GlassButtonStyle(prominent: true))
+            // (1.0.52) Yingxia `EmptyPage`'s action button is
+            // `.controlButton(prominent:)` (`StateViews.swift:154-155`),
+            // filled with `Brand.accent` (`GlassKit.swift:2181-2182`) —
+            // the untinted default filled it with the system accent.
+            .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
             .padding(.top, 20 * 0.35)
         }
         .frame(maxWidth: .infinity)
@@ -2233,7 +2270,13 @@ struct TrackListView: View {
                     } label: {
                         ControlButtonLabel(title: L.string("collection.play"), systemImage: "play.fill")
                     }
-                    .buttonStyle(GlassButtonStyle(prominent: true))
+                    // (1.0.52) Yingxia `.controlButton(prominent:)`
+                    // fills with `Brand.accent` (`GlassKit.swift:2181-2182`):
+                    // the untinted default here is the system accent, so
+                    // under a colour theme this Play button filled blue
+                    // while the same button on the collection page filled
+                    // the theme colour (`MusicCollectionView.swift:133`).
+                    .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
                     Button {
                         player.playShuffled(playlist: currentPlaylist)
                     } label: {

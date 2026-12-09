@@ -6,13 +6,15 @@ import SwiftUI
 // the collection's own catalog (QQ or NetEase). Header (Yingxia
 // `MusicCollectionView.header`, MusicView.swift:868-889): 150pt
 // cover, purple kind word ("Album" / "Playlist"), title
-// .title2.bold (Yingxia: at most 2 lines — this plugin caps at 3,
-// see the header; a long title needs the third line on the
-// host's narrower column), a details line (.subheadline,
-// Yingxia: at most 3 lines — this plugin caps at 4, same reason:
-// subtitle · track count · year · platform), then Play / Shuffle /
-// Download / Like (icon only) in a row spaced 10. Tracks are numbered song rows; when Apple Music has
-// data for the album, an About section (title + facts) follows.
+// .title2.bold (at most 2 lines), a details line (.subheadline,
+// at most 3 lines: subtitle · track count · year · platform),
+// then Play / Shuffle / Download / Like (icon only) in a row
+// spaced 10. The page is a ScrollView + LazyVStack, exactly as
+// Yingxia's (`MusicView.swift:1027-1028`) — it was a List until
+// 1.0.52, and the List row kept the header title and details on
+// one truncated line on device. Tracks are numbered song rows;
+// when Apple Music has data for the album, an About section
+// (title + facts) follows.
 // Play All plays them as an ephemeral playlist; Save stores them
 // into the 收藏歌单 shelf (they never auto-sync — there is no
 // upstream list to re-fetch); the heart likes the collection into
@@ -46,8 +48,27 @@ struct MusicCollectionView: View {
     }
 
     var body: some View {
-        List {
-            Section {
+        // (1.0.52) Yingxia `MusicCollectionView`
+        // (`MusicView.swift:1027-1028`): ScrollView +
+        // LazyVStack, spacing `MusicLayout.rowSpacing` = 2
+        // (`MusicView.swift:404`). This page was a List until
+        // 1.0.52 — and the List row is what kept the header
+        // title and details on one truncated line (Jack
+        // 2026-12-08 23:16 HST, QQ playlist "粤语男声，把爱你哼
+        // 成歌": ours "粤语男声，把爱…", Yingxia's 2 lines).
+        // The 1.0.48 caps (title 3, details 4) ARE in the
+        // binary — fresh-clone verified against main — and
+        // every collection route renders this one view, yet on
+        // device the text never wrapped; no clamp exists in
+        // this file or its ancestors. The List is the single
+        // structural deviation from Yingxia here, and the
+        // 1.0.47 liked page proved the same List-row
+        // measurement divergence on this device (its List row
+        // measured ~361pt against the ScrollView's 434pt). With
+        // Yingxia's container the text column gets a wrapping
+        // width, so the caps go back to Yingxia's 2 and 3.
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
                 // Yingxia `MusicCollectionView.header`
                 // (`MusicView.swift:868-889`): the art row and
                 // the button row in one VStack, spacing 18, with
@@ -84,24 +105,20 @@ struct MusicCollectionView: View {
                                 .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
                             Text(collection.title)
                                 .font(.title2.bold())
-                                // (1.0.48) Cap 3, not Yingxia's 2
-                                // (`MusicView.swift:1106`): Yingxia's
-                                // 2 lines presume its ~264pt text
-                                // column; the plugin's column is
-                                // ~160-180pt (the Duo side bar takes
-                                // ~84pt of the 466pt window), so the
-                                // same long title needs a third line
-                                // to show in full. The cap is a
-                                // maximum, not a forced count — a
-                                // title that fits in 2 still shows 2.
-                                .lineLimit(3)
+                                // Yingxia's 2 (`MusicView.swift:1106`),
+                                // restored in 1.0.52: the 1.0.48 cap of
+                                // 3 was for the List row's narrower
+                                // column, and it never made the text
+                                // wrap — the List was the constraint,
+                                // not the cap. In Yingxia's ScrollView
+                                // container this title shows in 2 lines.
+                                .lineLimit(2)
                             Text(detailsText)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
-                                // (1.0.48) Cap 4, not Yingxia's 3
-                                // (`MusicView.swift:1107`), for the
-                                // same narrow-column reason.
-                                .lineLimit(4)
+                                // Yingxia's 3 (`MusicView.swift:1107`),
+                                // restored in 1.0.52, same reason.
+                                .lineLimit(3)
                         }
                     }
                     HStack(spacing: 10) {
@@ -150,33 +167,24 @@ struct MusicCollectionView: View {
                         .buttonStyle(GlassButtonStyle())
                         .accessibilityLabel(L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"))
                     }
-                    // NO `.fixedSize()` here (1.0.48): Yingxia's
-                    // header (`MusicCollectionView.header`,
-                    // `MusicView.swift:1124`) has it, but this page
-                    // is a List and under `.fixedSize()` in a List
-                    // row the Liquid Glass buttons measure their
-                    // labels at ~zero width (1.0.44, Jack's 1.0.43
-                    // screenshot). Play / Shuffle are short labels
-                    // (~210pt together) and fit the row; the
-                    // liked page's ScrollView header is the one
-                    // that takes `.fixedSize()`.
+                    // Yingxia's header button row takes
+                    // `.fixedSize()` (`MusicView.swift:1124`): in
+                    // the ScrollView it measures at ideal width,
+                    // as the liked page's header does since 1.0.48
+                    // (Jack's 1.0.47 report). The 1.0.44 hazard was
+                    // a List row; this page is a ScrollView now.
+                    .fixedSize()
                     .disabled(tracks.isEmpty)
                 }
                 // (1.0.47) The 24pt below the header that Yingxia's
                 // `MusicCollectionView.header` carries
-                // (`MusicView.swift:868-889`) — the comment above
-                // always claimed it, but no padding existed, so the
-                // first track sat ~25pt too high. Numbered rows
-                // carry 10pt of their own padding, so header to
-                // first row is 24 + 2 + 1 + 10 = 37pt (Yingxia:
-                // 24 + 2 + 10 = 36pt). The row's own insets are
-                // 0 vertical (they must not add to the 24) and 16
-                // horizontal, so the header lines up with the
-                // 16-inset track rows below it.
+                // (`MusicView.swift:868-889`). Header to first
+                // numbered row is 24 + 2 (stack spacing) + 10 (the
+                // row's own padding) = 36pt, exactly Yingxia's
+                // 24 + 2 + 10 = 36pt — the List version measured
+                // 37pt (its 1pt row insets stood in for the 2pt
+                // stack spacing).
                 .padding(.bottom, 24)
-                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
                 // NO "+ 保存到收藏歌单" row (1.0.44): Yingxia's
                 // `MusicCollectionView` body (`MusicView.swift:871-895`)
                 // has header, loading spinner, error state, tracks and
@@ -185,47 +193,32 @@ struct MusicCollectionView: View {
                 // `MusicView.swift:921-924`). The collection can still be
                 // liked (heart) and its tracks downloaded (Download) — the
                 // row was invented UI with no Yingxia source, so it goes.
-            }
-            // (1.0.40) Rows sit on the theme canvas: the
-            // background/separator modifiers live ON each
-            // row, never on the Section or the List — the
-            // 1.0.39 round put them on the Section and CI
-            // plugin-ios rejected them (Build #255). Yingxia's
-            // collection page has no white boxes — it is a
-            // ScrollView + LazyVStack on the canvas
-            // (`MusicCollectionView`, MusicView.swift:854),
-            // rows with no separators.
+            // (1.0.52) No List any more: a ScrollView has no
+            // separators or row backgrounds to clear, so the
+            // `.listRowBackground` / `.listRowSeparator`
+            // modifiers are gone with it — and no white boxes,
+            // as in Yingxia's ScrollView page
+            // (`MusicCollectionView`, MusicView.swift:854).
 
             if isLoading, tracks.isEmpty {
-                Section {
-                    // Yingxia `MusicCollectionView`
-                    // (`MusicView.swift:881`): a bare spinner,
-                    // full width, 60 above and below — no label.
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 60)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
+                // Yingxia `MusicCollectionView`
+                // (`MusicView.swift:881`): a bare spinner,
+                // full width, 60 above and below — no label.
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 60)
             } else if loadFailed, tracks.isEmpty {
-                Section {
-                    Label(L.string("collection.loadFailed"), systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                    // Yingxia shows an `ErrorState` with retry
-                    // (`MusicView.swift:878-884`): a failed load
-                    // is retried from here, not by leaving the page.
-                    Button(L.string("collection.retry")) {
-                        Task { await loadTracks() }
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                Label(L.string("collection.loadFailed"), systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                // Yingxia shows an `ErrorState` with retry
+                // (`MusicView.swift:878-884`): a failed load
+                // is retried from here, not by leaving the page.
+                Button(L.string("collection.retry")) {
+                    Task { await loadTracks() }
                 }
             } else if !tracks.isEmpty {
-                Section {
-                    ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                         MusicTrackRow(track: track, viewModel: viewModel, index: index)
                             .contentShape(Rectangle())
                             .onTapGesture {
@@ -286,20 +279,14 @@ struct MusicCollectionView: View {
                                 }
                             }
                     }
-                    // (1.0.47) Yingxia's row rhythm
+                    // (1.0.52) Yingxia's row rhythm
                     // (`MusicView.swift:387,521`): the LazyVStack
                     // holds the rows 2pt apart and a numbered row
                     // carries 10pt above and below, so cover to
-                    // cover is 10 + 2 + 10 = 22pt. A List stacks its
-                    // rows at 0, so each row takes 1pt of inset top
-                    // and bottom — the two insets stand in for
-                    // Yingxia's 2pt stack spacing (10 + 1 + 1 + 10
-                    // = 22pt). Leading/trailing 16 is
-                    // `Layout.gutter` (`GlassKit.swift:627`).
-                    .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                }
+                    // cover is 10 + 2 + 10 = 22pt — exactly Yingxia's.
+                    // The List version faked the 2pt with 1pt of row
+                    // inset top and bottom (10 + 1 + 1 + 10 = 22pt);
+                    // the stack's own spacing is the 2pt now.
             }
 
             // Yingxia `MusicAppleAlbumAbout`
@@ -312,55 +299,36 @@ struct MusicCollectionView: View {
             // plugin has (genre, year), and it is hidden when
             // there is neither.
             if let apple, apple.genre != nil || apple.year != nil {
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(L.string("collection.about"))
-                            .font(.title3.bold())
-                        if let genre = apple.genre {
-                            Text(genre)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        if let year = apple.year {
-                            Text(year)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(L.string("collection.about"))
+                        .font(.title3.bold())
+                    if let genre = apple.genre {
+                        Text(genre)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
-                    .padding(.top, 28)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                    if let year = apple.year {
+                        Text(year)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
+                .padding(.top, 28)
             }
         }
-        // No section cards (1.0.12): Yingxia's collection page
-        // lays the header, actions and tracks straight on the
-        // page background — the default inset-grouped List drew
-        // the header as a white rounded card.
-        .listStyle(.plain)
-        // (1.0.47) Yingxia's sections sit 2pt apart
-        // (`MusicLayout.rowSpacing`, `MusicView.swift:387`): the
-        // List default put ~37pt between the header section and
-        // the first track (the liked page measured 62.7pt from
-        // buttons to first cover; Yingxia: 27.7pt). With the
-        // header's 24pt bottom padding, the 2pt section spacing
-        // and the first row's 1pt top inset, header to first
-        // numbered row is 24 + 2 + 1 + 10 = 37pt (Yingxia 36pt).
-        .listSectionSpacing(2)
-        .scrollContentBackground(.hidden)
+        // Yingxia `pageContainer` (`GlassKit.swift:735-740`): 16pt
+        // on all sides, content capped at 1240pt wide — same as
+        // the liked page since 1.0.47.
+        .padding(16)
+        .frame(maxWidth: 1240)
+        .frame(maxWidth: .infinity)
+        }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
-        // this used to paint the system grouped background,
-        // which hid the theme on this page. The frame is
-        // Yingxia's `screenBackdrop` itself, which sizes the
-        // canvas to the whole page (1.0.37). (1.0.39) The 1.0.37
-        // round put `.listRowBackground(Color.clear)` on the
-        // List itself; that never reaches the rows — the
-        // modifier belongs on the row — so on device the header
-        // and the tracks still rendered as white boxes with
-        // hairline separators (Jack 2026-12-08 15:39 HST).
-        // (1.0.40) The 1.0.39 fix put the modifiers on the
-        // Section instead; CI plugin-ios rejected that (Build
-        // #255), so they now sit on each row / ForEach.
+        // the ScrollView sits on it directly — no List, so no
+        // opaque section cards and no separators to clear.
+        // (1.0.52) The `.listStyle` / `.listSectionSpacing` /
+        // `.scrollContentBackground` modifiers are gone with the
+        // List; the stack's own spacing is the 2pt now.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(collection.title)

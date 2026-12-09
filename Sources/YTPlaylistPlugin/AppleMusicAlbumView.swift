@@ -41,8 +41,15 @@ struct AppleMusicAlbumView: View {
     }
 
     var body: some View {
-        List {
-            Section {
+        // (1.0.52) Same List-row defect as `MusicCollectionView`:
+        // this page was a List until 1.0.52, and the List row kept
+        // the header title and details on one truncated line on
+        // device. Yingxia's album page is its collection page, a
+        // ScrollView + LazyVStack (`MusicView.swift:1027-1028`),
+        // so this page converts to the same container and the caps
+        // go back to Yingxia's 2 and 3 (`MusicView.swift:1106-1107`).
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
                 // Yingxia `MusicCollectionView.header`
                 // (`MusicView.swift:868-876`): the art row is
                 // centered, the art-to-text gap is
@@ -78,15 +85,10 @@ struct AppleMusicAlbumView: View {
                             .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
                         Text(metadata.title)
                             .font(.title2.bold())
-                            // (1.0.48) Cap 3, not Yingxia's 2
-                            // (`MusicView.swift:1106`): same
-                            // narrow-column reason as
-                            // `MusicCollectionView` — a long album
-                            // title needs the third line to show in
-                            // full on the host's ~160-180pt text
-                            // column; a title that fits in 2 still
-                            // shows 2.
-                            .lineLimit(3)
+                            // Yingxia's 2 (`MusicView.swift:1106`),
+                            // restored in 1.0.52 — see the container
+                            // note at the top of `body`.
+                            .lineLimit(2)
                         if let artist = metadata.artist, !artist.isEmpty {
                             Button {
                                 viewModel.artistDestination = artist
@@ -94,67 +96,46 @@ struct AppleMusicAlbumView: View {
                                 Text(detailsText)
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
-                                    // (1.0.48) Cap 4, not Yingxia's 3
-                                    // (`MusicView.swift:1107`), same reason.
-                                    .lineLimit(4)
+                                    // Yingxia's 3 (`MusicView.swift:1107`),
+                                    // restored in 1.0.52, same reason.
+                                    .lineLimit(3)
                             }
                             .buttonStyle(.plain)
                         } else {
                             Text(detailsText)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(4)
+                                .lineLimit(3)
                         }
                     }
                 }
                 .padding(.bottom, 24)
-                // (1.0.47) The header row's own insets are 0
-                // vertical (they must not add to the 24) and 16
-                // horizontal, so it lines up with the 16-inset
-                // track rows below it.
-                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
-            // (1.0.40) Rows sit on the theme canvas: the
-            // background/separator modifiers live ON each
-            // row, never on the Section or the List — the
-            // 1.0.39 round put them on the Section and CI
-            // plugin-ios rejected them (Build #255). Yingxia's
-            // album page is its collection page, a ScrollView
-            // + LazyVStack on the canvas (`MusicCollectionView`,
-            // MusicView.swift:854), rows with no separators.
+            // (1.0.52) No List any more: a ScrollView has no
+            // separators or row backgrounds to clear, so the
+            // `.listRowBackground` / `.listRowSeparator`
+            // modifiers are gone with it — and no white boxes,
+            // as in Yingxia's ScrollView page
+            // (`MusicCollectionView`, MusicView.swift:854).
 
             if isLoading, tracks.isEmpty {
-                Section {
-                    // Yingxia `MusicCollectionView`
-                    // (`MusicView.swift:881`): a bare spinner,
-                    // full width, 60 above and below — no label.
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 60)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
+                // Yingxia `MusicCollectionView`
+                // (`MusicView.swift:881`): a bare spinner,
+                // full width, 60 above and below — no label.
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 60)
             } else if loadFailed, tracks.isEmpty {
-                Section {
-                    Label(L.string("collection.loadFailed"), systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                    // Yingxia shows an `ErrorState` with retry
-                    // (`MusicView.swift:878-884`): a failed load
-                    // is retried from here, not by leaving the page.
-                    Button(L.string("collection.retry")) {
-                        Task { await loadTracks() }
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                Label(L.string("collection.loadFailed"), systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                // Yingxia shows an `ErrorState` with retry
+                // (`MusicView.swift:878-884`): a failed load
+                // is retried from here, not by leaving the page.
+                Button(L.string("collection.retry")) {
+                    Task { await loadTracks() }
                 }
             } else if !tracks.isEmpty {
-                Section {
-                    ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                         // Yingxia `MusicTrackRow` (`MusicView.swift:473`), numbered form: number
                         // `.subheadline` monospacedDigit secondary in an art×0.6 column, title
                         // `.headline`, subtitle `.subheadline` secondary (artist only on numbered rows),
@@ -191,42 +172,27 @@ struct AppleMusicAlbumView: View {
                         }
                         .padding(.vertical, 10)
                     }
-                    // (1.0.47) Yingxia's numbered-row rhythm
+                    // (1.0.52) Yingxia's numbered-row rhythm
                     // (`MusicView.swift:387,521`): 2pt between rows,
                     // 10pt above and below, so number to number is
-                    // 10 + 2 + 10 = 22pt. A List stacks its rows at
-                    // 0, so each row takes 1pt of inset top and
-                    // bottom (10 + 1 + 1 + 10 = 22pt).
-                    // Leading/trailing 16 is `Layout.gutter`.
-                    .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                }
+                    // 10 + 2 + 10 = 22pt — exactly Yingxia's. The
+                    // List version faked the 2pt with 1pt of row
+                    // inset top and bottom.
             }
         }
-        // Same no-card treatment as the collection page
-        // (1.0.12): Yingxia's album page lays its header and
-        // tracks straight on the page background.
-        .listStyle(.plain)
-        // (1.0.47) Yingxia's sections sit 2pt apart
-        // (`MusicLayout.rowSpacing`, `MusicView.swift:387`).
-        // With the header's 24pt bottom padding, the 2pt section
-        // spacing and the first row's 1pt top inset, header to
-        // first numbered row is 24 + 2 + 1 + 10 = 37pt
-        // (Yingxia: 24 + 2 + 10 = 36pt).
-        .listSectionSpacing(2)
-        .scrollContentBackground(.hidden)
-        // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
-        // The frame is Yingxia's `screenBackdrop` itself, which
-        // sizes the canvas to the whole page (1.0.37). (1.0.39)
-        // The 1.0.37 round put `.listRowBackground(Color.clear)`
-        // on the List itself; that never reaches the rows — the
-        // modifier belongs on the row — so on device the header
-        // and the tracks still rendered as white boxes with
-        // hairline separators (Jack 2026-12-08 15:39 HST).
-        // (1.0.40) The 1.0.39 fix put the modifiers on the
-        // Section instead; CI plugin-ios rejected that (Build
-        // #255), so they now sit on each row / ForEach.
+        // Yingxia `pageContainer` (`GlassKit.swift:735-740`): 16pt
+        // on all sides, content capped at 1240pt wide — same as
+        // the liked page since 1.0.47.
+        .padding(16)
+        .frame(maxWidth: 1240)
+        .frame(maxWidth: .infinity)
+        }
+        // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
+        // the ScrollView sits on it directly — no List, so no
+        // opaque section cards and no separators to clear.
+        // (1.0.52) The `.listStyle` / `.listSectionSpacing` /
+        // `.scrollContentBackground` modifiers are gone with the
+        // List; the stack's own spacing is the 2pt now.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(metadata.title)
