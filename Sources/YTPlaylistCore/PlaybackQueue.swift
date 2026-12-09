@@ -31,17 +31,29 @@ public struct PlaybackQueue: Sendable {
     /// song, or a queue built from loose tracks.
     public private(set) var collection: MusicCollection?
 
+    /// The saved list it plays (a YouTube/Spotify list from the
+    /// user's own saved lists), which the history records instead
+    /// of each song — the saved-list half of the `collection`
+    /// rule (1.0.54, Task H; Yingxia has no counterpart, its
+    /// history only knows catalog collections). Nil for a single
+    /// song, a catalog collection, or a queue built from loose
+    /// tracks. Survives `next()` / `previous()` / `jump(to:)` /
+    /// `replaceTracks(_:)` like `collection`: those mutate the
+    /// index or the tracks in place, never rebuild the queue.
+    public private(set) var savedPlaylist: SavedPlaylist?
+
     /// Play order as indices into `tracks`. Sequentially 0..<n, or a
     /// shuffled permutation when shuffling.
     public private(set) var order: [Int]
 
-    public init(tracks: [PlaylistTrack], startIndex: Int = 0, collection: MusicCollection? = nil) {
+    public init(tracks: [PlaylistTrack], startIndex: Int = 0, collection: MusicCollection? = nil, savedPlaylist: SavedPlaylist? = nil) {
         self.tracks = tracks
         self.currentIndex = tracks.isEmpty ? 0 : min(max(startIndex, 0), tracks.count - 1)
         self.isShuffling = false
         self.repeatMode = .off
         self.order = Array(tracks.indices)
         self.collection = collection
+        self.savedPlaylist = savedPlaylist
     }
 
     /// Restore a saved queue, e.g. from a resume point (1.0.41):
@@ -51,7 +63,7 @@ public struct PlaybackQueue: Sendable {
     /// Yingxia's resume point, so it restarts at `.off`. An
     /// `order` that is not a permutation of the track indices
     /// falls back to sequential order rather than trusting it.
-    public init(tracks: [PlaylistTrack], startIndex: Int, isShuffling: Bool, order: [Int], collection: MusicCollection? = nil) {
+    public init(tracks: [PlaylistTrack], startIndex: Int, isShuffling: Bool, order: [Int], collection: MusicCollection? = nil, savedPlaylist: SavedPlaylist? = nil) {
         self.tracks = tracks
         self.currentIndex = tracks.isEmpty ? 0 : min(max(startIndex, 0), tracks.count - 1)
         self.isShuffling = isShuffling
@@ -62,6 +74,7 @@ public struct PlaybackQueue: Sendable {
             self.order = Array(tracks.indices)
         }
         self.collection = collection
+        self.savedPlaylist = savedPlaylist
     }
 
     /// Position of the current track inside `order`.
