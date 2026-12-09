@@ -31,8 +31,11 @@ struct MusicBrowseView: View {
     var body: some View {
         ScrollView {
             MusicBrowseShelves(viewModel: viewModel)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                // Yingxia `pageContainer` (`GlassKit.swift:735-740`):
+                // 16pt on all sides, content capped at 1240pt wide
+                // (was 16 horizontal / 12 vertical, uncapped).
+                .padding(16)
+                .frame(maxWidth: 1240)
         }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
         // The frame is Yingxia's `screenBackdrop` itself, which
@@ -99,7 +102,10 @@ struct MusicBrowseShelves: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(.isHeader)
                     ScrollStrip {
-                        HStack(alignment: .top, spacing: 14) {
+                        // Yingxia uses `LazyHStack` here
+                        // (`MusicMacBrowse.swift`): up to 60 covers
+                        // must not all load at once (was eager HStack).
+                        LazyHStack(alignment: .top, spacing: 14) {
                             ForEach(section.collections) { collection in
                                 NavigationLink {
                                     MusicCollectionView(collection: collection, viewModel: viewModel)
@@ -231,7 +237,11 @@ struct MusicCollectionsPage: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            // Yingxia `pageContainer` (`GlassKit.swift:735-740`):
+            // 16pt on all sides, content capped at 1240pt wide
+            // (was 16 horizontal only, uncapped).
+            .padding(16)
+            .frame(maxWidth: 1240)
         }
         // The theme canvas (1.0.37, Yingxia `screenBackdrop`):
         // this grid page never had one, so it showed no theme

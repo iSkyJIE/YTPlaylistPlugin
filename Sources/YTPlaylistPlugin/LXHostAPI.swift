@@ -24,8 +24,12 @@ import Foundation
 // Notes for the reader (and for the next person debugging a
 // script that misbehaves):
 // - Bare JavaScriptCore has no `atob`/`btoa`, no `TextDecoder`,
-//   no `Buffer`, and no timers — all four are implemented here in
-//   plain JS (base64 + UTF-8) or bridged to Swift (timers).
+//   no `Buffer`, no `URL`/`URLSearchParams`, and no timers — all
+//   are implemented here in plain JS (base64 + UTF-8 + a small
+//   URL parser) or bridged to Swift (timers). What is still
+//   missing vs Yingxia's TVBox prelude: a full `Buffer` (no
+//   `alloc`/`slice` with methods/`write*`), no `pako` global,
+//   and `lx.request` returns no cancel function.
 // - `lx.send('inited')` may only be sent once; `updateAlert` is
 //   ignored. Anything the script prints is dropped.
 // - `__lxMusicUrl(payload, cb)` is the host driver for one
@@ -178,6 +182,91 @@ enum LXHostAPI {
             }
           };
           globalThis.Buffer = Buffer;
+
+          // ---------- atob / btoa (Yingxia's TVBox prelude has
+          // them; bare JSC does not) ----------
+          globalThis.atob = function (s) {
+            var bytes = b64decode(String(s));
+            var out = '';
+            for (var i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
+            return out;
+          };
+          globalThis.btoa = function (s) { return b64encode(utf8Encode(String(s))); };
+
+          // ---------- TextEncoder / TextDecoder (UTF-8 only) ----------
+          globalThis.TextEncoder = function () {};
+          globalThis.TextEncoder.prototype.encode = function (s) { return new Uint8Array(utf8Encode(String(s))); };
+          globalThis.TextEncoder.prototype.encodeInto = function (s, dest) {
+            var bytes = utf8Encode(String(s));
+            var n = Math.min(bytes.length, dest.length);
+            for (var i = 0; i < n; i++) dest[i] = bytes[i];
+            return { read: n, written: n };
+          };
+          globalThis.TextDecoder = function (encoding) { this.encoding = encoding || 'utf-8'; };
+          globalThis.TextDecoder.prototype.decode = function (input) {
+            if (input == null) return '';
+            if (typeof input === 'string') return input;
+            return utf8Decode(input instanceof Uint8Array ? input : new Uint8Array(input));
+          };
+
+          // ---------- URL / URLSearchParams (minimal: parse +
+          // query get/set/append/delete/toString) ----------
+          globalThis.URLSearchParams = function (init) {
+            this._pairs = [];
+            var self = this;
+            function add(k, v) { self._pairs.push([String(k), String(v)]); }
+            if (typeof init === 'string') {
+              var q = init.charAt(0) === '?' ? init.slice(1) : init;
+              if (q) q.split('&').forEach(function (part) {
+                var eq = part.indexOf('=');
+                if (eq < 0) add(decodeURIComponent(part.replace(/\\+/g, ' ')), '');
+                else add(decodeURIComponent(part.slice(0, eq).replace(/\\+/g, ' ')), decodeURIComponent(part.slice(eq + 1).replace(/\\+/g, ' ')));
+              });
+            } else if (init && typeof init === 'object') {
+              Object.keys(init).forEach(function (k) { add(k, init[k]); });
+            }
+          };
+          globalThis.URLSearchParams.prototype.get = function (k) {
+            for (var i = 0; i < this._pairs.length; i++) if (this._pairs[i][0] === String(k)) return this._pairs[i][1];
+            return null;
+          };
+          globalThis.URLSearchParams.prototype.getAll = function (k) {
+            return this._pairs.filter(function (p) { return p[0] === String(k); }).map(function (p) { return p[1]; });
+          };
+          globalThis.URLSearchParams.prototype.has = function (k) { return this.get(k) !== null; };
+          globalThis.URLSearchParams.prototype.set = function (k, v) {
+            var found = false;
+            this._pairs = this._pairs.filter(function (p) {
+              if (p[0] === String(k)) { if (!found) { p[1] = String(v); found = true; return true; } return false; }
+              return true;
+            });
+            if (!found) this._pairs.push([String(k), String(v)]);
+          };
+          globalThis.URLSearchParams.prototype.append = function (k, v) { this._pairs.push([String(k), String(v)]); };
+          globalThis.URLSearchParams.prototype.delete = function (k) {
+            this._pairs = this._pairs.filter(function (p) { return p[0] !== String(k); });
+          };
+          globalThis.URLSearchParams.prototype.toString = function () {
+            return this._pairs.map(function (p) { return encodeURIComponent(p[0]) + '=' + encodeURIComponent(p[1]); }).join('&');
+          };
+          globalThis.URL = function (url, base) {
+            var raw = String(url);
+            if (base != null && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) {
+              var b = String(base).replace(/\\/[^\\/]*$/, '');
+              raw = b + (raw.charAt(0) === '/' ? '' : '/') + raw;
+            }
+            var m = /^([a-zA-Z][a-zA-Z0-9+.-]*):\\/\\/([^/?#]*)([^?#]*)(\\?[^#]*)?(#.*)?$/ .exec(raw);            if (!m) throw new TypeError('Invalid URL');
+            this.protocol = m[1] + ':';
+            this.host = m[2];
+            this.hostname = m[2].split(':')[0];
+            this.port = m[2].split(':')[1] || '';
+            this.pathname = m[3] || '/';
+            this.search = m[4] || '';
+            this.hash = m[5] || '';
+            this.searchParams = new URLSearchParams(this.search);
+            this.href = raw;
+          };
+          globalThis.URL.prototype.toString = function () { return this.href; };
 
           // ---------- console: silenced (script output may contain keys) ----------
           globalThis.console = {

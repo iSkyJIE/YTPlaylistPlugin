@@ -3,7 +3,7 @@ import GnoixPluginKit
 
 // MARK: - Settings page (1.0.9 rewrite, Yingxia §4)
 //
-// Outer shell: NavigationStack, title "音乐设置", .inline, "完成"
+// Outer shell: NavigationStack, title "设置", .inline, "完成"
 // button top-right (dismiss). Sections in order:
 //   1. 音质 Picker (无损优先 / 仅无损 / 高 320 kbps / 标准
 //      128 kbps) + the full Yingxia footnote; lyrics + resume
@@ -44,6 +44,14 @@ struct SettingsView: View {
     /// Source health (Phase 4): kept for the module call site
     /// only — no health section is shown any more (1.0.9).
     let healthStore: SourceHealthStore?
+    /// The live player, when the settings page is opened from a
+    /// tab that has one (1.0.42): the style picker routes
+    /// through `player.setPlayerStyle(_:)` so the style applies
+    /// at once while Now Playing is open, instead of waiting
+    /// for the next open. Nil from the module's settings entry
+    /// before the tab was ever opened — the picker then writes
+    /// the setting directly, as before.
+    let player: PlayerViewModel?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @State private var isRefreshingSubscription = false
@@ -92,6 +100,7 @@ struct SettingsView: View {
         Form {
             Group {
                 audioQualitySection
+                lyricsInNowPlayingSection
                 playerStyleSection
                 colorThemeSection
                 autoSyncSection
@@ -136,6 +145,20 @@ struct SettingsView: View {
         }
     }
 
+    /// "Lyrics in Now Playing" (Yingxia #5249): its own section
+    /// with the footer, as in Yingxia's `MusicSettingsView` — the
+    /// car's Now Playing screen has no lyrics of its own, so the
+    /// sung line takes the title's place on the Lock Screen /
+    /// CarPlay when this is on. Off unless switched on.
+    private var lyricsInNowPlayingSection: some View {
+        Section {
+            Toggle(L.string("settings.lyricsInNowPlaying"), isOn: $settingsStore.settings.lyricsInNowPlaying)
+                .tint(.green)
+        } footer: {
+            Text(L.string("settings.lyricsInNowPlayingNote"))
+        }
+    }
+
     /// Picker labels, as literal keys so `check-project.py` can
     /// verify every one is defined in both languages.
     private func audioQualityLabel(_ quality: AudioQualityPreference) -> String {
@@ -151,9 +174,13 @@ struct SettingsView: View {
 
     private var playerStyleSection: some View {
         Section {
+            // The style applies at once while Now Playing is open:
+            // `setPlayerStyle` writes the setting AND the live
+            // `presentedStyle` (1.0.42 — writing the setting
+            // alone only took effect on the next open).
             Picker(L.string("settings.playerStyle"), selection: Binding(
                 get: { settingsStore.settings.playerStyle },
-                set: { settingsStore.settings.playerStyle = $0 }
+                set: { if let player { player.setPlayerStyle($0) } else { settingsStore.settings.playerStyle = $0 } }
             )) {
                 ForEach(PlayerStyle.allCases, id: \.self) { style in
                     Text(playerStyleLabel(style)).tag(style)
@@ -274,13 +301,15 @@ struct SettingsView: View {
     }
 
     /// One channel row: toggle + name + platforms + detail, and
-    /// the key field for HYW (the only keyed channel). HYW stays
-    /// off until a key is entered — the toggle alone does not
-    /// enable it (see `PluginSettings.hywKey`).
+    /// a key field for every channel that declares one (Yingxia
+    /// renders a TextField for every channel with `keyLabel !=
+    /// nil`, `MusicPlayerViews.swift:638-644` — not just HYW).
+    /// HYW stays off until a key is entered — the toggle alone
+    /// does not enable it (see `PluginSettings.hywKey`).
     @ViewBuilder
     private func channelRow(_ channel: CloudChannel) -> some View {
-        let isHYW = channel.id == "hyw"
-        let hasKey = !settingsStore.settings.hywKey.isEmpty
+        let keyLabel = channel.keyLabel(languageCode: languageCode)
+        let hasKey = !(keyLabel == nil || settingsStore.settings.key(for: channel.id).isEmpty)
         VStack(alignment: .leading, spacing: 8) {
             Toggle(isOn: Binding(
                 get: { settingsStore.isChannelEnabled(channel.id) },
@@ -295,7 +324,7 @@ struct SettingsView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                    if isHYW, !hasKey {
+                    if keyLabel != nil, !hasKey {
                         Text(L.string("settings.hywKeyRequired"))
                             .font(.footnote)
                             .foregroundStyle(settingsStore.settings.themeAmber)
@@ -305,10 +334,16 @@ struct SettingsView: View {
             // Yingxia `settingsSwitch`: switches are iOS's own
             // green, never the theme accent.
             .tint(.green)
-            if isHYW {
+            if let keyLabel {
                 SecureField(
-                    L.string("settings.hywKeyPlaceholder"),
-                    text: $settingsStore.settings.hywKey
+                    keyLabel,
+                    text: Binding(
+                        get: { settingsStore.settings.channelKeys[channel.id] ?? "" },
+                        set: {
+                            settingsStore.settings.channelKeys[channel.id] = $0
+                            if channel.id == "hyw" { settingsStore.settings.hywKey = $0 }
+                        }
+                    )
                 )
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()

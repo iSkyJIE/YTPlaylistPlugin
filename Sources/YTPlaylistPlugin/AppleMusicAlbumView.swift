@@ -118,20 +118,19 @@ struct AppleMusicAlbumView: View {
                 }
             } else if !tracks.isEmpty {
                 Section {
-                    ForEach(Array(tracks.enumerated()), id: \.element.id) { _, track in
+                    ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                         // Yingxia `MusicTrackRow` (`MusicView.swift:473`), numbered form: number
                         // `.subheadline` monospacedDigit secondary in an art×0.6 column, title
                         // `.headline`, subtitle `.subheadline` secondary (artist only on numbered rows),
                         // duration `.subheadline` monospaced with a hidden "00:00", row
                         // `.padding(.vertical, 10)`. (Apple metadata tracks carry no audio, so there is
-                        // no activity mark or heart here.)
+                        // no activity mark or heart here.) The number is always the row's position
+                        // (Yingxia `index + 1`) — the iTunes track number is missing for some tracks.
                         HStack(spacing: 14) {
-                            if let number = track.trackNumber {
-                                Text("\(number)")
-                                    .font(.subheadline.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 48 * 0.6, alignment: .trailing)
-                            }
+                            Text("\(track.trackNumber ?? index + 1)")
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 48 * 0.6, alignment: .trailing)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(track.title)
                                     .font(.headline)

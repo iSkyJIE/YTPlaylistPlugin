@@ -98,6 +98,12 @@ public final class PlayerViewModel: ObservableObject {
     /// Sleep timer countdown in seconds (1.0.9); nil = no timer.
     /// Hits zero → `stop()` and back to nil.
     @Published public private(set) var sleepTimerRemaining: Int?
+    /// "End of Song" sleep mode (1.0.42): instead of a countdown,
+    /// stop after the current song finishes, with the next song
+    /// cued at its start (Yingxia `SleepTimer.endsWithItem`,
+    /// `SleepTimer.swift:22-23, 128-175`). Mutually exclusive
+    /// with `sleepTimerRemaining`.
+    @Published public private(set) var sleepEndsWithItem = false
     /// A download is in progress (1.0.9).
     @Published public private(set) var isDownloading = false
     private var sleepTimerTask: Task<Void, Never>?
@@ -174,6 +180,11 @@ public final class PlayerViewModel: ObservableObject {
     private var trustedDuration: Double?
     /// Guard so the synthesized end-of-track fires once per track.
     private var hasSynthesizedEnd = false
+    /// Seconds the player has waited to play within 3 s of the
+    /// track's end (Yingxia `MusicQueue.endStallWait` = 3): reset
+    /// whenever the player is not waiting there. Reset with
+    /// `hasSynthesizedEnd` whenever a new track loads.
+    private var endStallSeconds = 0.0
     /// Spotify tracks resolved to YouTube videoIds, in memory for
     /// the session only (track id -> YouTube videoId).
     private var resolvedVideoIDs: [String: String] = [:]
@@ -182,6 +193,30 @@ public final class PlayerViewModel: ObservableObject {
     /// YouTube / Spotify tracks (their label comes from
     /// `resolvedMedia`).
     private var resolvedChannelLabel: String?
+    /// The display name of a channel / LX source / extension for
+    /// the Channels sheet: the subscription's channel name, the
+    /// LX source's name, the extension's name — falling back to
+    /// the raw provider id when the source is gone.
+    func channelDisplayName(for provider: String) -> String {
+        if let channel = subscription?.listing.channels.first(where: { $0.id == provider }) {
+            return channel.displayName(languageCode: Locale.current.language.languageCode?.identifier ?? "en")
+        }
+        if provider.hasPrefix("lx:"), let source = lxSources?.sources.first(where: { "lx:\($0.id)" == provider }) {
+            return source.info.name
+        }
+        if provider.hasPrefix("ext:"), let ext = extSources?.extensions.first(where: { "ext:\($0.id)" == provider }) {
+            return ext.name
+        }
+        return provider
+    }
+    /// The last sourced resolution's per-channel outcomes (the
+    /// Channels sheet's rows): set when the current track
+    /// resolves, cleared with the track. Prefetch does not touch
+    /// it — the sheet is about the playing track, not the next.
+    @Published var channelAttempts: [ResolveAttempt] = []
+    /// The provider the Channels sheet's row tap chose: the next
+    /// resolution asks it first, then clears this (one-shot).
+    private var preferredProviderForNextResolve: String?
     /// The channel-chain resolver for the current listing + settings.
     /// Rebuilt when the listing or the relevant settings change
     /// (rebuilding resets the in-memory request budgets — rare, and
@@ -276,6 +311,37 @@ public final class PlayerViewModel: ObservableObject {
                     self.hasSynthesizedEnd = true
                     await self.handleTrackEnded()
                 }
+                // End stall (#3677, #3678 — Yingxia
+                // `MusicPlaybackSession.watchForStallAtEnd` /
+                // `MusicQueue.isAtEnd` + `isPastEnd`): AVPlayer can
+                // stop a moment before a stream's end and wait there
+                // for data that never comes, or run its clock past
+                // the length after a seek — the song then neither
+                // ends nor goes on. Waiting 3 s within 3 s of the
+                // end counts as the end, as does a clock 3 s past
+                // it. Only while the player is waiting to play (a
+                // real pause reports `.paused`, and buffering at
+                // the start sits far from the end), and only once
+                // per track (`hasSynthesizedEnd`).
+                if !self.hasSynthesizedEnd, self.currentTrack != nil,
+                   reconciled.displayDuration > 0 {
+                    let atEnd = reconciled.displayTime >= reconciled.displayDuration - 3
+                    let pastEnd = reconciled.displayTime >= reconciled.displayDuration + 3
+                    if pastEnd {
+                        self.hasSynthesizedEnd = true
+                        await self.handleTrackEnded()
+                    } else if self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate, atEnd {
+                        self.endStallSeconds += 0.5
+                        if self.endStallSeconds >= 3 {
+                            self.hasSynthesizedEnd = true
+                            await self.handleTrackEnded()
+                        }
+                    } else {
+                        self.endStallSeconds = 0
+                    }
+                } else {
+                    self.endStallSeconds = 0
+                }
                 // Keep lock screen / Control Center progress fresh,
                 // throttled to ~1 s (this observer fires every 0.5 s).
                 if Date().timeIntervalSince(self.lastNowPlayingUpdate) >= Self.nowPlayingUpdateInterval {
@@ -345,6 +411,26 @@ public final class PlayerViewModel: ObservableObject {
         Task { await playCurrent() }
     }
 
+    /// Shuffle play (1.0.42): the whole list is shuffled and a
+    /// random track starts — Yingxia `MusicQueue.shuffled(tracks)`
+    /// (`MusicQueue.swift:22-26`). Not "play track 0, then
+    /// shuffle the rest": the first track is random too. (The
+    /// mid-playback `toggleShuffle` still keeps the current track
+    /// first — that one matches Yingxia and stays.)
+    public func playShuffled(playlist: SavedPlaylist) {
+        self.playlist = playlist
+        detachedTrack = nil
+        clearPrefetch()
+        var order = Array(playlist.tracks.indices)
+        order.shuffle()
+        self.queue = PlaybackQueue(
+            tracks: playlist.tracks,
+            startIndex: order.first ?? 0,
+            isShuffling: true,
+            order: order)
+        Task { await playCurrent() }
+    }
+
     /// Jump to a track inside the current queue.
     public func playTrack(at index: Int) {
         guard var queue else { return }
@@ -391,10 +477,14 @@ public final class PlayerViewModel: ObservableObject {
         }
         guard var queue else { return }
         guard queue.next() != nil else {
-            // End of the list with repeat off.
-            player.pause()
-            isPlaying = false
-            updateNowPlaying()
+            // Nowhere to move to (the end, with repeat off or
+            // Repeat One at the last track): nothing happens —
+            // Yingxia's `advance` just returns there
+            // (`MusicPlaybackSession.swift:522-524`). The Next
+            // button is disabled in this state anyway
+            // (`hasNext`), so this only answers a stray remote
+            // command; ending the queue is `handleTrackEnded`'s
+            // job, not Next's.
             self.queue = queue
             return
         }
@@ -536,6 +626,7 @@ public final class PlayerViewModel: ObservableObject {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimerRemaining = nil
+        sleepEndsWithItem = false
         player.pause()
         player.replaceCurrentItem(with: nil)
         isPlaying = false
@@ -690,6 +781,7 @@ public final class PlayerViewModel: ObservableObject {
         errorKey = nil
         isResolving = false
         hasSynthesizedEnd = false
+        endStallSeconds = 0
         resolvedMedia = nil
         resolvedChannelLabel = nil
         trustedDuration = track.durationSeconds
@@ -713,10 +805,13 @@ public final class PlayerViewModel: ObservableObject {
 
     /// Arm (or clear) the sleep timer (1.0.9): `minutes` counts
     /// down in seconds; at zero the player stops and the timer
-    /// clears itself. `nil` (or 0) cancels a running timer.
+    /// clears itself. `nil` (or 0) cancels a running timer — and
+    /// any "End of Song" mode. Durations are Yingxia's
+    /// (`SleepTimer.swift:22-23`): 15/30/45/60/90 minutes.
     public func setSleepTimer(minutes: Int?) {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
+        sleepEndsWithItem = false
         guard let minutes, minutes > 0 else {
             sleepTimerRemaining = nil
             return
@@ -732,6 +827,18 @@ public final class PlayerViewModel: ObservableObject {
             sleepTimerRemaining = nil
             stop()
         }
+    }
+
+    /// "End of Song" sleep mode (1.0.42, Yingxia
+    /// `SleepTimer.endsWithItem`, `SleepTimer.swift:22-23,
+    /// 128-175`): when the current song ends, cue the next song
+    /// and stop there — the listener wakes to the next track at
+    /// its start, never mid-song. Cancels any countdown timer.
+    public func setSleepTimerEndOfSong() {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        sleepTimerRemaining = nil
+        sleepEndsWithItem = true
     }
 
     /// Like or unlike the current track (Now Playing's more menu).
@@ -771,6 +878,7 @@ public final class PlayerViewModel: ObservableObject {
         errorKey = nil
         isResolving = true
         hasSynthesizedEnd = false
+        endStallSeconds = 0
         // The liked flag follows the track (see toggleLikeCurrentTrack).
         Task { await refreshLikedState() }
         // Video is per-track and explicit: a track change closes
@@ -882,11 +990,39 @@ public final class PlayerViewModel: ObservableObject {
     /// Resolve a sourced track through the channel chain, in
     /// subscription order, skipping channels the user disabled.
     /// Throws the last channel's `SourceError` (or `.noChannels`
-    /// when nothing could even be attempted).
+    /// when nothing could even be attempted). Either way the
+    /// Channels sheet's rows are refreshed from the resolver.
     private func resolveSourced(_ track: PlaylistTrack) async throws -> ResolvedSourceStream {
-        let stream = try await resolveSourcedTrack(track)
-        resolvedChannelLabel = stream.upstream
-        return stream
+        do {
+            let stream = try await resolveSourcedTrack(track)
+            resolvedChannelLabel = stream.upstream
+            await refreshChannelAttempts()
+            return stream
+        } catch {
+            await refreshChannelAttempts()
+            throw error
+        }
+    }
+
+    /// Read the resolver's last per-channel outcomes into the
+    /// Channels sheet's rows.
+    private func refreshChannelAttempts() async {
+        let settings = settingsStore?.settings ?? PluginSettings()
+        guard let resolver = resolver(for: settings) else { return }
+        channelAttempts = await resolver.lastResolveAttempts()
+    }
+
+    /// Switch the current track to another channel (the Channels
+    /// sheet's row tap — Yingxia `music.choose(candidate)`):
+    /// the next resolution asks that provider first, and the
+    /// track restarts from the beginning on the new channel. The
+    /// prefetched stream (if any) is dropped so the new choice
+    /// is actually used.
+    public func chooseChannel(provider: String) {
+        guard queue?.currentTrack != nil else { return }
+        preferredProviderForNextResolve = provider
+        clearPrefetch()
+        Task { await playCurrent() }
     }
 
     /// Resolve a sourced track without touching player state -
@@ -895,13 +1031,16 @@ public final class PlayerViewModel: ObservableObject {
     private func resolveSourcedTrack(_ track: PlaylistTrack) async throws -> ResolvedSourceStream {
         let settings = settingsStore?.settings ?? PluginSettings()
         guard let resolver = resolver(for: settings) else { throw SourceError.noChannels }
+        let preferred = preferredProviderForNextResolve
+        preferredProviderForNextResolve = nil
         return try await resolver.select(
             trackIDs: track.allSongIDs,
             track: track,
             quality: settings.qualityTier,
-            key: settings.hywKey,
+            key: settings.key(for: "hyw"),
             disabledProviders: settings.disabledChannels,
-            requiresLossless: settings.requiresLossless
+            requiresLossless: settings.requiresLossless,
+            preferredProvider: preferred
         )
     }
 
@@ -1142,15 +1281,57 @@ public final class PlayerViewModel: ObservableObject {
     /// for the session so a track is only searched once. A failed
     /// search or no match throws `.noAudioFormat`, so the caller
     /// skips the track under the existing skip rule.
+    /// Whether the Spotify track now playing was matched to a
+    /// YouTube video no candidate verified (1.0.42): the first
+    /// result plays, but its title/artist/duration did not
+    /// confirm it is the same recording. Reset on every new
+    /// match; false for YouTube tracks (no matching involved).
+    @Published var spotifyMatchUnverified = false
+
     private func youTubeVideoID(for track: PlaylistTrack) async throws -> String {
-        guard track.effectiveSource == .spotify else { return track.videoId }
+        guard track.effectiveSource == .spotify else {
+            spotifyMatchUnverified = false
+            return track.videoId
+        }
         if let cached = resolvedVideoIDs[track.videoId] { return cached }
         let query = [track.title, track.artist].compactMap { $0 }.joined(separator: " ")
-        guard let found = try await client.searchVideo(query: query) else {
+        let candidates = try await client.searchVideoCandidates(query: query)
+        guard let first = candidates.first else {
             throw PlaylistError.noAudioFormat
         }
-        resolvedVideoIDs[track.videoId] = found
-        return found
+        // Verify, don't trust the first result (1.0.42): a live
+        // version, remix, cover, or wrong-artist video must not
+        // play silently under the Spotify track's title.
+        // YouTube titles are built as "Artist - Title
+        // (Official Video)": strip the artist prefix first, so
+        // the title compares clean; the channel name counts as
+        // the artist when it contains the track's artist.
+        // `sameRecording` then checks title + artist set +
+        // version tags + duration within `max(3s, 2%)`.
+        let verified = candidates.first { candidate in
+            var title = candidate.title
+            if let artist = track.artist, !artist.isEmpty,
+               title.lowercased().hasPrefix(artist.lowercased() + " - ") {
+                title = String(title.dropFirst(artist.count + 3))
+            }
+            var artist = candidate.artist
+            if let trackArtist = track.artist, !trackArtist.isEmpty,
+               let channel = candidate.artist,
+               MusicMatching.normalize(channel).contains(MusicMatching.normalize(trackArtist)) {
+                artist = trackArtist
+            }
+            let cleaned = PlaylistTrack(
+                videoId: candidate.videoId, title: title, artist: artist,
+                durationSeconds: candidate.durationSeconds, coverURLString: nil, source: .youtube)
+            return MusicMatching.sameRecording(cleaned, track)
+        }
+        let chosen = verified ?? first
+        spotifyMatchUnverified = verified == nil
+        if verified == nil {
+            log("Spotify match unverified for '\(track.title)' — playing first result \(first.videoId)")
+        }
+        resolvedVideoIDs[track.videoId] = chosen.videoId
+        return chosen.videoId
     }
 
     /// Background sync replaced the track list of the playlist
@@ -1179,6 +1360,22 @@ public final class PlayerViewModel: ObservableObject {
             return
         }
         guard var queue else { return }
+        // "End of Song" sleep mode (Yingxia `SleepTimer.endsWithItem`,
+        // `SleepTimer.swift:128-175`): the song that just ended was
+        // the last one — cue the next song and stop there, so the
+        // listener wakes to it at its start instead of mid-song
+        // (`cueNext` + `stopAtEndOfItem`). The cued track stays in
+        // the queue and the saved point, so Continue offers it.
+        if sleepEndsWithItem {
+            sleepEndsWithItem = false
+            if queue.next() != nil {
+                self.queue = queue
+                currentTime = 0
+                saveResumePoint(force: true)
+            }
+            stop()
+            return
+        }
         if queue.repeatMode == .one {
             seek(to: 0)
             player.play()
@@ -1186,8 +1383,16 @@ public final class PlayerViewModel: ObservableObject {
             return
         }
         guard queue.next() != nil else {
+            // The queue is over: pause at the start of the last
+            // track and save that as the resume point, so stopping
+            // now offers Continue from the top of the last track
+            // (Yingxia `songEnded` `.stop`,
+            // `MusicPlaybackSession.swift:1170-1174` — phase
+            // paused, seek to 0, save the point).
             player.pause()
             isPlaying = false
+            seek(to: 0)
+            saveResumePoint(force: true)
             updateNowPlaying()
             self.queue = queue
             return
@@ -1222,11 +1427,25 @@ public final class PlayerViewModel: ObservableObject {
     /// Push the current track + position to the lock screen / Control
     /// Center / Dynamic Island. No-ops when nothing is playing.
     private func updateNowPlaying() {
+        // Remote-command state rides along (Yingxia
+        // `MusicRemoteControl.swift:177-230`): Next/Previous grey
+        // out at the ends of the list, and the lock screen shows
+        // the real repeat / shuffle mode. This runs even with no
+        // track, so a stopped player leaves no stale state.
+        let center = MPRemoteCommandCenter.shared()
+        center.nextTrackCommand.isEnabled = queue?.hasNext ?? false
+        center.previousTrackCommand.isEnabled = queue?.hasPrevious ?? false
+        switch queue?.repeatMode {
+        case .one: center.changeRepeatModeCommand.currentRepeatType = .one
+        case .all: center.changeRepeatModeCommand.currentRepeatType = .all
+        default: center.changeRepeatModeCommand.currentRepeatType = .off
+        }
+        center.changeShuffleModeCommand.currentShuffleType = (queue?.isShuffling == true) ? .items : .off
         guard let track = currentTrack else { return }
         // The lock screen duration is the trusted length: when the
         // listing has none (live video, or a Spotify track before its
         // match resolves), use the resolved video's true length.
-        let infoTrack: PlaylistTrack
+        var infoTrack: PlaylistTrack
         if track.durationSeconds == nil, let trusted = trustedDuration {
             infoTrack = PlaylistTrack(
                 videoId: track.videoId, title: track.title, artist: track.artist,
@@ -1234,9 +1453,30 @@ public final class PlayerViewModel: ObservableObject {
         } else {
             infoTrack = track
         }
+        // "Lyrics in Now Playing" (Yingxia `MusicRemoteControl`,
+        // #5249): when on and the loaded lyric is synced, the
+        // line being sung takes the title's place, the song title
+        // drops to the artist slot, and the artist line becomes
+        // the album — the same swap Yingxia writes
+        // (`MPMediaItemPropertyTitle: line`, artist: track
+        // title, album: artist line). Between lines, or with no
+        // synced lyric, the info is the plain track.
+        var infoAlbumTitle = playlist?.title
+        if settingsStore?.settings.lyricsInNowPlaying == true,
+           let lyrics = lyricsStore?.lyrics, lyrics.synced,
+           let index = lyrics.lineIndex(at: currentTime + (lyricsStore?.timeOffset ?? 0)),
+           lyrics.lines.indices.contains(index) {
+            let line = lyrics.lines[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !line.isEmpty {
+                infoTrack = PlaylistTrack(
+                    videoId: track.videoId, title: line, artist: track.title,
+                    durationSeconds: infoTrack.durationSeconds, coverURLString: track.coverURLString, source: track.source)
+                infoAlbumTitle = track.displayArtist
+            }
+        }
         var info = nowPlayingInfo(
             for: infoTrack,
-            albumTitle: playlist?.title,
+            albumTitle: infoAlbumTitle,
             elapsedSeconds: currentTime,
             // The island / status bar follows the rate: report
             // playing while the player is buffering the next
@@ -1359,6 +1599,7 @@ public final class PlayerViewModel: ObservableObject {
             let item = AVPlayerItem(url: masterURL)
             player.replaceCurrentItem(with: item)
             hasSynthesizedEnd = false
+            endStallSeconds = 0
             if position > 0 {
                 await player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
             }
@@ -1381,6 +1622,7 @@ public final class PlayerViewModel: ObservableObject {
             mvMedia = nil
             player.replaceCurrentItem(with: audioItem)
             hasSynthesizedEnd = false
+            endStallSeconds = 0
             if position > 0 {
                 player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
             }
@@ -1392,6 +1634,7 @@ public final class PlayerViewModel: ObservableObject {
         let item = AVPlayerItem(url: media.audio.url)
         player.replaceCurrentItem(with: item)
         hasSynthesizedEnd = false
+        endStallSeconds = 0
         if position > 0 {
             player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
         }
@@ -1420,11 +1663,22 @@ public final class PlayerViewModel: ObservableObject {
         // app as the Now Playing app while at least one command
         // is enabled; relying on the addTarget default is what
         // the upstream MusicPlugin avoids by registering the
-        // same way.
+        // same way. The full set is Yingxia's
+        // (`MusicRemoteControl.swift:177-230`): play, pause,
+        // togglePlayPause, next, previous, changeRepeatMode,
+        // changeShuffleMode, changePlaybackPosition. The
+        // next/previous enabled state and the current
+        // repeat/shuffle types are refreshed on every
+        // `updateNowPlaying()` — the lock screen then greys Next
+        // out at the end of the list and shows the real repeat
+        // / shuffle state instead of a stale one.
         center.playCommand.isEnabled = true
         center.pauseCommand.isEnabled = true
+        center.togglePlayPauseCommand.isEnabled = true
         center.nextTrackCommand.isEnabled = true
         center.previousTrackCommand.isEnabled = true
+        center.changeRepeatModeCommand.isEnabled = true
+        center.changeShuffleModeCommand.isEnabled = true
         center.changePlaybackPositionCommand.isEnabled = true
         remoteCommandTokens.append((center.playCommand, center.playCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
@@ -1436,14 +1690,54 @@ public final class PlayerViewModel: ObservableObject {
             Task { @MainActor in self.pause() }
             return .success
         })))
+        remoteCommandTokens.append((center.togglePlayPauseCommand, center.togglePlayPauseCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
+            guard let self else { return .commandFailed }
+            Task { @MainActor in self.togglePlayPause() }
+            return .success
+        })))
         remoteCommandTokens.append((center.nextTrackCommand, center.nextTrackCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
+            guard self.queue?.hasNext == true else { return .noSuchContent }
             Task { @MainActor in self.nextTrack() }
             return .success
         })))
         remoteCommandTokens.append((center.previousTrackCommand, center.previousTrackCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
+            guard self.queue?.hasPrevious == true else { return .noSuchContent }
             Task { @MainActor in self.previousTrack() }
+            return .success
+        })))
+        remoteCommandTokens.append((center.changeRepeatModeCommand, center.changeRepeatModeCommand.addTarget(handler: { [weak self] (commandEvent: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
+            guard let self else { return .commandFailed }
+            guard let event = commandEvent as? MPChangeRepeatModeCommandEvent else { return .commandFailed }
+            let mode: RepeatMode
+            switch event.repeatType {
+            case .off: mode = .off
+            case .one: mode = .one
+            case .all: mode = .all
+            @unknown default: return .commandFailed
+            }
+            Task { @MainActor in
+                self.setRepeatMode(mode)
+                self.updateNowPlaying()
+            }
+            return .success
+        })))
+        remoteCommandTokens.append((center.changeShuffleModeCommand, center.changeShuffleModeCommand.addTarget(handler: { [weak self] (commandEvent: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
+            guard let self else { return .commandFailed }
+            guard let event = commandEvent as? MPChangeShuffleModeCommandEvent else { return .commandFailed }
+            let enabled: Bool
+            switch event.shuffleType {
+            case .off: enabled = false
+            case .items: enabled = true
+            @unknown default: return .commandFailed
+            }
+            Task { @MainActor in
+                guard var queue = self.queue else { return }
+                queue.setShuffling(enabled)
+                self.queue = queue
+                self.updateNowPlaying()
+            }
             return .success
         })))
         remoteCommandTokens.append((center.changePlaybackPositionCommand, center.changePlaybackPositionCommand.addTarget(handler: { [weak self] (commandEvent: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in

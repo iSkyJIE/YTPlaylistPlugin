@@ -553,7 +553,14 @@ struct AlohaRootView: View {
             // own canvas inside the stack (`ThemeBackdrop`, as
             // Yingxia's `screenBackdrop`). The Now Playing skins
             // keep their own fixed looks and are not tinted.
+            // Custom's colours are the same in light and dark, so
+            // its appearance is forced (1.0.42): without this a
+            // dark Custom canvas on a light-system phone was
+            // unreadable — `customScheme` was computed but never
+            // applied. Every other theme passes nil and follows
+            // the system.
             .tint(viewModel.settingsStore.settings.themeAccent)
+            .preferredColorScheme(viewModel.settingsStore.settings.customScheme)
             .sheet(item: $viewModel.addToPlaylistTrack) { track in
                 AddToPlaylistSheet(track: track, viewModel: viewModel)
             }
@@ -694,7 +701,8 @@ struct AlohaHomeView: View {
                     subscription: viewModel.subscription,
                     lxSources: viewModel.lxSources,
                     extSources: viewModel.extSources,
-                    healthStore: viewModel.healthStore
+                    healthStore: viewModel.healthStore,
+                    player: viewModel.player
                 )
             }
             .sheet(isPresented: $showImport) {
@@ -741,7 +749,7 @@ struct AlohaHomeView: View {
         Menu {
             ForEach(PlayerStyle.allCases, id: \.self) { style in
                 Button {
-                    viewModel.settingsStore.settings.playerStyle = style
+                    viewModel.player.setPlayerStyle(style)
                 } label: {
                     Label(
                         styleLabel(style),
