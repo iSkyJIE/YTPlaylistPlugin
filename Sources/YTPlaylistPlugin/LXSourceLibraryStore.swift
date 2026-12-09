@@ -300,7 +300,13 @@ final class LXSourceLibraryStore: ObservableObject {
     @discardableResult
     func checkForUpdates() async -> LXUpdateCheckResult {
         if let task = updateCheckTask {
-            return await task.value
+            // (1.0.73) Same forwarding as JSCSourceRuntime.load:
+            // awaiting a task's value ignores the waiter's cancel.
+            return await withTaskCancellationHandler {
+                await task.value
+            } onCancel: {
+                task.cancel()
+            }
         }
         let task = Task { @MainActor [weak self] in
             guard let self else { return LXUpdateCheckResult() }
@@ -309,7 +315,11 @@ final class LXSourceLibraryStore: ObservableObject {
             return result
         }
         updateCheckTask = task
-        let result = await task.value
+        let result = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
         updateCheckTask = nil
         return result
     }
