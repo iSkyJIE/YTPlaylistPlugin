@@ -997,7 +997,7 @@ struct MusicSearchView: View {
 //
 // 48pt cover (or a track number on collection pages), title,
 // "artist · album" subtitle, version tag pills, the current track
-// in purple with a waveform mark, and a monospaced duration on the
+// in the theme accent with a waveform mark, and a monospaced duration on the
 // right. Favorites rows add a heart button beside the row.
 
 struct MusicTrackRow: View {
@@ -1076,7 +1076,9 @@ struct MusicTrackRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
                     .font(.subheadline)
-                    .foregroundStyle(isCurrent ? .purple : .primary)
+                    // Yingxia `MusicTrackRow`: the current track's
+                    // title takes the theme accent.
+                    .foregroundStyle(isCurrent ? player.themeAccent : .primary)
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     if let subtitle = subtitleText {
@@ -1101,8 +1103,10 @@ struct MusicTrackRow: View {
                 if player.isResolving {
                     ProgressView()
                 } else {
+                    // Yingxia `MusicActivityMark`: the playing
+                    // waveform takes the theme accent.
                     Image(systemName: "waveform")
-                        .foregroundStyle(.purple)
+                        .foregroundStyle(player.themeAccent)
                 }
             }
             if showsLikeButton {

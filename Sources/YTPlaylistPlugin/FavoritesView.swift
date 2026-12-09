@@ -47,7 +47,10 @@ struct FavoritesView: View {
                     } label: {
                         Label(L.string("collection.play"), systemImage: "play.fill")
                     }
-                    .buttonStyle(GlassButtonStyle(prominent: true, tint: .purple))
+                    // Yingxia `.controlButton(prominent:)`: the
+                    // prominent Play button is tinted with the theme
+                    // accent (`Brand.accent`).
+                    .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
                     .disabled(filteredTracks.isEmpty)
                     Button {
                         playFiltered(from: 0)
