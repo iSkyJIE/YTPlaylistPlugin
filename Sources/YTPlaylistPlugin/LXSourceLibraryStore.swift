@@ -417,7 +417,12 @@ final class LXSourceLibraryStore: ObservableObject {
 
     // MARK: Private
 
-    private func encodeDeclared(_ declared: [LXSourceKey: [LXQuality]]) -> [String: [String]] {
+    /// Pure encoding — touches no actor state — so the parallel
+    /// `withTaskGroup` loads in `refresh()` can call it from a
+    /// background executor. (Build #305 failed here: `refresh()`'s
+    /// `group.addTask` closure is not main-actor-isolated, and
+    /// `encodeDeclared` was main-actor-isolated through the class.)
+    private nonisolated func encodeDeclared(_ declared: [LXSourceKey: [LXQuality]]) -> [String: [String]] {
         var out: [String: [String]] = [:]
         for (key, qualities) in declared {
             out[key.rawValue] = qualities.map(\.rawValue)
