@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>FMWK</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.58</string>
+	<string>1.0.59</string>
 	<key>CFBundleVersion</key>
-	<string>1.0.58</string>
+	<string>1.0.59</string>
 	<key>GnoixPluginAPIVersion</key>
 	<integer>1</integer>
 	<key>GnoixPluginAuthor</key>
