@@ -551,7 +551,21 @@ final class JSCSourceRuntime {
             return session.declared
         }
         if let inFlight = loadingTasks[source.id] {
-            return try await inFlight.value
+            // (1.0.73) Awaiting a task's value does not respond
+            // to the waiter's cancellation, so a cancelled wave
+            // kept waiting for this cold load (~20 s) instead of
+            // draining at once. Forward the cancel to the shared
+            // load task: loadFresh's waitForInited then resumes
+            // .cancelled at once and the load ends. A second
+            // waiter (e.g. warm-up refresh) gets the same
+            // .cancelled — refresh treats it as "not loaded this
+            // time", the session stays missing, and the next
+            // resolve retries, so no refcount is needed.
+            return try await withTaskCancellationHandler {
+                try await inFlight.value
+            } onCancel: {
+                inFlight.cancel()
+            }
         }
         let task = Task { @MainActor [weak self] in
             guard let self else { throw SourceError.noChannels }
@@ -559,7 +573,14 @@ final class JSCSourceRuntime {
         }
         loadingTasks[source.id] = task
         do {
-            let declared = try await task.value
+            // (1.0.73) Same forwarding as the in-flight branch
+            // above: without it a cancelled wave waited for the
+            // whole load (see the comment there).
+            let declared = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
             loadingTasks.removeValue(forKey: source.id)
             return declared
         } catch {
