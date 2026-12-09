@@ -27,6 +27,50 @@ import UIKit
 // Sourced tracks have no video: `showsVideoAction` is
 // false for them and the video player never opens.
 
+/// Holds the observation tokens the player registers (the
+/// periodic time observer, the play-to-end + interruption
+/// notification observers, the remote-command targets) plus the
+/// AVPlayer they belong to. A plain non-actor class on purpose:
+/// `deinit` is a nonisolated context in Swift 6, so
+/// `PlayerViewModel.deinit` cannot touch the view model's own
+/// `@MainActor`-isolated properties — but this holder's own
+/// `deinit` runs when the view model releases it during
+/// teardown, and can invalidate everything it holds. The
+/// cleanup is identical to the old `deinit` body: remove the
+/// time observer, both notification observers and every
+/// remote-command target, and clear the Now Playing info.
+/// The holder is only ever touched from `@MainActor` code (the
+/// view model's init / setup / remote-command registration);
+/// the weak player reference is nil-safe if the player is
+/// released first — then its observers die with it anyway.
+private final class PlayerObservationTokens {
+    weak var player: AVPlayer?
+    var timeObserver: Any?
+    var endObserver: NSObjectProtocol?
+    /// Audio-session interruption observer (1.0.12): re-activate
+    /// the session when an interruption ends, so the status bar
+    /// does not stay empty after a call.
+    var interruptionObserver: NSObjectProtocol?
+    /// (command, token) pairs from MPRemoteCommand.addTarget(handler:);
+    /// the token is per-command, so it must be removed from the same
+    /// command that issued it. Removing every target of a shared
+    /// command (removeTarget(nil)) would also drop the host's or
+    /// another plugin's handlers — never do that.
+    /// The token is `Any` because addTarget(handler:) returns `Any`
+    /// (an `Any` does not implicitly convert to NSObjectProtocol).
+    var remoteCommandTokens: [(command: MPRemoteCommand, token: Any)] = []
+
+    deinit {
+        if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
+        for (command, token) in remoteCommandTokens {
+            command.removeTarget(token)
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+}
+
 @MainActor @Observable
 public final class PlayerViewModel {
     private let client: InnerTubeClient
@@ -183,12 +227,12 @@ public final class PlayerViewModel {
     /// and the pending open is discarded.
     private var videoOpenGeneration = 0
 
-    private var timeObserver: Any?
-    private var endObserver: NSObjectProtocol?
-    /// Audio-session interruption observer (1.0.12): re-activate
-    /// the session when an interruption ends, so the status bar
-    /// does not stay empty after a call.
-    private var interruptionObserver: NSObjectProtocol?
+    /// The observation tokens (see `PlayerObservationTokens`):
+    /// held in a plain non-actor holder because `deinit` is a
+    /// nonisolated context in Swift 6 and cannot touch this
+    /// `@MainActor` class's own properties — the holder's own
+    /// `deinit` does the cleanup when the view model releases it.
+    private let observationTokens = PlayerObservationTokens()
     private var consecutiveFailures = 0
     private static let maxConsecutiveFailures = 3
     /// Position of the last saved resume point (Yingxia
@@ -263,14 +307,6 @@ public final class PlayerViewModel {
     // MPRemoteCommandCenter); 1.0.0 had none of it, so audio kept
     // playing in the background with nothing shown anywhere.
     private var audioSessionConfigured = false
-    /// (command, token) pairs from MPRemoteCommand.addTarget(handler:);
-    /// the token is per-command, so it must be removed from the same
-    /// command that issued it. Removing every target of a shared
-    /// command (removeTarget(nil)) would also drop the host's or
-    /// another plugin's handlers — never do that.
-    /// The token is `Any` because addTarget(handler:) returns `Any`
-    /// (an `Any` does not implicitly convert to NSObjectProtocol).
-    private var remoteCommandTokens: [(command: MPRemoteCommand, token: Any)] = []
     /// Cover art, in memory only, keyed by videoId. Never persisted:
     /// the track model stores only the cover URL, not image data.
     private var artworkCache: [String: MPMediaItemArtwork] = [:]
@@ -290,6 +326,9 @@ public final class PlayerViewModel {
         downloadsStore: DownloadsStore? = nil,
         log: @escaping (String) -> Void = { _ in }
     ) {
+        // The holder needs the player to remove the time
+        // observer in its own deinit (see PlayerObservationTokens).
+        observationTokens.player = player
         self.client = client
         self.settingsStore = settingsStore
         self.subscription = subscription
@@ -319,7 +358,7 @@ public final class PlayerViewModel {
             guard let self else { return }
             self.themeSettings = self.settingsStore?.settings ?? PluginSettings()
         }.store(in: &cancellables)
-        timeObserver = player.addPeriodicTimeObserver(
+        observationTokens.timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
             queue: .main
         ) { [weak self] time in
@@ -404,7 +443,7 @@ public final class PlayerViewModel {
                 }
             }
         }
-        endObserver = NotificationCenter.default.addObserver(
+        observationTokens.endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: nil, queue: .main
         ) { [weak self] notification in
@@ -420,7 +459,7 @@ public final class PlayerViewModel {
         // re-activate the session and re-push the Now Playing
         // info — otherwise the status bar / Dynamic Island can
         // stay empty after the call even though playback resumes.
-        interruptionObserver = NotificationCenter.default.addObserver(
+        observationTokens.interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
             object: nil, queue: .main
         ) { [weak self] notification in
@@ -442,16 +481,6 @@ public final class PlayerViewModel {
         // receiver alongside MPRemoteCommandCenter below.
         UIApplication.shared.beginReceivingRemoteControlEvents()
         registerRemoteCommands()
-    }
-
-    deinit {
-        if let timeObserver { player.removeTimeObserver(timeObserver) }
-        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
-        for (command, token) in remoteCommandTokens {
-            command.removeTarget(token)
-        }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
     // MARK: - Playback entry points
@@ -1699,7 +1728,8 @@ public final class PlayerViewModel {
 
     /// Wire the lock screen / headset / Control Center commands to the
     /// existing playback methods. Registered once in init; the tokens
-    /// are removed in deinit (see the stored-property comment — never
+    /// are removed by `PlayerObservationTokens.deinit` when the view
+    /// model is released (see that class — never
     /// removeTarget(nil) on the shared center).
     ///
     /// The handlers use the explicit `addTarget(handler:)` form with
@@ -1735,34 +1765,34 @@ public final class PlayerViewModel {
         center.changeRepeatModeCommand.isEnabled = true
         center.changeShuffleModeCommand.isEnabled = true
         center.changePlaybackPositionCommand.isEnabled = true
-        remoteCommandTokens.append((center.playCommand, center.playCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
+        observationTokens.remoteCommandTokens.append((center.playCommand, center.playCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
             Task { @MainActor in self.resume() }
             return .success
         })))
-        remoteCommandTokens.append((center.pauseCommand, center.pauseCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
+        observationTokens.remoteCommandTokens.append((center.pauseCommand, center.pauseCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
             Task { @MainActor in self.pause() }
             return .success
         })))
-        remoteCommandTokens.append((center.togglePlayPauseCommand, center.togglePlayPauseCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
+        observationTokens.remoteCommandTokens.append((center.togglePlayPauseCommand, center.togglePlayPauseCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
             Task { @MainActor in self.togglePlayPause() }
             return .success
         })))
-        remoteCommandTokens.append((center.nextTrackCommand, center.nextTrackCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
+        observationTokens.remoteCommandTokens.append((center.nextTrackCommand, center.nextTrackCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
             guard self.queue?.hasNext == true else { return .noSuchContent }
             Task { @MainActor in self.nextTrack() }
             return .success
         })))
-        remoteCommandTokens.append((center.previousTrackCommand, center.previousTrackCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
+        observationTokens.remoteCommandTokens.append((center.previousTrackCommand, center.previousTrackCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
             guard self.queue?.hasPrevious == true else { return .noSuchContent }
             Task { @MainActor in self.previousTrack() }
             return .success
         })))
-        remoteCommandTokens.append((center.changeRepeatModeCommand, center.changeRepeatModeCommand.addTarget(handler: { [weak self] (commandEvent: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
+        observationTokens.remoteCommandTokens.append((center.changeRepeatModeCommand, center.changeRepeatModeCommand.addTarget(handler: { [weak self] (commandEvent: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
             guard let event = commandEvent as? MPChangeRepeatModeCommandEvent else { return .commandFailed }
             let mode: RepeatMode
@@ -1778,7 +1808,7 @@ public final class PlayerViewModel {
             }
             return .success
         })))
-        remoteCommandTokens.append((center.changeShuffleModeCommand, center.changeShuffleModeCommand.addTarget(handler: { [weak self] (commandEvent: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
+        observationTokens.remoteCommandTokens.append((center.changeShuffleModeCommand, center.changeShuffleModeCommand.addTarget(handler: { [weak self] (commandEvent: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
             guard let event = commandEvent as? MPChangeShuffleModeCommandEvent else { return .commandFailed }
             let enabled: Bool
@@ -1795,7 +1825,7 @@ public final class PlayerViewModel {
             }
             return .success
         })))
-        remoteCommandTokens.append((center.changePlaybackPositionCommand, center.changePlaybackPositionCommand.addTarget(handler: { [weak self] (commandEvent: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
+        observationTokens.remoteCommandTokens.append((center.changePlaybackPositionCommand, center.changePlaybackPositionCommand.addTarget(handler: { [weak self] (commandEvent: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
             guard let event = commandEvent as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let position = event.positionTime

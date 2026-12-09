@@ -895,6 +895,130 @@ private struct PresentationLanded: UIViewControllerRepresentable {
     }
 }
 
+// MARK: - Status row
+
+/// Yingxia's `playbackStatus` (`MusicNowPlayingScreen.swift:360-382`):
+/// a fixed 26pt row — failure in amber / "finding the best
+/// channel…" while resolving / a 20pt clear space when there is
+/// nothing to say; the sleep timer badge; repeat on the right
+/// (hidden while Up Next is open — the queue has its own repeat
+/// button there). Its own view struct, not a computed property
+/// on `NowPlayingView`: the sleep timer counts
+/// `sleepTimerRemaining` down once a second, and a computed
+/// property's reads are attributed to the page's body — the page
+/// would re-run every second and re-create the "..." menu.
+/// Yingxia isolates the same moving part as its own view
+/// (`SleepTimerBadge`, `SleepTimer.swift:173`), so the countdown
+/// re-renders only this row.
+struct NowPlayingStatusRow: View {
+    let player: PlayerViewModel
+    let showRepeat: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Group {
+                if let errorKey = player.errorKey {
+                    Text(L.string(errorKey)).foregroundStyle(player.themeAmber)
+                } else if player.isResolving {
+                    Text(L.string("nowplaying.resolving")).foregroundStyle(.secondary)
+                } else {
+                    Color.clear.frame(width: 20)
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .monospacedDigit()
+            .lineLimit(1)
+            sleepBadge
+            Spacer(minLength: 0)
+            if showRepeat {
+                repeatButton
+            }
+        }
+        .animation(.smooth, value: player.sleepTimerRemaining != nil || player.sleepEndsWithItem)
+        .animation(.smooth, value: showRepeat)
+        // A fixed height: the repeat button's larger tap area
+        // overhangs the row instead of pushing the transport
+        // down, so the page doesn't move when the queue opens.
+        .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26, alignment: .leading)
+        .padding(.top, 2)
+    }
+
+    /// Yingxia's `SleepTimerBadge` (`SleepTimer.swift:173-196`):
+    /// the time left, ticking, with the moon, shown while a
+    /// timer runs; a tap opens the same choices. The countdown
+    /// already ticks once a second (`sleepTimerRemaining`), so
+    /// no `TimelineView` is needed — this row re-renders on the
+    /// countdown, nothing else. "End of Song" mode shows its
+    /// label instead of a countdown (no seconds to count).
+    @ViewBuilder
+    private var sleepBadge: some View {
+        if player.sleepTimerRemaining != nil || player.sleepEndsWithItem {
+            Menu {
+                Button(L.string("nowplaying.sleep.15")) { player.setSleepTimer(minutes: 15) }
+                Button(L.string("nowplaying.sleep.30")) { player.setSleepTimer(minutes: 30) }
+                Button(L.string("nowplaying.sleep.45")) { player.setSleepTimer(minutes: 45) }
+                Button(L.string("nowplaying.sleep.60")) { player.setSleepTimer(minutes: 60) }
+                Button(L.string("nowplaying.sleep.90")) { player.setSleepTimer(minutes: 90) }
+                Button(L.string("nowplaying.sleep.endOfSong")) { player.setSleepTimerEndOfSong() }
+                Button(L.string("nowplaying.sleep.off")) { player.setSleepTimer(minutes: nil) }
+            } label: {
+                Label(sleepBadgeText, systemImage: "moon.zzz.fill")
+                    .font(.caption.weight(.semibold)).monospacedDigit().lineLimit(1)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(.white.opacity(0.1), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L.string("nowplaying.menu.sleepTimer"))
+            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+        }
+    }
+
+    private var sleepBadgeText: String {
+        if let remaining = player.sleepTimerRemaining {
+            return formatTime(Double(remaining))
+        }
+        return L.string("nowplaying.sleep.endOfSong")
+    }
+
+    /// Yingxia's `MusicRepeatButton` (`MusicNowPlayingScreen.swift:468-505`):
+    /// Off = two hand-drawn right arrows, All / One = system
+    /// symbols 15pt semibold, all white; tapping cycles
+    /// Off → All → One. 44pt tap area, trailing.
+    private var repeatButton: some View {
+        Button { player.cycleRepeatMode() } label: {
+            repeatSymbol
+                .foregroundStyle(.white)
+                .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L.string("nowplaying.menu.repeat"))
+        .accessibilityValue(repeatLabel)
+    }
+
+    @ViewBuilder
+    private var repeatSymbol: some View {
+        switch player.queue?.repeatMode ?? .off {
+        case .off:
+            RepeatOffIcon()
+        case .all:
+            Image(systemName: "repeat")
+                .font(.system(size: 15, weight: .semibold))
+        case .one:
+            Image(systemName: "repeat.1")
+                .font(.system(size: 15, weight: .semibold))
+        }
+    }
+
+    private var repeatLabel: String {
+        switch player.queue?.repeatMode ?? .off {
+        case .off: return L.string("nowplaying.repeat.off")
+        case .all: return L.string("nowplaying.repeat.all")
+        case .one: return L.string("nowplaying.repeat.one")
+        }
+    }
+}
+
 // MARK: - Repeat Off icon
 
 /// Two small hand-drawn right arrows (Yingxia's repeat-off
