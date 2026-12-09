@@ -20,33 +20,45 @@ import Foundation
 // (within 1 s of its end) restarts from 0, and a track barely
 // started has no resume point.
 
-/// One history entry: a song played on its own, or an album or
-/// playlist played from its page (Yingxia `MusicHistoryEntry`,
+/// One history entry: a song played on its own, an album or
+/// playlist played from its page, or a saved list played from its
+/// page (Yingxia `MusicHistoryEntry`,
 /// `Sources/TVCore/MusicQueue.swift:226-231`: both `track` and
 /// `collection` are optional; `id` is the collection's id when
 /// there is one, else the track's). (1.0.53) Files saved before
 /// 1.0.53 decode unchanged: `collection` is optional, so a saved
 /// file without the key reads as nil, and a track-only entry
-/// keeps its old shape.
+/// keeps its old shape. (1.0.54, Task H) `savedPlaylistID` is the
+/// saved-list half of that rule — a YouTube/Spotify list the user
+/// saved and played from its page. Yingxia has no counterpart: its
+/// history only knows catalog collections. Only the id is stored,
+/// never the tracks: the row resolves the live list from the
+/// saved-lists store at render time, so a rename or sync shows
+/// fresh, and a deleted list renders no row. Files saved before
+/// 1.0.54 decode unchanged (missing key reads as nil).
 public struct PlaybackHistoryEntry: Codable, Sendable, Equatable {
     public var track: PlaylistTrack?
     public var collection: MusicCollection?
+    public var savedPlaylistID: String?
     public var lastPositionSeconds: Double
     public var playedAt: Date
 
     /// The dedup key (Yingxia `MusicHistoryEntry.id`,
     /// `MusicQueue.swift:230`): the collection's id, else the
-    /// track's key.
+    /// track's key — plus, for a saved list, its id under the
+    /// `saved:` prefix (a track key can never carry that prefix).
     public var id: String {
         if let collection { return collection.id }
+        if let savedPlaylistID { return "saved:" + savedPlaylistID }
         if let track { return PlaybackHistoryStore.trackKey(track) }
         return ""
     }
 
-    public init(track: PlaylistTrack?, lastPositionSeconds: Double, collection: MusicCollection? = nil, playedAt: Date = Date()) {
+    public init(track: PlaylistTrack?, lastPositionSeconds: Double, collection: MusicCollection? = nil, savedPlaylistID: String? = nil, playedAt: Date = Date()) {
         self.track = track
         self.lastPositionSeconds = lastPositionSeconds
         self.collection = collection
+        self.savedPlaylistID = savedPlaylistID
         self.playedAt = playedAt
     }
 }
@@ -208,6 +220,20 @@ public actor PlaybackHistoryStore {
         history.entries.removeAll { $0.collection?.id == collection.id }
         history.entries.insert(
             PlaybackHistoryEntry(track: nil, lastPositionSeconds: 0, collection: collection),
+            at: 0)
+        history.entries = Array(history.entries.prefix(Self.maxEntries))
+        try save(history)
+    }
+
+    /// Record a saved list started playing: the list moves to the
+    /// top, once — the saved-list half of 1.0.53's collection rule
+    /// (1.0.54, Task H, Jack 2026-12-09 00:54 HST). Only the id is
+    /// stored; the row resolves the live list at render time.
+    public func record(savedPlaylistID: String) throws {
+        var history = load()
+        history.entries.removeAll { $0.savedPlaylistID == savedPlaylistID }
+        history.entries.insert(
+            PlaybackHistoryEntry(track: nil, lastPositionSeconds: 0, savedPlaylistID: savedPlaylistID),
             at: 0)
         history.entries = Array(history.entries.prefix(Self.maxEntries))
         try save(history)

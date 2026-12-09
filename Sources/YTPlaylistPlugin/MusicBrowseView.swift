@@ -44,6 +44,8 @@ struct MusicBrowseView: View {
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("browse.title"))
         .navigationBarTitleDisplayMode(.inline)
+        // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
+        .alohaPlayerInset(player: viewModel.player)
     }
 }
 
@@ -250,6 +252,8 @@ struct MusicCollectionsPage: View {
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(shelfTitle(section.id))
         .navigationBarTitleDisplayMode(.inline)
+        // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
+        .alohaPlayerInset(player: viewModel.player)
     }
 
     private func shelfTitle(_ id: String) -> String {

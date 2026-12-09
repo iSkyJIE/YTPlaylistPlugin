@@ -333,6 +333,8 @@ struct MusicCollectionView: View {
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(collection.title)
         .navigationBarTitleDisplayMode(.inline)
+        // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
+        .alohaPlayerInset(player: viewModel.player)
         .task {
             await loadTracks()
             await loadAppleEnrichment()
@@ -366,7 +368,11 @@ struct MusicCollectionView: View {
         defer { isLoading = false }
         do {
             tracks = try await source.tracks(of: collection)
-            loadFailed = false
+            // (1.0.54, Task G) An empty answer is a failed load, not
+            // an empty page: the body below has no branch for
+            // empty+idle, so it used to render the header and
+            // nothing else — the blank page Jack reported.
+            loadFailed = tracks.isEmpty
         } catch {
             loadFailed = true
         }

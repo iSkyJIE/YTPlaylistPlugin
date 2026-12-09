@@ -204,6 +204,10 @@
 "search.filter.version.remix" = "混音";
 "search.filter.version.instrumental" = "伴奏";
 "search.filter.version.cover" = "翻唱";
+"search.filter.version.rerecorded" = "重录";
+"search.filter.version.acoustic" = "原声";
+"search.filter.version.demo" = "小样";
+"search.filter.version.alternate" = "其他版本";
 
 /* 1.0.9: Yingxia UI rebuild (home, player, settings, downloads) */
 "search.prompt" = "歌曲、歌手、专辑或歌单";
@@ -231,10 +235,30 @@
 "search.kind.playlists" = "歌单";
 "search.filter.decade" = "年份";
 "search.filter.genre" = "流派";
+"search.filter.genre.pop" = "流行";
+"search.filter.genre.rock" = "摇滚";
+"search.filter.genre.hiphop" = "嘻哈/说唱";
+"search.filter.genre.rnb" = "R&B/灵魂乐";
+"search.filter.genre.electronic" = "电子/舞曲";
+"search.filter.genre.folk" = "民谣";
+"search.filter.genre.jazz" = "爵士";
+"search.filter.genre.blues" = "蓝调";
+"search.filter.genre.classical" = "古典";
+"search.filter.genre.country" = "乡村";
+"search.filter.genre.latin" = "拉丁";
+"search.filter.genre.metal" = "金属";
+"search.filter.genre.reggae" = "雷鬼";
+"search.filter.genre.soundtrack" = "原声带";
+"search.filter.genre.newage" = "新世纪/轻音乐";
 "search.filter.language" = "语言";
-"search.filter.any" = "全部";
-"search.filter.language.chinese" = "中文";
-"search.filter.language.other" = "其他语言";
+"search.filter.any" = "不限";
+"search.filter.language.mandarin" = "国语";
+"search.filter.language.cantonese" = "粤语";
+"search.filter.language.english" = "英语";
+"search.filter.language.japanese" = "日语";
+"search.filter.language.korean" = "韩语";
+"search.filter.language.spanish" = "西班牙语";
+"search.filter.language.instrumental" = "纯音乐";
 "search.filter.clearAll" = "清除筛选";
 "search.failed" = "无法搜索音乐";
 "search.retry" = "重试";
@@ -243,7 +267,7 @@
 "search.selectAll" = "全选";
 "search.deselectAll" = "取消全选";
 "search.noFilteredResults" = "没有匹配的结果";
-"search.noFilteredResultsHint" = "没有符合这些筛选条件的结果。只有 QQ 音乐列出的歌曲才有年份、流派和语言。";
+"search.noFilteredResultsHint" = "没有符合这些筛选条件的结果。只有 QQ 音乐收录的歌曲带有年份、流派和语言信息。";
 "search.failedMessage" = "请检查网络连接，然后重试。";
 "search.noSongs" = "没有匹配的歌曲";
 "search.noSongsHint" = "试试完整歌名，或加上歌手。";

@@ -204,6 +204,10 @@
 "search.filter.version.remix" = "Remix";
 "search.filter.version.instrumental" = "Instrumental";
 "search.filter.version.cover" = "Cover";
+"search.filter.version.rerecorded" = "Re-recorded";
+"search.filter.version.acoustic" = "Acoustic";
+"search.filter.version.demo" = "Demo";
+"search.filter.version.alternate" = "Other Version";
 
 /* 1.0.9: Yingxia UI rebuild (home, player, settings, downloads) */
 "search.prompt" = "Song, artist, album or playlist";
@@ -231,10 +235,30 @@
 "search.kind.playlists" = "Playlists";
 "search.filter.decade" = "Year";
 "search.filter.genre" = "Genre";
+"search.filter.genre.pop" = "Pop";
+"search.filter.genre.rock" = "Rock";
+"search.filter.genre.hiphop" = "Hip-Hop/Rap";
+"search.filter.genre.rnb" = "R&B/Soul";
+"search.filter.genre.electronic" = "Electronic/Dance";
+"search.filter.genre.folk" = "Folk";
+"search.filter.genre.jazz" = "Jazz";
+"search.filter.genre.blues" = "Blues";
+"search.filter.genre.classical" = "Classical";
+"search.filter.genre.country" = "Country";
+"search.filter.genre.latin" = "Latin";
+"search.filter.genre.metal" = "Metal";
+"search.filter.genre.reggae" = "Reggae";
+"search.filter.genre.soundtrack" = "Soundtrack";
+"search.filter.genre.newage" = "New Age/Easy Listening";
 "search.filter.language" = "Language";
-"search.filter.any" = "All";
-"search.filter.language.chinese" = "Chinese";
-"search.filter.language.other" = "Other languages";
+"search.filter.any" = "Any";
+"search.filter.language.mandarin" = "Mandarin";
+"search.filter.language.cantonese" = "Cantonese";
+"search.filter.language.english" = "English";
+"search.filter.language.japanese" = "Japanese";
+"search.filter.language.korean" = "Korean";
+"search.filter.language.spanish" = "Spanish";
+"search.filter.language.instrumental" = "No Vocals";
 "search.filter.clearAll" = "Reset Filters";
 "search.failed" = "Unable to Search Music";
 "search.retry" = "Retry";

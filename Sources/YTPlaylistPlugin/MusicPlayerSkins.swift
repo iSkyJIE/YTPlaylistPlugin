@@ -1704,9 +1704,14 @@ struct TurntableSkinView: View {
             if let store = player.lyricsStore, player.currentTrack != nil {
                 LyricsPanelView(store: store, player: player, fontSize: 28)
             } else {
-                Text(L.string("lyrics.none"))
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.6))
+                // Yingxia's turntable lyrics are the standard
+                // panel (`MusicNowPlayingLyrics`,
+                // `MusicTurntableSkin.swift:427-437`), whose
+                // no-lyrics state is an `EmptyResults`
+                // (`MusicNowPlayingPanels.swift:67`).
+                emptyState(symbol: "quote.bubble", title: L.string("lyrics.none"), message: L.string("lyrics.noneMessage"),
+                           settings: player.themeSettings)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

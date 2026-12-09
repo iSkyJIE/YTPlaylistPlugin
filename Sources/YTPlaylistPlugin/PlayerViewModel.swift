@@ -201,6 +201,10 @@ public final class PlayerViewModel {
     /// so it must read the collection the outgoing track played
     /// from, not the new queue's.
     private var currentCollection: MusicCollection?
+    /// The saved list the current track plays from, if any — the
+    /// saved-list half of `currentCollection` (1.0.54, Task H).
+    /// Read by the history-position guard for the same reason.
+    private var currentSavedPlaylist: SavedPlaylist?
     /// (1.0.45) `didSet` notifies the home view model when
     /// the track actually changes, so the continue card can
     /// hide while playing without the old Combine bridge
@@ -502,12 +506,12 @@ public final class PlayerViewModel {
     /// Recently Played records the collection instead of each song.
     /// Nil for loose track lists (search results, saved playlists,
     /// history) — those record the track.
-    public func play(playlist: SavedPlaylist, at index: Int, collection: MusicCollection? = nil) {
+    public func play(playlist: SavedPlaylist, at index: Int, collection: MusicCollection? = nil, savedPlaylist: SavedPlaylist? = nil) {
         self.playlist = playlist
         detachedTrack = nil
         clearPrefetch()
         // PlaybackQueue's init already positions at `index`.
-        self.queue = PlaybackQueue(tracks: playlist.tracks, startIndex: index, collection: collection)
+        self.queue = PlaybackQueue(tracks: playlist.tracks, startIndex: index, collection: collection, savedPlaylist: savedPlaylist)
         Task { await playCurrent() }
     }
 
@@ -517,7 +521,7 @@ public final class PlayerViewModel {
     /// shuffle the rest": the first track is random too. (The
     /// mid-playback `toggleShuffle` still keeps the current track
     /// first — that one matches Yingxia and stays.)
-    public func playShuffled(playlist: SavedPlaylist, collection: MusicCollection? = nil) {
+    public func playShuffled(playlist: SavedPlaylist, collection: MusicCollection? = nil, savedPlaylist: SavedPlaylist? = nil) {
         self.playlist = playlist
         detachedTrack = nil
         clearPrefetch()
@@ -528,7 +532,8 @@ public final class PlayerViewModel {
             startIndex: order.first ?? 0,
             isShuffling: true,
             order: order,
-            collection: collection)
+            collection: collection,
+            savedPlaylist: savedPlaylist)
         Task { await playCurrent() }
     }
 
@@ -974,6 +979,7 @@ public final class PlayerViewModel {
         configureAudioSession()
         currentTrack = track
         currentCollection = queue?.collection
+        currentSavedPlaylist = queue?.savedPlaylist
         // Lyrics follow the track (Phase 4): the panel displays
         // whatever this loads, or nothing when there is no lyric.
         Task { await lyricsStore?.load(for: track) }
@@ -1290,12 +1296,24 @@ public final class PlayerViewModel {
     /// `playCurrent` runs once per track start, so no extra
     /// once-per-track flag is needed — re-recording the same
     /// collection or track just moves it to the top.
+    /// (1.0.54, Task G) Yingxia's `track.source` there is
+    /// `MusicSourceEpisode?` (`MusicModels.swift:64`) — set only
+    /// for an episode of a TVBox source, so nil for every ordinary
+    /// song. Our `PlaylistTrack.source` is `PlaylistSource?`, the
+    /// catalog platform, non-nil for every track — the copied
+    /// condition was false for every ordinary song, so standalone
+    /// songs were never recorded at play start (1.0.53) and
+    /// Recently Played filled with collection rows. This plugin
+    /// has no episode tracks, so no-collection -> record the
+    /// track is the faithful port of Yingxia's condition.
     private func recordStartedPlaying() {
         guard let track = currentTrack else { return }
         Task {
             if let collection = queue?.collection {
                 try? await historyStore?.record(collection: collection)
-            } else if track.source == nil {
+            } else if let savedPlaylist = queue?.savedPlaylist {
+                try? await historyStore?.record(savedPlaylistID: savedPlaylist.playlistId)
+            } else {
                 try? await historyStore?.recordPlay(track: track)
             }
             onHistoryChanged?()
@@ -1310,8 +1328,11 @@ public final class PlayerViewModel {
     /// collection instead of each song (`MusicQueue.collection`,
     /// `MusicQueue.swift:11`); the position lives in the resume
     /// point (`PlaybackResumePoint`), not in a per-track entry.
+    /// (1.0.54, Task H) The same holds for a track of a saved
+    /// list — the list is recorded instead, the position lives in
+    /// the resume point.
     private func recordHistoryPosition() {
-        guard currentCollection == nil else { return }
+        guard currentCollection == nil, currentSavedPlaylist == nil else { return }
         guard let track = currentTrack, currentTime > 0 else { return }
         let position = currentTime
         Task {

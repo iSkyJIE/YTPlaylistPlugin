@@ -75,12 +75,86 @@ public enum MusicVersionTag {
         "女声版", "男声版", "男声", "女声",
     ]
 
-    /// Version tags found in a title: bracketed segments and
-    /// trailing words after "-" are scanned; a segment counts when
-    /// it contains a known tag word (a segment may carry extra
-    /// words, e.g. "原唱 周杰伦").
+    /// Version tags found in a title: bracketed segments and the
+    /// suffix after a spaced dash are scanned; a segment counts
+    /// when it contains a known tag word (a segment may carry
+    /// extra words, e.g. "原唱 周杰伦"). Yingxia's rule
+    /// (`MusicMatching.tags(in:)`, `MusicMatching.swift:63-77`):
+    /// only bracketed parts and a dash suffix count, so "Live
+    /// Forever" stays an original — and a bare "男声" in "追光者
+    /// 粤语男声" is no version part at all.
     public static func tags(in title: String) -> Set<String> {
         var found = Set<String>()
+        for segment in versionParts(of: title) {
+            let text = folded(segment)
+            for tag in known where containsWord(text, word: tag) {
+                found.insert(tag)
+            }
+        }
+        return found
+    }
+
+    /// The version words a query asks for: the same words,
+    /// anywhere in it (Yingxia `MusicMatching.tags(inQuery:)`,
+    /// `MusicMatching.swift:79`). A query has no brackets to
+    /// read — "晴天 live" names the live cut — so the whole text
+    /// is scanned, unlike a title, where only bracketed parts
+    /// and a spaced-dash suffix count.
+    public static func tags(inQuery query: String) -> Set<String> {
+        let text = folded(query)
+        var found = Set<String>()
+        for tag in known where containsWord(text, word: tag) {
+            found.insert(tag)
+        }
+        return found
+    }
+
+    /// The version kinds a title names, in `MusicVersionTagKind`
+    /// order — what the row's pills show (Yingxia
+    /// `MusicMatching.tags(in:)`, `MusicMatching.swift:63-77`, and
+    /// `MusicVersionTag.name`, `MusicModels.swift:33-44`). The
+    /// pill shows the kind's name ("翻唱"), never the matched
+    /// word ("男声版"); a bracketed "粤语男声" names no kind but
+    /// is a version all the same, so it shows "其他版本", and a
+    /// bare "男声" with no version word shows nothing.
+    public static func displayKinds(in title: String) -> [MusicVersionTagKind] {
+        var found = Set<MusicVersionTagKind>()
+        for part in versionParts(of: title) {
+            let text = folded(part)
+            let known = kinds(inText: text)
+            found.formUnion(known)
+            // "治愈版", "粤语版", "Radio Version": a version all
+            // the same, just not one with a name here (Yingxia
+            // `MusicMatching.swift:71-75`).
+            let lowered = text.trimmingCharacters(in: .whitespaces)
+            if known.isEmpty,
+               lowered.hasSuffix("版") || lowered.hasSuffix("version")
+               || MusicVersionTagKind.alternateWords.contains(where: lowered.contains) {
+                found.insert(.alternate)
+            }
+        }
+        return MusicVersionTagKind.allCases.filter { found.contains($0) }
+    }
+
+    /// The version kinds the words in one version part name
+    /// (Yingxia `MusicMatching.tags(inText:)`,
+    /// `MusicMatching.swift:227-232`).
+    private static func kinds(inText text: String) -> Set<MusicVersionTagKind> {
+        var found = Set<MusicVersionTagKind>()
+        for (kind, words) in MusicVersionTagKind.keywords
+        where words.contains(where: { containsWord(text, word: $0) }) {
+            found.insert(kind)
+        }
+        return found
+    }
+
+    /// A title's version parts, as Yingxia reads them
+    /// (`MusicMatching.versionParts`, `MusicMatching.swift:217-225`):
+    /// bracketed segments, plus the suffix after a spaced dash
+    /// ("晴天 - Live"). A dash without spaces around it is part
+    /// of the title, not a version marker — "冷冬旧梦—粤语男声"
+    /// carries no version part.
+    private static func versionParts(of title: String) -> [String] {
         var segments: [String] = []
         var current = ""
         var depth = 0
@@ -99,16 +173,52 @@ public enum MusicVersionTag {
             }
             if depth > 0 { current.unicodeScalars.append(scalar) }
         }
-        // Trailing words after a dash separator.
-        let tail = title.split(whereSeparator: { $0 == "-" || $0 == "—" || $0 == "–" }).last.map(String.init) ?? ""
-        if !tail.isEmpty { segments.append(tail) }
-        for segment in segments {
-            let normalized = MusicMatching.normalize(segment)
-            for tag in known where normalized.contains(tag) {
-                found.insert(tag)
+        if let suffix = spacedDashSuffix(of: title) { segments.append(suffix) }
+        return segments
+    }
+
+    /// The text after the first spaced dash (" - ", " – ", " — "),
+    /// if the title has one (Yingxia's dash suffix,
+    /// `MusicMatching.swift:20`: `\s[-–—]\s(.+)$`).
+    private static func spacedDashSuffix(of title: String) -> String? {
+        var previous: Character?
+        var index = title.startIndex
+        while index < title.endIndex {
+            let char = title[index]
+            if char == "-" || char == "–" || char == "—",
+               let prev = previous, prev.isWhitespace {
+                let after = title.index(after: index)
+                if after < title.endIndex, title[after].isWhitespace {
+                    return String(title[title.index(after: after)...])
+                }
             }
+            previous = char
+            index = title.index(after: index)
         }
-        return found
+        return nil
+    }
+
+    /// Width-folded, lowercased text with spaces kept, so
+    /// multi-word keywords ("off vocal") and word boundaries
+    /// still read (Yingxia `MusicMatching.tags(inText:)`,
+    /// `MusicMatching.swift:228`).
+    private static func folded(_ text: String) -> String {
+        text.precomposedStringWithCompatibilityMapping.lowercased()
+    }
+
+    /// Latin keywords match whole words ("dj" not in "adjust");
+    /// CJK ones match anywhere (Yingxia
+    /// `MusicMatching.contains`, `MusicMatching.swift:234-243`).
+    private static func containsWord(_ text: String, word: String) -> Bool {
+        guard word.unicodeScalars.allSatisfy({ $0.isASCII }) else { return text.contains(word) }
+        var searchRange = text.startIndex..<text.endIndex
+        while let found = text.range(of: word, range: searchRange) {
+            let before = text[..<found.lowerBound].last, after = text[found.upperBound...].first
+            let isWordChar: (Character?) -> Bool = { $0.map { $0.isLetter && $0.isASCII || $0.isNumber } ?? false }
+            if !isWordChar(before) && !isWordChar(after) { return true }
+            searchRange = found.upperBound..<text.endIndex
+        }
+        return false
     }
 
     /// The title with every bracketed segment and every trailing
@@ -130,6 +240,32 @@ public enum MusicVersionTag {
         // the core title compares with a trailing space.
         return out.trimmingCharacters(in: .whitespaces)
     }
+}
+
+/// What sets a recording apart from the original studio version,
+/// as Yingxia names it (`MusicVersionTag`,
+/// `MusicModels.swift:26-45`): the seven named versions, plus
+/// `alternate` for any other "…版" or "… Version". The row's
+/// pills show these kinds' names — never the matched word.
+public enum MusicVersionTagKind: String, CaseIterable {
+    case live, instrumental, remix, cover, rerecorded, acoustic, demo, alternate
+
+    /// Words that mark a version, matched inside brackets or
+    /// after a spaced dash in titles (Yingxia
+    /// `MusicMatching.keywords`, `MusicMatching.swift:7-18`).
+    static let keywords: [(MusicVersionTagKind, [String])] = [
+        (.live, ["live", "现场", "現場", "演唱会", "演唱會", "ライブ"]),
+        (.instrumental, ["伴奏", "instrumental", "纯音乐", "純音樂", "karaoke", "off vocal", "inst."]),
+        (.remix, ["remix", "dj", "mix", "加速", "减速", "減速", "降调", "升调", "sped up", "slowed", "0.8x", "0.9x", "1.1x", "1.2x"]),
+        (.cover, ["翻唱", "cover", "女声版", "男声版", "女生版", "男生版", "女聲版", "男聲版", "翻自", "原唱"]),
+        (.rerecorded, ["taylor's version", "taylor’s version", "重录", "重錄", "re-recorded", "rerecorded"]),
+        (.acoustic, ["acoustic", "不插电", "不插電", "unplugged", "钢琴版", "鋼琴版", "吉他版", "piano version"]),
+        (.demo, ["demo", "小样", "小樣"]),
+    ]
+
+    /// Words that mark an unnamed version (Yingxia
+    /// `MusicMatching.alternateWords`, `MusicMatching.swift:79`).
+    static let alternateWords = ["粤语", "粵語", "国语", "國語", "日语", "英文", "cantonese", "mandarin", "edit"]
 }
 
 // MARK: - Matching
@@ -235,7 +371,7 @@ public enum MusicMatching {
             .qq: 0, .netease: 1, .migu: 2, .kuwo: 3, .ext: 4,
             .spotify: 5, .youtube: 6,
         ]
-        let queryTags = MusicVersionTag.tags(in: query)
+        let queryTags = MusicVersionTag.tags(inQuery: query)
         return tracks.enumerated().sorted { lhs, rhs in
             let a = lhs.element, b = rhs.element
             let aHit = isDirectHit(a, query: wanted)
@@ -332,7 +468,10 @@ public enum MusicMatching {
             source: a.source,
             catalogIDs: ids.isEmpty ? nil : ids,
             album: a.album ?? b.album,
-            albumIDs: mergeAlbumIDs(a.albumIDs, b.albumIDs)
+            albumIDs: mergeAlbumIDs(a.albumIDs, b.albumIDs),
+            year: a.year ?? b.year,
+            genre: a.genre ?? b.genre,
+            language: a.language ?? b.language
         )
     }
 

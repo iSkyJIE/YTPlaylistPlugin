@@ -42,6 +42,72 @@ public enum PlaylistSource: String, Codable, Sendable {
 
 /// One video inside a YouTube playlist: the unit of playback.
 /// `id` is the 11-character YouTube videoId.
+// MARK: - Search filter labels (Yingxia `MusicSearchFilter`)
+//
+// A song's release decade, genre and language, as QQ Music lists
+// them (`MusicSearchFilter.swift:45-134`): only QQ's search
+// entries carry them — another catalog's song carries them when it
+// is the same recording as a QQ song, and a song nobody labelled is
+// hidden while a filter that needs the label is on
+// (`MusicSearchFilter.swift:9-10`). The decade/genre/language
+// menus narrow songs and artists by all three, albums by the year
+// only, playlists by none (`facets(for:)`,
+// `MusicSearchFilter.swift:33-39`).
+
+/// A song's genre as QQ Music lists it. Dance and Electronica are
+/// one genre here, as are New Age and Easy Listening (Yingxia
+/// `MusicSearchFilter.swift:69-70`).
+public enum MusicGenre: String, Codable, Sendable, CaseIterable, Hashable {
+    case pop, rock, hipHop, rnb, electronic, folk, jazz, blues, classical, country, latin, metal, reggae, soundtrack, newAge
+
+    /// QQ's `genre` numbers, as its song details name them
+    /// (Yingxia `MusicSearchFilter.swift:74-88`, checked
+    /// 2026-11-07 against ~130 songs).
+    public init?(qqCode: Int) {
+        switch qqCode {
+        case 1: self = .pop
+        case 2: self = .classical
+        case 3: self = .jazz
+        case 15: self = .blues
+        case 19: self = .country
+        case 20, 22: self = .electronic
+        case 21, 31: self = .newAge
+        case 23: self = .folk
+        case 27: self = .latin
+        case 28: self = .metal
+        case 33: self = .rnb
+        case 34: self = .hipHop
+        case 35: self = .reggae
+        case 36: self = .rock
+        case 37: self = .soundtrack
+        default: return nil
+        }
+    }
+}
+
+/// The language a song is sung in, as QQ Music lists it;
+/// `instrumental` has no singing (Yingxia
+/// `MusicSearchFilter.swift:96-97`).
+public enum MusicLanguage: String, Codable, Sendable, CaseIterable, Hashable {
+    case mandarin, cantonese, english, japanese, korean, spanish, instrumental
+
+    /// QQ's `language` numbers, as its song details name them
+    /// (Yingxia `MusicSearchFilter.swift:101-111`, checked
+    /// 2026-11-07).
+    public init?(qqCode: Int) {
+        switch qqCode {
+        case 0: self = .mandarin
+        case 1: self = .cantonese
+        case 3: self = .japanese
+        case 4: self = .korean
+        case 5: self = .english
+        case 9: self = .instrumental
+        case 16: self = .spanish
+        default: return nil
+        }
+    }
+}
+
 public struct PlaylistTrack: Identifiable, Hashable, Codable, Sendable {
     public var id: String { videoId }
 
@@ -73,6 +139,16 @@ public struct PlaylistTrack: Identifiable, Hashable, Codable, Sendable {
     /// (QQ album mid, NetEase album id). Nil for old saves and for
     /// listings without one (Kuwo / Migu name the album only).
     public let albumIDs: [MusicPlatform: String]?
+    /// The release year, genre and language, for search filters
+    /// (Yingxia `MusicTrack.year/genre/language`,
+    /// `MusicModels.swift:65-68`). Only QQ Music's entries carry
+    /// them — the other catalogs list no year, genre or language,
+    /// so their songs are unlabelled and a filter that needs the
+    /// label hides them. Nil decodes for old saves and for
+    /// non-QQ tracks.
+    public let year: Int?
+    public let genre: MusicGenre?
+    public let language: MusicLanguage?
 
     /// Display artist: nil when the listing names no artist or
     /// names only blank text. A downloaded track stores "" when
@@ -120,7 +196,10 @@ public struct PlaylistTrack: Identifiable, Hashable, Codable, Sendable {
         source: PlaylistSource? = nil,
         catalogIDs: [MusicPlatform: String]? = nil,
         album: String? = nil,
-        albumIDs: [MusicPlatform: String]? = nil
+        albumIDs: [MusicPlatform: String]? = nil,
+        year: Int? = nil,
+        genre: MusicGenre? = nil,
+        language: MusicLanguage? = nil
     ) {
         self.videoId = videoId
         self.title = title
@@ -131,6 +210,9 @@ public struct PlaylistTrack: Identifiable, Hashable, Codable, Sendable {
         self.catalogIDs = catalogIDs
         self.album = album
         self.albumIDs = albumIDs
+        self.year = year
+        self.genre = genre
+        self.language = language
     }
 }
 

@@ -116,6 +116,13 @@ public struct QQMusicCatalog: MusicCatalogSource {
         let albumName = (album?.jsonString("name") ?? album?.jsonString("albumname")
             ?? song.jsonString("albumname")).map(plainText)
         let cover = albumMid.isEmpty ? nil : "https://y.gtimg.cn/music/photo_new/T002R300x300M000\(albumMid).jpg"
+        // The search listing itself carries the release date, genre
+        // and language (Yingxia `QQMusicCatalog.track`,
+        // `MusicCatalog.swift:51-53`): "2005-11-01" for
+        // `time_public` — empty for some live recordings — and QQ's
+        // numeric `genre` / `language` codes.
+        let year = song.jsonString("time_public")
+            .flatMap { Int($0.prefix(4)) }.flatMap { $0 > 1900 ? $0 : nil }
         return PlaylistTrack(
             videoId: mid,
             title: title,
@@ -125,7 +132,10 @@ public struct QQMusicCatalog: MusicCatalogSource {
             source: .qq,
             catalogIDs: [.qq: mid],
             album: albumName,
-            albumIDs: albumMid.isEmpty ? nil : [.qq: albumMid]
+            albumIDs: albumMid.isEmpty ? nil : [.qq: albumMid],
+            year: year,
+            genre: song.jsonInt("genre").flatMap(MusicGenre.init(qqCode:)),
+            language: song.jsonInt("language").flatMap(MusicLanguage.init(qqCode:))
         )
     }
 }

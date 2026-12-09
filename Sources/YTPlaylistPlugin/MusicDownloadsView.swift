@@ -72,16 +72,12 @@ struct MusicDownloadsView: View {
             if downloadsStore.tracks.isEmpty {
                 Section {
                     // Yingxia's empty state
-                    // (`MusicDownloadsView.swift:56-58`): the
-                    // `arrow.down.circle` symbol, "No Cached
-                    // Songs", and a message line. The message has
-                    // no string key (this file may not add one),
-                    // so the state is the symbol and the existing
-                    // title string.
-                    Label(L.string("downloads.empty"), systemImage: "arrow.down.circle")
-                        .foregroundStyle(.secondary)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
+                    // (`MusicDownloadsView.swift:56-58`): an
+                    // `EmptyResults` — the `arrow.down.circle`
+                    // symbol, "No Cached Songs", and the message
+                    // line — on the theme canvas.
+                    emptyState(symbol: "arrow.down.circle", title: L.string("downloads.empty"),
+                               message: L.string("downloads.emptyMessage"), settings: player.themeSettings)
                 }
             } else {
                 Section {
@@ -234,20 +230,13 @@ struct MusicDownloadsView: View {
         // first row is 20 + 2 + 1 + 6 = 29pt
         // (Yingxia: 20 + 2 + 6 = 28pt).
         .listSectionSpacing(2)
-        // (1.0.53, Task D) The page's bottom margin: Yingxia's
-        // pages are ScrollViews with `pageContainer`'s 16pt
-        // bottom gutter (`GlassKit.swift:735-740`), and the
-        // player strip floats in the safe-area inset below it
-        // (`musicPlayerInset`, `MusicPlayerViews.swift:11-36`).
-        // This List had no bottom margin — its last row sat flush
-        // against the strip / tab bar. `contentMargins` (iOS 17)
-        // adds the same 16pt to the scroll content.
-        .contentMargins(.bottom, 16)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: player.themeSettings) }
         .navigationTitle(L.string("downloads.title"))
         .navigationBarTitleDisplayMode(.inline)
+        // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
+        .alohaPlayerInset(player: player, contentGap: 16)
         .task {
             downloadsStore.refresh()
         }

@@ -197,6 +197,8 @@ struct AppleMusicAlbumView: View {
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(metadata.title)
         .navigationBarTitleDisplayMode(.inline)
+        // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
+        .alohaPlayerInset(player: viewModel.player)
         .task {
             await loadTracks()
         }

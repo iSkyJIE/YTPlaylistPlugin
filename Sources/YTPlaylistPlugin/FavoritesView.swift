@@ -124,9 +124,9 @@ struct LikedSongsView: View {
                 .padding(.bottom, 20)
 
             if viewModel.favorites.tracks.isEmpty {
-                    emptyState(symbol: "heart", title: L.string("favorites.noSongs"), message: L.string("favorites.noSongsMessage"))
+                    emptyState(symbol: "heart", title: L.string("favorites.noSongs"), message: L.string("favorites.noSongsMessage"), settings: viewModel.settingsStore.settings)
             } else if filteredTracks.isEmpty {
-                    emptyState(symbol: "magnifyingglass", title: L.string("favorites.noMatchingSongs"), message: nil)
+                    emptyState(symbol: "magnifyingglass", title: L.string("favorites.noMatchingSongs"), message: nil, settings: viewModel.settingsStore.settings)
             } else {
                     ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { index, track in
                         // Yingxia `MusicLikedView` (`MusicView.swift:1042-1050`):
@@ -230,6 +230,8 @@ struct LikedSongsView: View {
         .modifier(PushedSearchField(query: $filter, prompt: L.string("favorites.searchPlaceholder")))
         .navigationTitle(L.string("home.likedSongs"))
         .navigationBarTitleDisplayMode(.inline)
+        // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
+        .alohaPlayerInset(player: viewModel.player)
         .sheet(item: $addToPlaylistTrack) { track in
             AddToPlaylistSheet(track: track, viewModel: viewModel)
         }
@@ -312,7 +314,7 @@ struct LikedCollectionsView: View {
         List {
             if viewModel.favorites.collections.isEmpty {
                 Section {
-                    emptyState(symbol: "heart", title: L.string("favorites.noCollections"), message: L.string("favorites.noCollectionsMessage"))
+                    emptyState(symbol: "heart", title: L.string("favorites.noCollections"), message: L.string("favorites.noCollectionsMessage"), settings: viewModel.settingsStore.settings)
                 }
             } else {
                 Section {
@@ -389,20 +391,13 @@ struct LikedCollectionsView: View {
         // Same plain transparent List + theme canvas as the songs
         // page (1.0.35/1.0.37/1.0.39, Yingxia `screenBackdrop`).
         .listStyle(.plain)
-        // (1.0.53, Task D) The page's bottom margin: Yingxia's
-        // pages are ScrollViews with `pageContainer`'s 16pt
-        // bottom gutter (`GlassKit.swift:735-740`), and the
-        // player strip floats in the safe-area inset below it
-        // (`musicPlayerInset`, `MusicPlayerViews.swift:11-36`).
-        // This List had no bottom margin — its last row sat flush
-        // against the strip / tab bar. `contentMargins` (iOS 17)
-        // adds the same 16pt to the scroll content.
-        .contentMargins(.bottom, 16)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("home.likedCollections"))
         .navigationBarTitleDisplayMode(.inline)
+        // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
+        .alohaPlayerInset(player: viewModel.player, contentGap: 16)
         .navigationDestination(isPresented: Binding(
             get: { selectedCollection != nil },
             set: { if !$0 { selectedCollection = nil } }
@@ -429,20 +424,36 @@ struct LikedCollectionsView: View {
 /// 16pt gutter. The neutral disc ink is `StateTone`'s
 /// (`StateViews.swift:22-27`); a failure uses the problem tone
 /// with a Retry/Reset action button, as Yingxia's `ErrorState`
-/// and filtered-out `EmptyResults` do.
+/// and filtered-out `EmptyResults` do. The tone's colours are
+/// themed, not fixed: neutral's disc tint is `Brand.cyan` and
+/// problem's is `Brand.amber` (`StateViews.swift:13-20`), and
+/// problem's dark ink IS `Brand.amber` (`:22-27`) — the old
+/// `.orange` / `Color.orange` / `Color.cyan` here were the
+/// system's colours, wrong under a mixed theme (and, for the
+/// problem tone, wrong even in Classic: amber is golden
+/// 1.0/0.76/0.30, not orange). `settings` supplies them; nil
+/// keeps the standard decor colours, so call sites without a
+/// settings store (the search page) still compile — they
+/// should pass their settings too (see the handoff).
 func emptyState(symbol: String, title: String, message: String?, problem: Bool = false,
                 actionTitle: String? = nil, actionSymbol: String = "arrow.counterclockwise",
-                actionPerform: (() -> Void)? = nil) -> some View {
-    VStack(spacing: 16) {
+                actionPerform: (() -> Void)? = nil, settings: PluginSettings? = nil) -> some View {
+    // Yingxia `StateTone` (`StateViews.swift:13-27`): neutral
+    // ink is fixed (deep blue light / light blue dark), the
+    // disc tints and the problem ink are the theme's decor
+    // colours (`Brand.cyan` / `Brand.amber`).
+    let amber = settings?.themeAmber ?? ThemeRegions.standardDecor[3]
+    let cyan = settings?.themeCyan ?? ThemeRegions.standardDecor[0]
+    return VStack(spacing: 16) {
         Image(systemName: symbol)
             .font(.system(size: 76 * 0.4, weight: .semibold))
             .foregroundStyle(
                 problem
-                    ? Color(light: Color(red: 0.88, green: 0.38, blue: 0.14), dark: .orange)
+                    ? Color(light: Color(red: 0.88, green: 0.38, blue: 0.14), dark: amber)
                     : Color(light: Color(red: 0.20, green: 0.36, blue: 0.88), dark: Color(red: 0.62, green: 0.84, blue: 1.0))
             )
             .frame(width: 76, height: 76)
-            .glassSurface(.regular.tint((problem ? Color.orange : Color.cyan).opacity(0.08)), in: Circle())
+            .glassSurface(.regular.tint((problem ? amber : cyan).opacity(0.08)), in: Circle())
             .accessibilityHidden(true)
             .padding(.bottom, 6)
         VStack(spacing: 6) {
