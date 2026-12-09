@@ -25,17 +25,23 @@ public struct PlaybackQueue: Sendable {
     public private(set) var currentIndex: Int
     public private(set) var isShuffling: Bool
     public private(set) var repeatMode: RepeatMode
+    /// The album or playlist it plays, which the history records
+    /// instead of each song — Yingxia `MusicQueue.collection`
+    /// (`Sources/TVCore/MusicQueue.swift:11`). Nil for a single
+    /// song, or a queue built from loose tracks.
+    public private(set) var collection: MusicCollection?
 
     /// Play order as indices into `tracks`. Sequentially 0..<n, or a
     /// shuffled permutation when shuffling.
     public private(set) var order: [Int]
 
-    public init(tracks: [PlaylistTrack], startIndex: Int = 0) {
+    public init(tracks: [PlaylistTrack], startIndex: Int = 0, collection: MusicCollection? = nil) {
         self.tracks = tracks
         self.currentIndex = tracks.isEmpty ? 0 : min(max(startIndex, 0), tracks.count - 1)
         self.isShuffling = false
         self.repeatMode = .off
         self.order = Array(tracks.indices)
+        self.collection = collection
     }
 
     /// Restore a saved queue, e.g. from a resume point (1.0.41):
@@ -45,7 +51,7 @@ public struct PlaybackQueue: Sendable {
     /// Yingxia's resume point, so it restarts at `.off`. An
     /// `order` that is not a permutation of the track indices
     /// falls back to sequential order rather than trusting it.
-    public init(tracks: [PlaylistTrack], startIndex: Int, isShuffling: Bool, order: [Int]) {
+    public init(tracks: [PlaylistTrack], startIndex: Int, isShuffling: Bool, order: [Int], collection: MusicCollection? = nil) {
         self.tracks = tracks
         self.currentIndex = tracks.isEmpty ? 0 : min(max(startIndex, 0), tracks.count - 1)
         self.isShuffling = isShuffling
@@ -55,6 +61,7 @@ public struct PlaybackQueue: Sendable {
         } else {
             self.order = Array(tracks.indices)
         }
+        self.collection = collection
     }
 
     /// Position of the current track inside `order`.
