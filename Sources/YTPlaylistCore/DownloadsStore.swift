@@ -95,6 +95,25 @@ private struct DownloadsIndex: Codable {
     }
 }
 
+/// An album or playlist downloaded as a whole: its songs in their
+/// order, so Downloaded Songs can list it again. A song kept by
+/// two of them is saved once — Yingxia `MusicDownloadedCollection`
+/// (`Sources/TVCore/MusicDownloads.swift:37-41`, 36053c0), which
+/// keeps the whole `MusicCollection` with it.
+public struct DownloadedCollection: Identifiable, Codable, Hashable, Sendable {
+    public var collection: MusicCollection
+    public var trackIDs: [String]
+    public var added: Date
+
+    public var id: String { collection.id }
+
+    public init(collection: MusicCollection, trackIDs: [String], added: Date = Date()) {
+        self.collection = collection
+        self.trackIDs = trackIDs
+        self.added = added
+    }
+}
+
 /// The downloaded-track store. On Apple platforms it is an
 /// `ObservableObject` with a `@Published` track list (the plugin UI
 /// observes it); on Linux (no Combine) it is a plain class with a
@@ -107,15 +126,25 @@ public final class DownloadsStore {
     ]
 
     private static let indexFileName = "downloads.json"
+    /// The collections file (`downloads-collections.json` in the
+    /// same directory) — Yingxia `music-collections.json`
+    /// (`Sources/TVCore/MusicDownloads.swift:335`).
+    private static let collectionsFileName = "downloads-collections.json"
 
     /// The directory holding the audio files and the index.
     public let directory: URL
     private var indexURL: URL { directory.appendingPathComponent(Self.indexFileName) }
+    private var collectionsURL: URL { directory.appendingPathComponent(Self.collectionsFileName) }
 
 #if canImport(Combine)
     @Published public private(set) var tracks: [DownloadedTrack] = []
+    /// Albums and playlists downloaded from their pages, most
+    /// recent first — Yingxia `MusicDownloadLibrary.collections`
+    /// (`Sources/TVCore/MusicDownloads.swift:54`).
+    @Published public private(set) var collections: [DownloadedCollection] = []
 #else
     public private(set) var tracks: [DownloadedTrack] = []
+    public private(set) var collections: [DownloadedCollection] = []
 #endif
 
     public var hasDownloads: Bool { !tracks.isEmpty }
@@ -125,6 +154,7 @@ public final class DownloadsStore {
     public init(directory: URL) {
         self.directory = directory
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        collections = loadCollections()
         refresh()
     }
 
@@ -164,6 +194,14 @@ public final class DownloadsStore {
             // without it (orphans are listed, never indexed).
             try? saveIndex(DownloadsIndex(tracks: kept.filter { indexed.map({ $0.fileName }).contains($0.fileName) }))
         }
+        // A collection keeps the songs it was downloaded with:
+        // drop the ids whose file is gone — Yingxia `load()`
+        // (`Sources/TVCore/MusicDownloads.swift:367-372`) — but
+        // only ids the index knew: an id never indexed may still
+        // be on its way in the queue, and the store cannot tell
+        // those apart from a gone file, so they stay.
+        let droppedIDs = Set(indexed.filter { !onDiskNames.contains($0.fileName) }.map(\.id))
+        pruneCollections(dropping: droppedIDs)
         tracks = kept
     }
 
@@ -205,7 +243,10 @@ public final class DownloadsStore {
     }
 
     /// Delete a downloaded track's file and its index entry.
-    /// A file that is already gone is not an error.
+    /// A file that is already gone is not an error. Its
+    /// collections drop the song, and go once none of their
+    /// songs is left — Yingxia `MusicDownloadLibrary.remove(_:)`
+    /// (`Sources/TVCore/MusicDownloads.swift:141-148`).
     public func delete(_ track: DownloadedTrack) throws {
         let fileURL = fileURL(for: track)
         if FileManager.default.fileExists(atPath: fileURL.path) {
@@ -214,6 +255,7 @@ public final class DownloadsStore {
         var index = loadIndex()
         index.tracks.removeAll { $0.fileName == track.fileName || $0.id == track.id }
         try saveIndex(index)
+        pruneCollections(dropping: [track.id])
         refresh()
     }
 
@@ -234,6 +276,55 @@ public final class DownloadsStore {
         let url = fileURL(for: saved)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
+    }
+
+    /// The downloaded album/playlist with this id, if any —
+    /// Yingxia `MusicDownloadLibrary.collection(id:)`
+    /// (`Sources/TVCore/MusicDownloads.swift:94`).
+    public func collection(id: String) -> DownloadedCollection? {
+        collections.first { $0.id == id }
+    }
+
+    /// Records an album/playlist downloaded from its page —
+    /// Yingxia `MusicDownloadLibrary.download(_:from:)`
+    /// (`Sources/TVCore/MusicDownloads.swift:106-110`): the old
+    /// record for the same collection is replaced and the new
+    /// one goes first, most recent first. The songs themselves
+    /// are queued by the caller; this only remembers the
+    /// collection they belong to.
+    public func recordCollection(_ collection: MusicCollection, trackIDs: [String]) {
+        collections.removeAll { $0.id == collection.id }
+        collections.insert(DownloadedCollection(collection: collection, trackIDs: trackIDs), at: 0)
+        try? saveCollections(collections)
+    }
+
+    /// Removes an album/playlist record and returns its songs
+    /// that no other downloaded collection keeps — Yingxia
+    /// `MusicDownloadLibrary.remove(collection:)`
+    /// (`Sources/TVCore/MusicDownloads.swift:150-156`). The
+    /// caller deletes those songs' files (and cancels their
+    /// transfers); shared songs stay.
+    public func removeCollection(id: String) -> [String] {
+        guard let entry = collection(id: id) else { return [] }
+        collections.removeAll { $0.id == id }
+        try? saveCollections(collections)
+        let shared = Set(collections.flatMap(\.trackIDs))
+        return entry.trackIDs.filter { !shared.contains($0) }
+    }
+
+    /// Drops ids from every collection record and drops records
+    /// left empty — Yingxia `MusicDownloadLibrary.remove(_:)`
+    /// (`Sources/TVCore/MusicDownloads.swift:141-148`): an album
+    /// or playlist goes once none of its songs is left.
+    private func pruneCollections(dropping ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        let before = collections
+        collections = collections.compactMap { entry in
+            var entry = entry
+            entry.trackIDs.removeAll { ids.contains($0) }
+            return entry.trackIDs.isEmpty ? nil : entry
+        }
+        if collections != before { try? saveCollections(collections) }
     }
 
     /// The file name a track id + source URL maps to: the id with
@@ -382,6 +473,25 @@ public final class DownloadsStore {
         let data = try encoder.encode(index)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: indexURL, options: .atomic)
+    }
+
+    private func loadCollections() -> [DownloadedCollection] {
+        guard let data = try? Data(contentsOf: collectionsURL) else { return [] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let decoded = try? decoder.decode([DownloadedCollection].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
+    private func saveCollections(_ collections: [DownloadedCollection]) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(collections)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: collectionsURL, options: .atomic)
     }
 }
 
