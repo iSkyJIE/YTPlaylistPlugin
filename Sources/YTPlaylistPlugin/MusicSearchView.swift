@@ -149,14 +149,6 @@ struct MusicSearchView: View {
     @State private var isSearching = false
     @State private var hasSearched = false
     @State private var debounceTask: Task<Void, Never>?
-    /// Multi-select edit mode (Yingxia `MusicSongPicker`,
-    /// `MusicSongPicker.swift:8-10`): a Select button above the
-    /// song rows starts it, the bar below acts on the picked
-    /// songs. Ended by a new query or a kind switch, as Yingxia's
-    /// `.onChange(of: search.query/kind) { picker.end() }` does
-    /// (`MusicView.swift:173-174`).
-    @State private var pickerActive = false
-    @State private var pickedIDs: Set<String> = []
     /// The settings sheet (Yingxia toolbar, `MusicView.swift:185`)
     /// and the import sheet (Yingxia toolbar import button,
     /// `MusicView.swift:189`, and the import suggestion,
@@ -167,10 +159,6 @@ struct MusicSearchView: View {
     /// — same view-model calls, same string keys — because the
     /// suggestion row that opens it lives on this view.
     @State private var showImportSheet = false
-    /// The picked tracks the Add to Playlist sheet was opened
-    /// for (captured before the picker ends on dismiss).
-    @State private var sheetPickedTracks: [PlaylistTrack] = []
-    @State private var showPickedPlaylistSheet = false
     /// An Apple album pushed from an Apple song row (the song's
     /// own album, synthesized from its collection ID).
     @State private var appleAlbumDestination: AppleMusicMetadata?
@@ -259,24 +247,6 @@ struct MusicSearchView: View {
         tracksByArtist(results)
     }
 
-    /// The list the picker acts on: the shown track list for the
-    /// songs and artists kinds, nothing for albums/playlists
-    /// (Yingxia `content` shows Select only for `.songs` and
-    /// `.artists`, `MusicView.swift:302-316`).
-    private var pickerTracks: [PlaylistTrack] {
-        switch selectedKind {
-        case .songs: filteredTracks
-        case .artists: artistTracks
-        case .albums, .playlists: []
-        }
-    }
-
-    /// The picked songs, in the list's order, once each (Yingxia
-    /// `MusicSongPicker.picked`, `MusicSongPicker.swift:33-36`).
-    private var pickedTracks: [PlaylistTrack] {
-        var seen = Set<String>()
-        return pickerTracks.filter { pickedIDs.contains($0.id) && seen.insert($0.id).inserted }
-    }
 
     /// Every catalog failed (Yingxia
     /// `MusicSearchModel.failed`, `MusicSearchModel.swift:29`):
@@ -516,34 +486,6 @@ struct MusicSearchView: View {
         }
     }
 
-    // MARK: Picker
-
-    private func beginPicker() {
-        pickedIDs = []
-        pickerActive = true
-    }
-
-    private func endPicker() {
-        pickerActive = false
-        pickedIDs = []
-    }
-
-    private func togglePick(_ track: PlaylistTrack) {
-        if pickedIDs.contains(track.id) {
-            pickedIDs.remove(track.id)
-        } else {
-            pickedIDs.insert(track.id)
-        }
-    }
-
-    /// Songs picked that left the list no longer count (Yingxia
-    /// `MusicSongPicker.keep`, `MusicSongPicker.swift:38-42`).
-    private func keepPicked() {
-        let present = Set(pickerTracks.map(\.id))
-        if !pickedIDs.isSubset(of: present) {
-            pickedIDs.formIntersection(present)
-        }
-    }
 
     // MARK: Body
 
@@ -697,15 +639,6 @@ struct MusicSearchView: View {
         // `.searchable` drawer, the title and the toolbar
         // (Yingxia's Music page carries all three itself,
         // `MusicView.swift:83,185-197`).
-        // The picker's bar, pinned to the bottom while edit mode is
-        // on (Yingxia `musicPickerBar`, `MusicSongPicker.swift:234`):
-        // it stacks above the home's PlayerStrip, as Yingxia's bar
-        // sits above its player bar.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if pickerActive {
-                pickerBar
-            }
-        }
         // (1.0.54) Yingxia `musicPlayerInset`: this List carries its
         // own strip inset (gap 16 — a List has no page padding, so
         // the 16pt `pageContainer` bottom gutter lives here).
@@ -722,8 +655,7 @@ struct MusicSearchView: View {
         // Yingxia `.onChange(of: query)` (`MusicView.swift:90-97`):
         // every keystroke searches after the typing pause
         // (`MusicSearchModel` debounce, 350 ms,
-        // `MusicSearchModel.swift:37`); a new query or a kind
-        // switch ends the picker (`MusicView.swift:172-174`).
+        // `MusicSearchModel.swift:37`).
         // `initial: true` runs the same path for the keystroke
         // this view mounted on — the first keystroke debounces
         // like every other, instead of firing at once. Busy is
@@ -732,7 +664,6 @@ struct MusicSearchView: View {
         // so the spinner shows during the first pause too.
         .onChange(of: query, initial: true) { _, newValue in
             debounceTask?.cancel()
-            endPicker()
             let text = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else {
                 results = []
@@ -755,7 +686,6 @@ struct MusicSearchView: View {
             // A filter means nothing on another kind (its results
             // carry different fields), so switching kinds clears it.
             clearFilters()
-            endPicker()
             // Yingxia's chip tap re-searches at once with the new
             // kind (`MusicView.swift:259`:
             // `search.search(query, kind: kind, immediately: true)`).
@@ -782,9 +712,6 @@ struct MusicSearchView: View {
         }
         .sheet(isPresented: $showImportSheet) {
             importSheet
-        }
-        .sheet(isPresented: $showPickedPlaylistSheet, onDismiss: { endPicker() }) {
-            AddPickedToPlaylistSheet(tracks: sheetPickedTracks, initialName: query, viewModel: viewModel)
         }
     }
 
@@ -1061,7 +988,6 @@ struct MusicSearchView: View {
     @ViewBuilder
     private var songsSections: some View {
         if !filteredTracks.isEmpty {
-            selectButtonSection
             Section {
                 searchTrackRows(filteredTracks)
                 // (1.0.47) Yingxia's row rhythm
@@ -1107,7 +1033,6 @@ struct MusicSearchView: View {
     @ViewBuilder
     private var artistsSection: some View {
         if !artistTracks.isEmpty {
-            selectButtonSection
             Section {
                 searchTrackRows(artistTracks)
                 // Same 1pt/16pt row insets as the song rows:
@@ -1121,72 +1046,26 @@ struct MusicSearchView: View {
         }
     }
 
-    /// "Select" above the song rows (Yingxia `content`,
-    /// `MusicView.swift:302-316`): songs and artists kinds only,
-    /// while the picker is off and the list is non-empty.
-    /// Borderless, `.subheadline` medium, `music.select` id.
-    @ViewBuilder
-    private var selectButtonSection: some View {
-        if !pickerActive, !pickerTracks.isEmpty {
-            Section {
-                HStack {
-                    Spacer()
-                    Button(L.string("search.select")) {
-                        withAnimation(.smooth(duration: 0.2)) { beginPicker() }
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.subheadline.weight(.medium))
-                    .accessibilityIdentifier("music.select")
-                }
-                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
-        }
-    }
 
-    /// The track rows of a search kind, with the picker's check
-    /// mark in front while edit mode is on (Yingxia
-    /// `MusicTrackRow.row(picking:)`, `MusicView.swift:570-614`):
-    /// a tap picks the song instead of playing it, and the
-    /// long-press menu stays off while picking
-    /// (`MusicView.swift:619-625` shows the menu only when not
-    /// picking, on iOS).
+    /// The track rows of a search kind: a tap plays from the
+    /// tapped song, the long-press menu is always on (the
+    /// official release has no multi-select picker on this page).
     @ViewBuilder
     private func searchTrackRows(_ tracks: [PlaylistTrack]) -> some View {
         ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
             HStack(spacing: 14) {
-                if pickerActive {
-                    pickMark(for: track)
-                }
-                MusicTrackRow(track: track, viewModel: viewModel, showsFavoriteMark: !pickerActive)
+                MusicTrackRow(track: track, viewModel: viewModel)
             }
             .contentShape(Rectangle())
             .onTapGesture {
-                if pickerActive {
-                    togglePick(track)
-                } else {
-                    playTracks(tracks, from: index)
-                }
+                playTracks(tracks, from: index)
             }
             .contextMenu {
-                if !pickerActive {
-                    searchTrackMenu(track, in: tracks, index: index)
-                }
+                searchTrackMenu(track, in: tracks, index: index)
             }
         }
     }
 
-    /// The round check in front of a row in edit mode (Yingxia
-    /// `MusicPickMark`, `MusicSongPicker.swift:52-62`): 22pt, the
-    /// theme accent when picked, tertiary when not.
-    private func pickMark(for track: PlaylistTrack) -> some View {
-        Image(systemName: pickedIDs.contains(track.id) ? "checkmark.circle.fill" : "circle")
-            .font(.system(size: 22, weight: .regular))
-            .foregroundStyle(pickedIDs.contains(track.id) ? AnyShapeStyle(viewModel.player.themeAccent) : AnyShapeStyle(.tertiary))
-            .contentTransition(.symbolEffect(.replace))
-            .accessibilityHidden(true)
-    }
 
     @ViewBuilder
     private var albumsSection: some View {
@@ -1530,9 +1409,6 @@ struct MusicSearchView: View {
         collections = ranked
         self.appleSongs = await appleSongs
         self.appleAlbums = await appleAlbums
-        if pickerActive {
-            keepPicked()
-        }
     }
 
     /// An Apple song row opens its album page (metadata only):
@@ -1578,127 +1454,6 @@ struct MusicSearchView: View {
             source: tracks.first?.source
         )
         viewModel.player.play(playlist: playlist, at: index)
-    }
-
-    // MARK: Picker bar
-
-    /// The bar the list shows in edit mode (Yingxia
-    /// `MusicPickerBar`, `MusicSongPicker.swift:151-227`, iOS
-    /// branch): how many are picked, Select All, Done, and the
-    /// actions — pinned to the bottom of the page by
-    /// `musicPickerBar` (`MusicSongPicker.swift:234-252`).
-    private var pickerBar: some View {
-        let picked = pickedTracks
-        let shown = pickerTracks
-        let all = !picked.isEmpty && picked.count == Set(shown.map(\.id)).count
-        return VStack(spacing: 6) {
-            HStack(spacing: 12) {
-                Button(all ? L.string("search.deselectAll") : L.string("search.selectAll")) {
-                    if all {
-                        pickedIDs = []
-                    } else {
-                        pickedIDs = Set(shown.map(\.id))
-                    }
-                }
-                .buttonStyle(.plain)
-                Spacer(minLength: 8)
-                Text(String(format: L.string("search.selectedCount"), picked.count))
-                    .font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1)
-                Spacer(minLength: 8)
-                Button(L.string("videoplayer.done")) {
-                    withAnimation(.smooth(duration: 0.2)) { endPicker() }
-                }
-                .buttonStyle(.plain)
-                .fontWeight(.semibold)
-                .accessibilityIdentifier("music.select.done")
-            }
-            .font(.subheadline)
-            .frame(height: 30)
-            HStack(spacing: 0) {
-                pickerActions
-                    .labelStyle(PickerActionLabelStyle())
-                    .buttonStyle(.plain)
-                    .menuStyle(.button)
-                    .frame(maxWidth: .infinity)
-            }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 8)
-        .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .frame(maxWidth: 560)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
-
-    /// What can be done with the picked songs (Yingxia
-    /// `MusicPickerActions`, `MusicSongPicker.swift:70-145`,
-    /// `.list` context): Add to Playlist, Add to Up Next, Like —
-    /// Remove is nothing for a search list — and a More menu with
-    /// Play Next and Download. Every action ends edit mode, as
-    /// Yingxia's do.
-    @ViewBuilder
-    private var pickerActions: some View {
-        let picked = pickedTracks
-        let none = picked.isEmpty
-        let allLiked = !picked.isEmpty && picked.allSatisfy { viewModel.isLikedSync(track: $0) }
-        Button {
-            sheetPickedTracks = picked
-            showPickedPlaylistSheet = true
-        } label: {
-            Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
-        }
-        .disabled(none)
-        Button {
-            viewModel.player.enqueue(tracks: picked)
-            endPicker()
-        } label: {
-            Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
-        }
-        .disabled(none)
-        Button {
-            Task {
-                // Yingxia's picker Like (`MusicPickerActions.like`,
-                // `MusicSongPicker.swift:121-130`): Unlike when
-                // every picked song is liked already, else Like
-                // them all. The view model only toggles one track,
-                // so Like skips the ones already liked, Unlike
-                // toggles every one.
-                for track in picked where allLiked || !viewModel.isLikedSync(track: track) {
-                    await viewModel.toggleLike(track: track)
-                }
-            }
-            endPicker()
-        } label: {
-            Label(
-                L.string(allLiked ? "favorites.unlike" : "favorites.like"),
-                systemImage: allLiked ? "heart.slash" : "heart")
-        }
-        .disabled(none)
-        Menu {
-            Button {
-                // `playNext` inserts one track after the current
-                // one, so reversed order keeps the picked order.
-                for track in picked.reversed() {
-                    viewModel.player.playNext(track: track)
-                }
-                endPicker()
-            } label: {
-                Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
-            }
-            Button {
-                Task {
-                    for track in picked {
-                        await viewModel.player.download(track: track)
-                    }
-                }
-                endPicker()
-            } label: {
-                Label(L.string("search.download"), systemImage: "arrow.down.to.line")
-            }
-        } label: {
-            Label(L.string("player.more"), systemImage: "ellipsis.circle")
-        }
-        .disabled(none)
     }
 
     // MARK: Rows
@@ -1828,28 +1583,13 @@ struct MusicSearchView: View {
     }
 }
 
-/// An action in the picker's bar: its symbol over a short name,
-/// each taking an equal share of the width (Yingxia
-/// `MusicPickerLabelStyle`, `MusicSongPicker.swift:229-240`).
-private struct PickerActionLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        VStack(spacing: 3) {
-            configuration.icon.font(.system(size: 17, weight: .medium)).frame(height: 22)
-            configuration.title.font(.caption2).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.85)
-                .frame(maxHeight: .infinity, alignment: .top)
-        }
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .fixedSize(horizontal: false, vertical: true)
-        .contentShape(.rect)
-    }
-}
-
 // MARK: - Song row (spec §5, shared by search / collection / artist / favorites)
 //
 // 48pt cover (or a track number on collection pages), title,
 // "artist · album" subtitle, version tag pills, the current track
-// in the theme accent with a waveform mark, and a monospaced duration on the
-// right. Favorites rows add a heart button beside the row.
+// in the theme accent with a waveform mark, a 13pt filled rose
+// heart before the duration when the track is liked, and a
+// monospaced duration on the right.
 
 struct MusicTrackRow: View {
     let track: PlaylistTrack
@@ -1859,7 +1599,8 @@ struct MusicTrackRow: View {
     var index: Int? = nil
     /// Off when a heart beside the row removes the favorite, so
     /// the row does not show a second heart (Yingxia
-    /// `MusicTrackRow.showsFavoriteMark`, `MusicView.swift:545`).
+    /// `MusicTrackRow.showsFavoriteMark`, `MusicView.swift:474`
+    /// at the official release 36053c0).
     var showsFavoriteMark: Bool = true
     /// (1.0.45) Plain `let`: the player is `@Observable` now, so reads in `body` track without
     /// `@ObservedObject` (and the explicit `ObservedObject` wrapper in `init` is gone).
@@ -1923,15 +1664,16 @@ struct MusicTrackRow: View {
         }
     }
 
-    /// Yingxia `MusicTrackRow` (`MusicView.swift:570`): HStack gap 14, 48pt art (or a number
+    /// Yingxia `MusicTrackRow` (`MusicView.swift:470` at the
+    /// official release 36053c0): HStack gap 14, 48pt art (or a number
     /// `.subheadline` monospacedDigit secondary in an art×0.6 column), VStack spacing 3, title
     /// `.headline` (theme accent when current), subtitle `.subheadline` secondary, tags as `Pill`s
-    /// after the spacer, activity mark 24×24, duration `.subheadline` monospaced with a hidden "00:00"
-    /// for a steady column, then the heart beside the row (`MusicRowHeart`, `MusicView.swift:659-690`:
-    /// 17pt medium, filled rose when liked, outline tertiary when not, 36pt wide, one tap to like).
-    /// Row `.padding(.vertical, 6)` (10 when numbered). (1.0.43: the heart was 24pt, the tags were
-    /// capped at two, and the liked page's heart sat inside the row instead of beside it. The
-    /// download-state slot has no port: this plugin's store holds finished files only,
+    /// after the spacer, activity mark 24×24, liked heart 13pt semibold rose before the duration
+    /// (only when liked, `MusicView.swift:508-512`), duration `.subheadline` monospaced with a hidden
+    /// "00:00" for a steady column. (1.0.59 reverts the tappable `MusicRowHeart` that 1.0.54 took
+    /// from the unreleased 44a7eac.) Row `.padding(.vertical, 6)` (10 when numbered). (1.0.43: the heart
+    /// was 24pt, the tags were capped at two, and the liked page's heart sat inside the row instead of
+    /// beside it. The download-state slot has no port: this plugin's store holds finished files only,
     /// with no per-track in-progress state — see the 1.0.40 gap note in VERIFICATION.md.)
     var body: some View {
         HStack(spacing: 14) {
@@ -2001,6 +1743,18 @@ struct MusicTrackRow: View {
                 }
                 .frame(width: 24, height: 24)
             }
+            // The official release's row (`MusicView.swift:508-512`
+            // at 36053c0): the liked mark is a plain 13pt filled
+            // rose heart before the duration, only when liked.
+            // The tappable `MusicRowHeart` (17pt, after the
+            // duration, hollow when unliked) came with the
+            // unreleased 44a7eac and is reverted in 1.0.59.
+            if showsFavoriteMark, viewModel.isLikedSync(track: track) {
+                Image(systemName: "heart.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42))
+                    .accessibilityHidden(true)
+            }
             if let duration = track.durationSeconds {
                 ZStack(alignment: .trailing) {
                     Text("00:00").hidden()
@@ -2008,28 +1762,6 @@ struct MusicTrackRow: View {
                 }
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
-            }
-            if showsFavoriteMark {
-                // Yingxia `MusicRowHeart` (`MusicView.swift:659-690`):
-                // the heart sits beside the row, after the
-                // duration — a filled rose heart when liked, an
-                // outline tertiary heart when not — 17pt medium
-                // in a 36pt-wide, 44pt-high slot, and one tap
-                // likes the song (#3182, #5108). The old row
-                // showed only a 13pt filled heart, before the
-                // duration, and only when liked.
-                Button {
-                    Task { await viewModel.toggleLike(track: track) }
-                } label: {
-                    Image(systemName: viewModel.isLikedSync(track: track) ? "heart.fill" : "heart")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(viewModel.isLikedSync(track: track) ? Color(red: 0.95, green: 0.38, blue: 0.42) : .secondary)
-                        .frame(width: 36, height: 44)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"))
-                .accessibilityIdentifier("music.row.heart")
             }
         }
         .padding(.vertical, index == nil ? 6 : 10)
@@ -2102,99 +1834,6 @@ struct AddToPlaylistSheet: View {
             // The rows are cleared on each row, not on the List:
             // a List-level `.listRowBackground` never reaches
             // the rows (see LikedSongsView, 1.0.40).
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-            .navigationTitle(L.string("search.choosePlaylist"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L.string("videoplayer.done")) { dismiss() }
-                }
-            }
-        }
-    }
-}
-
-/// Pick a saved playlist to append the picked tracks to (or make
-/// a new playlist holding them): the picker's Add to Playlist
-/// (Yingxia `MusicPlaylistMenu`, `MusicPlaylistViews.swift:38-71`).
-/// "New Playlist…" asks for a name (#3551) — the field is
-/// prefilled with the search query, as the old save row above the
-/// results did. Dismisses on success; a failed save stays open
-/// with a message.
-struct AddPickedToPlaylistSheet: View {
-    let tracks: [PlaylistTrack]
-    let initialName: String
-    @ObservedObject var viewModel: AlohaViewModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var name: String
-    @State private var messageKey: String?
-
-    init(tracks: [PlaylistTrack], initialName: String, viewModel: AlohaViewModel) {
-        self.tracks = tracks
-        self.initialName = initialName
-        self.viewModel = viewModel
-        _name = State(initialValue: initialName.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                HStack {
-                    TextField(L.string("search.playlistTitle"), text: $name)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button(L.string("search.newPlaylist")) {
-                        Task {
-                            let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !title.isEmpty else { return }
-                            if await viewModel.saveSourcedPlaylist(title: title, tracks: tracks) {
-                                dismiss()
-                            } else {
-                                messageKey = "search.saveFailed"
-                            }
-                        }
-                    }
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                ForEach(viewModel.playlists) { playlist in
-                    Button {
-                        Task {
-                            var ok = true
-                            for track in tracks where ok {
-                                ok = await viewModel.addTrack(track, to: playlist)
-                            }
-                            if ok {
-                                dismiss()
-                            } else {
-                                messageKey = "search.saveFailed"
-                            }
-                        }
-                    } label: {
-                        HStack {
-                            Text(playlist.displayTitle)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                if let messageKey {
-                    Text(L.string(messageKey))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
-            }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
