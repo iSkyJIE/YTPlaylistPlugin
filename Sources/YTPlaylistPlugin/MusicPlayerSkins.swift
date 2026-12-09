@@ -48,6 +48,7 @@ import SwiftUI
 import UIKit
 import AVKit
 import AVFoundation
+import CoreImage
 
 // MARK: - Shared bits
 
@@ -86,6 +87,65 @@ private func skinStyleName(_ style: PlayerStyle) -> String {
 /// and rows are. (1.0.16 rebuild: the old panel was a plain
 /// black 0.85 fill with a 36pt play glyph and no shuffle /
 /// repeat — none of that is Yingxia's glass.)
+/// The iPhone's Glass scene as one picture: the cover blurred to fill the screen, and the cover itself across the
+/// top fading into it. Drawn once per cover and screen size: the slab draws its scene again inside its lens, where
+/// a live blur and mask on that copy didn't come through (the cover ended in a hard line over black).
+/// Yingxia `GlassPhoneScene` (`App/MusicPlayerSkins.swift:1212-1269`), verbatim — 1.0.72 ports it because the old
+/// live scene drew the clear cover as a square of side canvas.width with no clip, so in landscape the square,
+/// taller than the canvas, overflowed and the cover landed off its frame. A canvas-sized picture cannot overflow:
+/// the cover is drawn centred in its top square (`top.midX - drawnSize.width / 2`), exactly as here.
+enum GlassPhoneScene {
+    nonisolated(unsafe) private static let context = CIContext(options: [.cacheIntermediates: false])
+
+    nonisolated static func draw(_ cover: CGImage, size: CGSize, scale: CGFloat) -> CGImage? {
+        let width = Int((size.width * scale).rounded()), height = Int((size.height * scale).rounded())
+        guard width > 0, height > 0,
+              let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        let canvas = CGRect(x: 0, y: 0, width: width, height: height)
+        // The copy, filling the screen, blurred and a little livelier.
+        let source = CIImage(cgImage: cover)
+        let fill = max(canvas.width / source.extent.width, canvas.height / source.extent.height)
+        let scaled = source.transformed(by: CGAffineTransform(scaleX: fill, y: fill))
+        let centred = scaled.transformed(by: CGAffineTransform(translationX: (canvas.width - scaled.extent.width) / 2 - scaled.extent.minX,
+                                                               y: (canvas.height - scaled.extent.height) / 2 - scaled.extent.minY))
+        let blurred = centred.clampedToExtent()
+            .applyingGaussianBlur(sigma: 20 * scale)
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.2])
+            .cropped(to: canvas)
+        if let back = context.createCGImage(blurred, from: canvas) { bitmap.draw(back, in: canvas) }
+        // The cover across the top, as wide as the screen (CoreGraphics' y runs up), fading out over its lower 45%.
+        let side = canvas.width
+        let top = CGRect(x: 0, y: canvas.height - side, width: side, height: side)
+        if let mask = fade(height: Int(side)) {
+            let coverSize = CGSize(width: cover.width, height: cover.height)
+            let cover_fill = max(side / coverSize.width, side / coverSize.height)
+            let drawnSize = CGSize(width: coverSize.width * cover_fill, height: coverSize.height * cover_fill)
+            bitmap.saveGState()
+            bitmap.clip(to: top, mask: mask)
+            bitmap.interpolationQuality = .high
+            bitmap.draw(cover, in: CGRect(x: top.midX - drawnSize.width / 2, y: top.midY - drawnSize.height / 2,
+                                          width: drawnSize.width, height: drawnSize.height))
+            bitmap.restoreGState()
+        }
+        return bitmap.makeImage()
+    }
+
+    /// White (shown) down to 55%, easing to black (hidden) at the foot.
+    private nonisolated static func fade(height: Int) -> CGImage? {
+        guard height > 0,
+              let gray = CGContext(data: nil, width: 1, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(),
+                                        colors: [CGColor(gray: 1, alpha: 1), CGColor(gray: 1, alpha: 1), CGColor(gray: 0.5, alpha: 1), CGColor(gray: 0, alpha: 1)] as CFArray,
+                                        locations: [0, 0.55, 0.78, 1])
+        else { return nil }
+        gray.drawLinearGradient(gradient, start: CGPoint(x: 0, y: CGFloat(height)), end: .zero, options: [])
+        return gray.makeImage()
+    }
+}
+
 struct GlassSkinView: View {
     let player: PlayerViewModel
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
@@ -95,6 +155,40 @@ struct GlassSkinView: View {
     /// `NowPlayingMoreMenu` for the mechanism).
     let menu: NowPlayingMoreMenu
     @State private var showsQueue = false
+    /// The cover as a bitmap, and the scene drawn from it for this screen (Yingxia `MusicGlassPhone.cover` /
+    /// `drawn`, `App/MusicPlayerSkins.swift:878-884`). The scene is drawn once per cover and canvas size, off
+    /// the main actor, and fades in when ready.
+    @State private var sceneCover: CGImage?
+    @State private var drawnScene: CGImage?
+    @Environment(\.displayScale) private var displayScale
+
+    /// What the scene draw is keyed on (Yingxia `SceneKey`, `App/MusicPlayerSkins.swift:922`): a new cover or a
+    /// new canvas size (rotate / fold) redraws the scene.
+    private struct GlassSceneKey: Hashable {
+        let cover: ObjectIdentifier?
+        let canvas: CGSize
+    }
+
+    /// The cover as a bitmap for the scene draw: downscaled to 1200 on its long side, the poster side
+    /// (`MusicArtwork.side`, `App/MusicMiniPlayer.swift:36-38`), so the draw stays cheap. Same shape as
+    /// `TurntableStageDirector.coverImage` (private to that file, so a local copy here).
+    private static func coverImage(url: URL) async -> CGImage? {
+        guard let (data, _) = try? await URLSession.shared.data(from: url),
+              let image = UIImage(data: data), let cg = image.cgImage else { return nil }
+        return downscaled(cg, to: 1200)
+    }
+
+    private static func downscaled(_ image: CGImage, to pixels: Int) -> CGImage? {
+        let scale = CGFloat(pixels) / CGFloat(max(image.width, image.height))
+        guard scale < 1 else { return image }
+        let width = max(1, Int(CGFloat(image.width) * scale)), height = max(1, Int(CGFloat(image.height) * scale))
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return image }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage() ?? image
+    }
 
     /// Yingxia's `MusicGlassPhone.card(in:insets:)` (GPL-3.0),
     /// verbatim: width min(560, canvas - 24); bottom =
@@ -148,6 +242,20 @@ struct GlassSkinView: View {
                         .padding(.top, insets.top + 6)
                 }
                 .frame(width: canvas.width, height: canvas.height)
+                .task(id: player.currentTrack?.coverURL) {
+                    // A new song clears the old scene first, so the previous song's cover never lingers.
+                    guard let url = player.currentTrack?.coverURL else { sceneCover = nil; return }
+                    sceneCover = nil
+                    guard let image = await Self.coverImage(url: url), !Task.isCancelled else { return }
+                    sceneCover = image
+                }
+                .task(id: GlassSceneKey(cover: sceneCover.map(ObjectIdentifier.init), canvas: canvas)) {
+                    guard let cover = sceneCover else { drawnScene = nil; return }
+                    let scale = displayScale
+                    let image = await Task.detached(priority: .userInitiated) { GlassPhoneScene.draw(cover, size: canvas, scale: scale) }.value
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeInOut(duration: 0.5)) { drawnScene = image }
+                }
             }
             .ignoresSafeArea()
         }
@@ -163,39 +271,19 @@ struct GlassSkinView: View {
         }
     }
 
-    /// The scene behind the slab (Yingxia's `GlassPhoneScene`,
-    /// drawn once per cover and screen size): the cover blurred
-    /// to fill the screen, and the cover itself across the top
-    /// fading into it (opaque to 55%, gone at the foot). Ours
-    /// is drawn live with AsyncImage + blur instead of
-    /// CoreImage; a dark gradient before the cover arrives.
-    private func scene(canvas: CGSize) -> some View {
-        ZStack(alignment: .top) {
-            Group {
-                if let cover = player.currentTrack?.coverURL {
-                    AsyncImage(url: cover) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Color(.systemGray6)
-                    }
-                    .blur(radius: 60)
-                    .scaleEffect(1.4)
-                } else {
-                    LinearGradient(colors: [Color(white: 0.28), Color(white: 0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let cover = player.currentTrack?.coverURL {
-                AsyncImage(url: cover) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Color.clear
-                }
-                .frame(width: canvas.width, height: canvas.width)
-                .mask {
-                    LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55), .init(color: .black.opacity(0.5), location: 0.78), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
-                }
-            }
+    /// The scene behind the slab (Yingxia's `GlassPhoneScene`, drawn once per cover and screen size): one
+    /// canvas-sized picture, or a dark gradient before the cover arrives (`App/MusicPlayerSkins.swift:1004-1016`).
+    /// 1.0.72: the old live scene drew the clear cover as a square of side canvas.width with no clip, so in
+    /// landscape the square, taller than the canvas, overflowed and the cover landed off its frame; the picture
+    /// is exactly canvas-sized, so it cannot overflow, and the cover inside it is centred
+    /// (`top.midX - drawnSize.width / 2`).
+    @ViewBuilder private func scene(canvas: CGSize) -> some View {
+        if let drawn = drawnScene {
+            Image(decorative: drawn, scale: 1)
+                .resizable()
+                .frame(width: canvas.width, height: canvas.height)
+        } else {
+            LinearGradient(colors: [Color(white: 0.28), Color(white: 0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
         }
     }
 

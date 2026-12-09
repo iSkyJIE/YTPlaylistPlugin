@@ -931,7 +931,7 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         // The label shows the cover, once it has loaded.
         if labelFor != id || (!labelHasCover && covers[id] != nil) {
             let record = inputs.records.first { $0.id == id }
-            label?.diffuse.contents = Self.labelPrint(covers[id] ?? Self.placeholder(record))
+            label?.diffuse.contents = Self.labelPrint(Self.squareCrop(covers[id] ?? Self.placeholder(record)))
             rimColor = (covers[id] ?? Self.placeholder(record)).flatMap(Self.edgeColor)
             labelFor = id
             labelHasCover = covers[id] != nil
@@ -1177,8 +1177,11 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
     }
 
     private func dress(_ node: SCNNode, record: TurntableRecord, cover: CGImage?) {
-        let picture = cover ?? Self.placeholder(record)
-        let spine = picture.flatMap(Self.edgeColor) ?? CGColor(gray: 0.12, alpha: 1)
+        // The sleeve front is square: centre-crop the cover to a square first (see `squareCrop`),
+        // or a 16:9 thumbnail is stretched onto it. The spine colour still comes from the full cover.
+        let source = cover ?? Self.placeholder(record)
+        let picture = Self.squareCrop(source)
+        let spine = source.flatMap(Self.edgeColor) ?? CGColor(gray: 0.12, alpha: 1)
         node.enumerateHierarchy { item, _ in
             guard let material = item.geometry?.firstMaterial else { return }
             if material.name == "Sleeve front print" {
@@ -1537,6 +1540,21 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
     private static func rotationY(_ angle: Float) -> simd_float4x4 { simd_float4x4(simd_quatf(angle: angle, axis: [0, 1, 0])) }
 
     /// The record's label: the cover in a circle, a thin ring at its edge and the spindle hole.
+    /// The middle of the image at the frame's shape, as a fill would show it — Yingxia `PosterImage.cover`
+    /// (`App/GlassKit.swift:1624-1635`), here with a square frame. The label and the sleeve front are square,
+    /// so a 16:9 YouTube thumbnail is centre-cropped to a square before it is printed: `labelPrint` and the
+    /// sleeve draw the image stretched into their square, and Yingxia never feeds them 16:9. Square covers
+    /// (and the square `placeholder`) pass through untouched. `labelPrint` itself is Yingxia verbatim and
+    /// is not changed.
+    static func squareCrop(_ image: CGImage?) -> CGImage? {
+        guard let image else { return nil }
+        let width = CGFloat(image.width), height = CGFloat(image.height)
+        guard width > 0, height > 0, width != height else { return image }
+        let side = min(width, height)
+        let rect = CGRect(x: (width - side) / 2, y: (height - side) / 2, width: side, height: side)
+        return image.cropping(to: rect.integral) ?? image
+    }
+
     static func labelPrint(_ cover: CGImage?) -> CGImage? {
         let side = 512
         guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
