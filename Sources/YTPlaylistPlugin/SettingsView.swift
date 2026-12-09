@@ -64,37 +64,11 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                audioQualitySection
-                playerStyleSection
-                colorThemeSection
-                autoSyncSection
-                channelsSection
-                ttmlSection
-
-                // LX sources (Phase 2): the user's own imported
-                // .js scripts, asked after the channels above when
-                // a track cannot be resolved.
-                if let lxSources {
-                    LXSourcesSection(store: lxSources)
-                }
-
-                // Extensions (Phase 4): the user's own imported
-                // .ext scripts, asked after the LX sources.
-                if let extSources {
-                    ExtSourcesSection(store: extSources)
-                }
-            }
-            // The colour theme (1.0.31): the accent tints every
-            // control on this page, and a non-Classic theme draws
-            // its canvas behind the form (Classic keeps the
-            // system's, as in Yingxia). The picker page inherits
-            // this tint through the navigation stack.
-            .tint(settingsStore.settings.themeAccent)
-            .scrollContentBackground(settingsStore.settings.tintsChrome ? .hidden : .automatic)
-            .background {
+            Group {
                 if settingsStore.settings.tintsChrome {
-                    ThemeCanvas(palette: settingsStore.settings.themePalette, dark: colorScheme == .dark)
+                    settingsForm.tint(settingsStore.settings.themeAccent)
+                } else {
+                    settingsForm
                 }
             }
             .navigationTitle(L.string("settings.title"))
@@ -106,6 +80,45 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $isShowingTTMLMirrorEditor) {
                 TTMLMirrorEditorView(settingsStore: settingsStore)
+            }
+        }
+    }
+
+    /// The settings form. A non-Classic theme tints it with the
+    /// theme accent and draws its canvas behind it; Classic takes
+    /// no tint at all, so its switches stay iOS's own green and
+    /// the rest keeps the system accent (Jack 2026-12-08 13:55
+    /// HST: it is the switch, not the page — Classic's switch is
+    /// iOS's original colour, not black-and-white; tinting the
+    /// form with the Classic palette's grey made the switches
+    /// black/white). The picker page inherits this tint through
+    /// the navigation stack.
+    private var settingsForm: some View {
+        Form {
+            audioQualitySection
+            playerStyleSection
+            colorThemeSection
+            autoSyncSection
+            channelsSection
+            ttmlSection
+
+            // LX sources (Phase 2): the user's own imported
+            // .js scripts, asked after the channels above when
+            // a track cannot be resolved.
+            if let lxSources {
+                LXSourcesSection(store: lxSources)
+            }
+
+            // Extensions (Phase 4): the user's own imported
+            // .ext scripts, asked after the LX sources.
+            if let extSources {
+                ExtSourcesSection(store: extSources)
+            }
+        }
+        .scrollContentBackground(settingsStore.settings.tintsChrome ? .hidden : .automatic)
+        .background {
+            if settingsStore.settings.tintsChrome {
+                ThemeCanvas(palette: settingsStore.settings.themePalette, dark: colorScheme == .dark)
             }
         }
     }
