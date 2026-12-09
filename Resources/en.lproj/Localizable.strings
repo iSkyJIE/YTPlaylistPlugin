@@ -81,9 +81,8 @@
 "search.noResults" = "No results — try a different keyword.";
 "search.platformFailed" = "%@ search failed; showing the other platform's results.";
 "search.playlistTitle" = "Playlist Name";
-"search.savePlaylist" = "Save to Collected Playlists";
-"search.saved" = "Saved to Collected Playlists.";
 "search.saveFailed" = "Save failed — please try again.";
+"search.importSuggestion" = "%@ playlist";
 "search.recentTitle" = "Recent Searches";
 
 "source.error.noResource" = "This source has no audio for the track — trying the next channel.";
@@ -240,7 +239,13 @@
 "search.filter.clearAll" = "Reset Filters";
 "search.failed" = "Unable to Search Music";
 "search.retry" = "Retry";
+"search.select" = "Select";
+"search.selectedCount" = "%lld Selected";
+"search.selectAll" = "Select All";
+"search.deselectAll" = "Deselect All";
 "search.noFilteredResults" = "No Matches";
+"search.noFilteredResultsHint" = "No results match these filters. Only songs QQ Music lists have a year, genre and language.";
+"search.failedMessage" = "Check your network connection and try again.";
 "search.noSongs" = "No Matching Songs";
 "search.noSongsHint" = "Try the song's full name, or add the artist.";
 "search.platformNoResponse" = "%@ didn't answer, so these results are from the other catalog.";
