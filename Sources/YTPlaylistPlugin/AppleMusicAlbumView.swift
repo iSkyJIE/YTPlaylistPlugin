@@ -78,7 +78,15 @@ struct AppleMusicAlbumView: View {
                             .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
                         Text(metadata.title)
                             .font(.title2.bold())
-                            .lineLimit(2)
+                            // (1.0.48) Cap 3, not Yingxia's 2
+                            // (`MusicView.swift:1106`): same
+                            // narrow-column reason as
+                            // `MusicCollectionView` — a long album
+                            // title needs the third line to show in
+                            // full on the host's ~160-180pt text
+                            // column; a title that fits in 2 still
+                            // shows 2.
+                            .lineLimit(3)
                         if let artist = metadata.artist, !artist.isEmpty {
                             Button {
                                 viewModel.artistDestination = artist
@@ -86,14 +94,16 @@ struct AppleMusicAlbumView: View {
                                 Text(detailsText)
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
-                                    .lineLimit(3)
+                                    // (1.0.48) Cap 4, not Yingxia's 3
+                                    // (`MusicView.swift:1107`), same reason.
+                                    .lineLimit(4)
                             }
                             .buttonStyle(.plain)
                         } else {
                             Text(detailsText)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(3)
+                                .lineLimit(4)
                         }
                     }
                 }

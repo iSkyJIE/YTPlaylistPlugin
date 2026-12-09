@@ -106,18 +106,18 @@ struct LikedSongsView: View {
                         .buttonStyle(GlassButtonStyle())
                         .disabled(filteredTracks.isEmpty)
                     }
-                    // NO `.fixedSize()` here (1.0.44): Yingxia's header
-                    // (`MusicLikedView.header`, `MusicView.swift:1079`)
-                    // has it, but under `.fixedSize()` in a List row the
-                    // Liquid Glass buttons measured their labels at
-                    // ~zero width — the text wrapped one character per
-                    // line and vanished, leaving tall icon-only ovals
-                    // (Jack's 1.0.43 screenshot). The ScrollView row
-                    // proposes the full page width (434pt) as Yingxia's
-                    // does, and the buttons' ideal width (374pt with
-                    // `ControlButtonLabel`) fits it with 60pt to spare,
-                    // so no `.fixedSize()` is needed to keep them on
-                    // one line.
+                    // (1.0.48) `.fixedSize()` is Yingxia's own
+                    // (`MusicLikedView.header`, `MusicView.swift:1306`):
+                    // without it the narrow host column (the Duo
+                    // side bar takes ~84pt of the 466pt window)
+                    // compresses the row and the rightmost label
+                    // truncates — Jack's 1.0.47 report. The 1.0.44
+                    // hazard (labels measuring ~zero width under
+                    // `.fixedSize()`) was a List row: this page is
+                    // a ScrollView + LazyVStack like Yingxia's, so
+                    // the HStack takes its ideal width and every
+                    // label renders in full.
+                    .fixedSize()
                 }
                 // Yingxia's header carries `.padding(.bottom, 20)`
                 // before the first row.

@@ -81,9 +81,8 @@
 "search.noResults" = "没有找到结果，换个关键词试试。";
 "search.platformFailed" = "%@ 搜索失败，只显示其他平台的结果。";
 "search.playlistTitle" = "歌单名称";
-"search.savePlaylist" = "保存到收藏歌单";
-"search.saved" = "已保存到收藏歌单。";
 "search.saveFailed" = "保存失败，请重试。";
+"search.importSuggestion" = "%@ 歌单";
 "search.recentTitle" = "搜索历史";
 
 "source.error.noResource" = "这个音源没有这首歌，正在试下一个通道。";
@@ -240,7 +239,13 @@
 "search.filter.clearAll" = "清除筛选";
 "search.failed" = "无法搜索音乐";
 "search.retry" = "重试";
+"search.select" = "选择";
+"search.selectedCount" = "已选 %lld 首";
+"search.selectAll" = "全选";
+"search.deselectAll" = "取消全选";
 "search.noFilteredResults" = "没有匹配的结果";
+"search.noFilteredResultsHint" = "没有符合这些筛选条件的结果。只有 QQ 音乐列出的歌曲才有年份、流派和语言。";
+"search.failedMessage" = "请检查网络连接，然后重试。";
 "search.noSongs" = "没有匹配的歌曲";
 "search.noSongsHint" = "试试完整歌名，或加上歌手。";
 "search.platformNoResponse" = "%@ 没有响应，以下结果来自另一个曲库。";

@@ -2547,12 +2547,17 @@ struct NowPlayingPresenter: View {
 /// the controls sit in the header row. Yingxia's numbers: inner
 /// padding 14, `contentPanel(cornerRadius: 20)`, max width 1240
 /// (`Layout.maxWidth`), outer gutter 16 (`Layout.gutter`) and
-/// 10pt bottom. The lyric line and the lyrics button open Now
-/// Playing. (1.0.47) The header's last-but-one button is the
-/// video button when the track has video, else the channels
-/// button opening the `ChannelsSheet` — Yingxia's
-/// `MusicNowPlaying.controls` (`MusicPlayerViews.swift:234-238`)
-/// shows exactly one of the two, never neither.
+/// 10pt bottom. (1.0.48) The lyric line and the lyrics button
+/// open the standalone lyrics sheet — Yingxia's `showsLyrics`
+/// (`MusicPlayerViews.swift:135,157,258`) — NOT Now Playing
+/// (that was this panel's bug, Jack's 1.0.47 report). Only the
+/// cover/title tap opens Now Playing (Yingxia iOS,
+/// `MusicPlayerViews.swift:92-101`). (1.0.47) The header's
+/// last-but-one button is the video button when the track has
+/// video, else the channels button opening the `ChannelsSheet`
+/// — Yingxia's `MusicNowPlaying.controls`
+/// (`MusicPlayerViews.swift:234-238`) shows exactly one of the
+/// two, never neither.
 struct NowPlayingPanel: View {
     let player: PlayerViewModel
     @State private var scrubbing: Double?
@@ -2561,6 +2566,10 @@ struct NowPlayingPanel: View {
     /// opened from the header's channels button when the track
     /// has no video.
     @State private var showsChannels = false
+    /// The lyrics sheet (1.0.48, Yingxia `showsLyrics`,
+    /// `MusicPlayerViews.swift:135`): opened from the header's
+    /// lyrics button and from the lyric line — never Now Playing.
+    @State private var showsLyrics = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -2595,6 +2604,7 @@ struct NowPlayingPanel: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 10)
         .sheet(isPresented: $showsChannels) { ChannelsSheet(player: player) }
+        .sheet(isPresented: $showsLyrics) { LyricsSheetView(player: player) }
     }
 
     private var cover: some View {
@@ -2655,7 +2665,13 @@ struct NowPlayingPanel: View {
                 .disabled(player.queue?.hasNext != true)
                 .accessibilityLabel(L.string("player.next"))
             }
-            Button { player.openNowPlaying() } label: {
+            // (1.0.48) Yingxia `MusicNowPlaying.controls`
+            // (`MusicPlayerViews.swift:258`): the lyrics button
+            // opens the lyrics sheet (`showsLyrics = true`), not
+            // Now Playing — that was this button's bug (Jack's
+            // 1.0.47 report: it entered the player instead of
+            // popping the lyrics window).
+            Button { showsLyrics = true } label: {
                 Image(systemName: "quote.bubble").frame(width: 22)
             }
             .buttonStyle(GlassButtonStyle())
@@ -2695,7 +2711,10 @@ struct NowPlayingPanel: View {
            lyrics.lines.contains(where: { $0.time > 0 }),
            let index = store.lineIndex(at: player.currentTime + store.timeOffset),
            !lyrics.lines[index].text.isEmpty {
-            Button { player.openNowPlaying() } label: {
+            // (1.0.48) Yingxia `MusicNowPlaying.lyricLine`
+            // (`MusicPlayerViews.swift:157`): the lyric line
+            // opens the lyrics sheet too, not Now Playing.
+            Button { showsLyrics = true } label: {
                 Text(store.displayText(lyrics.lines[index].text))
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
