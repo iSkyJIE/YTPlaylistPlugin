@@ -262,10 +262,6 @@
 "search.filter.clearAll" = "Reset Filters";
 "search.failed" = "Unable to Search Music";
 "search.retry" = "Retry";
-"search.select" = "Select";
-"search.selectedCount" = "%lld Selected";
-"search.selectAll" = "Select All";
-"search.deselectAll" = "Deselect All";
 "search.noFilteredResults" = "No Matches";
 "search.noFilteredResultsHint" = "No results match these filters. Only songs QQ Music lists have a year, genre and language.";
 "search.failedMessage" = "Check your network connection and try again.";
