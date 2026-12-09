@@ -93,6 +93,9 @@ struct MusicDownloadsView: View {
                 }
             }
         }
+        // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
+        .scrollContentBackground(.hidden)
+        .background { ThemeBackdrop(settings: player.themeSettings) }
         .navigationTitle(L.string("downloads.title"))
         .navigationBarTitleDisplayMode(.inline)
         .task {

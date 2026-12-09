@@ -1477,7 +1477,7 @@ struct TurntableSkinView: View {
                         .ignoresSafeArea()
                 } else if director.failed {
                     Text(L.string("turntable.load.failed"))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(player.themeAmber)
                 }
                 if panelState == "lyrics" && !wide {
                     lyricsOverlay(top: topInset, bottom: bottomInset)

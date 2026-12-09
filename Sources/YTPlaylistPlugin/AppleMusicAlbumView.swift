@@ -140,7 +140,8 @@ struct AppleMusicAlbumView: View {
         // tracks straight on the page background.
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Color(.systemGroupedBackground))
+        // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .listRowBackground(Color.clear)
         .navigationTitle(metadata.title)
         .navigationBarTitleDisplayMode(.inline)

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Combine
 import GnoixPluginKit
 
 // MARK: - Home view (1.0.9, Yingxia UI spec §1/§2)
@@ -57,6 +58,14 @@ final class AlohaViewModel: ObservableObject {
     let recentSearches = RecentSearches()
     let player: PlayerViewModel
 
+    /// Colour-theme forwarding (1.0.35): the theme lives in the
+    /// shared settings store, but the home, the pushed pages and
+    /// the root view observe this view model, not the store — so
+    /// a theme pick never redrew them (Jack 2026-12-08 14:44
+    /// HST: picking a theme changed nothing on the home page).
+    /// Forward the store's changes so every observer redraws.
+    private var cancellables = Set<AnyCancellable>()
+
     @Published var urlText = ""
     @Published var isAdding = false
     @Published var errorKey: String?
@@ -112,6 +121,14 @@ final class AlohaViewModel: ObservableObject {
         Task { await reload() }
         Task { await reloadFavorites() }
         Task { await reloadHistory() }
+        // Forward the settings store's changes (1.0.35): the
+        // theme (and every other setting) lives there, while
+        // the views observe this view model — without this, a
+        // theme pick redraws the picker page only, never the
+        // home or the pushed pages.
+        settingsStore.objectWillChange.sink { [weak self] in
+            self?.objectWillChange.send()
+        }.store(in: &cancellables)
         // Refresh the channel subscription in the background (the
         // bundled snapshot covers the offline case).
         Task { await subscription.refresh() }
@@ -484,7 +501,6 @@ struct AlohaRootView: View {
     @StateObject private var language = LanguageRefresh()
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         // The language identity lives on the home view only
@@ -496,17 +512,15 @@ struct AlohaRootView: View {
             .id(language.tick)
             // The colour theme (1.0.31, Yingxia ColorThemes):
             // the accent tints the home's controls and the mini
-            // player, and a non-Classic theme draws its canvas
-            // behind the home (Classic keeps the system's, as in
-            // Yingxia). The Now Playing skins keep their own
-            // fixed looks and are not tinted.
+            // player (Classic keeps the system's accent, as in
+            // Yingxia). The canvas is NOT painted here any more
+            // (1.0.35): a background behind the NavigationStack
+            // is hidden by the stack's opaque background, so the
+            // home showed no theme at all — each page paints its
+            // own canvas inside the stack (`ThemeBackdrop`, as
+            // Yingxia's `screenBackdrop`). The Now Playing skins
+            // keep their own fixed looks and are not tinted.
             .tint(viewModel.settingsStore.settings.themeAccent)
-            .background {
-                if viewModel.settingsStore.settings.tintsChrome {
-                    ThemeCanvas(palette: viewModel.settingsStore.settings.themePalette, dark: colorScheme == .dark)
-                        .ignoresSafeArea()
-                }
-            }
             .sheet(item: $viewModel.addToPlaylistTrack) { track in
                 AddToPlaylistSheet(track: track, viewModel: viewModel)
             }
@@ -607,6 +621,10 @@ struct AlohaHomeView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
+            // The theme canvas (1.0.35, Yingxia
+            // `screenBackdrop`): painted on the ScrollView
+            // itself, inside the navigation stack, so it shows.
+            .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
             .navigationTitle(L.string("plugin.title"))
             .searchable(text: $searchQuery, prompt: L.string("search.prompt"))
             .onSubmit(of: .search) {
@@ -793,6 +811,12 @@ struct AlohaHomeView: View {
                     Text(L.string("home.importHint"))
                 }
             }
+            // Same settings styling as the settings page
+            // (1.0.35): system accent, theme canvas, theme row
+            // fill.
+            .tint(Color.accentColor)
+            .scrollContentBackground(viewModel.settingsStore.settings.tintsChrome ? .hidden : .automatic)
+            .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
             .navigationTitle(L.string("home.importPlaylist"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1255,6 +1279,9 @@ struct MyPlaylistsView: View {
                 }
             }
         }
+        // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
+        .scrollContentBackground(.hidden)
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("home.myPlaylists"))
         .navigationBarTitleDisplayMode(.inline)
         .alert(
@@ -1345,6 +1372,9 @@ struct HistoryAllView: View {
                 }
             }
         }
+        // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
+        .scrollContentBackground(.hidden)
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("home.historyAll"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -1832,7 +1862,7 @@ struct NowPlayingPanel: View {
                 .font(.caption.weight(.medium))
                 .monospacedDigit()
                 .lineLimit(2)
-                .foregroundStyle(.orange)
+                .foregroundStyle(player.themeAmber)
         } else if player.isResolving {
             Text(L.string("nowplaying.resolving"))
                 .font(.caption.weight(.medium))
@@ -1911,7 +1941,7 @@ struct PlayerBar: View {
                     if let errorKey = player.errorKey {
                         Button(L.string(errorKey)) { player.clearError() }
                             .font(.caption)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(player.themeAmber)
                             .lineLimit(1)
                     } else {
                         Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))

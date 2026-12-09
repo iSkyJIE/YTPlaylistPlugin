@@ -249,7 +249,7 @@ struct MusicSearchView: View {
                             systemImage: "exclamationmark.triangle"
                         )
                         .font(.footnote)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(viewModel.settingsStore.settings.themeAmber)
                     }
                 }
             }
@@ -301,6 +301,11 @@ struct MusicSearchView: View {
                 }
             }
         }
+        // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
+        // painted behind this page's own List, inside the
+        // stack, with the List's own background hidden.
+        .scrollContentBackground(.hidden)
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("search.title"))
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: L.string("search.prompt"))
@@ -1169,6 +1174,9 @@ struct AddToPlaylistSheet: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
+            .scrollContentBackground(.hidden)
+            .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
             .navigationTitle(L.string("search.choosePlaylist"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

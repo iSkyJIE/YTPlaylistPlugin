@@ -377,10 +377,12 @@ struct NowPlayingView: View {
 
     /// The scrubber, the status row, the transport, the volume
     /// and the bottom bar, in Yingxia's order and paddings
-    /// (scrubber top 16, volume top 4).
+    /// (scrubber top 16, volume top 4). The scrubber fill is
+    /// the theme accent (1.0.35, Yingxia `progress` fills
+    /// `Brand.accent` on the standard page).
     private var controls: some View {
         Group {
-            SeekBar(player: player)
+            SeekBar(player: player, fill: player.themeAccent)
                 .padding(.top, 16)
             statusRow
             transportRow
@@ -730,7 +732,7 @@ struct NowPlayingView: View {
         Group {
             if let errorKey = player.errorKey {
                 Text(L.string(errorKey))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(player.themeAmber)
             } else if player.isResolving {
                 Text(L.string("nowplaying.resolving"))
                     .foregroundStyle(.secondary)
@@ -1303,6 +1305,12 @@ struct VolumeBar: View {
 /// VoiceOver adjusts ±10 s.
 struct SeekBar: View {
     @ObservedObject var player: PlayerViewModel
+    /// The fill (1.0.35): the standard page passes the theme
+    /// accent, as Yingxia's `progress` fills `Brand.accent`;
+    /// the glass / turntable skins and the video player keep
+    /// white, as their fixed looks do upstream (no `Brand.*`
+    /// in Yingxia's skins).
+    var fill: Color = .white
     @State private var dragging: Double?
     @State private var origin: (fraction: Double, x: CGFloat)?
 
@@ -1314,7 +1322,7 @@ struct SeekBar: View {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.22))
-                    Rectangle().fill(.white.opacity(dragging == nil ? 0.78 : 1))
+                    Rectangle().fill(fill.opacity(dragging == nil ? 0.78 : 1))
                         .frame(width: max(0, proxy.size.width * fraction))
                 }
                 .frame(height: dragging == nil ? 7 : 12)

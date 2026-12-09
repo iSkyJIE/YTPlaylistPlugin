@@ -34,6 +34,8 @@ struct MusicBrowseView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
         }
+        // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("browse.title"))
         .navigationBarTitleDisplayMode(.inline)
     }

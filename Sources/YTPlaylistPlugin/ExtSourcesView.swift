@@ -116,6 +116,8 @@ struct ExtSourcesSection: View {
                     }
                 }
             }
+            // Yingxia `settingsSwitch`: switches are iOS's own green.
+            .tint(.green)
             Button(role: .destructive) {
                 Task { await store.remove(ext) }
             } label: {
