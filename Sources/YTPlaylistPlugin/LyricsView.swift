@@ -229,7 +229,7 @@ final class LyricsStore: ObservableObject {
 /// sits at 30% of the panel height. Footer: "歌词来自 %@".
 struct LyricsPanelView: View {
     @ObservedObject var store: LyricsStore
-    @ObservedObject var player: PlayerViewModel
+    let player: PlayerViewModel
     /// Display size: 28pt in the Now Playing panel, 22pt on the
     /// standalone lyrics page.
     var fontSize: CGFloat = 28

@@ -26,7 +26,7 @@ struct MusicDownloadsView: View {
     /// Held for the local-play handoff: once the player adds
     /// `playLocalFile(url:track:)`, the row tap plays through it
     /// instead of exporting. Not used yet — see the file header.
-    @ObservedObject var player: PlayerViewModel
+    let player: PlayerViewModel
     /// For the theme accent and the per-row liked check (1.0.40).
     @ObservedObject var viewModel: AlohaViewModel
     @State private var shareURL: URL?

@@ -87,13 +87,13 @@ private func skinStyleName(_ style: PlayerStyle) -> String {
 /// black 0.85 fill with a 36pt play glyph and no shuffle /
 /// repeat — none of that is Yingxia's glass.)
 struct GlassSkinView: View {
-    @ObservedObject var player: PlayerViewModel
+    let player: PlayerViewModel
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
-    /// (1.0.44) The concrete `StableMoreMenuButton`, not `AnyView`: a UIKit `UIMenu` on a `UIButton`,
-    /// whose menu object SwiftUI never touches — the 1.0.40 standalone view and the 1.0.42 `Equatable`
-    /// gate both "fixed" the flicker and both still flickered on device (Jack 2026-12-08 19:06 HST),
-    /// because SwiftUI's `Menu` rebuilds its presented menu whenever the enclosing body re-runs. See
-    /// `StableMoreMenuButton.swift` for the root cause and the tick-stability proof.
+    /// (1.0.45) The concrete `NowPlayingMoreMenu` again — Yingxia's plain SwiftUI `Menu`. The 1.0.44
+    /// UIKit replacement is gone: the player is `@Observable` now, so the parent body that builds
+    /// this menu does not re-run on playback ticks and the menu value is never re-created (see
+    /// `NowPlayingMoreMenu` for the mechanism).
+    let menu: NowPlayingMoreMenu
     @State private var showsQueue = false
 
     /// Yingxia's `MusicGlassPhone.card(in:insets:)` (GPL-3.0),
@@ -245,9 +245,9 @@ struct GlassSkinView: View {
                     .tracking(1.6)
                     .foregroundStyle(.white.opacity(0.7))
                 Spacer()
-                // The menu is a UIKit button now
-                // (`StableMoreMenuButton`): its menu object is
-                // never re-assigned on playback ticks.
+                // The passed-in menu (Yingxia's `moreMenu`):
+                // built once by the parent, never re-created on
+                // playback ticks (see `NowPlayingMoreMenu`).
                 menu
                     .frame(width: 34, height: 34)
                     .contentShape(.rect)
@@ -541,13 +541,13 @@ private struct TurntableRoutePicker: UIViewRepresentable {
 /// coordinates; the dot wave stands in for HeroDotGrid (no
 /// audio-level tap in the plugin).
 struct StudioSkinView: View {
-    @ObservedObject var player: PlayerViewModel
+    let player: PlayerViewModel
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
-    /// (1.0.44) The concrete `StableMoreMenuButton`, not `AnyView`: a UIKit `UIMenu` on a `UIButton`,
-    /// whose menu object SwiftUI never touches — the 1.0.40 standalone view and the 1.0.42 `Equatable`
-    /// gate both "fixed" the flicker and both still flickered on device (Jack 2026-12-08 19:06 HST),
-    /// because SwiftUI's `Menu` rebuilds its presented menu whenever the enclosing body re-runs. See
-    /// `StableMoreMenuButton.swift` for the root cause and the tick-stability proof.
+    /// (1.0.45) The concrete `NowPlayingMoreMenu` again — Yingxia's plain SwiftUI `Menu`. The 1.0.44
+    /// UIKit replacement is gone: the player is `@Observable` now, so the parent body that builds
+    /// this menu does not re-run on playback ticks and the menu value is never re-created (see
+    /// `NowPlayingMoreMenu` for the mechanism).
+    let menu: NowPlayingMoreMenu
     @State private var showingQueue = false
     /// The system volume, after Yingxia's `MusicStudioPhone`
     /// verbatim: a `@State` level plus the shared hidden
@@ -649,9 +649,8 @@ struct StudioSkinView: View {
             .popover(isPresented: $showingQueue, arrowEdge: .top) {
                 StudioQueueView(player: player)
             }
-            // The passed-in menu in its 36pt knob, like the other knobs on this row. The menu is a
-            // UIKit button now (`StableMoreMenuButton`): its menu object is never re-assigned on
-            // playback ticks.
+            // The passed-in menu in its 36pt knob, like the other knobs on this row (Yingxia's
+            // `moreMenu`, built once by the parent).
             menu
                 .frame(width: 36, height: 36)
                 .background { StudioKnobView(diameter: 36) }
@@ -991,7 +990,7 @@ enum HeroNoise {
 /// nothing. Dots left of the playhead are ink, the rest
 /// light. Drag across it to seek.
 private struct StudioWaveformView: View {
-    @ObservedObject var player: PlayerViewModel
+    let player: PlayerViewModel
     @State private var dragging: Double?
 
     var body: some View {
@@ -1127,7 +1126,7 @@ private extension View {
 /// greyed, scrolled to the song playing. Tap a song to play
 /// it (Yingxia's `StudioQueue`, 360x460).
 private struct StudioQueueView: View {
-    @ObservedObject var player: PlayerViewModel
+    let player: PlayerViewModel
 
     var body: some View {
         let tracks = player.queue?.tracks ?? []
@@ -1218,7 +1217,7 @@ private struct StudioQueueView: View {
 /// swing uses Yingxia's exact triangle (pivot / centre /
 /// needle) via `turn(reaching:)`.
 private struct StudioTurntableView: View {
-    @ObservedObject var player: PlayerViewModel
+    let player: PlayerViewModel
     @Binding var volume: Double
     let side: CGFloat
     @State private var dragging: Double?
@@ -1504,13 +1503,13 @@ private struct TurntableSync: Equatable {
 }
 
 struct TurntableSkinView: View {
-    @ObservedObject var player: PlayerViewModel
+    let player: PlayerViewModel
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
-    /// (1.0.44) The concrete `StableMoreMenuButton`, not `AnyView`: a UIKit `UIMenu` on a `UIButton`,
-    /// whose menu object SwiftUI never touches — the 1.0.40 standalone view and the 1.0.42 `Equatable`
-    /// gate both "fixed" the flicker and both still flickered on device (Jack 2026-12-08 19:06 HST),
-    /// because SwiftUI's `Menu` rebuilds its presented menu whenever the enclosing body re-runs. See
-    /// `StableMoreMenuButton.swift` for the root cause and the tick-stability proof.
+    /// (1.0.45) The concrete `NowPlayingMoreMenu` again — Yingxia's plain SwiftUI `Menu`. The 1.0.44
+    /// UIKit replacement is gone: the player is `@Observable` now, so the parent body that builds
+    /// this menu does not re-run on playback ticks and the menu value is never re-created (see
+    /// `NowPlayingMoreMenu` for the mechanism).
+    let menu: NowPlayingMoreMenu
     /// Yingxia's `TurntableDirector` panel state: records and
     /// lyrics are mutually exclusive, both off = deck only.
     /// Default records (Yingxia: `browsing = true`).
@@ -1664,9 +1663,8 @@ struct TurntableSkinView: View {
             headerToggleButton(symbol: panelState == "records" ? "square.stack.3d.down.forward.fill" : "square.stack.3d.down.forward", label: L.string("turntable.panel.rack"), isSelected: panelState == "records") {
                 withAnimation { panelState = panelState == "records" ? "deck" : "records" }
             }
-            // The menu is a UIKit button now
-            // (`StableMoreMenuButton`): its menu object is never
-            // re-assigned on playback ticks.
+            // The passed-in menu (Yingxia's `moreMenu`),
+            // built once by the parent.
             menu
                 .frame(width: 40, height: 40)
                 .glassSurface(.regular, in: Circle())

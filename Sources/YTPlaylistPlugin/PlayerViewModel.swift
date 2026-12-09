@@ -27,20 +27,30 @@ import UIKit
 // Sourced tracks have no video: `showsVideoAction` is
 // false for them and the video player never opens.
 
-@MainActor
-public final class PlayerViewModel: ObservableObject {
+@MainActor @Observable
+public final class PlayerViewModel {
     private let client: InnerTubeClient
     private let settingsStore: PluginSettingsStore?
     /// The theme's highlight and failure amber for the player
     /// views (1.0.35): they observe this view model, not the
     /// settings store, so the colours are read through here.
     /// Classic falls back to the system accent, as everywhere.
-    var themeAccent: Color { settingsStore?.settings.themeAccent ?? .accentColor }
-    var themeAmber: Color { settingsStore?.settings.themeAmber ?? Color(red: 1.0, green: 0.76, blue: 0.30) }
+    /// (1.0.45) Read from the tracked `themeSettings` below,
+    /// not from the settings store directly: the store is an
+    /// `ObservableObject`, and Observation does not track
+    /// reads through it — a theme pick would stop redrawing
+    /// the player views.
+    var themeAccent: Color { themeSettings.themeAccent }
+    var themeAmber: Color { themeSettings.themeAmber }
     /// The whole theme settings, for the pages that observe this
     /// view model instead of the home view model (the downloads
-    /// page paints its canvas from it).
-    var themeSettings: PluginSettings { settingsStore?.settings ?? PluginSettings() }
+    /// page paints its canvas from it). (1.0.45) A tracked
+    /// STORED property, not a computed read of the settings
+    /// store: the store is an `ObservableObject`, so a computed
+    /// read of it registers no Observation tracking and a theme
+    /// pick would redraw the picker page only. The settings
+    /// sink in `init` keeps this in step with the store.
+    var themeSettings: PluginSettings = PluginSettings()
     /// Colour-theme forwarding (1.0.35): same reason as the home
     /// view model — the player views observe this view model, so
     /// a theme pick must redraw them (standard page seek fill,
@@ -82,30 +92,30 @@ public final class PlayerViewModel: ObservableObject {
     /// Called after the player records a history entry, so the
     /// home view model can reload its published recent list. Set
     /// by the view model that owns the player.
-    public var onHistoryChanged: (() -> Void)?
+    @ObservationIgnored public var onHistoryChanged: (() -> Void)?
     /// Navigation hooks the home view model may set (1.0.9): Now
     /// Playing's "more" menu shows "View Artist" / "View Album" /
     /// "Add to Playlist" only when the corresponding hook is set —
     /// the player itself owns no navigation.
-    public var onViewArtist: ((PlaylistTrack) -> Void)?
-    public var onViewAlbum: ((PlaylistTrack) -> Void)?
-    public var onAddToPlaylist: ((PlaylistTrack) -> Void)?
+    @ObservationIgnored public var onViewArtist: ((PlaylistTrack) -> Void)?
+    @ObservationIgnored public var onViewAlbum: ((PlaylistTrack) -> Void)?
+    @ObservationIgnored public var onAddToPlaylist: ((PlaylistTrack) -> Void)?
     /// The style actually shown this presentation: the settings
     /// style. All four styles are free (1.0.10: the Yingxia Pro
     /// trial is removed — this plugin has no Pro membership, so
     /// the 3-try limit only locked the user out with no way to pay).
-    @Published public private(set) var presentedStyle: PlayerStyle = .standard
+    public private(set) var presentedStyle: PlayerStyle = .standard
     /// Sleep timer countdown in seconds (1.0.9); nil = no timer.
     /// Hits zero → `stop()` and back to nil.
-    @Published public private(set) var sleepTimerRemaining: Int?
+    public private(set) var sleepTimerRemaining: Int?
     /// "End of Song" sleep mode (1.0.42): instead of a countdown,
     /// stop after the current song finishes, with the next song
     /// cued at its start (Yingxia `SleepTimer.endsWithItem`,
     /// `SleepTimer.swift:22-23, 128-175`). Mutually exclusive
     /// with `sleepTimerRemaining`.
-    @Published public private(set) var sleepEndsWithItem = false
+    public private(set) var sleepEndsWithItem = false
     /// A download is in progress (1.0.9).
-    @Published public private(set) var isDownloading = false
+    public private(set) var isDownloading = false
     private var sleepTimerTask: Task<Void, Never>?
     /// Prefetched resolution for the next track (Phase 4): the
     /// audio is resolved while the current track plays, so the
@@ -120,36 +130,54 @@ public final class PlayerViewModel: ObservableObject {
     private var audioItemBeforeVideo: AVPlayerItem?
     /// Whether the current track is liked (for Now Playing's more
     /// menu). Refreshed on track change and after a toggle.
-    @Published public private(set) var isCurrentTrackLiked = false
+    public private(set) var isCurrentTrackLiked = false
+    /// Called when the current track actually changes (see
+    /// `currentTrack` above), so the home view model can
+    /// redraw the continue card. Set by the view model that
+    /// owns the player.
+    @ObservationIgnored public var onCurrentTrackChanged: (() -> Void)?
     /// Called after the player toggles a like itself (Now Playing's
     /// menu), so the home view model can reload its published
     /// favorites list. Set by the view model that owns the player.
-    public var onFavoritesChanged: (() -> Void)?
+    @ObservationIgnored public var onFavoritesChanged: (() -> Void)?
     private let log: (String) -> Void
 
     public let player = AVPlayer()
 
-    @Published public private(set) var playlist: SavedPlaylist?
-    @Published public private(set) var queue: PlaybackQueue?
-    @Published public private(set) var currentTrack: PlaylistTrack?
-    @Published public private(set) var isPlaying = false
-    @Published public private(set) var isResolving = false
-    @Published public private(set) var errorKey: String?
-    @Published public private(set) var currentTime: Double = 0
-    @Published public private(set) var duration: Double = 0
+    public private(set) var playlist: SavedPlaylist?
+    public private(set) var queue: PlaybackQueue?
+    /// (1.0.45) `didSet` notifies the home view model when
+    /// the track actually changes, so the continue card can
+    /// hide while playing without the old Combine bridge
+    /// (`player.$currentTrack`, gone with `@Published`):
+    /// the home view model sets `onCurrentTrackChanged`
+    /// like `onFavoritesChanged` below. The videoId guard
+    /// keeps a same-track re-set from firing it.
+    public private(set) var currentTrack: PlaylistTrack? {
+        didSet {
+            if oldValue?.videoId != currentTrack?.videoId {
+                onCurrentTrackChanged?()
+            }
+        }
+    }
+    public private(set) var isPlaying = false
+    public private(set) var isResolving = false
+    public private(set) var errorKey: String?
+    public private(set) var currentTime: Double = 0
+    public private(set) var duration: Double = 0
     /// Full-screen Now Playing (Apple Music style) presentation.
     /// Public setter: SwiftUI's fullScreenCover binding writes it
     /// on interactive dismiss.
-    @Published public var nowPlayingPresented = false
+    public var nowPlayingPresented = false
     /// Full-screen video player presentation. The video player plays
     /// one URL — the track's HLS master, which carries H.264 video
     /// variants plus AAC audio — on the shared AVPlayer, then swaps
     /// back to the audio-only item when it closes.
-    @Published public var videoPresented = false
+    public var videoPresented = false
     /// Set when "Play Video" is tapped but the track has no HLS
     /// master to play: the message shows in Now Playing and the
     /// audio keeps playing.
-    @Published public private(set) var videoErrorKey: String?
+    public private(set) var videoErrorKey: String?
     /// Guards the delayed video open (Now Playing must finish
     /// closing first): a track change, a stop, or a close bumps it
     /// and the pending open is discarded.
@@ -213,7 +241,7 @@ public final class PlayerViewModel: ObservableObject {
     /// Channels sheet's rows): set when the current track
     /// resolves, cleared with the track. Prefetch does not touch
     /// it — the sheet is about the playing track, not the next.
-    @Published var channelAttempts: [ResolveAttempt] = []
+    var channelAttempts: [ResolveAttempt] = []
     /// The provider the Channels sheet's row tap chose: the next
     /// resolution asks it first, then clears this (one-shot).
     private var preferredProviderForNextResolve: String?
@@ -276,8 +304,20 @@ public final class PlayerViewModel: ObservableObject {
         // URL from the same settings (1.0.9).
         self.lyricsStore?.settingsStore = settingsStore
         self.log = log
+        self.themeSettings = settingsStore?.settings ?? PluginSettings()
+        // Colour-theme forwarding (1.0.35, reworked 1.0.45):
+        // the theme lives in the settings store, while the
+        // player views observe this view model. The store is
+        // an `ObservableObject`, so the old
+        // `objectWillChange.send()` cannot stay — this model
+        // is `@Observable` now and has no `objectWillChange`.
+        // Instead the sink copies the settings into the
+        // tracked `themeSettings` above, which is what the
+        // views read (through `themeAccent` / `themeAmber`),
+        // so a theme pick redraws the player views.
         settingsStore?.objectWillChange.sink { [weak self] in
-            self?.objectWillChange.send()
+            guard let self else { return }
+            self.themeSettings = self.settingsStore?.settings ?? PluginSettings()
         }.store(in: &cancellables)
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
@@ -298,7 +338,22 @@ public final class PlayerViewModel: ObservableObject {
                 )
                 self.currentTime = reconciled.displayTime
                 self.duration = reconciled.displayDuration
-                self.isPlaying = self.player.timeControlStatus == .playing
+                // (1.0.45) The tick does NOT set `isPlaying` any
+                // more. It used to assign
+                // `timeControlStatus == .playing` here on every
+                // 0.5s tick — and `NowPlayingView` reads
+                // `isPlaying` in its own body (artwork scale,
+                // transport glyph), so the page re-ran — and
+                // re-created the "..." menu — twice a second.
+                // Yingxia's tick never touches its playing
+                // state (`MusicPlaybackSession.tick`,
+                // `MusicPlaybackSession.swift:1325-1337`: only
+                // `position` / `duration`; `isPlaying` is
+                // computed from `phase`, which changes only on
+                // real transitions). `isPlaying` is still set
+                // on every real transition below (pause /
+                // resume / play / stop / track end), so
+                // play/pause UI still follows immediately.
                 // Save where listening is every few seconds of
                 // playback (Yingxia `MusicPlaybackSession`
                 // time-callback `saveResumePoint(force: false)`,
@@ -1286,7 +1341,7 @@ public final class PlayerViewModel: ObservableObject {
     /// result plays, but its title/artist/duration did not
     /// confirm it is the same recording. Reset on every new
     /// match; false for YouTube tracks (no matching involved).
-    @Published var spotifyMatchUnverified = false
+    var spotifyMatchUnverified = false
 
     private func youTubeVideoID(for track: PlaylistTrack) async throws -> String {
         guard track.effectiveSource == .spotify else {
