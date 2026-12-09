@@ -1320,7 +1320,7 @@ struct PushedSearchField: ViewModifier {
         if #available(iOS 26, *) {
             content
                 .scrollDismissesKeyboard(.interactively)
-                .topBar { PinnedSearchBar(text: $query, prompt: prompt) }
+                .safeAreaInset(edge: .top) { PinnedSearchBar(text: $query, prompt: prompt) }
         } else {
             content
                 .searchable(text: $query, prompt: Text(prompt))
