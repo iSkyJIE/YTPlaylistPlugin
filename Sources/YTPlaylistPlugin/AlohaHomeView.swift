@@ -639,7 +639,12 @@ struct AlohaHomeView: View {
             // itself, inside the navigation stack, so it shows.
             .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
             .navigationTitle(L.string("plugin.title"))
-            .searchable(text: $searchQuery, prompt: L.string("search.prompt"))
+            // The search field floats as a glass capsule under
+            // the navigation bar while the page scrolls (Yingxia
+            // `catalogSearchable`, App/GlassKit.swift: `placement:
+            // .navigationBarDrawer(displayMode: .always)`); the
+            // default placement scrolls away with the page.
+            .searchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .always), prompt: L.string("search.prompt"))
             .onSubmit(of: .search) {
                 submitHomeSearch()
             }
@@ -779,7 +784,7 @@ struct AlohaHomeView: View {
                 }
                 .buttonStyle(.plain).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollStrip {
                 GlassGroup(spacing: 8) {
                     HStack(spacing: 8) {
                         ForEach(viewModel.recentSearches.queries, id: \.self) { query in
@@ -942,7 +947,7 @@ struct AlohaHomeView: View {
                 }
             }
             .buttonStyle(.plain)
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollStrip {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(viewModel.playlists) { playlist in
                         NavigationLink {
@@ -1218,6 +1223,11 @@ private struct PlaylistShelfCard: View {
                 .frame(width: 148, height: 148)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                // The cover lifts off the canvas, as Yingxia's
+                // shelf tile does (`MusicCollectionTile`,
+                // App/MusicMacBrowse.swift: `.shadow(color:
+                // .black.opacity(0.12), radius: 6, y: 3)`).
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             } else {
                 Image(systemName: "music.note.list")
                     .font(.title)
@@ -1225,6 +1235,7 @@ private struct PlaylistShelfCard: View {
                     .frame(width: 148, height: 148)
                     .background(Color.secondary.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(playlist.displayTitle)

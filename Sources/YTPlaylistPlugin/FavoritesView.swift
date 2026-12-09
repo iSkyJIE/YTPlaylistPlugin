@@ -115,7 +115,7 @@ struct FavoritesView: View {
 
             if !filteredCollections.isEmpty {
                 Section {
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    ScrollStrip {
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(filteredCollections) { collection in
                                 NavigationLink {

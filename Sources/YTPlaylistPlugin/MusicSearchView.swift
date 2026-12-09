@@ -223,7 +223,7 @@ struct MusicSearchView: View {
             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                !viewModel.recentSearches.queries.isEmpty {
                 Section {
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    ScrollStrip {
                         GlassGroup(spacing: 8) {
                             HStack(spacing: 8) {
                                 ForEach(viewModel.recentSearches.queries, id: \.self) { recent in
@@ -370,7 +370,7 @@ struct MusicSearchView: View {
 
     private var kindChipsSection: some View {
         Section {
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollStrip {
                 GlassGroup(spacing: 8) {
                     HStack(spacing: 8) {
                         ForEach(SearchKind.allCases, id: \.self) { kind in
@@ -392,7 +392,7 @@ struct MusicSearchView: View {
     /// kind's results carry that field.
     private var filterSection: some View {
         Section {
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollStrip {
                 GlassGroup(spacing: 8) {
                     HStack(spacing: 8) {
                         ForEach([MusicPlatform.qq, .netease, .kuwo, .migu], id: \.self) { platform in
