@@ -157,6 +157,10 @@ public final class PlayerViewModel: ObservableObject {
     private var interruptionObserver: NSObjectProtocol?
     private var consecutiveFailures = 0
     private static let maxConsecutiveFailures = 3
+    /// Position of the last saved resume point (Yingxia
+    /// `MusicPlaybackSession.lastSavedPosition`): the periodic
+    /// save only writes once playback moved 5 s past it.
+    private var lastSavedResumePosition: Double = 0
 
     /// The media resolved for the current track (audio source, HLS
     /// master URL for the video player, true length), in memory
@@ -260,6 +264,14 @@ public final class PlayerViewModel: ObservableObject {
                 self.currentTime = reconciled.displayTime
                 self.duration = reconciled.displayDuration
                 self.isPlaying = self.player.timeControlStatus == .playing
+                // Save where listening is every few seconds of
+                // playback (Yingxia `MusicPlaybackSession`
+                // time-callback `saveResumePoint(force: false)`,
+                // :1337): without this, killing the app mid-track
+                // leaves a point for the previous track.
+                if self.isPlaying {
+                    self.saveResumePoint(force: false)
+                }
                 if reconciled.hasEnded, !self.hasSynthesizedEnd, self.currentTrack != nil {
                     self.hasSynthesizedEnd = true
                     await self.handleTrackEnded()
@@ -354,6 +366,7 @@ public final class PlayerViewModel: ObservableObject {
         player.pause()
         isPlaying = false
         recordHistoryPosition()
+        saveResumePoint(force: true)
         updateNowPlaying()
     }
 
@@ -519,6 +532,7 @@ public final class PlayerViewModel: ObservableObject {
 
     public func stop() {
         recordHistoryPosition()
+        saveResumePoint(force: true)
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimerRemaining = nil
@@ -556,6 +570,7 @@ public final class PlayerViewModel: ObservableObject {
     /// the retry button can try the same track again.
     private func giveUpOnCurrentTrack() {
         recordHistoryPosition()
+        saveResumePoint(force: true)
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimerRemaining = nil
@@ -743,7 +758,7 @@ public final class PlayerViewModel: ObservableObject {
 
     // MARK: - Internals
 
-    private func playCurrent() async {
+    private func playCurrent(resumePosition: Double? = nil) async {
         // The outgoing track's position is its resume point
         // (Phase 4) - recorded before the current track changes.
         recordHistoryPosition()
@@ -790,7 +805,7 @@ public final class PlayerViewModel: ObservableObject {
                 duration = trustedDuration ?? 0
                 player.play()
                 isPlaying = true
-                resumeIfNeeded(for: track)
+                resumeIfNeeded(for: track, at: resumePosition)
                 updateNowPlaying()
                 fetchArtwork(for: track)
                 log("Playing \(track.videoId) -> \(videoId) (\(media.audio.label), resolved at play time)")
@@ -822,7 +837,7 @@ public final class PlayerViewModel: ObservableObject {
                 duration = trustedDuration ?? 0
                 player.play()
                 isPlaying = true
-                resumeIfNeeded(for: track)
+                resumeIfNeeded(for: track, at: resumePosition)
                 updateNowPlaying()
                 fetchArtwork(for: track)
                 log("Playing \(track.videoId) via \(stream.upstream ?? "unknown") (resolved at play time)")
@@ -1033,13 +1048,87 @@ public final class PlayerViewModel: ObservableObject {
         }
     }
 
+    /// Save where listening is: the WHOLE queue, the current
+    /// index, the position, and the shuffle state (Yingxia
+    /// `MusicPlaybackSession.saveResumePoint`, :1406-1412 —
+    /// `library.saveResumePoint(MusicResumePoint(queue: queue,
+    /// position: position, shuffled: shuffled, unshuffled:
+    /// unshuffled))`). Called at once on pause and stop, and
+    /// every few seconds of playback from the time observer
+    /// (force: false). The per-track history entry keeps its own
+    /// position separately (see `recordHistoryPosition`); the
+    /// point is what the continue card restores. A finished
+    /// track has no resume point — that rule lives at read time
+    /// (`PlaybackResumePoint.isResumable`), as it does for
+    /// `PlaybackHistoryStore.resumePosition`.
+    private func saveResumePoint(force: Bool) {
+        guard let queue, queue.currentTrack != nil else { return }
+        let position = currentTime
+        guard force || abs(position - lastSavedResumePosition) >= 5 else { return }
+        lastSavedResumePosition = position
+        let point = PlaybackResumePoint(
+            tracks: queue.tracks,
+            currentIndex: queue.currentIndex,
+            position: position,
+            isShuffling: queue.isShuffling,
+            order: queue.order,
+            source: playlist?.displayTitle
+        )
+        Task {
+            try? await historyStore?.saveResumePoint(point)
+            onHistoryChanged?()
+        }
+    }
+
+    /// Continue where listening stopped: restore the whole saved
+    /// queue at its position (Yingxia
+    /// `MusicPlaybackSession.resume`, :512-518 — `play(point.queue,
+    /// at: point.position, keepingOrder: true)`, then shuffle
+    /// state back). The queue is restored as it was — the same
+    /// tracks, index, and play order — so the tracks after the
+    /// resumed one play when it ends. The saved position reaches
+    /// the track through `playCurrent(resumePosition:)` (the
+    /// per-track history entry alone cannot be trusted: it is
+    /// only written on pause/stop/track-change, so an app killed
+    /// mid-track would resume the stopped track from its start).
+    /// A no-op when the point is empty or resume is switched off
+    /// (same `resumePlayback` gate as a fresh play).
+    public func resumeFromPoint(_ point: PlaybackResumePoint) {
+        guard settingsStore?.settings.resumePlayback ?? true else { return }
+        guard !point.tracks.isEmpty, point.currentTrack != nil else { return }
+        playlist = SavedPlaylist(
+            playlistId: "resume",
+            title: point.source ?? L.string("history.title"),
+            sourceInput: "",
+            isComplete: true,
+            tracks: point.tracks,
+            source: point.tracks.first?.source
+        )
+        detachedTrack = nil
+        clearPrefetch()
+        lastSavedResumePosition = point.position
+        queue = PlaybackQueue(
+            tracks: point.tracks,
+            startIndex: point.currentIndex,
+            isShuffling: point.isShuffling,
+            order: point.order
+        )
+        Task { await playCurrent(resumePosition: point.position) }
+    }
+
     /// Resume from the saved position, when the setting is on and
     /// a resume point exists for this track. The guard keeps a
     /// stale seek from landing on a track that has since changed.
-    private func resumeIfNeeded(for track: PlaylistTrack) {
+    private func resumeIfNeeded(for track: PlaylistTrack, at override: Double? = nil) {
         guard settingsStore?.settings.resumePlayback ?? true else { return }
         Task {
-            guard let position = await historyStore?.resumePosition(for: track), position > 0,
+            let position: Double?
+            if let override, override > 0 {
+                position = override
+            } else {
+                position = await historyStore?.resumePosition(for: track)
+            }
+            guard let position, position > 0,
                   currentTrack?.videoId == track.videoId else { return }
             await player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
             currentTime = position

@@ -75,6 +75,11 @@ final class AlohaViewModel: ObservableObject {
     /// (the home list's cap). Reloaded whenever the player
     /// records a position.
     @Published var recentHistory: [PlaybackHistoryEntry] = []
+    /// Where listening stopped: the whole saved queue (1.0.41,
+    /// Yingxia `MusicLibrary.resumePoint`). Loaded with the
+    /// history, so the continue card shows the queue that was
+    /// playing — not just the one track that stopped.
+    @Published var resumePoint: PlaybackResumePoint?
 
     init(context: GnoixModuleContext, settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore, extSources: ExtLibraryStore, healthStore: SourceHealthStore, historyStore: PlaybackHistoryStore, lyricsStore: LyricsStore) {
         self.context = context
@@ -131,7 +136,7 @@ final class AlohaViewModel: ObservableObject {
         }.store(in: &cancellables)
         // Forward the player's current track (1.0.36): the
         // continue-playing card shows only while there is no
-        // current track — `resumeEntry` guards on it, as
+        // current track — `resumablePoint` guards on it, as
         // Yingxia's `resumable = store.music.track == nil ?
         // library.resumePoint : nil` — but the home observes
         // this view model, not the player, so without this a
@@ -176,6 +181,7 @@ final class AlohaViewModel: ObservableObject {
     /// Reload the published recent list from the history store.
     func reloadHistory() async {
         recentHistory = await historyStore.recent(limit: 20)
+        resumePoint = await historyStore.resumePoint()
     }
 
     /// The full recent list (for the "view all" page), newest first.
@@ -183,22 +189,21 @@ final class AlohaViewModel: ObservableObject {
         await historyStore.recent(limit: PlaybackHistoryStore.maxEntries)
     }
 
-    /// The resumable entry for the continue-playing card: the
-    /// newest entry whose saved position is a real resume point
-    /// (past 10 s, and not within the last 10 s of the track —
-    /// the same rule as `PlaybackHistoryStore.resumePosition`).
-    /// Only while nothing is playing (the spec's card shows only
-    /// when there is a resume point and no current track).
-    var resumeEntry: PlaybackHistoryEntry? {
+    /// The resumable point for the continue-playing card:
+    /// Yingxia `resumable = store.music.track == nil ?
+    /// library.resumePoint : nil` (`App/MusicView.swift:355`) —
+    /// the whole saved queue, only while nothing is playing.
+    /// Whether the saved position is a real resume point lives
+    /// on the point itself (`PlaybackResumePoint.isResumable`:
+    /// past 10 s, not within the last 10 s of the track — the
+    /// same rule as `PlaybackHistoryStore.resumePosition`, so a
+    /// finished track has no resume point). The card still hides
+    /// while playing and returns when the mini bar closes
+    /// (1.0.36 behaviour, kept).
+    var resumablePoint: PlaybackResumePoint? {
         guard player.currentTrack == nil else { return nil }
-        return recentHistory.first { entry in
-            let position = entry.lastPositionSeconds
-            guard position > 10 else { return false }
-            if let duration = entry.track.durationSeconds, position > duration - 10 {
-                return false
-            }
-            return true
-        }
+        guard let point = resumePoint, point.isResumable else { return nil }
+        return point
     }
 
     /// Play one recently played track (an ephemeral one-track
@@ -621,7 +626,7 @@ struct AlohaHomeView: View {
     /// decide what to show.
     private var homeSections: [HomeSection] {
         MusicHomeSections.sections(
-            hasResume: viewModel.resumeEntry != nil,
+            hasResume: viewModel.resumablePoint != nil,
             likedSongCount: viewModel.favorites.tracks.count,
             likedCollectionCount: viewModel.favorites.collections.count,
             playlistCount: viewModel.playlists.count,
@@ -881,8 +886,8 @@ struct AlohaHomeView: View {
     private func sectionView(_ section: HomeSection) -> some View {
         switch section {
         case .resume:
-            if let entry = viewModel.resumeEntry {
-                continueCard(entry)
+            if let point = viewModel.resumablePoint {
+                continueCard(point)
             }
         case .likedSongs:
             if !viewModel.favorites.tracks.isEmpty {
@@ -1091,56 +1096,64 @@ struct AlohaHomeView: View {
     }
 
     /// The continue-playing card (spec §1): 67pt cover, three
-    /// lines (purple "Continue playing" / title .headline /
+    /// lines (theme-accent "Continue playing" / title .headline /
     /// "artist · source · stopped at mm:ss" .subheadline grey),
-    /// purple play.circle.fill on the right. Tap resumes.
-    private func continueCard(_ entry: PlaybackHistoryEntry) -> some View {
-        let track = entry.track
-        return Button {
-            viewModel.playHistoryEntry(entry)
-        } label: {
-            HStack(spacing: 14) {
-                if let cover = track.coverURL {
-                    AsyncImage(url: cover) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Color.secondary.opacity(0.2)
-                    }
-                    .frame(width: 48 * 1.4, height: 48 * 1.4)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                } else {
-                    Image(systemName: "music.note")
+    /// theme-accent play.circle.fill on the right. Tap resumes
+    /// the WHOLE saved queue (1.0.41, Yingxia
+    /// `MusicContinueCard` + `MusicPlaybackSession.resume`):
+    /// the stopped track at its saved position, then the rest
+    /// of the queue. The middle subtitle segment is the queue's
+    /// name (Yingxia `point.queue.source`) when the queue came
+    /// from a named list, else the track's platform as before.
+    @ViewBuilder
+    private func continueCard(_ point: PlaybackResumePoint) -> some View {
+        if let track = point.currentTrack {
+            Button {
+                viewModel.player.resumeFromPoint(point)
+            } label: {
+                HStack(spacing: 14) {
+                    if let cover = track.coverURL {
+                        AsyncImage(url: cover) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Color.secondary.opacity(0.2)
+                        }
                         .frame(width: 48 * 1.4, height: 48 * 1.4)
-                        .background(Color.secondary.opacity(0.2))
                         .clipShape(RoundedRectangle(cornerRadius: 10))
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    // Yingxia `MusicContinueCard`: the caption and
-                    // the play mark both take the theme accent
-                    // (`Brand.accent`) — never a fixed purple, so
-                    // the button follows the theme (Jack 2026-12-08:
-                    // the play button was purple under every theme).
-                    Text(L.string("home.resume"))
-                        .font(.caption)
-                        .fontWeight(.semibold)
+                    } else {
+                        Image(systemName: "music.note")
+                            .frame(width: 48 * 1.4, height: 48 * 1.4)
+                            .background(Color.secondary.opacity(0.2))
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        // Yingxia `MusicContinueCard`: the caption and
+                        // the play mark both take the theme accent
+                        // (`Brand.accent`) — never a fixed purple, so
+                        // the button follows the theme (Jack 2026-12-08:
+                        // the play button was purple under every theme).
+                        Text(L.string("home.resume"))
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
+                        Text(track.title)
+                            .font(.headline)
+                            .lineLimit(1)
+                        Text("\(track.displayArtist ?? L.string("player.unknownArtist")) · \(point.source ?? sourceName(for: track)) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(point.position)))")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 48 * 0.6))
                         .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
-                    Text(track.title)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Text("\(track.displayArtist ?? L.string("player.unknownArtist")) · \(sourceName(for: track)) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(entry.lastPositionSeconds)))")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
                 }
-                Spacer(minLength: 8)
-                Image(systemName: "play.circle.fill")
-                    .font(.system(size: 48 * 0.6))
-                    .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
+                .padding(14)
+                .contentPanel(cornerRadius: 20)
             }
-            .padding(14)
-            .contentPanel(cornerRadius: 20)
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
     }
 
     /// "最近播放": title row with a Clear button, up to 20 rows,
@@ -2184,14 +2197,12 @@ struct NowPlayingPanel: View {
 // no lyrics entry.
 
 /// Yingxia's play/pause morph (MusicMiniPlayer): the symbol
-/// cross-fades instead of swapping. iOS 17+ only.
+/// cross-fades instead of swapping. The iOS 17 gate is gone:
+/// the deployment target is iOS 17 since 1.0.41 (Jack
+/// 2026-12-08 17:01 HST), so `.symbolEffect` is always there.
 extension View {
-    @ViewBuilder func playPauseSymbolTransition() -> some View {
-        if #available(iOS 17, *) {
-            contentTransition(.symbolEffect(.replace))
-        } else {
-            self
-        }
+    func playPauseSymbolTransition() -> some View {
+        contentTransition(.symbolEffect(.replace))
     }
 }
 
