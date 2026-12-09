@@ -145,4 +145,21 @@ final class LXSourceLibraryTests: XCTestCase {
         XCTAssertEqual(reloaded.count, 1)
         XCTAssertEqual(reloaded[0].id, added.id)
     }
+
+    func testUpdateStampsTimesAndCheckOnlyStampsChecked() async throws {
+        let library = LXSourceLibrary(directory: tempDir())
+        let added = try await library.add(script: Self.script)
+        XCTAssertNil(added.updatedAt)
+        XCTAssertNil(added.lastCheckedAt)
+        // A check with no script change stamps only lastCheckedAt.
+        let checked = try await library.recordUpdateCheck(id: added.id)
+        XCTAssertNil(checked?.updatedAt)
+        XCTAssertNotNil(checked?.lastCheckedAt)
+        // A script replacement stamps both.
+        let updatedScript = Self.script.replacingOccurrences(of: "@version 1.0", with: "@version 1.1")
+        let updated = try await library.update(id: added.id, script: updatedScript, sources: ["tx": ["320k"]])
+        XCTAssertNotNil(updated?.updatedAt)
+        XCTAssertNotNil(updated?.lastCheckedAt)
+        XCTAssertEqual(updated?.info.version, "1.1")
+    }
 }
