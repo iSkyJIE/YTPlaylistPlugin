@@ -113,7 +113,25 @@ public actor LXSourceLibrary {
         all[index].info = LXSourceInfo.parseHeader(script: script)
         all[index].sources = sources
         all[index].checksum = lxChecksum(data)
+        // A script replacement is an update: remember when it
+        // happened (and that it was checked now) for the settings
+        // detail line.
+        all[index].updatedAt = Date()
+        all[index].lastCheckedAt = Date()
         try writeScript(id, data: data)
+        try save(all)
+        return all[index]
+    }
+
+    /// Record that a source was checked for updates now, without
+    /// changing its script (no update found, or the check failed).
+    /// Used by the update flows so the settings page can show
+    /// when each source was last checked.
+    @discardableResult
+    public func recordUpdateCheck(id: String) throws -> LXSource? {
+        var all = loadAll()
+        guard let index = all.firstIndex(where: { $0.id == id }) else { return nil }
+        all[index].lastCheckedAt = Date()
         try save(all)
         return all[index]
     }

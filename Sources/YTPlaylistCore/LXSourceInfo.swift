@@ -70,17 +70,21 @@ public enum LXQuality: String, Codable, CaseIterable, Sendable {
 
 /// The header comment at the top of an LX source script
 /// (`@name` / `@description` / `@version` / `@author` /
-///
-/// `@homepage`). Lengths follow the LX Music limits; longer values
+/// `@homepage` / `@updateUrl`). Lengths follow the LX Music limits; longer values
 /// are truncated on parse, never rejected — a long name is a
 /// display problem, not a reason to refuse a script the user chose
-/// to import.
+/// to import. `@updateUrl` is where a newer script can be fetched
+/// from (the LX Music convention); a script without one can only
+/// be updated from the URL it was imported from, if any.
 public struct LXSourceInfo: Codable, Hashable, Sendable {
     public var name: String
     public var description: String
     public var version: String
     public var author: String
     public var homepage: String
+    /// Declared with a default so records written before 1.0.63
+    /// (whose info has no updateURL key) still decode.
+    public var updateURL: String = ""
 
     public static let defaultName = "LX Music Source"
 
@@ -89,13 +93,28 @@ public struct LXSourceInfo: Codable, Hashable, Sendable {
         description: String = "",
         version: String = "",
         author: String = "",
-        homepage: String = ""
+        homepage: String = "",
+        updateURL: String = ""
     ) {
         self.name = name
         self.description = description
         self.version = version
         self.author = author
         self.homepage = homepage
+        self.updateURL = updateURL
+    }
+
+    /// Decodes, tolerating records written before 1.0.63 (whose
+    /// info has no `updateURL` key — the synthesized decoder
+    /// would require it despite the default value above).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? Self.defaultName
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
+        author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
+        homepage = try c.decodeIfPresent(String.self, forKey: .homepage) ?? ""
+        updateURL = try c.decodeIfPresent(String.self, forKey: .updateURL) ?? ""
     }
 
     /// Parse the first `/* ... */` block at the start of a script
@@ -130,7 +149,8 @@ public struct LXSourceInfo: Codable, Hashable, Sendable {
             description: capped("description", limit: 36, fallback: ""),
             version: capped("version", limit: 36, fallback: ""),
             author: capped("author", limit: 56, fallback: ""),
-            homepage: capped("homepage", limit: 1024, fallback: "")
+            homepage: capped("homepage", limit: 1024, fallback: ""),
+            updateURL: capped("updateurl", limit: 1024, fallback: "")
         )
     }
 }
@@ -171,6 +191,46 @@ extension LXSourceInfo {
         }
         if let found = order.first(where: { declared.contains($0) }) { return found }
         return requested == .lossless ? .q320k : nil
+    }
+}
+
+// MARK: - Version comparison
+
+extension LXSourceInfo {
+    /// Whether `new` is a newer version than `old`. Versions are
+    /// dot-separated; numeric components compare numerically
+    /// ("1.10" beats "1.9"), the rest lexically; a leading "v" is
+    /// ignored and a missing component counts as 0 ("1.2" equals
+    /// "1.2.0"). An empty old version loses to any non-empty new
+    /// one; two empty versions are equal.
+    public static func isNewerVersion(_ new: String, than old: String) -> Bool {
+        let a = versionComponents(new)
+        let b = versionComponents(old)
+        for i in 0..<max(a.count, b.count) {
+            let x = i < a.count ? a[i] : "0"
+            let y = i < b.count ? b[i] : "0"
+            if x == y { continue }
+            if let xi = Int(x), let yi = Int(y) { return xi > yi }
+            return x > y
+        }
+        return false
+    }
+
+    /// Whether a downloaded script should replace the stored one:
+    /// a newer @version, or the same version with different bytes
+    /// (the author fixed something without bumping the version).
+    public static func isUpdate(
+        newVersion: String, newChecksum: String,
+        oldVersion: String, oldChecksum: String
+    ) -> Bool {
+        isNewerVersion(newVersion, than: oldVersion) || newChecksum != oldChecksum
+    }
+
+    private static func versionComponents(_ version: String) -> [String] {
+        var text = version.trimmingCharacters(in: .whitespaces)
+        if text.hasPrefix("v") || text.hasPrefix("V") { text.removeFirst() }
+        guard !text.isEmpty else { return [] }
+        return text.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
     }
 }
 
@@ -252,6 +312,13 @@ public struct LXSource: Codable, Hashable, Sendable, Identifiable {
     /// Checksum of the stored script (FNV-1a hex), so an update
     /// that downloads the same script again is a no-op.
     public var checksum: String
+    /// When this source was last updated to a newer script, or
+    /// nil when it never was. Shown in the settings detail line.
+    /// Defaulted so records written before 1.0.63 still decode.
+    public var updatedAt: Date? = nil
+    /// When this source was last checked for updates (whether or
+    /// not one was found), or nil when never checked.
+    public var lastCheckedAt: Date? = nil
 
     public init(
         id: String,
@@ -260,7 +327,9 @@ public struct LXSource: Codable, Hashable, Sendable, Identifiable {
         origin: String? = nil,
         enabled: Bool = true,
         added: Date = Date(),
-        checksum: String = ""
+        checksum: String = "",
+        updatedAt: Date? = nil,
+        lastCheckedAt: Date? = nil
     ) {
         self.id = id
         self.info = info
@@ -269,6 +338,16 @@ public struct LXSource: Codable, Hashable, Sendable, Identifiable {
         self.enabled = enabled
         self.added = added
         self.checksum = checksum
+        self.updatedAt = updatedAt
+        self.lastCheckedAt = lastCheckedAt
+    }
+
+    /// Where updates come from: the script's own @updateUrl
+    /// first, else the URL it was imported from. Empty when the
+    /// source has neither — such a source cannot be updated.
+    public var updateURL: String {
+        if !info.updateURL.isEmpty { return info.updateURL }
+        return origin ?? ""
     }
 
     /// The platforms this source can play, from its declared keys
