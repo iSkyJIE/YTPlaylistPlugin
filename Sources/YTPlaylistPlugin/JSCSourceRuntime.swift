@@ -690,29 +690,70 @@ final class JSCSourceRuntime {
         }
     }
 
+    /// One-shot resume box for `withTimeout` below. A nested type
+    /// (a local type cannot be declared in a generic function):
+    /// the cancellation handler runs outside the continuation
+    /// closure and may fire before the continuation exists (an
+    /// already-cancelled task), so the box buffers the cancel and
+    /// delivers it when the resume is set.
+    private final class OneShotResumeBox<T>: @unchecked Sendable {
+        let gate = NSLock()
+        var resume: ((Result<T, Error>) -> Void)?
+        var cancelled = false
+        func setResume(_ resume: @escaping (Result<T, Error>) -> Void) {
+            gate.lock()
+            self.resume = resume
+            let wasCancelled = cancelled
+            gate.unlock()
+            if wasCancelled { resume(.failure(SourceError.cancelled)) }
+        }
+        func cancel() {
+            gate.lock()
+            cancelled = true
+            let resume = self.resume
+            gate.unlock()
+            resume?(.failure(SourceError.cancelled))
+        }
+    }
+
     /// Run `setResume` and wait for it to be called, or throw
     /// `.timeout` after `seconds`. The resume is one-shot: the
     /// first call wins, later calls (a late script answer, the
     /// timeout firing after success) are ignored.
+    ///
+    /// Cancellation (1.0.70): the wait also ends when the task is
+    /// cancelled — the resume fires `.cancelled` at once instead
+    /// of waiting for the timeout. Without this, a cancelled wave
+    /// (1.0.68's first-wins `cancelAll`) waited for the script's
+    /// own timeout (7.5 s lookup / 20 s load) before the group
+    /// could exit, so every song waited for the slowest route.
+    /// The timeout task keeps sleeping after a cancel, but its
+    /// resume is a no-op by then.
     private func withTimeout<T>(
         seconds: TimeInterval,
         setResume: (@escaping (Result<T, Error>) -> Void) -> Void
     ) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            var resumed = false
-            let gate = NSLock()
-            let resumeOnce: (Result<T, Error>) -> Void = { result in
-                gate.lock()
-                defer { gate.unlock() }
-                guard !resumed else { return }
-                resumed = true
-                continuation.resume(with: result)
+        let box = OneShotResumeBox<T>()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                var resumed = false
+                let gate = NSLock()
+                let resumeOnce: (Result<T, Error>) -> Void = { result in
+                    gate.lock()
+                    defer { gate.unlock() }
+                    guard !resumed else { return }
+                    resumed = true
+                    continuation.resume(with: result)
+                }
+                box.setResume(resumeOnce)
+                setResume(resumeOnce)
+                Task {
+                    try? await Task.sleep(for: .seconds(seconds))
+                    resumeOnce(.failure(SourceError.timeout))
+                }
             }
-            setResume(resumeOnce)
-            Task {
-                try? await Task.sleep(for: .seconds(seconds))
-                resumeOnce(.failure(SourceError.timeout))
-            }
+        } onCancel: {
+            box.cancel()
         }
     }
 
