@@ -306,6 +306,8 @@
 "downloads.resumeAll" = "Resume All";
 "downloads.retryAll" = "Retry All";
 "downloads.cancelAll" = "Cancel All";
+"downloads.deleteAll" = "Delete Cached Items";
+"downloads.deleteAllConfirm" = "Delete all cached songs?";
 "downloads.progressOf" = "%@ of %@";
 "downloads.inQueue" = "In Queue";
 "player.openNowPlaying" = "Now Playing";

@@ -222,6 +222,20 @@ public final class DownloadsStore {
         directory.appendingPathComponent(track.fileName)
     }
 
+    /// The saved file for a track, when it is on this device (1.0.77)
+    /// — the player's local-play check. Yingxia
+    /// `MusicDownloadLibrary.localSelection(for:)`
+    /// (`Sources/TVCore/MusicDownloads.swift:299-306`): the item
+    /// must be completed and the file must exist; a missing file
+    /// plays from the network again (`forgetMissing`, :157-162).
+    /// Nil when the track was never saved, or its file is gone.
+    public func localFileURL(for track: PlaylistTrack) -> URL? {
+        guard let saved = tracks.first(where: { $0.id == track.videoId }) else { return nil }
+        let url = fileURL(for: saved)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
     /// The file name a track id + source URL maps to: the id with
     /// every non-filename character replaced by `_`, plus the URL's
     /// extension (or `.m4a`). Pure, covered by tests.

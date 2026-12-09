@@ -5,14 +5,13 @@ import UIKit
 //
 // The downloaded tracks, from the downloads store (model layer).
 // Header (Yingxia `MusicDownloadsView.header`,
-// MusicDownloadsView.swift:134-160): a counts line ("%lld songs
-// · size", `.subheadline` monospacedDigit secondary). Yingxia's
-// header also carries Play / Shuffle / Delete Cached Items, which
-// are not here: the player has no local-file queue —
-// `playCurrent` resolves every queue track through the network —
-// so Play would stream the songs instead of playing the saved
-// files, and Delete All needs strings this file may not add (see
-// the handoff). The "Caching" section is here (1.0.76): Yingxia
+// `App/MusicDownloadsView.swift:133-160`): a counts line ("%lld
+// songs · size", `.subheadline` monospacedDigit secondary) with
+// Play / Shuffle / Delete Cached Items under it (1.0.77 — the
+// player now has a local-file queue: `playCurrent` plays a saved
+// song from its file, Yingxia `loadCurrent`,
+// `MusicPlaybackSession.swift:784-790`, so Play no longer streams
+// the songs). The "Caching" section is here (1.0.76): Yingxia
 // `MusicDownloadsView.list` (`MusicDownloadsView.swift:116-156`),
 // `MusicPendingActions` (`:666-727`) and `MusicPendingRow`
 // (`:730-855`) — one row per song on its way, with progress,
@@ -22,15 +21,13 @@ import UIKit
 // title, artist, activity mark, liked heart, duration; export
 // lives in the row's menu, with Like and View Artist ahead of it,
 // as in Yingxia's row menu. Swipe to delete. Tapping a row plays
-// the local file through `player.playLocalFile` — the whole list
-// as a queue has no port, for the same no-local-queue reason as
-// the missing Play button.
+// the whole saved table from that row, through
+// `player.playLocalTracks` — the queue, not a single file.
 
 struct MusicDownloadsView: View {
     @ObservedObject var downloadsStore: DownloadsStore
-    /// Held for the local-play handoff: once the player adds
-    /// `playLocalFile(url:track:)`, the row tap plays through it
-    /// instead of exporting. Not used yet — see the file header.
+    /// The player the rows play through (local queue, theme
+    /// accent) and the "Caching" section reads its queue from.
     let player: PlayerViewModel
     /// For the theme accent and the per-row liked check (1.0.40).
     @ObservedObject var viewModel: AlohaViewModel
@@ -44,6 +41,9 @@ struct MusicDownloadsView: View {
     /// Prepare failed — Yingxia reports it on `store.error`
     /// (`DownloadsView.swift:69`) instead of opening a blank sheet.
     @State private var showExportFailed = false
+    /// Delete All asks first (Yingxia `MusicDownloadsView`,
+    /// `App/MusicDownloadsView.swift:30-32`).
+    @State private var confirmsDeleteAll = false
 
     init(downloadsStore: DownloadsStore, player: PlayerViewModel, viewModel: AlohaViewModel) {
         self.downloadsStore = downloadsStore
@@ -131,17 +131,51 @@ struct MusicDownloadsView: View {
     var body: some View {
         List {
             Section {
-                Text(downloadsSubtitle)
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 20)
-                    // (1.0.47) The header row's own insets are 0
-                    // vertical (they must not add to the 20) and 16
-                    // horizontal, so it lines up with the 16-inset
-                    // track rows below it.
-                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(downloadsSubtitle)
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    // Play / Shuffle / Delete Cached Items (1.0.77)
+                    // — Yingxia `MusicDownloadsView.header`
+                    // (`App/MusicDownloadsView.swift:133-160`):
+                    // the counts line, then an HStack(spacing: 10)
+                    // of control buttons (`.fixedSize()`). Play is
+                    // prominent, tinted with the theme accent, as
+                    // on the collection header.
+                    HStack(spacing: 10) {
+                        Group {
+                            Button { playAll() } label: {
+                                ControlButtonLabel(title: L.string("collection.play"), systemImage: "play.fill")
+                            }
+                            .buttonStyle(GlassButtonStyle(prominent: true, tint: player.themeAccent))
+                            Button { playShuffled() } label: {
+                                ControlButtonLabel(title: L.string("collection.shuffle"), systemImage: "shuffle")
+                            }
+                            .buttonStyle(GlassButtonStyle())
+                        }
+                        .disabled(downloadsStore.tracks.isEmpty)
+                        // In plain sight rather than in the toolbar:
+                        // it also clears songs still on their way
+                        // (Yingxia `MusicDownloadsView.swift:153-156`).
+                        if !downloadsStore.tracks.isEmpty || !(player.downloadQueue?.pending.isEmpty ?? true) {
+                            Button { confirmsDeleteAll = true } label: {
+                                Label(L.string("downloads.deleteAll"), systemImage: "trash")
+                                    .labelStyle(.iconOnly)
+                            }
+                            .buttonStyle(GlassButtonStyle())
+                            .accessibilityLabel(L.string("downloads.deleteAll"))
+                        }
+                    }
+                    .fixedSize()
+                }
+                .padding(.bottom, 20)
+                // (1.0.47) The header row's own insets are 0
+                // vertical (they must not add to the 20) and 16
+                // horizontal, so it lines up with the 16-inset
+                // track rows below it.
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
             // The "Caching" section (1.0.76) — Yingxia
             // `MusicDownloadsView.list` (`App/MusicDownloadsView.swift:116-156`):
@@ -190,7 +224,7 @@ struct MusicDownloadsView: View {
                         // menu, as in Yingxia. (1.0.75: the art is the saved cover and the subtitle is
                         // artist · album, per Yingxia — the 1.0.40 note that "the downloaded file has no
                         // album" is gone with the model gap.)
-                        let playlistTrack = PlaylistTrack(videoId: track.id, title: track.title, artist: track.artist, durationSeconds: track.duration, coverURLString: track.coverURLString, album: track.album)
+                        let playlistTrack = playlistTrack(for: track)
                         let isCurrent = player.currentTrack?.videoId == track.id
                         HStack(spacing: 14) {
                             // Yingxia `MusicTrackRow`
@@ -272,10 +306,7 @@ struct MusicDownloadsView: View {
                             // (`MusicView.swift:526-545`): Favorite
                             // first, then Go to Artist, then
                             // Export. (Play Next / Add to Up Next
-                            // are not here: the player has no
-                            // local-file queue, so queueing a
-                            // downloaded track would stream it
-                            // instead of playing the saved file.)
+                            // are not ported yet.)
                             Button {
                                 Task { await viewModel.toggleLike(track: playlistTrack) }
                             } label: {
@@ -376,6 +407,12 @@ struct MusicDownloadsView: View {
         .alert(L.string("download.exportFailed"), isPresented: $showExportFailed) {
             Button(L.string("home.renameCancel"), role: .cancel) {}
         }
+        // Delete All asks first — Yingxia `MusicDownloadsView`
+        // (`App/MusicDownloadsView.swift:30-32`): "Delete all cached
+        // songs?" with a destructive "Delete Cached Items".
+        .confirmationDialog(L.string("downloads.deleteAllConfirm"), isPresented: $confirmsDeleteAll, titleVisibility: .visible) {
+            Button(L.string("downloads.deleteAll"), role: .destructive) { deleteAll() }
+        }
         // Yingxia's "Preparing to export…" card
         // (`DownloadsView.swift:116-128`): a dim over the page with
         // a small material card, spinner + title.
@@ -407,18 +444,62 @@ struct MusicDownloadsView: View {
         return parts.isEmpty ? L.string("player.unknownArtist") : parts.joined(separator: " · ")
     }
 
-    /// Play a downloaded file through the player (the row tap);
-    /// the export button stays on the share action.
+    /// The saved table as play tracks, in the store's order — the
+    /// queue the row tap and the header Play / Shuffle share
+    /// (Yingxia `MusicDownloadsView.list`,
+    /// `App/MusicDownloadsView.swift:88-91`: `tracks` in order,
+    /// `start: index`).
+    private var cachedTracks: [PlaylistTrack] {
+        downloadsStore.tracks.map { playlistTrack(for: $0) }
+    }
+
+    /// One saved song as a play track (1.0.75: cover + album ride
+    /// along so the mini bar / Now Playing get the cover).
+    private func playlistTrack(for track: DownloadedTrack) -> PlaylistTrack {
+        PlaylistTrack(videoId: track.id, title: track.title, artist: track.artist, durationSeconds: track.duration, coverURLString: track.coverURLString, album: track.album)
+    }
+
+    /// Play the whole cached table from the top — Yingxia header
+    /// (`App/MusicDownloadsView.swift:142-144`).
+    private func playAll() {
+        player.playLocalTracks(cachedTracks, at: 0)
+    }
+
+    /// Shuffle the whole cached table — Yingxia header
+    /// (`App/MusicDownloadsView.swift:146-148`).
+    private func playShuffled() {
+        player.playLocalTracksShuffled(cachedTracks)
+    }
+
+    /// Delete every cached song, saved or still on its way —
+    /// Yingxia (`App/MusicDownloadsView.swift:30-32`):
+    /// `library.remove(library.items.map(\.id))`. The queue's
+    /// `remove` cancels the transfer of a song still on its way
+    /// (1.0.76), as Yingxia's `remove` stops it
+    /// (`MusicDownloads.swift:130-134`).
+    private func deleteAll() {
+        for track in downloadsStore.tracks {
+            try? downloadsStore.delete(track)
+        }
+        if let queue = player.downloadQueue {
+            queue.remove(queue.pending.map(\.id))
+        }
+        downloadsStore.refresh()
+    }
+
+    /// Play the downloaded table from the tapped row — Yingxia
+    /// `MusicDownloadsView.list`
+    /// (`App/MusicDownloadsView.swift:88-91`):
+    /// `store.music.play(MusicQueue(tracks: tracks, start: index,
+    /// source: Self.title))`. Each song plays from its file
+    /// (`playCurrent`'s local branch); a file that went missing
+    /// since the list was read falls back to the network, as
+    /// Yingxia's `forgetMissing` describes
+    /// (`MusicDownloads.swift:157-162`).
     private func play(_ track: DownloadedTrack) {
-        let playlistTrack = PlaylistTrack(
-            videoId: track.id,
-            title: track.title,
-            artist: track.artist,
-            durationSeconds: track.duration,
-            coverURLString: track.coverURLString,
-            album: track.album
-        )
-        player.playLocalFile(url: downloadsStore.fileURL(for: track), track: playlistTrack)
+        let tracks = cachedTracks
+        guard let index = tracks.firstIndex(where: { $0.videoId == track.id }) else { return }
+        player.playLocalTracks(tracks, at: index)
     }
 
     /// Export a downloaded file (the share button): prepare a copy
