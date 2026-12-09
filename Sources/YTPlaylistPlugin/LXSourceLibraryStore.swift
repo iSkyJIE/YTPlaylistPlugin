@@ -13,8 +13,10 @@ import Combine
 //   its declared platforms — a script that cannot load is not
 //   saved. A failed import never leaves a half-added source.
 // - Management: enable / disable / move-to-top / delete / update
-//   from the origin URL. An update that downloads the same script
-//   again (same checksum) is a no-op.
+//   from the script's @updateUrl (else the import origin). An
+//   update that downloads the same version and bytes again is a
+//   no-op; a startup check and an "Update All" entry cover every
+//   source at once (see `checkForUpdates`).
 // - Playback: `providersAndRoutes()` builds one `LXMusicProvider`
 //   per enabled source plus its routes, in list order, to be
 //   appended after the subscription channels in the resolver.
@@ -44,12 +46,39 @@ enum LXImportError: Error {
     }
 }
 
+/// One source's outcome in an update check.
+private enum LXUpdateCheckOutcome: Sendable {
+    case updated
+    case upToDate
+    case failed
+}
+
+/// The outcome of one update check over the sources that have an
+/// update address (their script's @updateUrl, else their import
+/// origin). Sources with no update address are not counted — they
+/// cannot be updated, which is expected, not a failure.
+struct LXUpdateCheckResult: Equatable, Sendable {
+    var updated: Int = 0
+    var upToDate: Int = 0
+    var failed: Int = 0
+    var checkedAt: Date = Date()
+}
+
 @MainActor
 final class LXSourceLibraryStore: ObservableObject {
     /// Download timeout for an import from a URL.
     static let importTimeout: TimeInterval = 10
 
     @Published private(set) var sources: [LXSource] = []
+    /// The outcome of the last update check (startup or "Update
+    /// All"), so the settings page can keep failures visible.
+    @Published private(set) var lastCheckResult: LXUpdateCheckResult?
+
+    /// The check already running, if any: a second caller awaits
+    /// the same run instead of downloading everything twice.
+    private var updateCheckTask: Task<LXUpdateCheckResult, Never>?
+    /// Whether the once-per-launch startup check already ran.
+    private var didRunStartupUpdateCheck = false
 
     private let library: LXSourceLibrary
     private let runtime = JSCSourceRuntime()
@@ -57,11 +86,27 @@ final class LXSourceLibraryStore: ObservableObject {
 
     init(dataDirectory: URL) {
         self.library = LXSourceLibrary(directory: dataDirectory)
+        wireScriptLoader()
     }
 
     /// Test / preview entry point: an explicit directory.
     init(library: LXSourceLibrary) {
         self.library = library
+        wireScriptLoader()
+    }
+
+    /// Give the runtime a way to fetch a script on demand
+    /// (`musicUrl` reloads a missing session instead of failing):
+    /// the live record and its script, or nil when the source is
+    /// gone or disabled. Weak capture — the store owns the runtime.
+    private func wireScriptLoader() {
+        runtime.scriptLoader = { [weak self] id in
+            guard let self else { return nil }
+            guard let source = self.sources.first(where: { $0.id == id }),
+                  source.enabled,
+                  let script = await self.library.scriptText(id) else { return nil }
+            return (source, script)
+        }
     }
 
     // MARK: Refresh + session warm-up
@@ -71,20 +116,39 @@ final class LXSourceLibraryStore: ObservableObject {
     /// script fetches remote config that is gone, or it throws at
     /// load) is simply skipped for playback until the user updates
     /// it — the failure never blocks the other sources.
+    ///
+    /// Loads run in parallel: a sequential pass costs up to 20 s
+    /// per source (the `inited` wait), so 16 sources could keep
+    /// playback resolution waiting for minutes; in parallel the
+    /// whole warm-up costs roughly the slowest single load.
+    /// Declared-platform writes are applied afterwards, one by
+    /// one, so the metadata file is never written concurrently.
     func refresh() async {
         sources = await library.loadAll()
-        var changed = false
-        for source in sources where source.enabled {
-            guard let script = await library.scriptText(source.id) else { continue }
-            do {
-                let declared = try await runtime.load(source: source, script: script)
-                let encoded = encodeDeclared(declared)
-                if encoded != source.sources {
-                    _ = try await library.updateSources(id: source.id, sources: encoded)
-                    changed = true
+        let updates = await withTaskGroup(of: (String, [String: [String]])?.self) { group in
+            for source in sources where source.enabled {
+                group.addTask {
+                    guard let script = await self.library.scriptText(source.id) else { return nil }
+                    do {
+                        let declared = try await self.runtime.load(source: source, script: script)
+                        return (source.id, self.encodeDeclared(declared))
+                    } catch {
+                        return nil
+                    }
                 }
-            } catch {
-                continue
+            }
+            var collected: [(String, [String: [String]])] = []
+            for await item in group {
+                if let item { collected.append(item) }
+            }
+            return collected
+        }
+        var changed = false
+        for (id, encoded) in updates {
+            guard let current = sources.first(where: { $0.id == id }),
+                  encoded != current.sources else { continue }
+            if (try? await library.updateSources(id: id, sources: encoded)) != nil {
+                changed = true
             }
         }
         if changed {
@@ -179,18 +243,34 @@ final class LXSourceLibraryStore: ObservableObject {
         sources = (try? await library.remove(id: source.id)) ?? sources
     }
 
-    /// Re-download a source from its origin URL and replace its
-    /// script. Returns false when the script is unchanged (same
-    /// checksum — no-op). Throws when the source has no origin,
-    /// the download fails, or the new script cannot load (the old
-    /// script stays on disk in that case).
+    /// Re-download a source from its update address — the
+    /// script's own @updateUrl first, else the URL it was
+    /// imported from — and replace its script when the download
+    /// is newer. Returns false when nothing changed (same version
+    /// and same checksum — no-op). Throws when the source has no
+    /// update address, the download fails, or the new script
+    /// cannot load (the old script stays on disk in that case).
+    /// A newer @version counts as an update even when the bytes
+    /// happen to match; the same version with different bytes
+    /// counts too (the author fixed something without bumping the
+    /// version).
     @discardableResult
     func update(_ source: LXSource) async throws -> Bool {
-        guard let origin = source.origin, !origin.isEmpty else {
+        let url = source.updateURL
+        guard !url.isEmpty else {
             throw LXImportError.noOrigin
         }
-        let text = try await downloadScript(from: origin)
-        if lxChecksum(Data(text.utf8)) == source.checksum {
+        let text = try await downloadScript(from: url)
+        let newInfo = LXSourceInfo.parseHeader(script: text)
+        let newChecksum = lxChecksum(Data(text.utf8))
+        guard LXSourceInfo.isUpdate(
+            newVersion: newInfo.version, newChecksum: newChecksum,
+            oldVersion: source.info.version, oldChecksum: source.checksum
+        ) else {
+            // Checked, nothing new: record the check so the
+            // settings detail shows it.
+            _ = try? await library.recordUpdateCheck(id: source.id)
+            sources = await library.loadAll()
             return false
         }
         // Drop the old session first: the runtime reuses a live
@@ -202,10 +282,115 @@ final class LXSourceLibraryStore: ObservableObject {
             let declared = try await runtime.load(source: source, script: text)
             _ = try await library.update(id: source.id, script: text, sources: encodeDeclared(declared))
         } catch {
+            _ = try? await library.recordUpdateCheck(id: source.id)
             throw LXImportError.loadFailed
         }
         sources = await library.loadAll()
         return true
+    }
+
+    // MARK: Update checks
+
+    /// Check every source that has an update address for a newer
+    /// script, in parallel, and install the updates found. A
+    /// second caller while a check is running awaits the same
+    /// run. The outcome is kept in `lastCheckResult` so the
+    /// settings page can show failures; it is also returned for
+    /// the "Update All" status line.
+    @discardableResult
+    func checkForUpdates() async -> LXUpdateCheckResult {
+        if let task = updateCheckTask {
+            return await task.value
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return LXUpdateCheckResult() }
+            let result = await self.runUpdateCheck()
+            self.lastCheckResult = result
+            return result
+        }
+        updateCheckTask = task
+        let result = await task.value
+        updateCheckTask = nil
+        return result
+    }
+
+    /// Manual "Update All" from the settings page: always runs a
+    /// full check (the once-per-launch guard does not apply).
+    @discardableResult
+    func updateAll() async -> LXUpdateCheckResult {
+        await checkForUpdates()
+    }
+
+    /// The once-per-launch background update check, called after
+    /// `refresh()` at startup. Later calls are no-ops — the user
+    /// can always run "Update All" from settings.
+    func startupUpdateCheck() async {
+        guard !didRunStartupUpdateCheck else { return }
+        didRunStartupUpdateCheck = true
+        _ = await checkForUpdates()
+    }
+
+    /// One check pass: download every candidate in parallel,
+    /// install the newer scripts, record every check. Downloads
+    /// are the only parallel part — a script is installed (and
+    /// its session reloaded) by the task that downloaded it, and
+    /// the library actor serializes the metadata writes.
+    private func runUpdateCheck() async -> LXUpdateCheckResult {
+        let all = await library.loadAll()
+        let candidates = all.filter { !$0.updateURL.isEmpty }
+        let outcomes = await withTaskGroup(of: LXUpdateCheckOutcome.self) { group in
+            for source in candidates {
+                group.addTask {
+                    await self.checkOne(source)
+                }
+            }
+            var collected: [LXUpdateCheckOutcome] = []
+            for await outcome in group {
+                collected.append(outcome)
+            }
+            return collected
+        }
+        var result = LXUpdateCheckResult(checkedAt: Date())
+        for outcome in outcomes {
+            switch outcome {
+            case .updated: result.updated += 1
+            case .upToDate: result.upToDate += 1
+            case .failed: result.failed += 1
+            }
+        }
+        sources = await library.loadAll()
+        return result
+    }
+
+    /// Download one source and install it when it is newer.
+    /// Every outcome records the check time on the record, so the
+    /// settings detail shows when each source was last checked.
+    private func checkOne(_ source: LXSource) async -> LXUpdateCheckOutcome {
+        let text: String
+        do {
+            text = try await downloadScript(from: source.updateURL)
+        } catch {
+            _ = try? await library.recordUpdateCheck(id: source.id)
+            return .failed
+        }
+        let newInfo = LXSourceInfo.parseHeader(script: text)
+        let newChecksum = lxChecksum(Data(text.utf8))
+        guard LXSourceInfo.isUpdate(
+            newVersion: newInfo.version, newChecksum: newChecksum,
+            oldVersion: source.info.version, oldChecksum: source.checksum
+        ) else {
+            _ = try? await library.recordUpdateCheck(id: source.id)
+            return .upToDate
+        }
+        runtime.drop(sourceID: source.id)
+        do {
+            let declared = try await runtime.load(source: source, script: text)
+            _ = try await library.update(id: source.id, script: text, sources: encodeDeclared(declared))
+            return .updated
+        } catch {
+            _ = try? await library.recordUpdateCheck(id: source.id)
+            return .failed
+        }
     }
 
     // MARK: Playback wiring

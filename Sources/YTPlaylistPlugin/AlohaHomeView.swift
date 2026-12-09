@@ -209,8 +209,13 @@ final class AlohaViewModel: ObservableObject {
         // bundled snapshot covers the offline case).
         Task { await subscription.refresh() }
         // Warm the LX source sessions in the background, so imported
-        // sources can resolve from the first track.
-        Task { await lxSources.refresh() }
+        // sources can resolve from the first track — then check
+        // once for script updates, also in the background (the
+        // check downloads; it never blocks this init or playback).
+        Task {
+            await lxSources.refresh()
+            await lxSources.startupUpdateCheck()
+        }
     }
 
     func reload() async {

@@ -12,7 +12,8 @@ import Security
 // see is the fresh-written prelude in `LXHostAPI.swift`; this file
 // is the native half: one `JSContext` per loaded script, the
 // `__host` bridge (HTTP / crypto / timers), and the session
-// lifetime rules (max 3 sessions LRU, 20 s load, 7.5 s lookup).
+// lifetime rules (no session cap — every imported source stays
+// live, Jack's rule 2026-12-09; 20 s load, 7.5 s lookup).
 //
 // Threading: a `JSContext` is not thread-safe, so each session owns
 // a serial queue and every evaluation happens on it. A runaway
@@ -54,7 +55,6 @@ final class JSCSourceSession {
     /// taken briefly and never while calling back into JS.
     private let stateLock = NSLock()
     private var _invalid = false
-    private var _lastUsed = Date()
     private var _declared: [LXSourceKey: [LXQuality]] = [:]
     private var _initedResume: ((Result<[String: Any], Error>) -> Void)?
     private var _httpRequests: [String: HTTPRequestState] = [:]
@@ -93,16 +93,6 @@ final class JSCSourceSession {
         self.queue = DispatchQueue(label: "com.aloha.lx.\(sourceID)")
         self.context = JSContext()!
         setupContext()
-    }
-
-    func touch() {
-        stateLock.lock(); defer { stateLock.unlock() }
-        _lastUsed = Date()
-    }
-
-    func lastUsed() -> Date {
-        stateLock.lock(); defer { stateLock.unlock() }
-        return _lastUsed
     }
 
     func setDeclared(_ declared: [LXSourceKey: [LXQuality]]) {
@@ -521,13 +511,14 @@ final class JSCSourceSession {
 
 // MARK: - Runtime (session cache + load / lookup)
 
-/// Loads LX source scripts and answers `musicUrl` lookups. At most
-/// 3 sessions live at once (Yingxia's limit); the least recently
-/// used is dropped when a fourth loads. A session that times out is
-/// dropped too — the next call starts it fresh.
+/// Loads LX source scripts and answers `musicUrl` lookups. There
+/// is no session cap: every imported source keeps a live session
+/// (Jack's rule 2026-12-09 — "imported how many, usable how many";
+/// Yingxia caps at 3, this plugin deliberately does not). A
+/// session that fails to load is dropped — the next call starts
+/// it fresh.
 @MainActor
 final class JSCSourceRuntime {
-    static let maxSessions = 3
     /// How long `load` waits for the script's `inited`.
     static let loadTimeout: TimeInterval = 20
     /// How long one `musicUrl` lookup may take.
@@ -535,16 +526,53 @@ final class JSCSourceRuntime {
 
     private let httpSession = URLSession(configuration: .ephemeral)
     private var sessions: [String: JSCSourceSession] = [:]
+    /// Loads already running for a source id. Two callers asking
+    /// for the same cold source share one load instead of each
+    /// building a session and racing to store it — the second
+    /// would otherwise see a live-but-uninited session and read
+    /// its (still empty) declared platforms.
+    private var loadingTasks: [String: Task<[LXSourceKey: [LXQuality]], Error>] = [:]
+
+    /// Fetches a source's script text on demand (set by the source
+    /// store, which owns the library): given a source id, the live
+    /// record and its script, or nil when the source is gone or
+    /// disabled. Used by `musicUrl` to reload a missing session
+    /// instead of failing with `.noChannels`.
+    var scriptLoader: (@MainActor (String) async -> (LXSource, String)?)?
 
     /// Load a source script: evaluate the prelude (once, at
     /// session creation) + the script, then wait for its `inited`.
     /// Returns the platforms/qualities the script declared. A
-    /// loaded session is reused; a dead one is rebuilt.
+    /// loaded session is reused; a dead one is rebuilt. Two
+    /// concurrent loads of the same source share one task (see
+    /// `loadingTasks`).
     func load(source: LXSource, script: String) async throws -> [LXSourceKey: [LXQuality]] {
         if let session = sessions[source.id], !session.invalid {
-            session.touch()
             return session.declared
         }
+        if let inFlight = loadingTasks[source.id] {
+            return try await inFlight.value
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { throw SourceError.noChannels }
+            return try await self.loadFresh(source: source, script: script)
+        }
+        loadingTasks[source.id] = task
+        do {
+            let declared = try await task.value
+            loadingTasks.removeValue(forKey: source.id)
+            return declared
+        } catch {
+            loadingTasks.removeValue(forKey: source.id)
+            throw error
+        }
+    }
+
+    /// The actual load, run once per source id (see `load`):
+    /// build the session, evaluate prelude + script, wait for its
+    /// `inited`. A failure invalidates the session and removes it,
+    /// so the next call starts fresh.
+    private func loadFresh(source: LXSource, script: String) async throws -> [LXSourceKey: [LXQuality]] {
         let session = JSCSourceSession(
             sourceID: source.id, script: script, info: source.info, httpSession: httpSession)
         guard session.preludeOK else {
@@ -552,7 +580,6 @@ final class JSCSourceRuntime {
             throw SourceError.invalidResponse("LX source: host API failed to load")
         }
         sessions[source.id] = session
-        evictExcess()
         // `lx.currentScriptInfo` (with the exact script text — some
         // scripts MD5 it) goes in before the script evaluates.
         let infoJSON = scriptInfoJSON(source: source, script: script)
@@ -562,7 +589,6 @@ final class JSCSourceRuntime {
             let payload = try await waitForInited(session: session)
             let declared = Self.declaredSources(from: payload)
             session.setDeclared(declared)
-            session.touch()
             return declared
         } catch {
             session.invalidate()
@@ -583,10 +609,18 @@ final class JSCSourceRuntime {
         quality: LXQuality,
         musicInfo: [String: Any]
     ) async throws -> String {
+        // A missing session is reloaded on demand instead of
+        // failing with `.noChannels`: a source can lose its
+        // session (a failed load at startup, dropped after an
+        // update) while its routes are still listed. The load
+        // runs BEFORE the lookup clock below starts — inside the
+        // 7.5 s window it would eat the lookup's budget and the
+        // first call for a cold source would always time out.
+        // The load itself is bounded by `loadTimeout`.
+        try await ensureLoaded(source: source)
         guard let session = sessions[source.id], !session.invalid else {
             throw SourceError.noChannels
         }
-        session.touch()
         let payload: [String: Any] = [
             "source": key.rawValue,
             "quality": quality.rawValue,
@@ -621,6 +655,26 @@ final class JSCSourceRuntime {
         return url
     }
 
+    /// Make sure a live session exists for a source, loading its
+    /// script on demand through `scriptLoader`. Throws
+    /// `.noChannels` when there is no loader, the script is gone
+    /// or disabled, or the load fails — the resolver then moves
+    /// on to the next route.
+    private func ensureLoaded(source: LXSource) async throws {
+        if let session = sessions[source.id], !session.invalid {
+            return
+        }
+        guard let loader = scriptLoader,
+              let (fresh, script) = await loader(source.id) else {
+            throw SourceError.noChannels
+        }
+        do {
+            _ = try await load(source: fresh, script: script)
+        } catch {
+            throw SourceError.noChannels
+        }
+    }
+
     /// Drop a source's session (after an update, a delete, or a
     /// timeout — the next call starts it fresh).
     func drop(sourceID: String) {
@@ -629,14 +683,6 @@ final class JSCSourceRuntime {
     }
 
     // MARK: Private
-
-    private func evictExcess() {
-        while sessions.count > Self.maxSessions {
-            guard let oldest = sessions.values.min(by: { $0.lastUsed() < $1.lastUsed() }) else { return }
-            oldest.invalidate()
-            sessions.removeValue(forKey: oldest.sourceID)
-        }
-    }
 
     private func waitForInited(session: JSCSourceSession) async throws -> [String: Any] {
         try await withTimeout(seconds: Self.loadTimeout) { resume in

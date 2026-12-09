@@ -112,6 +112,12 @@
 "lx.import.noOrigin" = "这个源没有下载地址，不能更新。";
 "lx.update.done" = "已更新“%@”。";
 "lx.update.unchanged" = "“%@”已是最新。";
+"lx.updateAll" = "全部更新";
+"lx.updateAll.checking" = "正在检查更新…";
+"lx.updateAll.done" = "已更新 %d 个，%d 个已是最新。";
+"lx.updateAll.someFailed" = "已更新 %d 个，%d 个失败。";
+"lx.updateAll.upToDate" = "全部音源已是最新。";
+"lx.lastUpdated" = "上次更新 %@";
 
 
 /* Phase 3 (1.0.7): 发现 / 收藏 / 喜好 / Apple 元数据 */

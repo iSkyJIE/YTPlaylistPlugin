@@ -214,4 +214,90 @@ final class LXSourceTests: XCTestCase {
         XCTAssertNotEqual(a, lxChecksum(Data("hello!".utf8)))
         XCTAssertEqual(a.count, 16)
     }
+
+    // MARK: @updateUrl + version comparison (1.0.63)
+
+    func testParseHeaderUpdateURL() {
+        let info = LXSourceInfo.parseHeader(script: """
+            /**
+             * @name Test Source
+             * @version 1.2.3
+             * @updateUrl https://example.com/source.js
+             */
+            lx.send('inited', {});
+            """)
+        XCTAssertEqual(info.updateURL, "https://example.com/source.js")
+        // Missing @updateUrl decodes as empty, not nil.
+        let noURL = LXSourceInfo.parseHeader(script: Self.script)
+        XCTAssertEqual(noURL.updateURL, "")
+    }
+
+    func testIsNewerVersion() {
+        XCTAssertTrue(LXSourceInfo.isNewerVersion("1.10", than: "1.9"))
+        XCTAssertTrue(LXSourceInfo.isNewerVersion("2.0", than: "1.9.9"))
+        XCTAssertTrue(LXSourceInfo.isNewerVersion("1.2.1", than: "1.2"))
+        XCTAssertTrue(LXSourceInfo.isNewerVersion("1.0", than: ""))
+        XCTAssertTrue(LXSourceInfo.isNewerVersion("v1.2", than: "1.1"))
+        XCTAssertFalse(LXSourceInfo.isNewerVersion("1.2", than: "1.2.0"))
+        XCTAssertFalse(LXSourceInfo.isNewerVersion("1.2.0", than: "1.2"))
+        XCTAssertFalse(LXSourceInfo.isNewerVersion("1.9", than: "1.10"))
+        XCTAssertFalse(LXSourceInfo.isNewerVersion("", than: ""))
+        XCTAssertFalse(LXSourceInfo.isNewerVersion("", than: "1.0"))
+    }
+
+    func testIsUpdate() {
+        // Newer version counts even with identical bytes.
+        XCTAssertTrue(LXSourceInfo.isUpdate(
+            newVersion: "1.1", newChecksum: "aa",
+            oldVersion: "1.0", oldChecksum: "aa"))
+        // Same version with different bytes counts (unbumped fix).
+        XCTAssertTrue(LXSourceInfo.isUpdate(
+            newVersion: "1.0", newChecksum: "bb",
+            oldVersion: "1.0", oldChecksum: "aa"))
+        // Same version, same bytes: no-op.
+        XCTAssertFalse(LXSourceInfo.isUpdate(
+            newVersion: "1.0", newChecksum: "aa",
+            oldVersion: "1.0", oldChecksum: "aa"))
+        // Older version, same bytes: no-op.
+        XCTAssertFalse(LXSourceInfo.isUpdate(
+            newVersion: "0.9", newChecksum: "aa",
+            oldVersion: "1.0", oldChecksum: "aa"))
+    }
+
+    func testLXSourceUpdateURLPrecedence() {
+        let withHeader = LXSource(
+            id: "1",
+            info: LXSourceInfo(name: "S", updateURL: "https://example.com/new.js"),
+            origin: "https://example.com/old.js")
+        XCTAssertEqual(withHeader.updateURL, "https://example.com/new.js")
+        let originOnly = LXSource(
+            id: "2",
+            info: LXSourceInfo(name: "S"),
+            origin: "https://example.com/old.js")
+        XCTAssertEqual(originOnly.updateURL, "https://example.com/old.js")
+        let neither = LXSource(id: "3", info: LXSourceInfo(name: "S"))
+        XCTAssertEqual(neither.updateURL, "")
+    }
+
+    func testLXSourceDecodesRecordsWrittenBefore1063() throws {
+        // Records written before 1.0.63 have no updatedAt /
+        // lastCheckedAt keys, and their info has no updateURL —
+        // they must still decode, with the new fields nil/empty.
+        let json = """
+            {"id":"1","info":{"name":"S","description":"","version":"1.0","author":"","homepage":""},"sources":{},"origin":null,"enabled":true,"added":1796828400,"checksum":"abc"}
+            """
+        let decoded = try JSONDecoder().decode(LXSource.self, from: Data(json.utf8))
+        XCTAssertNil(decoded.updatedAt)
+        XCTAssertNil(decoded.lastCheckedAt)
+        XCTAssertEqual(decoded.updateURL, "")
+        // And a round-trip keeps the new fields.
+        let stamped = LXSource(
+            id: "1", info: LXSourceInfo(name: "S"),
+            updatedAt: Date(timeIntervalSince1970: 1796828400),
+            lastCheckedAt: Date(timeIntervalSince1970: 1796828500))
+        let data = try JSONEncoder().encode(stamped)
+        let back = try JSONDecoder().decode(LXSource.self, from: data)
+        XCTAssertEqual(back.updatedAt, stamped.updatedAt)
+        XCTAssertEqual(back.lastCheckedAt, stamped.lastCheckedAt)
+    }
 }

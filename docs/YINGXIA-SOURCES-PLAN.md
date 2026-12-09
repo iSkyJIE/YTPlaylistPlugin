@@ -270,8 +270,8 @@ protocol MusicCatalogSource: Sendable {
 
 - `MusicLXSourcesSection`（设置页内一个 Section）：源列表每行
   Toggle（开关）+ 名称 + 详情（版本 · 覆盖平台）+ 删除按钮；长按菜单：
-  置顶（Move to Top，从下一首起优先问）、更新（仅有 origin 时）、删除。
-  底部：地址输入框 + 添加按钮 + “Add from File…” + 状态信息；
+  置顶（Move to Top，从下一首起优先问）、更新（有 @updateUrl 或 origin 时）、删除。
+  底部：地址输入框 + 添加按钮 + “Add from File…” + “全部更新” + 状态信息；
   footer 文案注明“Yingxia 自带 0 个源，只加你信任的脚本”。
 - 搜索页（`MusicSearchModel`）：防抖、随到随展示、各平台失败单独标
   （一个平台挂了 ≠ 搜索失败）、`directHit` 直接播。
@@ -297,6 +297,7 @@ protocol MusicCatalogSource: Sendable {
  * @version    版本（≤36 字）
  * @author     作者（≤56 字）
  * @homepage   主页（≤1024 字）
+ * @updateUrl  新版脚本地址（≤1024 字；1.0.63 起解析，更新时优先于导入 origin）
  */
 ```
 
@@ -595,7 +596,9 @@ LX 源脚本真实解析（需 Jack 提供或公开社区源脚本——仓库�
    与健康状态，让用户自己判断。
 3. **脚本安全**：第三方脚本在插件进程内跑 JSC。红线：只跑用户明确导入的脚本；
    `console` 静默；不暴露文件系统；网络全部经宿主 `URLSession` 代理；
-   脚本 ≤9MB；超时硬切。LX 源更新只从用户填的 origin 拉取。
+   脚本 ≤9MB；超时硬切。LX 源更新从脚本自己的 @updateUrl 拉取（没有时
+   用导入 origin；两个都没有的源不能更新）。更新判定是“新 @version 或
+   同版本不同字节”。
 4. **咪咕签名常量**：`signing` / `deviceID` 是 Yingxia 源码中公开的 Android
    客户端常量（非我方密钥），照抄属于复用公开的客户端指纹；若咪咕轮换常量，
    搜索即失效，需跟进。

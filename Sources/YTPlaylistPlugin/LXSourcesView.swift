@@ -55,6 +55,10 @@ struct LXSourcesSection: View {
                 isShowingFileImporter = true
             }
             .disabled(isBusy)
+            Button(L.string("lx.updateAll")) {
+                Task { await updateAll() }
+            }
+            .disabled(isBusy)
             if let statusMessage {
                 Text(statusMessage)
                     .font(.caption)
@@ -62,6 +66,12 @@ struct LXSourcesSection: View {
                     // (1.0/0.76/0.30, `ThemeRegions.standardDecor[3]`)
                     // for a failed message.
                     .foregroundStyle(statusFailed ? Color(red: 1.0, green: 0.76, blue: 0.30) : .secondary)
+            } else if let summary = store.lastCheckResult, summary.failed > 0 {
+                // The background startup check found failures: keep
+                // them visible here until the user runs an update.
+                Text(String(format: L.string("lx.updateAll.someFailed"), summary.updated, summary.failed))
+                    .font(.caption)
+                    .foregroundStyle(Color(red: 1.0, green: 0.76, blue: 0.30))
             }
         } header: {
             Text(L.string("lx.title109"))
@@ -131,7 +141,7 @@ struct LXSourcesSection: View {
                     Label(L.string("lx.moveToTop"), systemImage: "pin")
                 }
             }
-            if source.origin != nil {
+            if !source.updateURL.isEmpty {
                 Button {
                     Task { await update(source) }
                 } label: {
@@ -149,6 +159,9 @@ struct LXSourcesSection: View {
     /// "1.2.3 · QQ音乐, 咪咕音乐, 酷我音乐" (Yingxia
     /// `MusicLXSourcesModel.detail`, `MusicPlayerViews.swift:872-874`): version plus the
     /// platforms, each part dropped when empty. No "not loaded" — Yingxia has none.
+    /// The last-update time is appended when the source was ever
+    /// updated (Jack's requirement 1.0.63 — Yingxia's detail is
+    /// version + platforms only).
     private func sourceDetail(_ source: LXSource) -> String {
         var parts: [String] = []
         if !source.info.version.isEmpty {
@@ -157,6 +170,10 @@ struct LXSourcesSection: View {
         let platforms = source.platforms.map { L.platformName($0) }.joined(separator: ", ")
         if !platforms.isEmpty {
             parts.append(platforms)
+        }
+        if let updatedAt = source.updatedAt {
+            parts.append(String(format: L.string("lx.lastUpdated"),
+                                 DateFormatter.localizedString(from: updatedAt, dateStyle: .short, timeStyle: .short)))
         }
         return parts.joined(separator: " · ")
     }
@@ -225,6 +242,27 @@ struct LXSourcesSection: View {
         } catch {
             statusMessage = L.string("lx.import.loadFailed")
             statusFailed = true
+        }
+    }
+
+    /// "Update All": check every source with an update address
+    /// and report the counts in the status line (failures amber,
+    /// like a single failed update).
+    private func updateAll() async {
+        isBusy = true
+        statusMessage = L.string("lx.updateAll.checking")
+        statusFailed = false
+        defer { isBusy = false }
+        let result = await store.updateAll()
+        if result.failed > 0 {
+            statusMessage = String(format: L.string("lx.updateAll.someFailed"), result.updated, result.failed)
+            statusFailed = true
+        } else if result.updated > 0 {
+            statusMessage = String(format: L.string("lx.updateAll.done"), result.updated, result.upToDate)
+            statusFailed = false
+        } else {
+            statusMessage = L.string("lx.updateAll.upToDate")
+            statusFailed = false
         }
     }
 }
