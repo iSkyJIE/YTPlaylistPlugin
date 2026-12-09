@@ -5,21 +5,20 @@ import UniformTypeIdentifiers
 //
 // Lives inside the settings page: one row per imported `.ext`
 // extension script (toggle + name + version/summary + delete),
-// and four ways to add one - paste a URL, paste the script text,
-// pick an `.ext` file, or import the bundled iTunes preview
-// example with one tap.
+// and two ways to add one — paste a URL, or pick an `.ext`
+// file. (1.0.47: the paste-script sheet and the bundled
+// example-import button are deleted — Yingxia
+// `MusicExtensionsSection` adds by address or file only and
+// includes no example, `MusicPlayerViews.swift:1084-1138`.)
 //
 // Scripts are third-party code: the footer says so, and only
 // scripts the user explicitly adds here ever run (see
-// `ExtRuntime`). Nothing here ships with an extension enabled -
-// the plugin starts with zero, like Yingxia (the example is
-// offered, never pre-installed).
+// `ExtRuntime`). Nothing here ships with an extension enabled —
+// the plugin starts with zero, like Yingxia.
 
 struct ExtSourcesSection: View {
     @ObservedObject var store: ExtLibraryStore
     @State private var urlText = ""
-    @State private var isShowingPaste = false
-    @State private var pasteText = ""
     @State private var isShowingFileImporter = false
     @State private var isBusy = false
     @State private var statusMessage: String?
@@ -31,13 +30,6 @@ struct ExtSourcesSection: View {
         Section {
             ForEach(store.extensions) { ext in
                 extensionRow(ext)
-            }
-            .onDelete { offsets in
-                Task {
-                    for index in offsets {
-                        await store.remove(store.extensions[index])
-                    }
-                }
             }
             // Yingxia `MusicExtensionsSection` (`MusicPlayerViews.swift:1120-1129`): the
             // address field, the file button and the status message live in the same section
@@ -59,17 +51,8 @@ struct ExtSourcesSection: View {
                     .disabled(urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            Button(L.string("ext.addFromPaste")) {
-                pasteText = ""
-                isShowingPaste = true
-            }
-            .disabled(isBusy)
             Button(L.string("ext.addFromFile109")) {
                 isShowingFileImporter = true
-            }
-            .disabled(isBusy)
-            Button(L.string("ext.addExample")) {
-                Task { await addExample() }
             }
             .disabled(isBusy)
             if let statusMessage {
@@ -84,9 +67,6 @@ struct ExtSourcesSection: View {
             Text(L.string("ext.title"))
         } footer: {
             Text(L.string("ext.footer109"))
-        }
-        .sheet(isPresented: $isShowingPaste) {
-            pasteSheet
         }
         .fileImporter(
             isPresented: $isShowingFileImporter,
@@ -165,22 +145,6 @@ struct ExtSourcesSection: View {
         }
     }
 
-    private func addExample() async {
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            let added = try await store.importExample()
-            statusMessage = String(format: L.string("ext.import.added"), added.name)
-            statusFailed = false
-        } catch let error as ExtImportError {
-            statusMessage = L.string(error.localizationKey)
-            statusFailed = true
-        } catch {
-            statusMessage = L.string("ext.import.loadFailed")
-            statusFailed = true
-        }
-    }
-
     private func addFromFile(_ result: Result<[URL], Error>) async {
         guard let url = try? result.get().first else {
             statusMessage = L.string("ext.import.loadFailed")
@@ -206,53 +170,6 @@ struct ExtSourcesSection: View {
         } catch {
             statusMessage = L.string("ext.import.loadFailed")
             statusFailed = true
-        }
-    }
-
-    // MARK: Paste sheet
-
-    private var pasteSheet: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                TextEditor(text: $pasteText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .padding(4)
-                if let statusMessage {
-                    Text(statusMessage)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal)
-                }
-            }
-            .navigationTitle(L.string("ext.pasteTitle"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L.string("ext.cancel")) { isShowingPaste = false }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L.string("ext.add")) {
-                        Task {
-                            isBusy = true
-                            defer { isBusy = false }
-                            do {
-                                let added = try await store.importScript(pasteText)
-                                statusMessage = String(format: L.string("ext.import.added"), added.name)
-                                statusFailed = false
-                                isShowingPaste = false
-                            } catch let error as ExtImportError {
-                                statusMessage = L.string(error.localizationKey)
-                                statusFailed = true
-                            } catch {
-                                statusMessage = L.string("ext.import.loadFailed")
-                                statusFailed = true
-                            }
-                        }
-                    }
-                    .disabled(isBusy || pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
         }
     }
 }

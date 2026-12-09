@@ -98,6 +98,11 @@ struct AppleMusicAlbumView: View {
                     }
                 }
                 .padding(.bottom, 24)
+                // (1.0.47) The header row's own insets are 0
+                // vertical (they must not add to the 24) and 16
+                // horizontal, so it lines up with the 16-inset
+                // track rows below it.
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -176,6 +181,14 @@ struct AppleMusicAlbumView: View {
                         }
                         .padding(.vertical, 10)
                     }
+                    // (1.0.47) Yingxia's numbered-row rhythm
+                    // (`MusicView.swift:387,521`): 2pt between rows,
+                    // 10pt above and below, so number to number is
+                    // 10 + 2 + 10 = 22pt. A List stacks its rows at
+                    // 0, so each row takes 1pt of inset top and
+                    // bottom (10 + 1 + 1 + 10 = 22pt).
+                    // Leading/trailing 16 is `Layout.gutter`.
+                    .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
@@ -185,6 +198,13 @@ struct AppleMusicAlbumView: View {
         // (1.0.12): Yingxia's album page lays its header and
         // tracks straight on the page background.
         .listStyle(.plain)
+        // (1.0.47) Yingxia's sections sit 2pt apart
+        // (`MusicLayout.rowSpacing`, `MusicView.swift:387`).
+        // With the header's 24pt bottom padding, the 2pt section
+        // spacing and the first row's 1pt top inset, header to
+        // first numbered row is 24 + 2 + 1 + 10 = 37pt
+        // (Yingxia: 24 + 2 + 10 = 36pt).
+        .listSectionSpacing(2)
         .scrollContentBackground(.hidden)
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
         // The frame is Yingxia's `screenBackdrop` itself, which

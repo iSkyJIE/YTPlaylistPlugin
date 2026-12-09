@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import Foundation
+import GnoixPluginKit
 import MediaPlayer
 import SwiftUI
 import UIKit
@@ -1612,6 +1613,28 @@ public final class PlayerViewModel {
     /// is resolved.
     public var audioSourceLabel: String? {
         resolvedChannelLabel ?? resolvedMedia?.audio.label
+    }
+
+    /// The playing channel's credit line for the Now Playing status
+    /// row (Yingxia `MusicNowPlaying.source`,
+    /// `MusicPlayerViews.swift:178-182`: a channel that asks to be
+    /// named when its audio plays). The succeeded resolve attempt is
+    /// the channel now playing (see `ChannelsSheet`); its
+    /// subscription channel carries the credit, if any. nil when
+    /// nothing is resolved, the track failed, or the channel asks
+    /// for no credit — YouTube / Spotify tracks have no channel, so
+    /// they never show one, as in Yingxia.
+    public var currentChannelCredit: String? {
+        guard errorKey == nil else { return nil }
+        guard let attempt = channelAttempts.first(where: {
+            if case .succeeded = $0.outcome { return true }
+            return false
+        }),
+        let channel = subscription?.listing.channels.first(where: { $0.id == attempt.provider }) else {
+            return nil
+        }
+        let language = LanguageManager.isCurrentlyEnglish() ? "en" : "zh-Hans"
+        return channel.credit(languageCode: language)
     }
 
     /// Close it from the chevron button.

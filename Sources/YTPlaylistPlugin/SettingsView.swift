@@ -6,17 +6,26 @@ import GnoixPluginKit
 // Outer shell: NavigationStack, title "设置", .inline, "完成"
 // button top-right (dismiss). Sections in order:
 //   1. 音质 Picker (无损优先 / 仅无损 / 高 320 kbps / 标准
-//      128 kbps) + the full Yingxia footnote; lyrics + resume
-//      toggles sit in the same section.
+//      128 kbps) + the full Yingxia footnote (1.0.47: the
+//      lyrics + resume toggles that used to sit here are gone —
+//      Yingxia `MusicSettingsView` has no such toggles,
+//      `MusicPlayerViews.swift:595-600`).
 //   2. 播放器样式 Picker (标准 / 玻璃 / 录音室 / 黑胶); glass
 //      adds a light/dark tint slider (0–100%); footnote +
 //      Pro note (free tries left, one line per Pro style).
-//   3. 自动同步 interval (kept — the setting must not be lost).
+//   3. 自动同步 interval (kept — Yingxia has no such setting,
+//      but the plugin's saved YouTube/Spotify playlists
+//      re-fetch on it: `AlohaHomeView.autoSyncIfNeeded` reads
+//      `settingsStore.autoSyncInterval`, so the row must stay
+//      editable. Restored 1.0.47 after the audit deleted it on
+//      the mistaken claim that nothing read it.)
 //   4. 播放渠道: one Toggle per channel (name + subtitle);
 //      keyed channels get a TextField for the key as a
 //      separate row after the toggles (Yingxia); footer is
-//      the subscription file's notes (multiple paragraphs);
-//      "刷新订阅" is the last row.
+//      the subscription file's notes (multiple paragraphs).
+//      (1.0.47: the "刷新订阅" button is gone — Yingxia has
+//      no refresh button in settings, and the home view
+//      already refreshes the subscription on launch.)
 //   4b. 锁屏/车载歌词行 (Yingxia order: after channels).
 //   5. TTML 歌词: "在线 TTML 歌词" switch + "AMLL TTML DB
 //      地址" button (value "AMLL 官方服务" / "自定义镜像",
@@ -56,8 +65,6 @@ struct SettingsView: View {
     let player: PlayerViewModel?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
-    @State private var isRefreshingSubscription = false
-    @State private var subscriptionRefreshed: Date?
     @State private var isShowingTTMLMirrorEditor = false
 
     init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil) {
@@ -106,7 +113,12 @@ struct SettingsView: View {
                 playerStyleSection
                 colorThemeSection
                 autoSyncSection
-                channelsSection
+                // Yingxia `MusicSettingsView`
+                // (`MusicPlayerViews.swift:602`): the channels
+                // section only exists when there are channels.
+                if !subscription.listing.channels.isEmpty {
+                    channelsSection
+                }
                 lyricsInNowPlayingSection
                 ttmlSection
 
@@ -130,6 +142,14 @@ struct SettingsView: View {
 
     // MARK: - 1. Audio quality
 
+    /// Yingxia `MusicSettingsView`
+    /// (`MusicPlayerViews.swift:595-600`): the quality section
+    /// is the Picker plus the footnote only — no toggles.
+    /// (1.0.47: the "显示歌词" and "断点续播" toggles are
+    /// deleted. Yingxia has neither: lyrics are always loaded
+    /// and resume is automatic (`MusicRecovery`); both
+    /// settings default to on, so deleting the rows restores
+    /// Yingxia behaviour.)
     private var audioQualitySection: some View {
         Section {
             Picker(L.string("settings.audioQuality"), selection: $settingsStore.settings.audioQuality) {
@@ -137,10 +157,6 @@ struct SettingsView: View {
                     Text(audioQualityLabel(quality)).tag(quality)
                 }
             }
-            Toggle(L.string("settings.lyricsEnabled"), isOn: $settingsStore.settings.lyricsEnabled)
-                .tint(.green)
-            Toggle(L.string("settings.resumePlayback"), isOn: $settingsStore.settings.resumePlayback)
-                .tint(.green)
         } footer: {
             Text(L.string("settings.audioQualityNote109"))
         }
@@ -243,7 +259,15 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - 3. Auto-sync (kept)
+    // MARK: - 3. Auto-sync (kept, restored 1.0.47)
+    //
+    // Yingxia has no such setting. Kept because the plugin's
+    // saved YouTube/Spotify playlists re-fetch on it
+    // (`AlohaHomeView.autoSyncIfNeeded` reads
+    // `settingsStore.autoSyncInterval`): without this row the
+    // interval would be stuck at its last saved value with no
+    // way to change it. The 1.0.47 audit deleted it on the
+    // claim that nothing read it — that was wrong.
 
     private var autoSyncSection: some View {
         Section {
@@ -280,26 +304,6 @@ struct SettingsView: View {
                 )
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            }
-            Button {
-                Task {
-                    isRefreshingSubscription = true
-                    await subscription.refresh()
-                    isRefreshingSubscription = false
-                    subscriptionRefreshed = Date()
-                }
-            } label: {
-                if isRefreshingSubscription {
-                    ProgressView(L.string("settings.refreshingSubscription"))
-                } else {
-                    Text(L.string("settings.refreshSubscription"))
-                }
-            }
-            .disabled(isRefreshingSubscription)
-            if let refreshed = subscriptionRefreshed {
-                Text(String(format: L.string("settings.subscriptionRefreshed"), refreshed.formatted(date: .omitted, time: .shortened)))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             }
         } header: {
             Text(L.string("settings.sources"))
@@ -342,6 +346,15 @@ struct SettingsView: View {
 
     // MARK: - 5. TTML lyrics
 
+    /// "Official AMLL Service" / "Custom Mirror" (Yingxia
+    /// `MusicOnlineLyricsSection.source`,
+    /// `MusicOnlineLyricsSettings.swift:14-17`).
+    private var ttmlSource: String {
+        settingsStore.settings.ttmlMirrorURL == nil
+            ? L.string("settings.ttml.official")
+            : L.string("settings.ttml.custom")
+    }
+
     private var ttmlSection: some View {
         Section {
             Toggle(L.string("settings.ttml.enabled"), isOn: $settingsStore.settings.onlineTTMLLyrics)
@@ -352,12 +365,14 @@ struct SettingsView: View {
                 HStack {
                     Text(L.string("settings.ttml.address"))
                     Spacer()
-                    Text(settingsStore.settings.ttmlMirrorURL == nil
-                         ? L.string("settings.ttml.official")
-                         : L.string("settings.ttml.custom"))
+                    Text(ttmlSource)
                         .foregroundStyle(.secondary)
                 }
             }
+            // Yingxia `MusicOnlineLyricsSection`
+            // (`MusicOnlineLyricsSettings.swift:38-39`).
+            .accessibilityIdentifier("music.lyrics.address")
+            .accessibilityValue(ttmlSource)
             Link(L.string("settings.ttml.link"), destination: URL(string: "https://github.com/amll-dev/amll-ttml-db")!)
         } header: {
             Text(L.string("settings.ttml.title"))
@@ -404,7 +419,13 @@ struct TTMLMirrorEditorView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField(L.string("settings.ttml.mirrorPlaceholder"), text: $urlText)
+                    // Yingxia `MusicOnlineLyricsSettings.swift:91`:
+                    // the field's prompt IS its label, "Mirror
+                    // Address" — the key is Yingxia's zh-Hans
+                    // verbatim ("镜像地址"). (1.0.47: the audit left
+                    // this prompt empty; an unlabeled field is not
+                    // what Yingxia shows.)
+                    TextField(L.string("settings.ttml.mirrorAddress"), text: $urlText)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
