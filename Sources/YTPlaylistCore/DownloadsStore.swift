@@ -33,6 +33,16 @@ public struct DownloadedTrack: Identifiable, Codable, Equatable, Sendable {
     public var id: String
     public var title: String
     public var artist: String
+    /// The album the listing names, when it names one (sourced
+    /// tracks only) — `PlaylistTrack.album`. Added 1.0.75 so the
+    /// downloads row can show it in the subtitle, Yingxia
+    /// `MusicTrackRow` (`App/MusicView.swift:497-498`).
+    public var album: String?
+    /// The cover image URL the listing carries —
+    /// `PlaylistTrack.coverURLString`. Added 1.0.75 so the
+    /// downloads row can draw the 48pt cover, Yingxia
+    /// `MusicArtwork(url:size:)` (`App/MusicView.swift:491`).
+    public var coverURLString: String?
     public var fileName: String
     public var size: Int64
     public var date: Date
@@ -45,15 +55,26 @@ public struct DownloadedTrack: Identifiable, Codable, Equatable, Sendable {
         fileName: String,
         size: Int64,
         date: Date,
-        duration: Double? = nil
+        duration: Double? = nil,
+        album: String? = nil,
+        coverURLString: String? = nil
     ) {
         self.id = id
         self.title = title
         self.artist = artist
+        self.album = album
+        self.coverURLString = coverURLString
         self.fileName = fileName
         self.size = size
         self.date = date
         self.duration = duration
+    }
+
+    /// The cover URL, when the listing carried one — same shape
+    /// as `PlaylistTrack.coverURL`.
+    public var coverURL: URL? {
+        guard let coverURLString else { return nil }
+        return URL(string: coverURLString)
     }
 
     /// Display artist, nil when the stored artist is blank (a
@@ -171,7 +192,9 @@ public final class DownloadsStore {
             fileName: fileName,
             size: Int64(data.count),
             date: Date(),
-            duration: track.durationSeconds
+            duration: track.durationSeconds,
+            album: track.album,
+            coverURLString: track.coverURLString
         )
         var index = loadIndex()
         index.tracks.removeAll { $0.fileName == fileName || $0.id == saved.id }
