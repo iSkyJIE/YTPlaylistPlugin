@@ -25,7 +25,6 @@ struct MusicCollectionView: View {
     @State private var isLoading = false
     @State private var loadFailed = false
     @State private var apple: AppleMusicMetadata?
-    @State private var saveMessageKey: String?
     @State private var isDownloading = false
 
     /// The details line: subtitle · N songs · year · platform.
@@ -140,22 +139,14 @@ struct MusicCollectionView: View {
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
-                Button {
-                    Task { await saveToShelf() }
-                } label: {
-                    Label(L.string("search.savePlaylist"), systemImage: "plus")
-                        .font(.footnote)
-                }
-                .disabled(tracks.isEmpty)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                if let saveMessageKey {
-                    Text(L.string(saveMessageKey))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
+                // NO "+ 保存到收藏歌单" row (1.0.44): Yingxia's
+                // `MusicCollectionView` body (`MusicView.swift:871-895`)
+                // has header, loading spinner, error state, tracks and
+                // About — no save row. Saving a collection exists in
+                // Yingxia only behind a DEBUG flag (`qaMusicSaveCollection`,
+                // `MusicView.swift:921-924`). The collection can still be
+                // liked (heart) and its tracks downloaded (Download) — the
+                // row was invented UI with no Yingxia source, so it goes.
             }
             // (1.0.40) Rows sit on the theme canvas: the
             // background/separator modifiers live ON each
@@ -439,14 +430,6 @@ struct MusicCollectionView: View {
             if viewModel.player.currentTrack?.videoId == track.videoId {
                 viewModel.player.openMusicVideo()
             }
-        }
-    }
-
-    private func saveToShelf() async {
-        if await viewModel.saveSourcedPlaylist(title: collection.title, tracks: tracks) {
-            saveMessageKey = "search.saved"
-        } else {
-            saveMessageKey = "search.saveFailed"
         }
     }
 }

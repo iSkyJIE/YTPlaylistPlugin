@@ -89,7 +89,23 @@ struct LikedSongsView: View {
                         .buttonStyle(GlassButtonStyle())
                         .disabled(filteredTracks.isEmpty)
                     }
-                    .fixedSize()
+                    // NO `.fixedSize()` here (1.0.44): Yingxia's header
+                    // (`MusicLikedView.header`, `MusicView.swift:1079`)
+                    // has it, but Yingxia's page is a ScrollView +
+                    // LazyVStack — its row proposes the full page width,
+                    // so the buttons measure at their ideal width. This
+                    // page is a List: its row proposes an unspecified
+                    // width, and under `.fixedSize()` the Liquid Glass
+                    // buttons measured their labels at ~zero width — the
+                    // text wrapped one character per line and vanished,
+                    // leaving tall icon-only ovals whose heights scaled
+                    // with the label length (2/4/7 chars → ~57/97/150pt
+                    // on Jack's 1.0.43 screenshot). 1.0.41 had no
+                    // `.fixedSize()` and passed; the collection page's
+                    // identical buttons without it render correctly in
+                    // the same build. Without it the HStack takes its
+                    // ideal width from the row's finite proposal, as in
+                    // Yingxia's ScrollView.
                 }
                 // Yingxia's header carries `.padding(.bottom, 20)`
                 // before the first row.
