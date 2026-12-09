@@ -713,6 +713,30 @@ struct AlohaHomeView: View {
     /// lives on this page, so the submit travels down as a token
     /// instead of a push.
     @State private var searchSubmitToken = 0
+    /// The home section held at the top of the visible region by
+    /// `.scrollPosition` (1.0.61, Jack 2026-12-09 04:14 HST:
+    /// tapping a song in the home bottom Recently Played pushed
+    /// the content up ~115pt into blank and only a swipe brought
+    /// it back; 1.0.60's live size class did not fix it, and
+    /// 04:18 HST added that it happens on both screens).
+    /// Root cause, code-confirmed: the tap sets `currentTrack`
+    /// synchronously (`PlayerViewModel.playCurrent`), which makes
+    /// `resumablePoint` nil (it guards on `currentTrack == nil`)
+    /// and drops the Continue card — the first section in the
+    /// scrolling LazyVStack, ~95pt card + 20pt padding — out of
+    /// the flow while the ScrollView keeps its numeric offset, so
+    /// everything below jumps up ~115pt and the bottom goes
+    /// blank. Yingxia removes the card exactly the same way
+    /// (`MusicView.swift:355,372` at the official release
+    /// 36053c0) and has NO scroll compensation anywhere on the
+    /// music path, so this anchor is Jack's requirement, not
+    /// Yingxia's: it only holds the topmost visible section in
+    /// place when content above it changes, and changes nothing
+    /// shown. Any section below the card anchors the same
+    /// compensation; only the card itself cannot anchor, and the
+    /// card is only at the top when the user is at the top —
+    /// where tapping it is already fine (Jack 04:14 HST).
+    @State private var homeScrollSection: HomeSection?
     @State private var showSettings = false
     @State private var showImport = false
     /// The list being renamed (1.0.13): the alert edits its name.
@@ -793,6 +817,16 @@ struct AlohaHomeView: View {
                 .frame(maxWidth: 1240)
                 .frame(maxWidth: .infinity)
                     }
+                    // (1.0.61) Hold the topmost visible section in
+                    // place when content above it changes: without
+                    // this, the Continue card leaving the flow on
+                    // a song tap jumps the page up ~115pt (see
+                    // `homeScrollSection` above). The sections
+                    // carry their ids from the `ForEach(id: \.self)`
+                    // below, so the anchor is a section, never a
+                    // row. Not Yingxia's — Yingxia has no scroll
+                    // compensation on the music path (36053c0).
+                    .scrollPosition(id: $homeScrollSection)
                     // The theme canvas (1.0.35, Yingxia
                     // `screenBackdrop`): painted on the ScrollView
                     // itself, inside the navigation stack, so it shows.
@@ -805,6 +839,14 @@ struct AlohaHomeView: View {
                     // Searching: the search view, embedded — its
                     // own List carries the theme canvas.
                     MusicSearchView(viewModel: viewModel, query: $searchQuery, submitToken: $searchSubmitToken)
+                }
+            }
+            .onChange(of: searchQuery) { _, query in
+                // Entering search unmounts the home ScrollView:
+                // drop the scroll anchor so coming back starts at
+                // the top, exactly as before (1.0.61).
+                if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    homeScrollSection = nil
                 }
             }
             .navigationTitle(L.string("plugin.title"))
