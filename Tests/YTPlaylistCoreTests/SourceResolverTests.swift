@@ -1,6 +1,19 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import XCTest
 @testable import AlohaCore
+
+/// A URLProtocol that accepts any request and never answers: the
+/// hanging endpoint for the 1.0.70 cancellation tests.
+/// `stopLoading` is called when the task is cancelled.
+private final class HangingURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {}
+    override func stopLoading() {}
+}
 
 // The resolution chain: order, disabled skip, platform skip,
 // all-fail, and the per-service budgets. Fake providers never
@@ -296,6 +309,141 @@ final class SourceResolverTests: XCTestCase {
             XCTFail("wrong error type: \(error)")
         }
         XCTAssertLessThan(Date().timeIntervalSince(start), 5.0)
+    }
+
+    // MARK: - 1.0.70: cancelled continuations end the wave
+
+    /// One-shot box for `race` below. A nested type (a local type
+    /// cannot be declared in a generic function or in a closure in
+    /// a generic context).
+    private final class RaceBox<T>: @unchecked Sendable {
+        let gate = NSLock()
+        var done = false
+        let continuation: CheckedContinuation<Result<T, Error>?, Never>
+        init(_ continuation: CheckedContinuation<Result<T, Error>?, Never>) {
+            self.continuation = continuation
+        }
+        func resume(_ value: Result<T, Error>?) {
+            gate.lock()
+            guard !done else { gate.unlock(); return }
+            done = true
+            gate.unlock()
+            continuation.resume(returning: value)
+        }
+    }
+
+    /// Race an operation against a watchdog: the operation's
+    /// result, or nil when the watchdog fires first. The operation
+    /// runs in an unstructured task, so a hung operation is
+    /// abandoned (not waited for) when the watchdog wins — a
+    /// regression fails the test instead of hanging the runner.
+    private static func race<T>(
+        _ operation: @escaping @Sendable () async throws -> T,
+        timeout seconds: TimeInterval
+    ) async -> Result<T, Error>? {
+        await withCheckedContinuation { continuation in
+            let box = RaceBox<T>(continuation)
+            let opTask = Task {
+                let result: Result<T, Error>
+                do { result = .success(try await operation()) }
+                catch { result = .failure(error) }
+                box.resume(result)
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                box.resume(nil)
+                opTask.cancel()
+            }
+        }
+    }
+
+    func testFetchDataCancellationEndsPromptly() async {
+        // (1.0.70) fetchData must end when its task is cancelled:
+        // the old continuation never resumed, so a cancelled wave
+        // waited for the request's own timeout. The endpoint never
+        // answers; the fetch is cancelled after 0.3 s and must
+        // throw (the cancelled request) well within 2 s. The
+        // elapsed lower bound proves the endpoint really hung
+        // until the cancel — if it failed fast (protocol ignored),
+        // the fetch would throw before the cancel and the test
+        // fails here instead of passing vacuously.
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HangingURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let url = URL(string: "https://hang.local/slow")!
+        let start = Date()
+        let result = await Self.race({
+            let fetchTask = Task { try await session.fetchData(from: url) }
+            try? await Task.sleep(for: .milliseconds(300))
+            fetchTask.cancel()
+            return try await fetchTask.value
+        }, timeout: 2)
+        let elapsed = Date().timeIntervalSince(start)
+        guard let result else {
+            XCTFail("fetchData did not end within 2 s of cancellation")
+            return
+        }
+        XCTAssertGreaterThanOrEqual(elapsed, 0.25, "the endpoint answered before the cancel — the hanging endpoint is broken")
+        XCTAssertLessThan(elapsed, 2.0)
+        if case .success = result {
+            XCTFail("the hanging endpoint answered — the test endpoint is broken")
+        }
+    }
+
+    func testWaveExitsPromptlyAfterWinDespiteHangingFetch() async throws {
+        // (1.0.70) The 1.0.68 regression: a fast channel wins at
+        // 0.05 s, but a hanging route (a fetch that never answers
+        // — the shape of a cold LX load or a stuck channel) held
+        // the wave open until its own timeout (7.5 s / 20 s)
+        // because the continuation never resumed on cancel, so
+        // every song waited for the slowest route and a cold LX
+        // source timed the whole selection out. With the fix the
+        // losers end at once and the selection returns in well
+        // under 1 s.
+        final class HangingFetchProvider: MusicStreamProvider, @unchecked Sendable {
+            let id: String
+            let platforms: Set<MusicPlatform> = [.qq]
+            let session: URLSession
+            var entered = false
+            init(id: String, session: URLSession) {
+                self.id = id
+                self.session = session
+            }
+            func resolve(_ songID: String, platform: MusicPlatform, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
+                entered = true
+                _ = try await session.fetchData(from: URL(string: "https://hang.local/slow")!)
+                // Unreachable: the endpoint never answers.
+                throw SourceError.noResource
+            }
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HangingURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let hanging = HangingFetchProvider(id: "hang", session: session)
+        let resolver = SourceResolver(
+            providers: [
+                DelayedProvider(id: "fast", platforms: [.qq], delayNanoseconds: 50_000_000, result: .success(Self.stream("https://example.com/fast.mp3", provider: "fast"))),
+                hanging,
+            ],
+            order: [
+                MusicRoutes.Route(.qq, "fast"),
+                MusicRoutes.Route(.qq, "hang"),
+            ]
+        )
+        let start = Date()
+        let result = await Self.race(
+            { try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "") },
+            timeout: 2
+        )
+        guard let result else {
+            XCTFail("select did not return within 2 s after the fast win")
+            return
+        }
+        let stream = try result.get()
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/fast.mp3")
+        XCTAssertEqual(stream.upstream, "fast")
+        XCTAssertTrue(hanging.entered, "the hanging route was never asked")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.0)
     }
 
     func testCompanionFindsOtherPlatformID() async throws {
