@@ -35,6 +35,9 @@ struct MusicBrowseView: View {
                 .padding(.vertical, 12)
         }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
+        // The frame is Yingxia's `screenBackdrop` itself, which
+        // sizes the canvas to the whole page (1.0.37).
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("browse.title"))
         .navigationBarTitleDisplayMode(.inline)
@@ -230,6 +233,13 @@ struct MusicCollectionsPage: View {
                 .padding(.vertical, 12)
             }
         }
+        // The theme canvas (1.0.37, Yingxia `screenBackdrop`):
+        // this grid page never had one, so it showed no theme
+        // on device (Jack 2026-12-08 15:17 HST). The frame is
+        // Yingxia's `screenBackdrop` itself, which sizes the
+        // canvas to the whole page.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(shelfTitle(section.id))
         .navigationBarTitleDisplayMode(.inline)
     }

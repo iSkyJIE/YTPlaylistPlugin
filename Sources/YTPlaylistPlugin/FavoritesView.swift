@@ -149,9 +149,18 @@ struct FavoritesView: View {
                 }
             }
         }
-        // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
+        // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
+        // a plain List, so its rows stay transparent and the
+        // canvas shows — the default grouped List drew opaque
+        // section cards over it, and this page showed no theme
+        // on device (Jack 2026-12-08 15:17 HST). The frame is
+        // Yingxia's `screenBackdrop` itself, which sizes the
+        // canvas to the whole page.
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .listRowBackground(Color.clear)
         .navigationTitle(L.string("favorites.title"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
