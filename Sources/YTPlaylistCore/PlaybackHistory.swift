@@ -20,16 +20,33 @@ import Foundation
 // (within 1 s of its end) restarts from 0, and a track barely
 // started has no resume point.
 
-/// One history entry: the track, where it stopped, when it was
-/// last played.
+/// One history entry: a song played on its own, or an album or
+/// playlist played from its page (Yingxia `MusicHistoryEntry`,
+/// `Sources/TVCore/MusicQueue.swift:226-231`: both `track` and
+/// `collection` are optional; `id` is the collection's id when
+/// there is one, else the track's). (1.0.53) Files saved before
+/// 1.0.53 decode unchanged: `collection` is optional, so a saved
+/// file without the key reads as nil, and a track-only entry
+/// keeps its old shape.
 public struct PlaybackHistoryEntry: Codable, Sendable, Equatable {
-    public var track: PlaylistTrack
+    public var track: PlaylistTrack?
+    public var collection: MusicCollection?
     public var lastPositionSeconds: Double
     public var playedAt: Date
 
-    public init(track: PlaylistTrack, lastPositionSeconds: Double, playedAt: Date = Date()) {
+    /// The dedup key (Yingxia `MusicHistoryEntry.id`,
+    /// `MusicQueue.swift:230`): the collection's id, else the
+    /// track's key.
+    public var id: String {
+        if let collection { return collection.id }
+        if let track { return PlaybackHistoryStore.trackKey(track) }
+        return ""
+    }
+
+    public init(track: PlaylistTrack?, lastPositionSeconds: Double, collection: MusicCollection? = nil, playedAt: Date = Date()) {
         self.track = track
         self.lastPositionSeconds = lastPositionSeconds
+        self.collection = collection
         self.playedAt = playedAt
     }
 }
@@ -56,8 +73,14 @@ public struct PlaybackResumePoint: Codable, Sendable, Equatable {
     /// shuffling, the shuffled permutation when shuffling).
     public var order: [Int]
     public var source: String?
+    /// The album or playlist the queue plays (Yingxia
+    /// `MusicQueue.collection`, `MusicQueue.swift:11`), so a
+    /// resumed queue still records the collection — not the song
+    /// — in Recently Played. Absent in points saved before 1.0.53;
+    /// decodes as nil, so old saves load.
+    public var collection: MusicCollection?
 
-    public init(tracks: [PlaylistTrack], currentIndex: Int, position: Double, savedAt: Date = Date(), isShuffling: Bool = false, order: [Int]? = nil, source: String? = nil) {
+    public init(tracks: [PlaylistTrack], currentIndex: Int, position: Double, savedAt: Date = Date(), isShuffling: Bool = false, order: [Int]? = nil, source: String? = nil, collection: MusicCollection? = nil) {
         self.tracks = tracks
         self.currentIndex = tracks.isEmpty ? 0 : min(max(currentIndex, 0), tracks.count - 1)
         self.position = position
@@ -65,6 +88,7 @@ public struct PlaybackResumePoint: Codable, Sendable, Equatable {
         self.isShuffling = isShuffling
         self.order = order ?? Array(tracks.indices)
         self.source = source
+        self.collection = collection
     }
 
     public var currentTrack: PlaylistTrack? {
@@ -129,7 +153,7 @@ public actor PlaybackHistoryStore {
     /// barely started (`position <= 1`) has no resume point.
     public func resumePosition(for track: PlaylistTrack) -> Double? {
         let key = Self.trackKey(track)
-        guard let entry = load().entries.first(where: { Self.trackKey($0.track) == key }) else {
+        guard let entry = load().entries.first(where: { $0.track.map(Self.trackKey) == key }) else {
             return nil
         }
         let position = entry.lastPositionSeconds
@@ -145,9 +169,45 @@ public actor PlaybackHistoryStore {
     public func record(track: PlaylistTrack, position: Double) throws {
         var history = load()
         let key = Self.trackKey(track)
-        history.entries.removeAll { Self.trackKey($0.track) == key }
+        history.entries.removeAll { $0.track.map(Self.trackKey) == key }
         history.entries.insert(
             PlaybackHistoryEntry(track: track, lastPositionSeconds: max(0, position)),
+            at: 0)
+        history.entries = Array(history.entries.prefix(Self.maxEntries))
+        try save(history)
+    }
+
+    /// Record a song started playing on its own: it moves to the
+    /// top, once, keeping the position `record(track:position:)`
+    /// last saved for it (0 on first play) — Yingxia
+    /// `MusicLibrary.recordPlay(_ track:)`
+    /// (`MusicQueue.swift:266-268`). Called when the track starts
+    /// playing; the position itself is still only written by
+    /// `record(track:position:)` on pause, stop, or track change.
+    public func recordPlay(track: PlaylistTrack) throws {
+        var history = load()
+        let key = Self.trackKey(track)
+        let position = history.entries.first(where: { $0.track.map(Self.trackKey) == key })?.lastPositionSeconds ?? 0
+        history.entries.removeAll { $0.track.map(Self.trackKey) == key }
+        history.entries.insert(
+            PlaybackHistoryEntry(track: track, lastPositionSeconds: position),
+            at: 0)
+        history.entries = Array(history.entries.prefix(Self.maxEntries))
+        try save(history)
+    }
+
+    /// Record an album or playlist started playing: the album or
+    /// playlist moves to the top, once — Yingxia
+    /// `MusicLibrary.recordPlay(_ collection:)`
+    /// (`MusicQueue.swift:271-273`): \"A song of an album or
+    /// playlist started playing: the album or playlist moves to
+    /// the top.\" The collection is recorded instead of each song
+    /// (`MusicQueue.collection`, `MusicQueue.swift:11`).
+    public func record(collection: MusicCollection) throws {
+        var history = load()
+        history.entries.removeAll { $0.collection?.id == collection.id }
+        history.entries.insert(
+            PlaybackHistoryEntry(track: nil, lastPositionSeconds: 0, collection: collection),
             at: 0)
         history.entries = Array(history.entries.prefix(Self.maxEntries))
         try save(history)
