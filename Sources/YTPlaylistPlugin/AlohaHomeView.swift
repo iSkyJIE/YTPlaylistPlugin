@@ -1431,12 +1431,18 @@ struct AlohaHomeView: View {
                         }
                     }
                 } else if let track = entry.track {
-                    historyRow(track)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            viewModel.playHistoryEntry(entry)
-                        }
-                        .contextMenu {
+                    // Yingxia `MusicTrackRow` (`MusicView.swift:580-630`): the row IS a Button whose
+                    // action plays the track (`store.music.play(track)`, `:502`) — not a tap gesture
+                    // on a plain row. (1.0.56: the gesture form was the one deviation from Yingxia on
+                    // this tap path; Jack 2026-12-09 02:23 HST still saw a blank page on a song tap.)
+                    Button {
+                        viewModel.playHistoryEntry(entry)
+                    } label: {
+                        historyRow(track)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
                             TrackRowMenu(
                                 viewModel: viewModel,
                                 track: track,
@@ -1939,6 +1945,11 @@ private struct HistoryCollectionRow: View {
                 .foregroundStyle(.tertiary)
         }
         .padding(.vertical, 6)
+        // Yingxia `MusicCollectionRow` (`MusicView.swift:838-868`): the link label carries
+        // `.contentShape(Rectangle())`, so the whole row — including the Spacer gap — is the
+        // link's hit area. Without it only the text and the chevron respond (Jack 2026-12-09
+        // 02:23 HST: the blank middle of a collection row did not open it).
+        .contentShape(Rectangle())
     }
 
     static func detailsText(_ collection: MusicCollection) -> String {
@@ -2001,6 +2012,10 @@ private struct HistorySavedPlaylistRow: View {
                 .foregroundStyle(.tertiary)
         }
         .padding(.vertical, 6)
+        // Same as `HistoryCollectionRow` above (Yingxia `MusicCollectionRow`,
+        // `MusicView.swift:838-868`): the label carries `.contentShape(Rectangle())`, so the
+        // whole row — including the Spacer gap — is the link's hit area.
+        .contentShape(Rectangle())
     }
 
     static func detailsText(_ playlist: SavedPlaylist) -> String {
@@ -2124,7 +2139,13 @@ struct HistoryAllView: View {
                 // duration `.subheadline` monospaced with a hidden "00:00" for a steady column, row
                 // `.padding(.vertical, 6)`.
                 let isCurrent = viewModel.player.currentTrack?.videoId == track.videoId
-                HStack(spacing: 14) {
+                // Yingxia `MusicTrackRow` (`MusicView.swift:580-630`): the row IS a Button whose
+                // action plays the track (`store.music.play(track)`, `:1524`) — not a tap gesture
+                // on a plain row (see the home list's note above).
+                Button {
+                    viewModel.playHistoryEntry(entry)
+                } label: {
+                    HStack(spacing: 14) {
                     if let cover = track.coverURL {
                         AsyncImage(url: cover) { image in
                             image.resizable().scaledToFill()
@@ -2177,11 +2198,10 @@ struct HistoryAllView: View {
                         .foregroundStyle(.secondary)
                     }
                 }
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    viewModel.playHistoryEntry(entry)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .contextMenu {
                     TrackRowMenu(
                         viewModel: viewModel,
