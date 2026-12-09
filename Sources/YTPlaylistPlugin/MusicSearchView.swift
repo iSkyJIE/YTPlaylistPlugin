@@ -4,36 +4,50 @@ import GnoixPluginKit
 import UIKit
 #endif
 
-// MARK: - Music search (1.0.9, Yingxia UI spec §5)
+// MARK: - Music search (1.0.9, Yingxia UI spec §5; 1.0.52 inline)
 //
-// Searches the four song catalogs in parallel (Yingxia's
-// MusicSearchModel, adapted: one combined list, platform badges,
-// per-platform failure rows) and plays a result through the
-// channel chain — the same `playCurrent` branch as a saved sourced
-// playlist. The same query also searches albums and playlists
-// (QQ + NetEase collections) and Apple Music metadata
-// (songs/albums — metadata only, no playback). The artists kind
-// shows the named artist's songs, as Yingxia's does
-// (`MusicSearchModel` searches songs `byArtist`, and `content`
+// Yingxia has no search page: the Music page IS the search page
+// (`MusicView.swift:83` — `.catalogSearchable` on the page itself;
+// typing live-searches with a 350 ms debounce, `MusicView.swift:90-97`,
+// `MusicSearchModel.swift:37,83-89`, and the results show inline on
+// the same page). This view is that page's search mode, embedded in
+// the home page (`AlohaHomeView`): it mounts when the home search
+// field is non-empty and unmounts when the field clears, so the
+// field — the home's `.searchable` drawer — never moves and typing
+// shows results immediately, with no push and no Return key needed.
+// `query` and the submit token are the home's: the field lives
+// there, so Return reaches this view as a token bump (Yingxia's
+// `.onSearchSubmit`, `MusicView.swift:98-101`).
+//
+// Searches the four song catalogs in parallel — always all four, as
+// Yingxia does (`MusicSearchModel.defaultCatalogs`,
+// `MusicSearchModel.swift:66-70`); there are no platform chips —
+// and plays a result through the channel chain — the same
+// `playCurrent` branch as a saved sourced playlist. The same query
+// also searches albums and playlists (QQ + NetEase collections) and
+// Apple Music metadata (songs/albums — metadata only, no playback).
+// The artists kind shows the named artist's songs, as Yingxia's
+// does (`MusicSearchModel` searches songs `byArtist`, and `content`
 // lists track rows for `.songs` and `.artists` alike —
-// `MusicView.swift:228-301`); there are no artist cards on
+// `MusicView.swift:302-316`); there are no artist cards on
 // Yingxia's search page. Results can be saved as a playlist into
 // the 收藏歌单 shelf through the picker's Add to Playlist (Yingxia
 // `MusicPickerActions` / `MusicPlaylistMenu`), where they behave
 // like any other saved list (except they never auto-sync: there
 // is no upstream list to re-fetch).
 //
-// The search field is the pinned Liquid Glass bar under the
-// navigation bar on iOS 26+ (Jack-approved, Yingxia #2443) and
-// the system `.searchable` drawer below; below it are the kind
-// chips (songs / artists / albums / playlists), then the filter
-// row (Yingxia `MusicSearchFilter.facets`: albums only the year;
-// songs and artists all three — but a track here carries no year
-// or genre, so only the language menu can narrow songs/artists;
-// see the gap note on `filterFacets`) and the platform chips
-// that choose which catalogs to ask. Filters only narrow the
-// results already fetched; they never send a new platform request.
-// Submitting the search auto-plays Yingxia's direct hit
+// Below the field are the kind chips (songs / artists / albums /
+// playlists — Yingxia `MusicSearchKind.filters`,
+// `MusicCollections.swift:9`), then the filter row (Yingxia
+// `MusicSearchFilter.facets`, `MusicSearchFilter.swift:33-39`:
+// albums only the year; songs and artists all three — but a track
+// here carries no year or genre, so only the language menu can
+// narrow songs/artists; see the gap note on `filterFacets`).
+// The first filter on songs also fetches a second page per
+// catalog, as Yingxia's `setFilter` does
+// (`MusicSearchModel.swift:133-143`); later filter changes only
+// narrow the results already fetched. Submitting the
+// search auto-plays Yingxia's direct hit
 // (`MusicMatching.directHit`) — songs kind only, and never while
 // a catalog failed; a weak match never auto-plays.
 //
@@ -75,15 +89,21 @@ private enum SearchLanguage: String, CaseIterable {
 
 struct MusicSearchView: View {
     @ObservedObject var viewModel: AlohaViewModel
-    @State private var query = ""
+    /// The home page's search field (Yingxia `MusicView.query`,
+    /// `MusicView.swift:12,83`): this view mounts when it is
+    /// non-empty and unmounts when it clears, so typing shows
+    /// results inline with no push.
+    @Binding var query: String
+    /// Bumped by the home page's Return key — its `.searchable`
+    /// owns the field, so the submit travels in from outside
+    /// (Yingxia `.onSearchSubmit`, `MusicView.swift:98-101`).
+    @Binding var submitToken: Int
     @State private var selectedKind: SearchKind = .songs
     @State private var results: [PlaylistTrack] = []
     @State private var collections: [MusicCollection] = []
     @State private var appleSongs: [AppleMusicMetadata] = []
     @State private var appleAlbums: [AppleMusicMetadata] = []
     @State private var failures: [MusicPlatform] = []
-    /// Which catalogs to ask (a query control, not a filter).
-    @State private var selectedPlatforms: Set<MusicPlatform> = [.qq, .netease, .kuwo, .migu]
     /// Local-only filters (never re-query a platform).
     @State private var decadeFilter: Int?
     @State private var languageFilter: SearchLanguage?
@@ -91,21 +111,22 @@ struct MusicSearchView: View {
     @State private var hasSearched = false
     @State private var debounceTask: Task<Void, Never>?
     /// Multi-select edit mode (Yingxia `MusicSongPicker`,
-    /// `MusicSongPicker.swift:1-11`): a Select button above the
+    /// `MusicSongPicker.swift:8-10`): a Select button above the
     /// song rows starts it, the bar below acts on the picked
     /// songs. Ended by a new query or a kind switch, as Yingxia's
     /// `.onChange(of: search.query/kind) { picker.end() }` does
-    /// (`MusicView.swift:167-168`).
+    /// (`MusicView.swift:173-174`).
     @State private var pickerActive = false
     @State private var pickedIDs: Set<String> = []
-    /// The settings sheet (Yingxia toolbar, `MusicView.swift:184`)
+    /// The settings sheet (Yingxia toolbar, `MusicView.swift:185`)
     /// and the import sheet (Yingxia toolbar import button,
-    /// `MusicView.swift:181`, and the import suggestion,
-    /// `MusicPlaylistImportView.swift:558`). The import sheet is
-    /// this page's own copy of the home page's paste form — same
-    /// view-model calls, same string keys — because the home
-    /// sheet's trigger lives on the home page.
-    @State private var showSettingsSheet = false
+    /// `MusicView.swift:189`, and the import suggestion,
+    /// `MusicPlaylistImportView.swift:558`). The settings sheet
+    /// lives on the home page — this view is embedded in it, so a
+    /// second one here would double the toolbar button. The import
+    /// sheet is this view's own copy of the home page's paste form
+    /// — same view-model calls, same string keys — because the
+    /// suggestion row that opens it lives on this view.
     @State private var showImportSheet = false
     /// The picked tracks the Add to Playlist sheet was opened
     /// for (captured before the picker ends on dismiss).
@@ -119,15 +140,16 @@ struct MusicSearchView: View {
     /// NavigationLink — a List draws its own disclosure chevron
     /// beside every NavigationLink row, which stacked on
     /// `collectionRow`'s hand-drawn chevron (Yingxia's
-    /// `MusicCollectionRow`, `MusicView.swift:817`) as a double `>>`.
+    /// `MusicCollectionRow`, `MusicView.swift:820`) as a double `>>`.
     /// Same pattern as `appleAlbumDestination` above.
     @State private var selectedCollection: MusicCollection?
     /// The track offered to "Add to playlist".
     @State private var addToPlaylistTrack: PlaylistTrack?
 
-    init(viewModel: AlohaViewModel, initialQuery: String = "") {
+    init(viewModel: AlohaViewModel, query: Binding<String>, submitToken: Binding<Int>) {
         self.viewModel = viewModel
-        _query = State(initialValue: initialQuery)
+        _query = query
+        _submitToken = submitToken
     }
 
     // MARK: Filtered results (local only)
@@ -190,7 +212,7 @@ struct MusicSearchView: View {
     /// The list the picker acts on: the shown track list for the
     /// songs and artists kinds, nothing for albums/playlists
     /// (Yingxia `content` shows Select only for `.songs` and
-    /// `.artists`, `MusicView.swift:273-285`).
+    /// `.artists`, `MusicView.swift:302-316`).
     private var pickerTracks: [PlaylistTrack] {
         switch selectedKind {
         case .songs: filteredTracks
@@ -200,20 +222,22 @@ struct MusicSearchView: View {
     }
 
     /// The picked songs, in the list's order, once each (Yingxia
-    /// `MusicSongPicker.picked`, `MusicSongPicker.swift:39-42`).
+    /// `MusicSongPicker.picked`, `MusicSongPicker.swift:33-36`).
     private var pickedTracks: [PlaylistTrack] {
         var seen = Set<String>()
         return pickerTracks.filter { pickedIDs.contains($0.id) && seen.insert($0.id).inserted }
     }
 
-    /// Every catalog asked failed (Yingxia
+    /// Every catalog failed (Yingxia
     /// `MusicSearchModel.failed`, `MusicSearchModel.swift:29`):
     /// the search itself could not run, so the page shows the
     /// failure state instead of the empty state or the
-    /// per-platform notices.
+    /// per-platform notices. All four catalogs are always asked
+    /// (Yingxia has no platform picker), so "every" is all four
+    /// — plus the extensions when any are enabled.
     private var allCatalogsFailed: Bool {
-        guard hasSearched, !isSearching, !selectedPlatforms.isEmpty else { return false }
-        guard selectedPlatforms.allSatisfy({ failures.contains($0) }) else { return false }
+        guard hasSearched, !isSearching else { return false }
+        guard [MusicPlatform.qq, .netease, .migu, .kuwo].allSatisfy({ failures.contains($0) }) else { return false }
         let extCatalogs = viewModel.extSources.catalogs()
         if !extCatalogs.isEmpty, !failures.contains(.ext) { return false }
         return true
@@ -242,13 +266,13 @@ struct MusicSearchView: View {
     private func matchesDecade(_ collection: MusicCollection) -> Bool {
         guard let decade = decadeFilter else { return true }
         guard let year = collection.year, let yearValue = Int(year) else { return false }
-        return yearValue / 10 * 10 == decade
+        return decade == 0 ? yearValue < 1980 : yearValue / 10 * 10 == decade
     }
 
     private func matchesDecade(_ metadata: AppleMusicMetadata) -> Bool {
         guard let decade = decadeFilter else { return true }
         guard let year = metadata.year, let yearValue = Int(year) else { return false }
-        return yearValue / 10 * 10 == decade
+        return decade == 0 ? yearValue < 1980 : yearValue / 10 * 10 == decade
     }
 
     private func matchesLanguage(_ track: PlaylistTrack) -> Bool {
@@ -278,25 +302,23 @@ struct MusicSearchView: View {
         return hasCJK ? .chinese : .other
     }
 
-    /// Decade options (newest first) from the years the current
-    /// kind's results actually carry. Albums only: Yingxia's
-    /// decade filter applies to albums, never to playlists
-    /// (`MusicSearchFilter.admits`, `MusicSearchFilter.swift:27`).
+    /// Decade options, newest first (Yingxia
+    /// `MusicDecade.allCases`, `MusicSearchFilter.swift:45-46`):
+    /// all six, always — 2020 down to 1980, then everything
+    /// before 1980 (0). Yingxia offers a decade even when the
+    /// current results hold nothing from it; picking it shows
+    /// the filtered-out state with Reset Filters.
     private var decadeOptions: [Int] {
-        var years: [Int] = []
-        switch selectedKind {
-        case .albums:
-            years += collections.filter { $0.kind == .album }.compactMap { $0.year }.compactMap { Int($0) }
-            years += appleAlbums.compactMap { $0.year }.compactMap { Int($0) }
-        case .songs, .artists, .playlists:
-            break
-        }
-        let decades = Set(years.map { $0 / 10 * 10 })
-        return decades.sorted(by: >)
+        [2020, 2010, 2000, 1990, 1980, 0]
     }
 
     private func decadeLabel(_ decade: Int) -> String {
-        // Chinese "2020年代", English "2020s".
+        // Chinese "2020年代" / "1980年前", English "2020s" /
+        // "Before 1980" (Yingxia `MusicDecade.name`,
+        // `MusicSearchFilter.swift:52-55`).
+        if decade == 0 {
+            return LanguageManager.isCurrentlyEnglish() ? "Before 1980" : "1980年前"
+        }
         if LanguageManager.isCurrentlyEnglish() {
             return "\(decade)s"
         }
@@ -306,6 +328,28 @@ struct MusicSearchView: View {
     private func clearFilters() {
         decadeFilter = nil
         languageFilter = nil
+    }
+
+    /// Yingxia `MusicSearchModel.setFilter`
+    /// (`MusicSearchModel.swift:133-143`): the first filter on
+    /// songs also searches again for a second page from each
+    /// catalog, since a filter keeps only part of one page. A
+    /// later filter change needs no new fetch — the results
+    /// already hold both pages — and neither does a filter on
+    /// the artists kind, which is always deep. Clearing a filter
+    /// never re-fetches either (see `clearFilters`).
+    private func setDecadeFilter(_ decade: Int?) {
+        guard decade != decadeFilter else { return }
+        let wasDeep = hasActiveFilters || selectedKind == .artists
+        decadeFilter = decade
+        if !wasDeep { Task { await runSearch() } }
+    }
+
+    private func setLanguageFilter(_ language: SearchLanguage?) {
+        guard language != languageFilter else { return }
+        let wasDeep = hasActiveFilters || selectedKind == .artists
+        languageFilter = language
+        if !wasDeep { Task { await runSearch() } }
     }
 
     /// The artist's songs, whole-name matches first, else partial
@@ -389,7 +433,7 @@ struct MusicSearchView: View {
     }
 
     /// Songs picked that left the list no longer count (Yingxia
-    /// `MusicSongPicker.keep`, `MusicSongPicker.swift:44-47`).
+    /// `MusicSongPicker.keep`, `MusicSongPicker.swift:38-42`).
     private func keepPicked() {
         let present = Set(pickerTracks.map(\.id))
         if !pickedIDs.isSubset(of: present) {
@@ -403,70 +447,16 @@ struct MusicSearchView: View {
         List {
             importSuggestionSection
 
-            // Yingxia `MusicView` (`MusicView.swift:68,71`): the kind
-            // chips and the filters only show once something is
-            // searched; with an empty field the page shows the
-            // recent searches instead.
+            // Yingxia `MusicView` (`MusicView.swift:74,76`): the
+            // kind chips and the filters only show once something
+            // is searched. With an empty field this view is not
+            // mounted at all — the home page shows the recent
+            // searches instead (`MusicView.swift:46-56`,
+            // `AlohaHomeView.recentSearchChips`), so there is no
+            // recent-searches section here.
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 kindChipsSection
                 filterSection
-            }
-
-            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               !viewModel.recentSearches.queries.isEmpty {
-                Section {
-                    // Yingxia `RecentSearches` (`GlassKit.swift:1196`):
-                    // a "Recent Searches" title row with a Clear
-                    // button above the chips.
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(L.string("search.recentTitle"))
-                            .font(.headline)
-                        Spacer()
-                        Button(L.string("home.clear")) {
-                            viewModel.recentSearches.clear()
-                        }
-                        .buttonStyle(.plain)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    }
-                    // (1.0.47) 0 vertical insets, 16 horizontal, so
-                    // the title and the chips below it line up with
-                    // the 16-inset result rows.
-                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    ScrollStrip {
-                        GlassGroup(spacing: 8) {
-                            HStack(spacing: 8) {
-                                ForEach(viewModel.recentSearches.queries.prefix(8), id: \.self) { recent in
-                                    Button {
-                                        query = recent
-                                        submitSearch()
-                                    } label: {
-                                        Text(recent)
-                                    }
-                                    .buttonStyle(GlassChipStyle(selected: false))
-                                }
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .padding(.bottom, 8)
-                    // (1.0.40) Rows sit on the theme canvas: the
-                    // background/separator modifiers live ON each
-                    // row, never on the Section or the List — the
-                    // 1.0.39 round put them on the Section and CI
-                    // plugin-ios rejected them (Build #255).
-                    // Yingxia's search page has no white boxes —
-                    // it is a ScrollView + LazyVStack on the canvas
-                    // (`MusicView`, MusicView.swift:50), rows with
-                    // no separators.
-                    // (1.0.47) 0 vertical insets, 16 horizontal, as
-                    // the title row above it.
-                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                }
             }
 
             if hasSearched, !failures.isEmpty, !allCatalogsFailed {
@@ -498,7 +488,7 @@ struct MusicSearchView: View {
                 }
             }
 
-            // Yingxia `content` (`MusicView.swift:228`): the spinner
+            // Yingxia `content` (`MusicView.swift:280-281`): the spinner
             // only while busy with nothing found yet — a bare
             // ProgressView, full width, 80pt of vertical room.
             if isSearching, results.isEmpty, collections.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty {
@@ -524,7 +514,7 @@ struct MusicSearchView: View {
 
             if hasSearched, !isSearching {
                 if filteredOutEverything {
-                    // Yingxia `content` (`MusicView.swift:241`):
+                    // Yingxia `content` (`MusicView.swift:287-290`):
                     // `EmptyResults` with the decrease symbol, the
                     // filters message, and a Reset Filters action.
                     Section {
@@ -539,7 +529,7 @@ struct MusicSearchView: View {
                     if allCatalogsFailed {
                         // Every catalog failed: a failure state
                         // with a retry, not an empty state
-                        // (Yingxia `ErrorState`, `MusicView.swift:232`).
+                        // (Yingxia `ErrorState`, `MusicView.swift:282-286`).
                         // The message is Yingxia's fallback
                         // (`ErrorPresentation.summarize`, `StateViews.swift:210`);
                         // the per-platform details have no slot in
@@ -554,7 +544,7 @@ struct MusicSearchView: View {
                                        actionPerform: { Task { await runSearch() } })
                         }
                     } else {
-                        // Yingxia `content` (`MusicView.swift:247`):
+                        // Yingxia `content` (`MusicView.swift:291-292`):
                         // `EmptyResults` with the music-note symbol.
                         Section {
                             emptyState(symbol: "music.note",
@@ -583,7 +573,7 @@ struct MusicSearchView: View {
         // (Build #255), so they now sit on each row / ForEach.
         .listStyle(.plain)
         // (1.0.47) Yingxia's sections sit 2pt apart
-        // (`MusicLayout.rowSpacing`, `MusicView.swift:387`): the
+        // (`MusicLayout.rowSpacing`, `MusicView.swift:400-404`): the
         // List default put ~37pt between the chips/filter rows and
         // the first result row. With the 2pt section spacing and
         // the first row's 1pt top inset, the gap above the first
@@ -592,35 +582,11 @@ struct MusicSearchView: View {
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(L.string("search.title"))
-        .navigationBarTitleDisplayMode(.inline)
-        .modifier(PushedSearchField(query: $query, prompt: L.string("search.prompt")))
-        // Yingxia's toolbar (`MusicView.swift:175-186`): one group —
-        // Player Style (when more than one skin is offered; the
-        // local styles are four), Import, Music Settings. The home
-        // page carries the same three; a pushed page replaces the
-        // toolbar, so this page needs its own.
-        .toolbar {
-            ToolbarItemGroup {
-                styleMenu
-                Button {
-                    showImportSheet = true
-                } label: {
-                    Label(L.string("home.importPlaylist"), systemImage: "square.and.arrow.down")
-                        .labelStyle(.iconOnly)
-                        .glassCircleButton()
-                }
-                .accessibilityLabel(L.string("home.importPlaylist"))
-                Button {
-                    showSettingsSheet = true
-                } label: {
-                    Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
-                        .labelStyle(.iconOnly)
-                        .glassCircleButton()
-                }
-                .accessibilityLabel(L.string("home.musicSettings"))
-            }
-        }
+        // No navigation title, no field, no toolbar of its own:
+        // this view is embedded in the home page, which owns the
+        // `.searchable` drawer, the title and the toolbar
+        // (Yingxia's Music page carries all three itself,
+        // `MusicView.swift:83,185-197`).
         // The picker's bar, pinned to the bottom while edit mode is
         // on (Yingxia `musicPickerBar`, `MusicSongPicker.swift:234`):
         // it stacks above the home's PlayerStrip, as Yingxia's bar
@@ -630,10 +596,25 @@ struct MusicSearchView: View {
                 pickerBar
             }
         }
-        .onSubmit(of: .search) {
+        // Return reaches this view as a token bump from the home
+        // page (its `.searchable` owns the field): remember the
+        // query, run at once, auto-play the direct hit — Yingxia
+        // `.onSearchSubmit` (`MusicView.swift:98-101`).
+        .onChange(of: submitToken) { _ in
             submitSearch()
         }
-        .onChange(of: query) { newValue in
+        // Yingxia `.onChange(of: query)` (`MusicView.swift:90-97`):
+        // every keystroke searches after the typing pause
+        // (`MusicSearchModel` debounce, 350 ms,
+        // `MusicSearchModel.swift:37`); a new query or a kind
+        // switch ends the picker (`MusicView.swift:172-174`).
+        // `initial: true` runs the same path for the keystroke
+        // this view mounted on — the first keystroke debounces
+        // like every other, instead of firing at once. Busy is
+        // set while the pause runs, as Yingxia's `search()` sets
+        // `busy = true` up front (`MusicSearchModel.swift:89`),
+        // so the spinner shows during the first pause too.
+        .onChange(of: query, initial: true) { _, newValue in
             debounceTask?.cancel()
             endPicker()
             let text = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -647,6 +628,7 @@ struct MusicSearchView: View {
                 isSearching = false
                 return
             }
+            isSearching = true
             debounceTask = Task {
                 try? await Task.sleep(for: .milliseconds(350))
                 guard !Task.isCancelled else { return }
@@ -658,12 +640,10 @@ struct MusicSearchView: View {
             // carry different fields), so switching kinds clears it.
             clearFilters()
             endPicker()
-        }
-        .task {
-            // Opened from the home search box with a query: run it.
-            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !hasSearched {
-                await runSearch()
-            }
+            // Yingxia's chip tap re-searches at once with the new
+            // kind (`MusicView.swift:259`:
+            // `search.search(query, kind: kind, immediately: true)`).
+            Task { await runSearch() }
         }
         .navigationDestination(isPresented: Binding(
             get: { appleAlbumDestination != nil },
@@ -684,16 +664,6 @@ struct MusicSearchView: View {
         .sheet(item: $addToPlaylistTrack) { track in
             AddToPlaylistSheet(track: track, viewModel: viewModel)
         }
-        .sheet(isPresented: $showSettingsSheet) {
-            SettingsView(
-                settingsStore: viewModel.settingsStore,
-                subscription: viewModel.subscription,
-                lxSources: viewModel.lxSources,
-                extSources: viewModel.extSources,
-                healthStore: viewModel.healthStore,
-                player: viewModel.player
-            )
-        }
         .sheet(isPresented: $showImportSheet) {
             importSheet
         }
@@ -702,42 +672,12 @@ struct MusicSearchView: View {
         }
     }
 
-    /// Player style picker (Yingxia `MusicPlayerStyleButton`,
-    /// `MusicView.swift:179`): the same menu the home toolbar
-    /// carries — four local styles, so it always shows.
-    private var styleMenu: some View {
-        Menu {
-            ForEach(PlayerStyle.allCases, id: \.self) { style in
-                Button {
-                    viewModel.player.setPlayerStyle(style)
-                } label: {
-                    Label(
-                        styleLabel(style),
-                        systemImage: viewModel.settingsStore.settings.playerStyle == style ? "checkmark" : "paintpalette"
-                    )
-                }
-            }
-        } label: {
-            Label(L.string("settings.playerStyle"), systemImage: "paintpalette")
-                .labelStyle(.iconOnly)
-                .glassCircleButton()
-        }
-    }
-
-    private func styleLabel(_ style: PlayerStyle) -> String {
-        switch style {
-        case .standard: return L.string("settings.playerStyle.standard")
-        case .glass: return L.string("settings.playerStyle.glass")
-        case .studio: return L.string("settings.playerStyle.studio")
-        case .turntable: return L.string("settings.playerStyle.turntable")
-        }
-    }
-
-    /// The import paste sheet: this page's own copy of the home
+    /// The import paste sheet: this view's own copy of the home
     /// page's form (`AlohaHomeView.importSheet`) — same field, same
-    /// view-model calls, same string keys. The suggestion row and
-    /// the toolbar Import button open it; the suggestion pre-fills
-    /// the field with the detected link.
+    /// view-model calls, same string keys. The suggestion row
+    /// opens it; the suggestion pre-fills the field with the
+    /// detected link. (The toolbar Import button lives on the
+    /// home page and opens the home's own sheet.)
     private var importSheet: some View {
         NavigationStack {
             Form {
@@ -787,11 +727,11 @@ struct MusicSearchView: View {
 
     /// A playlist link pasted or typed into the search field
     /// offers to import it (Yingxia `MusicImportSuggestion`,
-    /// `MusicPlaylistImportView.swift:558-592`): the download
+    /// `MusicPlaylistImportView.swift:558-587`): the download
     /// glyph in a 48pt accent tile, the import title, the service's
     /// playlist as the subtitle, a chevron — 6pt of row padding
     /// and 12pt below it before the next row. It sits first on the
-    /// page, above the kind chips (`MusicView.swift:68-71`).
+    /// page, above the kind chips (`MusicView.swift:71`).
     @ViewBuilder
     private var importSuggestionSection: some View {
         if let link = importSuggestionLink(in: query) {
@@ -840,11 +780,17 @@ struct MusicSearchView: View {
                             } label: {
                                 Text(kind.title())
                             }
-                            .buttonStyle(GlassChipStyle(selected: selectedKind == kind))
+                            // (1.0.52) Yingxia `FilterChipStyle` fills a
+                            // selected chip with `Brand.accent`
+                            // (`GlassKit.swift:1032-1035`): the untinted
+                            // default here is the system accent, so the
+                            // selected kind chip filled blue under every
+                            // colour theme instead of the theme colour.
+                            .buttonStyle(GlassChipStyle(selected: selectedKind == kind, tint: viewModel.player.themeAccent))
                         }
                     }
                 }
-                // Yingxia `kinds` (`MusicView.swift:211-217`): the
+                // Yingxia `kinds` (`MusicView.swift:254-267`): the
                 // chips sit in a GlassGroup with 4pt of vertical
                 // room, and the row carries 8pt below it.
                 .padding(.vertical, 4)
@@ -859,96 +805,83 @@ struct MusicSearchView: View {
         }
     }
 
-    /// Platform chips (which catalogs to ask) + the filter menus
-    /// the current kind can use. Yingxia's facets
-    /// (`MusicSearchFilter.swift:33-39`): playlists have none,
-    /// albums only the year; songs and artists have all three —
-    /// but a track here carries no year or genre, so this page
-    /// offers songs and artists only the language menu (see
-    /// `filterFacets`). The menus row renders only when the kind
-    /// has a facet at all, as Yingxia's `filters` does
-    /// (`MusicView.swift:225-230`). There is no section header:
-    /// Yingxia's filters row has none.
+    /// The filter menus the current kind can use. Yingxia's
+    /// facets (`MusicSearchFilter.swift:33-39`): playlists none,
+    /// albums only the year; songs and artists all three — but a
+    /// track here carries no year or genre, so this page offers
+    /// songs and artists only the language menu (see
+    /// `filterFacets`). The row renders only when the kind has a
+    /// facet at all, as Yingxia's `filters` does
+    /// (`MusicView.swift:269-275`) — the playlists kind shows no
+    /// filters row. There is no section header: Yingxia's filters
+    /// row has none. There are no platform chips: Yingxia always
+    /// searches all four catalogs (`MusicSearchModel.swift:66-70`),
+    /// so this row holds the filter menus only.
+    @ViewBuilder
     private var filterSection: some View {
-        Section {
-            ScrollStrip {
-                GlassGroup(spacing: 8) {
-                    HStack(spacing: 8) {
-                        ForEach([MusicPlatform.qq, .netease, .kuwo, .migu], id: \.self) { platform in
-                            Button {
-                                if selectedPlatforms.contains(platform) {
-                                    selectedPlatforms.remove(platform)
-                                } else {
-                                    selectedPlatforms.insert(platform)
+        if !filterFacets.isEmpty {
+            Section {
+                // Yingxia `filters` (`MusicView.swift:269-275`): a
+                // ChipRow of the menus with 4pt of vertical room
+                // and 8pt below it.
+                ScrollStrip {
+                    GlassGroup(spacing: 8) {
+                        HStack(spacing: 8) {
+                            if filterFacets.contains(.decade) {
+                                Menu {
+                                    filterCheckedItem(L.string("search.filter.any"), on: decadeFilter == nil) {
+                                        setDecadeFilter(nil)
+                                    }
+                                    ForEach(decadeOptions, id: \.self) { decade in
+                                        filterCheckedItem(decadeLabel(decade), on: decadeFilter == decade) {
+                                            setDecadeFilter(decade)
+                                        }
+                                    }
+                                } label: {
+                                    filterMenuLabel(
+                                        title: L.string("search.filter.decade"),
+                                        selected: decadeFilter.map { decadeLabel($0) }
+                                    )
                                 }
-                                Task { await runSearch() }
-                            } label: {
-                                Text(L.platformName(platform))
+                                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                             }
-                            .buttonStyle(GlassChipStyle(selected: selectedPlatforms.contains(platform)))
+                            if filterFacets.contains(.language) {
+                                Menu {
+                                    filterCheckedItem(L.string("search.filter.any"), on: languageFilter == nil) {
+                                        setLanguageFilter(nil)
+                                    }
+                                    ForEach(SearchLanguage.allCases, id: \.self) { language in
+                                        filterCheckedItem(language.title(), on: languageFilter == language) {
+                                            setLanguageFilter(language)
+                                        }
+                                    }
+                                } label: {
+                                    filterMenuLabel(
+                                        title: L.string("search.filter.language"),
+                                        selected: languageFilter.map { $0.title() }
+                                    )
+                                }
+                                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                            }
+                            if hasActiveFilters {
+                                Button {
+                                    clearFilters()
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .frame(width: 38, height: 38)
+                                        .glassSurface(.regular, in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(L.string("search.filter.clearAll"))
+                            }
                         }
                     }
+                    .padding(.vertical, 4)
                 }
-            }
-            // (1.0.47) 0 vertical insets, 16 horizontal: the chips
-            // row carries no bottom padding of its own, so the
-            // section gap below it is the 2pt section spacing
-            // alone, as in Yingxia's LazyVStack.
-            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            if !filterFacets.isEmpty {
-                HStack(spacing: 8) {
-                    if filterFacets.contains(.decade), !decadeOptions.isEmpty {
-                        Menu {
-                            filterCheckedItem(L.string("search.filter.any"), on: decadeFilter == nil) {
-                                decadeFilter = nil
-                            }
-                            ForEach(decadeOptions, id: \.self) { decade in
-                                filterCheckedItem(decadeLabel(decade), on: decadeFilter == decade) {
-                                    decadeFilter = decade
-                                }
-                            }
-                        } label: {
-                            filterMenuLabel(
-                                title: L.string("search.filter.decade"),
-                                selected: decadeFilter.map { decadeLabel($0) }
-                            )
-                        }
-                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                    }
-                    if filterFacets.contains(.language) {
-                        Menu {
-                            filterCheckedItem(L.string("search.filter.any"), on: languageFilter == nil) {
-                                languageFilter = nil
-                            }
-                            ForEach(SearchLanguage.allCases, id: \.self) { language in
-                                filterCheckedItem(language.title(), on: languageFilter == language) {
-                                    languageFilter = language
-                                }
-                            }
-                        } label: {
-                            filterMenuLabel(
-                                title: L.string("search.filter.language"),
-                                selected: languageFilter.map { $0.title() }
-                            )
-                        }
-                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                    }
-                    if hasActiveFilters {
-                        Button {
-                            clearFilters()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .frame(width: 38, height: 38)
-                                .glassSurface(.regular, in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(L.string("search.filter.clearAll"))
-                    }
-                }
-                // (1.0.47) 0 vertical insets, 16 horizontal, as the
-                // platform-chips row above it.
+                .padding(.bottom, 8)
+                // (1.0.47) 0 vertical insets, 16 horizontal, so the
+                // row lines up with the 16-inset result rows below
+                // it.
                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -957,7 +890,7 @@ struct MusicSearchView: View {
     }
 
     /// A filter menu item with Yingxia's checkmark on the chosen
-    /// value (`MusicView.swift:327-330` `checked()`).
+    /// value (`MusicView.swift:395-397` `checked()`).
     @ViewBuilder
     private func filterCheckedItem(_ text: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -997,7 +930,7 @@ struct MusicSearchView: View {
             Section {
                 searchTrackRows(filteredTracks)
                 // (1.0.47) Yingxia's row rhythm
-                // (`MusicView.swift:387,521`): 2pt between rows, 6pt
+                // (`MusicView.swift:400-404,614`): 2pt between rows, 6pt
                 // above and below an unnumbered row, so cover to
                 // cover is 6 + 2 + 6 = 14pt. A List stacks its rows
                 // at 0, so each row takes 1pt of inset top and
@@ -1030,7 +963,7 @@ struct MusicSearchView: View {
     }
 
     /// The artists kind's songs (Yingxia `content`,
-    /// `MusicView.swift:273-285`: `.songs` and `.artists` both
+    /// `MusicView.swift:302-316`: `.songs` and `.artists` both
     /// list track rows — the artists kind is the named artist's
     /// songs, `MusicSearchModel` searching `byArtist`). The
     /// artist's own page is still one tap away, from a track's
@@ -1045,7 +978,7 @@ struct MusicSearchView: View {
                 // Same 1pt/16pt row insets as the song rows:
                 // 6pt of row padding above and below, 2pt between
                 // rows (6 + 1 + 1 + 6 = 14pt cover to cover,
-                // Yingxia `MusicView.swift:387,521`).
+                // Yingxia `MusicView.swift:400-404,614`).
                 .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -1054,7 +987,7 @@ struct MusicSearchView: View {
     }
 
     /// "Select" above the song rows (Yingxia `content`,
-    /// `MusicView.swift:273-285`): songs and artists kinds only,
+    /// `MusicView.swift:302-316`): songs and artists kinds only,
     /// while the picker is off and the list is non-empty.
     /// Borderless, `.subheadline` medium, `music.select` id.
     @ViewBuilder
@@ -1079,10 +1012,10 @@ struct MusicSearchView: View {
 
     /// The track rows of a search kind, with the picker's check
     /// mark in front while edit mode is on (Yingxia
-    /// `MusicTrackRow.row(picking:)`, `MusicView.swift:473-521`):
+    /// `MusicTrackRow.row(picking:)`, `MusicView.swift:570-614`):
     /// a tap picks the song instead of playing it, and the
     /// long-press menu stays off while picking
-    /// (`MusicView.swift:522-544` shows the menu only when not
+    /// (`MusicView.swift:619-625` shows the menu only when not
     /// picking, on iOS).
     @ViewBuilder
     private func searchTrackRows(_ tracks: [PlaylistTrack]) -> some View {
@@ -1139,7 +1072,7 @@ struct MusicSearchView: View {
                 // (1.0.47) Same 1pt/16pt row insets as the song
                 // rows: Yingxia's collection rows sit 6pt above
                 // and below with 2pt between them
-                // (`MusicView.swift:387,801-830`).
+                // (`MusicView.swift:400-404,820-852`).
                 .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -1184,7 +1117,7 @@ struct MusicSearchView: View {
                 // (1.0.47) Same 1pt/16pt row insets as the song
                 // rows: Yingxia's collection rows sit 6pt above
                 // and below with 2pt between them
-                // (`MusicView.swift:387,801-830`).
+                // (`MusicView.swift:400-404,820-852`).
                 .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -1193,7 +1126,7 @@ struct MusicSearchView: View {
     }
 
     /// The search row's long-press menu, in Yingxia's order
-    /// (`MusicView.swift:522-544`): Like, Play Next, Add to Up
+    /// (`MusicView.swift:632-650`): Like, Play Next, Add to Up
     /// Next, Add to Playlist, View Artist, View Album, Play MV,
     /// then Download after a divider. Icons are Yingxia's:
     /// artist "music.mic", album "square.stack", MV
@@ -1270,12 +1203,12 @@ struct MusicSearchView: View {
 
     /// Submit (return key / search button): record the recent
     /// search, run it, then auto-play Yingxia's direct hit — songs
-    /// kind only (`MusicView.swift:118` sets `autoPlayQuery` only
+    /// kind only (`MusicView.swift:99` sets `autoPlayQuery` only
     /// for `.songs` and `.top`; iOS has no `.top`), never while a
     /// catalog failed (`MusicSearchModel` leaves `directHit` nil
     /// while `failures` is non-empty), and never for a query the
     /// field has already moved past (typing clears
-    /// `autoPlayQuery`, `MusicView.swift:96`). A weak match never
+    /// `autoPlayQuery`, `MusicView.swift:91`). A weak match never
     /// auto-plays.
     private func submitSearch() {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1293,7 +1226,7 @@ struct MusicSearchView: View {
     }
 
     /// The one track the query clearly means (Yingxia
-    /// `MusicMatching.directHit`, `MusicMatching.swift:183-208`):
+    /// `MusicMatching.directHit`, `MusicMatching.swift:183-209`):
     /// the top result's version tags match the query's, its core
     /// title is the query or the query names its title and artist,
     /// no other same-title song competes, and its duration group
@@ -1343,7 +1276,7 @@ struct MusicSearchView: View {
     }
 
     /// One catalog's song search, deep when asked (Yingxia
-    /// `searchesDeep`, `MusicSearchModel.swift:135-141`): page 1,
+    /// `searchesDeep`, `MusicSearchModel.swift:145-151`): page 1,
     /// plus page 2 when a filter is active, so filtered searches
     /// still find songs past the first page. A failed page 2
     /// still returns page 1; a failed page 1 returns nil.
@@ -1358,15 +1291,22 @@ struct MusicSearchView: View {
         guard !text.isEmpty else { return }
         isSearching = true
         hasSearched = true
+        // Yingxia `search()` clears the failures up front
+        // (`MusicSearchModel.swift:89`): a re-search never shows
+        // the last run's notices while it is still running.
+        failures = []
         defer { isSearching = false }
-        // Songs: the selected catalogs in parallel, plus the
-        // enabled extensions (Phase 4). The merge order is fixed
+        // Songs: all four catalogs in parallel, plus the
+        // enabled extensions (Phase 4). Yingxia always asks all
+        // four (`MusicSearchModel.defaultCatalogs`,
+        // `MusicSearchModel.swift:66-70`) — there is no picker.
+        // The merge order is fixed
         // (QQ, NetEase, Migu, Kuwo — Yingxia's order) rather than
         // task-completion order, so a result keeps its place
         // between searches; `merge(query:)` ranks exact matches
         // first (see MusicMatching). When a filter is active,
         // search deep (Yingxia `searchesDeep`,
-        // `MusicSearchModel.swift:135-141`): songs fetch a second
+        // `MusicSearchModel.swift:145-151`): songs fetch a second
         // page per catalog, because the filter throws most of
         // page 1 away. `merge` dedups across the two pages. The
         // artists kind is always deep in Yingxia (same lines):
@@ -1374,18 +1314,10 @@ struct MusicSearchView: View {
         let extCatalogs = viewModel.extSources.catalogs()
         let deep = hasActiveFilters || selectedKind == .artists
         let perPlatform = await withTaskGroup(of: (MusicPlatform, [PlaylistTrack]?).self) { group in
-            if selectedPlatforms.contains(.qq) {
-                group.addTask { (.qq, try? await Self.searchDeep(QQMusicCatalog(), text, deep: deep)) }
-            }
-            if selectedPlatforms.contains(.netease) {
-                group.addTask { (.netease, try? await Self.searchDeep(NeteaseMusicCatalog(), text, deep: deep)) }
-            }
-            if selectedPlatforms.contains(.migu) {
-                group.addTask { (.migu, try? await Self.searchDeep(MiguMusicCatalog(), text, deep: deep)) }
-            }
-            if selectedPlatforms.contains(.kuwo) {
-                group.addTask { (.kuwo, try? await Self.searchDeep(KuwoMusicCatalog(), text, deep: deep)) }
-            }
+            group.addTask { (.qq, try? await Self.searchDeep(QQMusicCatalog(), text, deep: deep)) }
+            group.addTask { (.netease, try? await Self.searchDeep(NeteaseMusicCatalog(), text, deep: deep)) }
+            group.addTask { (.migu, try? await Self.searchDeep(MiguMusicCatalog(), text, deep: deep)) }
+            group.addTask { (.kuwo, try? await Self.searchDeep(KuwoMusicCatalog(), text, deep: deep)) }
             for catalog in extCatalogs {
                 group.addTask { (.ext, try? await Self.searchDeep(catalog, text, deep: deep)) }
             }
@@ -1396,7 +1328,6 @@ struct MusicSearchView: View {
         var mergedLists: [[PlaylistTrack]] = []
         var failed: [MusicPlatform] = []
         for platform in [MusicPlatform.qq, .netease, .migu, .kuwo] {
-            guard selectedPlatforms.contains(platform) else { continue }
             if let tracks = perPlatform.first(where: { $0.0 == platform })?.1 {
                 mergedLists.append(tracks)
             } else {
@@ -1494,7 +1425,7 @@ struct MusicSearchView: View {
     /// Play the given list as an ephemeral playlist (never
     /// saved): the player owns the queue, the shelf is untouched.
     /// Starting a song from the search results drops the software
-    /// keyboard (Yingxia `playResults`, `MusicView.swift:296-300`,
+    /// keyboard (Yingxia `playResults`, `MusicView.swift:323-329`,
     /// #3411): the field keeps its query and the results stay, so
     /// the next song is still one tap away.
     private func playTracks(_ tracks: [PlaylistTrack], from index: Int) {
@@ -1636,11 +1567,11 @@ struct MusicSearchView: View {
 
     // MARK: Rows
 
-    /// Yingxia `MusicCollectionRow` (`MusicView.swift:674`): HStack
+    /// Yingxia `MusicCollectionRow` (`MusicView.swift:820`): HStack
     /// gap 14, 48pt art, VStack spacing 3, title `.headline`,
     /// subtitle `.subheadline` secondary (subtitle · N songs ·
     /// year · platform, `MusicCollectionView.details`,
-    /// `MusicView.swift:863`), chevron `.subheadline` semibold
+    /// `MusicView.swift:1022-1025`), chevron `.subheadline` semibold
     /// tertiary, row `.padding(.vertical, 6)`.
     private func collectionRow(_ collection: MusicCollection) -> some View {
         HStack(spacing: 14) {
@@ -1675,7 +1606,7 @@ struct MusicSearchView: View {
         .padding(.vertical, 6)
     }
 
-    /// Yingxia `MusicCollectionView.details` (`MusicView.swift:863`):
+    /// Yingxia `MusicCollectionView.details` (`MusicView.swift:1022-1025`):
     /// subtitle · "%lld songs" · year · platform, joined " · ".
     private func collectionDetailsText(_ collection: MusicCollection) -> String {
         var parts: [String] = []
@@ -1692,7 +1623,7 @@ struct MusicSearchView: View {
         return parts.joined(separator: " · ")
     }
 
-    /// Yingxia `MusicCollectionRow`'s menu (`MusicView.swift:696`):
+    /// Yingxia `MusicCollectionRow`'s menu (`MusicView.swift:843-846`):
     /// the Like toggle.
     @ViewBuilder
     private func collectionRowMenu(_ collection: MusicCollection) -> some View {
@@ -1752,7 +1683,7 @@ struct MusicSearchView: View {
         }
         // (1.0.47) 6pt above and below, like every other result
         // row on this page (`collectionRow`, Yingxia
-        // `MusicCollectionRow`, `MusicView.swift:801-830`): this
+        // `MusicCollectionRow`, `MusicView.swift:820-852`): this
         // row had no vertical padding, so Apple rows stacked 2pt
         // apart. Apple is an intentional iTunes substitute with no
         // Yingxia source, so the 6pt follows this page's own
@@ -1792,7 +1723,7 @@ struct MusicTrackRow: View {
     var index: Int? = nil
     /// Off when a heart beside the row removes the favorite, so
     /// the row does not show a second heart (Yingxia
-    /// `MusicTrackRow.showsFavoriteMark`, `MusicView.swift:476`).
+    /// `MusicTrackRow.showsFavoriteMark`, `MusicView.swift:545`).
     var showsFavoriteMark: Bool = true
     /// (1.0.45) Plain `let`: the player is `@Observable` now, so reads in `body` track without
     /// `@ObservedObject` (and the explicit `ObservedObject` wrapper in `init` is gone).
@@ -1810,7 +1741,7 @@ struct MusicTrackRow: View {
         player.currentTrack?.videoId == track.videoId
     }
 
-    /// Yingxia `MusicTrackRow` (`MusicView.swift:473`): the subtitle is artist + album joined with " · "
+    /// Yingxia `MusicTrackRow` (`MusicView.swift:570`): the subtitle is artist + album joined with " · "
     /// on unnumbered rows, artist only on numbered rows (the album is the number's column). A blank
     /// artist and no album read as no subtitle instead of an empty line. (1.0.40: the old comment
     /// claimed Yingxia never shows the album — the source says the opposite.)
@@ -1825,7 +1756,7 @@ struct MusicTrackRow: View {
     /// ("现场" / "混音") instead of the matcher's raw English
     /// words ("live" / "remix"). Chinese tags pass through.
     private var versionTags: [String] {
-        // Yingxia `MusicTrackRow` (`MusicView.swift:507`): every
+        // Yingxia `MusicTrackRow` (`MusicView.swift:590`): every
         // tag, sorted — no cap.
         Array(MusicVersionTag.tags(in: track.title).sorted()).map { Self.displayVersionTag($0) }
     }
@@ -1846,7 +1777,7 @@ struct MusicTrackRow: View {
         }
     }
 
-    /// Yingxia `MusicTrackRow` (`MusicView.swift:473`): HStack gap 14, 48pt art (or a number
+    /// Yingxia `MusicTrackRow` (`MusicView.swift:570`): HStack gap 14, 48pt art (or a number
     /// `.subheadline` monospacedDigit secondary in an art×0.6 column), VStack spacing 3, title
     /// `.headline` (theme accent when current), subtitle `.subheadline` secondary, tags as `Pill`s
     /// after the spacer, activity mark 24×24, heart.fill `DownloadState.size` semibold rose when
@@ -2119,12 +2050,14 @@ struct AddPickedToPlaylistSheet: View {
 
 // MARK: - Pushed search field (Yingxia #2443)
 
-/// The pushed search page's field, after Yingxia's `musicLikedSearch` (`MusicView.swift:1114`, #2443):
+/// A pushed page's field, after Yingxia's `musicLikedSearch` (`MusicView.swift:1413`, #2443):
 /// on iOS 26+ a pinned Liquid Glass field under the navigation bar instead of a second `.searchable`
 /// drawer — pushing from the home's `.searchable` drawer (`AlohaHomeView`, `placement:
-/// .navigationBarDrawer(displayMode: .always)`) to this page's own `.searchable` drawer made UIKit hide
+/// .navigationBarDrawer(displayMode: .always)`) to the pushed page's own `.searchable` drawer made UIKit hide
 /// both bars' Liquid Glass capsules until the navigation transition finished. Below iOS 26 the system
-/// drawer stays: the bug is iOS 26+ Liquid Glass only.
+/// drawer stays: the bug is iOS 26+ Liquid Glass only. Only the liked-songs page uses this now:
+/// the search view is embedded in the home page, so it shares the home's field instead of pushing
+/// with its own.
 struct PushedSearchField: ViewModifier {
     @Binding var query: String
     var prompt: String
@@ -2143,10 +2076,10 @@ struct PushedSearchField: ViewModifier {
 
 /// Pinned Liquid Glass search field for a pushed page on iOS 26+, matching the geometry of the
 /// home's navigation bar drawer without attaching a competing `UISearchController` — Yingxia's
-/// `MusicLikedSearchBar` (`MusicView.swift:1126`) verbatim in structure, with the page's prompt.
-/// Used by the pushed search page and by the liked-songs page (Yingxia's `musicLikedSearch`,
-/// `MusicView.swift:1114`). Submit still reaches the page's `.onSubmit(of: .search)`; the field
-/// itself only drops focus, as Yingxia's does.
+/// `MusicLikedSearchBar` (`MusicView.swift:1426`) verbatim in structure, with the page's prompt.
+/// Used by the liked-songs page (Yingxia's `musicLikedSearch`,
+/// `MusicView.swift:1413`). Submit only drops focus, as Yingxia's does; the page filters live
+/// from the query binding.
 @available(iOS 26, *)
 struct PinnedSearchBar: View {
     @Binding var text: String
@@ -2199,7 +2132,7 @@ struct PinnedSearchBar: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: focused)
-        // Yingxia `MusicLikedSearchBar` (`MusicView.swift:1126`):
+        // Yingxia `MusicLikedSearchBar` (`MusicView.swift:1426`):
         // 16pt horizontal is `Layout.gutter` on iOS
         // (`GlassKit.swift:627`), and the bar caps at
         // `Layout.maxWidth` (1240, `GlassKit.swift:661`).
