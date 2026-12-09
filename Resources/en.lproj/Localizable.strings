@@ -112,6 +112,12 @@
 "lx.import.noOrigin" = "This source has no download URL, so it cannot be updated.";
 "lx.update.done" = "Updated “%@”.";
 "lx.update.unchanged" = "“%@” is up to date.";
+"lx.updateAll" = "Update All";
+"lx.updateAll.checking" = "Checking for updates…";
+"lx.updateAll.done" = "Updated %d, %d already up to date.";
+"lx.updateAll.someFailed" = "Updated %d, %d failed to update.";
+"lx.updateAll.upToDate" = "All sources are up to date.";
+"lx.lastUpdated" = "Last updated %@";
 
 
 /* Phase 3 (1.0.7): Browse / Collections / Favorites / Apple metadata */
