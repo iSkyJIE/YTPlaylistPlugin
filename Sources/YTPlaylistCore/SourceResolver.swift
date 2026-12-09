@@ -74,9 +74,16 @@ public struct ResolveAttempt: Sendable, Equatable {
 // deadline (15 s, Yingxia's resolver budget) passes.
 //
 // Phase 4 behaviour (Yingxia's resolver, adapted):
-//   - Parallel first wave: the first 4 routes (the subscription's
-//     primaries) are asked in parallel; the first answer wins and
-//     the rest are cancelled. The remaining routes run serially.
+//   - One parallel wave (1.0.68): every usable route is asked at
+//     once; the first answer wins and the rest are cancelled
+//     (Jack 2026-12-09 08:41 HST, "parallel, fastest wins").
+//     The old first-4 + serial rest starved the tail: a cold LX
+//     route (~30 s) in the first wave held it open while the
+//     serial rest ran out of the 15 s budget, so lx3…lx16 were
+//     never asked. Subscription order is unchanged (channels
+//     first, LX after): it still decides the candidate list and
+//     which error is reported when all fail, just not who gets
+//     asked.
 //   - Stream verification: when a `verifier` is set (the Range
 //     prober), a resolved address is sniffed before it is returned;
 //     a positively-bad address counts as `.noResource` and the
@@ -109,11 +116,11 @@ public actor SourceResolver {
     /// The companion lookup's own cap (Yingxia
     /// `MusicResolution.swift:395`: `min(6, deadline - 1.5)`).
     public static let companionLookupTimeout: TimeInterval = 6
-    /// Routes in the first parallel wave. Yingxia's primaries
-    /// count, read from the subscription listing — not a
-    /// hardcoded 4, so a listing change is picked up
-    /// (1.0.42; the bundled listing says 4 today).
-    public let firstWaveSize: Int
+    /// This selection's overall budget. Defaults to
+    /// `selectionTimeout` (15 s, Yingxia's resolver budget);
+    /// injectable so tests can pin the deadline without waiting
+    /// out the real budget (1.0.68).
+    private let timeout: TimeInterval
 
     private let providers: [String: any MusicStreamProvider]
     private let order: [MusicRoutes.Route]
@@ -146,7 +153,9 @@ public actor SourceResolver {
         catalogs: [any MusicCatalogSource] = [],
         verifier: (@Sendable (URL, [String: String]) async -> SourceError?)? = nil,
         health: SourceHealthStore? = nil,
-        primaries: Int = 4
+        // Default is Self.selectionTimeout (15 s); `Self` cannot
+        // be referenced from a default argument expression.
+        selectionTimeout: TimeInterval = 15
     ) {
         var byID: [String: any MusicStreamProvider] = [:]
         for provider in providers { byID[provider.id] = provider }
@@ -156,7 +165,7 @@ public actor SourceResolver {
         self.catalogs = catalogs
         self.verifier = verifier
         self.health = health
-        self.firstWaveSize = max(1, primaries)
+        self.timeout = selectionTimeout
     }
 
     /// The last selection's candidates with their outcomes, in
@@ -217,7 +226,7 @@ public actor SourceResolver {
         requiresLossless: Bool = false,
         preferredProvider: String? = nil
     ) async throws -> ResolvedSourceStream {
-        let deadline = Date().addingTimeInterval(Self.selectionTimeout)
+        let deadline = Date().addingTimeInterval(timeout)
         // Usable routes, in subscription order: a provider that
         // exists, covers the platform, has an ID for it, and is
         // not disabled. A usable route counts as attempted even
@@ -274,32 +283,27 @@ public actor SourceResolver {
         }()
         defer { companionTask?.cancel() }
 
-        // First wave: the first `primaries` routes in parallel,
-        // first answer wins. The rest are cancelled on success.
-        let firstWave = Array(usable.prefix(firstWaveSize))
-        let rest = Array(usable.dropFirst(firstWaveSize))
+        // One parallel wave over every usable route (1.0.68):
+        // subscription order still decides the candidate list
+        // (channels first, LX after) and the deterministic last
+        // error, but every route starts at once and the first
+        // answer wins — Jack 2026-12-09 08:41 HST, "parallel,
+        // fastest wins". The old first-4 + serial rest starved
+        // the tail: a cold LX route in the first wave held it
+        // open past the budget, and the serial rest then had no
+        // time left for lx3…lx16. The wave enforces the shared
+        // deadline itself (see runParallelWave), so a slow route
+        // cannot eat the whole 15 s either.
         do {
-            return try await runParallelWave(firstWave, track: track, quality: quality, key: key, deadline: deadline, requiresLossless: requiresLossless)
+            return try await runParallelWave(usable, track: track, quality: quality, key: key, deadline: deadline, requiresLossless: requiresLossless)
         } catch let error as SourceError {
             // A cancelled selection stops here — it must not fall
-            // through to the serial wave.
+            // through to the companion lookup.
             if error == .cancelled || Task.isCancelled { throw SourceError.cancelled }
             lastError = error
         } catch {
             if Task.isCancelled { throw SourceError.cancelled }
             lastError = .network(error.localizedDescription)
-        }
-
-        // Serial wave: the remaining routes, one by one.
-        for item in rest {
-            if Date() > deadline { throw SourceError.timeout }
-            do {
-                return try await resolveOne(item, track: track, quality: quality, key: key, requiresLossless: requiresLossless)
-            } catch let error as SourceError {
-                lastError = error
-            } catch {
-                lastError = .network(error.localizedDescription)
-            }
         }
 
         // Companion: the same recording on another platform, then
@@ -435,14 +439,21 @@ public actor SourceResolver {
     /// are cancelled). When all fail, the error is the LAST route
     /// in order's — not whichever happened to finish last — so the
     /// reported error is deterministic, the way the serial
-    /// resolver's was. (The success case is deliberately
-    /// first-wins: subscription order decides wave membership and
-    /// the serial wave, not which parallel answer arrives first.)
+    /// resolver's was. A timer task enforces the shared `deadline`
+    /// (1.0.68): without it a slow route held the wave open past
+    /// the budget. (The success case is deliberately first-wins:
+    /// subscription order decides the candidate list and the
+    /// reported error, not which parallel answer arrives first.)
     private func runParallelWave(
         _ items: [(route: MusicRoutes.Route, provider: any MusicStreamProvider, songID: String)],
         track: PlaylistTrack?, quality: MusicAudioQuality, key: String, deadline: Date, requiresLossless: Bool = false
     ) async throws -> ResolvedSourceStream {
         guard !items.isEmpty else { throw SourceError.noResource }
+        // The deadline used to be received but never enforced: a
+        // cold LX route (~30 s) held the wave open long past the
+        // 15 s budget while the tail was never asked. A timer
+        // task now fires at the deadline so the wave ends on time
+        // (1.0.68).
         return try await withThrowingTaskGroup(of: (Int, Result<ResolvedSourceStream, SourceError>).self) { group in
             for (index, item) in items.enumerated() {
                 group.addTask {
@@ -456,8 +467,21 @@ public actor SourceResolver {
                     }
                 }
             }
+            group.addTask {
+                let remaining = deadline.timeIntervalSinceNow
+                if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
+                if Task.isCancelled { return (-1, .failure(.cancelled)) }
+                return (-1, .failure(.timeout))
+            }
             var failures: [Int: SourceError] = [:]
+            var pending = items.count
             for try await (index, result) in group {
+                // Index -1 is the deadline timer: the budget ran
+                // out with routes still unanswered.
+                if index == -1 {
+                    if case .failure(let error) = result { throw error }
+                    throw SourceError.timeout
+                }
                 switch result {
                 case .success(let stream):
                     group.cancelAll()
@@ -465,6 +489,13 @@ public actor SourceResolver {
                 case .failure(let error):
                     if error == .cancelled { throw SourceError.cancelled }
                     failures[index] = error
+                    pending -= 1
+                    if pending == 0 {
+                        // Every route answered: no reason to wait
+                        // for the deadline timer — report the
+                        // last route's error, as before.
+                        throw failures[failures.keys.max() ?? 0] ?? .noResource
+                    }
                 }
             }
             throw failures[failures.keys.max() ?? 0] ?? .noResource

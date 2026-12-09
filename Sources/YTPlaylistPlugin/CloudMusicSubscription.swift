@@ -136,8 +136,7 @@ final class CloudMusicSubscription: ObservableObject {
             budgets: budgets,
             catalogs: catalogs,
             verifier: verifier,
-            health: health,
-            primaries: listing.routes.primaries
+            health: health
         )
     }
 }
