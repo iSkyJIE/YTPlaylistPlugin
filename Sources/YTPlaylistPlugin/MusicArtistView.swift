@@ -84,6 +84,7 @@ struct MusicArtistView: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 HStack(spacing: 12) {
                     Button {
@@ -105,16 +106,18 @@ struct MusicArtistView: View {
                     .buttonStyle(GlassButtonStyle())
                     .disabled(songs.isEmpty)
                 }
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
-            // (1.0.39) Rows sit on the theme canvas: each
-            // Section clears its rows and hides their
-            // separators. Yingxia's artist page has no white
-            // boxes — it is a ScrollView + LazyVStack on the
-            // canvas (`MusicArtistView`, MusicView.swift:768),
-            // rows with no separators.
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
+            // (1.0.40) Rows sit on the theme canvas: the
+            // background/separator modifiers live ON each
+            // row, never on the Section or the List — the
+            // 1.0.39 round put them on the Section and CI
+            // plugin-ios rejected them (Build #255). Yingxia's
+            // artist page has no white boxes — it is a
+            // ScrollView + LazyVStack on the canvas
+            // (`MusicArtistView`, MusicView.swift:768), rows
+            // with no separators.
 
             if !songs.isEmpty {
                 Section {
@@ -146,12 +149,12 @@ struct MusicArtistView: View {
                                 }
                             }
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 } header: {
                     Text(L.string("artist.topSongs"))
                 }
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
 
             if !albums.isEmpty {
                 Section {
@@ -170,12 +173,12 @@ struct MusicArtistView: View {
                         .padding(.vertical, 2)
                     }
                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 } header: {
                     Text(L.string("artist.albums"))
                 }
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
 
             if !appleAlbums.isEmpty {
                 Section {
@@ -194,20 +197,20 @@ struct MusicArtistView: View {
                         .padding(.vertical, 2)
                     }
                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 } header: {
                     Text(L.string("artist.appleAlbums"))
                 }
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
 
             if loaded, songs.isEmpty, albums.isEmpty, appleAlbums.isEmpty {
                 Section {
                     Text(L.string("artist.empty"))
                         .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             }
         }
         // Same no-card treatment as the collection page
@@ -220,10 +223,12 @@ struct MusicArtistView: View {
         // sizes the canvas to the whole page (1.0.37). (1.0.39)
         // The 1.0.37 round put `.listRowBackground(Color.clear)`
         // on the List itself; that never reaches the rows — the
-        // modifier belongs on the row, here each Section — so on
-        // device the header and the tracks still rendered as
-        // white boxes with hairline separators (Jack 2026-12-08
-        // 15:39 HST).
+        // modifier belongs on the row — so on device the header
+        // and the tracks still rendered as white boxes with
+        // hairline separators (Jack 2026-12-08 15:39 HST).
+        // (1.0.40) The 1.0.39 fix put the modifiers on the
+        // Section instead; CI plugin-ios rejected that (Build
+        // #255), so they now sit on each row / ForEach.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(name)

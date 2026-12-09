@@ -266,3 +266,45 @@ struct GlassButtonStyle: ButtonStyle {
             .opacity(configuration.isPressed ? 0.72 : 1)
     }
 }
+
+extension Color {
+    /// Yingxia `blend(with:by:)` (App/GlassKit.swift:583,
+    /// verbatim): `mix(with:by:)`; before iOS 18 and tvOS 18
+    /// a plain blend in sRGB.
+    func blend(with other: Color, by fraction: Double) -> Color {
+        if #available(iOS 18, tvOS 18, *) { return mix(with: other, by: fraction) }
+        let environment = EnvironmentValues()
+        let from = resolve(in: environment), to = other.resolve(in: environment)
+        // Resolved components are linear; blending gamma-encoded values looks closer to mix's perceptual default.
+        func encoded(_ linear: Float) -> Double { Double(pow(max(0, linear), 1 / 2.2)) }
+        func mixed(_ a: Float, _ b: Float) -> Double { encoded(a) + (encoded(b) - encoded(a)) * fraction }
+        return Color(.sRGB, red: mixed(from.red, to.red), green: mixed(from.green, to.green), blue: mixed(from.blue, to.blue),
+                     opacity: Double(from.opacity + (to.opacity - from.opacity) * Float(fraction)))
+    }
+}
+
+/// Yingxia `SectionGlyph` (App/MoreView.swift:138): a
+/// section's symbol on a gradient squircle in its own
+/// colour. Yingxia takes an `AppSection` (its icon and
+/// `glyphTint`); this plugin has no `AppSection`, so the
+/// icon and tint are passed in. Used for the home liked
+/// and downloads link rows (MusicView `MusicLikedLink`
+/// uses it on iOS, `SectionGlyph(section: .favorites,
+/// size: MusicLayout.art)`; `MusicDownloadsLink` the
+/// same with `.downloads`).
+struct SectionGlyph: View {
+    let icon: String
+    let tint: Color
+    /// Yingxia `MusicLayout.art` (MusicView.swift:339):
+    /// 48pt on iPhone.
+    var size: CGFloat = 48
+    var body: some View {
+        Image(systemName: icon)
+            .font(.system(size: size * 0.46, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(LinearGradient(colors: [tint.blend(with: .white, by: 0.12), tint.blend(with: .black, by: 0.2)], startPoint: .top, endPoint: .bottom),
+                        in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}

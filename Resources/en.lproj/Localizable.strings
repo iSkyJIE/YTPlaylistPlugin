@@ -11,7 +11,7 @@
 "home.collectedPlaylists" = "Collected Playlists";
 "home.delete" = "Delete";
 "home.emptyPlaylists" = "No playlists yet — paste a public playlist link above.";
-"home.tracksCount" = "%d tracks";
+"home.tracksCount" = "%d songs";
 "home.declaredTotal" = "%d total";
 "home.incomplete" = "Incomplete";
 "home.refresh" = "Refresh";
@@ -147,12 +147,13 @@
 "artist.albumsCount" = "%d albums";
 "artist.songsCount" = "%d songs";
 "artist.empty" = "No content found for this artist.";
-"favorites.title" = "Liked";
 "favorites.like" = "Like";
 "favorites.unlike" = "Unlike";
-"favorites.songsHeader" = "Liked Songs (%d)";
-"favorites.collectionsHeader" = "Liked Albums & Playlists";
-"favorites.empty" = "Nothing liked yet — tap “Like” on a song or album to save it here.";
+"favorites.noSongs" = "No Liked Songs";
+"favorites.noSongsMessage" = "Like a song from its menu, and it waits here, ready to play as one list.";
+"favorites.noMatchingSongs" = "No Matching Songs";
+"favorites.noCollections" = "No Liked Albums or Playlists";
+"favorites.noCollectionsMessage" = "Like an album or playlist on its page, and it waits here.";
 "search.collectionsHeader" = "Albums & Playlists";
 "search.artistsHeader" = "Artists";
 "search.appleHeader" = "Apple Music (metadata only)";
@@ -225,8 +226,8 @@
 "home.stoppedAt" = "Stopped at %@";
 "home.likedSongs" = "Liked Songs";
 "home.likedSongsCount" = "%d songs";
-"home.likedCollections" = "Liked albums and playlists";
-"home.likedCollectionsCount" = "%d items";
+"home.likedCollections" = "Liked Albums & Playlists";
+"home.likedCollectionsCount" = "%d albums and playlists";
 "home.playlistsCount" = "%d playlists";
 "home.downloads" = "Downloads";
 "home.emptyTitle" = "Search for songs";

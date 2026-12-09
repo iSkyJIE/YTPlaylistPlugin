@@ -79,6 +79,7 @@ struct MusicCollectionView: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 HStack(spacing: 12) {
                     Button {
@@ -116,6 +117,7 @@ struct MusicCollectionView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"))
                 }
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 Button {
                     Task { await saveToShelf() }
@@ -124,37 +126,40 @@ struct MusicCollectionView: View {
                         .font(.footnote)
                 }
                 .disabled(tracks.isEmpty)
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 if let saveMessageKey {
                     Text(L.string(saveMessageKey))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                 }
             }
-            // (1.0.39) Rows sit on the theme canvas: each
-            // Section clears its rows and hides their
-            // separators. Yingxia's collection page has no
-            // white boxes — it is a ScrollView + LazyVStack
-            // on the canvas (`MusicCollectionView`,
-            // MusicView.swift:854), rows with no separators.
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
+            // (1.0.40) Rows sit on the theme canvas: the
+            // background/separator modifiers live ON each
+            // row, never on the Section or the List — the
+            // 1.0.39 round put them on the Section and CI
+            // plugin-ios rejected them (Build #255). Yingxia's
+            // collection page has no white boxes — it is a
+            // ScrollView + LazyVStack on the canvas
+            // (`MusicCollectionView`, MusicView.swift:854),
+            // rows with no separators.
 
             if isLoading, tracks.isEmpty {
                 Section {
                     ProgressView(L.string("collection.loading"))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             } else if loadFailed, tracks.isEmpty {
                 Section {
                     Label(L.string("collection.loadFailed"), systemImage: "exclamationmark.triangle")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             } else if !tracks.isEmpty {
                 Section {
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
@@ -192,12 +197,12 @@ struct MusicCollectionView: View {
                                 }
                             }
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 } header: {
                     Text(String(format: L.string("tracklist.header"), tracks.count))
                 }
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
 
             if let apple {
                 Section {
@@ -215,11 +220,11 @@ struct MusicCollectionView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 } header: {
                     Text(L.string("collection.about"))
                 }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             }
         }
         // No section cards (1.0.12): Yingxia's collection page
@@ -235,10 +240,12 @@ struct MusicCollectionView: View {
         // canvas to the whole page (1.0.37). (1.0.39) The 1.0.37
         // round put `.listRowBackground(Color.clear)` on the
         // List itself; that never reaches the rows — the
-        // modifier belongs on the row, here each Section — so
-        // on device the header and the tracks still rendered
-        // as white boxes with hairline separators (Jack
-        // 2026-12-08 15:39 HST).
+        // modifier belongs on the row — so on device the header
+        // and the tracks still rendered as white boxes with
+        // hairline separators (Jack 2026-12-08 15:39 HST).
+        // (1.0.40) The 1.0.39 fix put the modifiers on the
+        // Section instead; CI plugin-ios rejected that (Build
+        // #255), so they now sit on each row / ForEach.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(collection.title)

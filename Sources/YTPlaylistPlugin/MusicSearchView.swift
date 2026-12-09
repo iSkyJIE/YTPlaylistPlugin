@@ -238,15 +238,18 @@ struct MusicSearchView: View {
                             }
                         }
                     }
+                    // (1.0.40) Rows sit on the theme canvas: the
+                    // background/separator modifiers live ON each
+                    // row, never on the Section or the List — the
+                    // 1.0.39 round put them on the Section and CI
+                    // plugin-ios rejected them (Build #255).
+                    // Yingxia's search page has no white boxes —
+                    // it is a ScrollView + LazyVStack on the canvas
+                    // (`MusicView`, MusicView.swift:50), rows with
+                    // no separators.
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
-                // (1.0.39) Rows sit on the theme canvas: each
-                // Section clears its rows and hides their
-                // separators. Yingxia's search page has no white
-                // boxes — it is a ScrollView + LazyVStack on the
-                // canvas (`MusicView`, MusicView.swift:50), rows
-                // with no separators.
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             }
 
             if hasSearched, !failures.isEmpty {
@@ -259,17 +262,17 @@ struct MusicSearchView: View {
                         .font(.footnote)
                         .foregroundStyle(viewModel.settingsStore.settings.themeAmber)
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             }
 
             if isSearching {
                 Section {
                     ProgressView(L.string("search.searching"))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             }
 
             switch selectedKind {
@@ -288,33 +291,39 @@ struct MusicSearchView: View {
                     Section {
                         Text(L.string("search.noFilteredResults"))
                             .foregroundStyle(.secondary)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                         Button(L.string("search.filter.clearAll")) {
                             clearFilters()
                         }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
                 } else if results.isEmpty, collections.isEmpty, artists.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty {
                     if !failures.isEmpty {
                         // Every platform failed: a failure state
                         // with a retry, not an empty state.
                         Section {
                             Label(L.string("search.failed"), systemImage: "exclamationmark.triangle")
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
                             Button(L.string("search.retry")) {
                                 Task { await runSearch() }
                             }
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                         }
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
                     } else {
                         Section {
                             Text(L.string("search.noSongs"))
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
                             Text(L.string("search.noSongsHint"))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
                         }
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
                     }
                 }
             }
@@ -330,16 +339,18 @@ struct MusicSearchView: View {
         // the whole page. (1.0.39) The 1.0.37 round put
         // `.listRowBackground(Color.clear)` on the List itself;
         // that never reaches the rows — the modifier belongs on
-        // the row, here each Section — so on device the
-        // sections still rendered as white boxes with hairline
-        // separators (Jack 2026-12-08 15:39 HST).
+        // the row — so on device the sections still rendered as
+        // white boxes with hairline separators (Jack 2026-12-08
+        // 15:39 HST). (1.0.40) The 1.0.39 fix put the modifiers
+        // on the Section instead; CI plugin-ios rejected that
+        // (Build #255), so they now sit on each row / ForEach.
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("search.title"))
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: L.string("search.prompt"))
+        .modifier(PushedSearchField(query: $query, prompt: L.string("search.prompt")))
         .onSubmit(of: .search) {
             submitSearch()
         }
@@ -406,9 +417,9 @@ struct MusicSearchView: View {
                     }
                 }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
     }
 
     /// Platform chips (which catalogs to ask) + the filter menus
@@ -435,6 +446,8 @@ struct MusicSearchView: View {
                     }
                 }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
             HStack(spacing: 8) {
                 if selectedKind == .albums || selectedKind == .playlists {
                     if !decadeOptions.isEmpty {
@@ -489,11 +502,11 @@ struct MusicSearchView: View {
                     .accessibilityLabel(L.string("search.filter.clearAll"))
                 }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         } header: {
             Text(L.string("search.filter.title"))
         }
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
     }
 
     /// A filter menu's label: the menu name, or the chosen value
@@ -523,14 +536,16 @@ struct MusicSearchView: View {
                     }
                     .disabled(playlistTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                 if let saveMessageKey {
                     Text(L.string(saveMessageKey))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
             Section {
                 ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { index, track in
                     MusicTrackRow(track: track, viewModel: viewModel)
@@ -542,11 +557,11 @@ struct MusicSearchView: View {
                             searchTrackMenu(track, index: index)
                         }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             } header: {
                 Text(String(format: L.string("search.resultsHeader"), filteredTracks.count))
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
         }
         if !filteredAppleSongs.isEmpty {
             Section {
@@ -558,13 +573,13 @@ struct MusicSearchView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             } header: {
                 Text(L.string("search.appleHeader"))
             } footer: {
                 Text(L.string("apple.metadataOnlyNote"))
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
         }
     }
 
@@ -579,11 +594,11 @@ struct MusicSearchView: View {
                         artistRow(artist)
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             } header: {
                 Text(L.string("search.artistsHeader"))
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
         }
     }
 
@@ -599,11 +614,11 @@ struct MusicSearchView: View {
                         collectionRow(collection)
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             } header: {
                 Text(L.string("search.collectionsHeader"))
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
         }
         if !filteredAppleAlbums.isEmpty {
             Section {
@@ -614,13 +629,13 @@ struct MusicSearchView: View {
                         appleRow(album)
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             } header: {
                 Text(L.string("search.appleHeader"))
             } footer: {
                 Text(L.string("apple.metadataOnlyNote"))
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
         }
     }
 
@@ -636,11 +651,11 @@ struct MusicSearchView: View {
                         collectionRow(collection)
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             } header: {
                 Text(L.string("search.collectionsHeader"))
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
         }
     }
 
@@ -1071,11 +1086,15 @@ struct MusicTrackRow: View {
         player.currentTrack?.videoId == track.videoId
     }
 
-    /// Artist only (1.0.12): Yingxia's track row shows the
-    /// artist under the title, never "artist · album". A blank
-    /// artist reads as no subtitle instead of an empty line.
+    /// Yingxia `MusicTrackRow` (`MusicView.swift:473`): the subtitle is artist + album joined with " · "
+    /// on unnumbered rows, artist only on numbered rows (the album is the number's column). A blank
+    /// artist and no album read as no subtitle instead of an empty line. (1.0.40: the old comment
+    /// claimed Yingxia never shows the album — the source says the opposite.)
     private var subtitleText: String? {
-        track.displayArtist
+        let parts = [track.displayArtist, index == nil ? track.album : nil]
+            .compactMap { $0 }.filter { !$0.isEmpty }
+        guard !parts.isEmpty else { return nil }
+        return parts.joined(separator: " · ")
     }
 
     /// Version pills, shown in Chinese like Yingxia's
@@ -1101,13 +1120,23 @@ struct MusicTrackRow: View {
         }
     }
 
+    /// Yingxia `MusicTrackRow` (`MusicView.swift:473`): HStack gap 14, 48pt art (or a number
+    /// `.subheadline` monospacedDigit secondary in an art×0.6 column), VStack spacing 3, title
+    /// `.headline` (theme accent when current), subtitle `.subheadline` secondary, tags as `Pill`s
+    /// after the spacer, activity mark 24×24, heart.fill 24pt semibold rose when liked, duration
+    /// `.subheadline` monospaced with a hidden "00:00" for a steady column, row
+    /// `.padding(.vertical, 6)` (10 when numbered). (1.0.40: spacing/fonts were 12/2/subheadline/
+    /// footnote, the tags sat beside the subtitle in a smaller capsule, the paused mark and the
+    /// liked mark were missing, the duration had no steady column. The download-state slot has no
+    /// port: this plugin's store holds finished files only, with no per-track in-progress state —
+    /// see the 1.0.40 gap note in VERIFICATION.md.)
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             if let index {
                 Text("\(index + 1)")
-                    .font(.subheadline)
+                    .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .frame(width: 28, alignment: .trailing)
+                    .frame(width: 48 * 0.6, alignment: .trailing)
             } else if let cover = track.coverURL {
                 AsyncImage(url: cover) { image in
                     image.resizable().scaledToFill()
@@ -1122,57 +1151,75 @@ struct MusicTrackRow: View {
                     .background(Color.secondary.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(track.title)
-                    .font(.subheadline)
+                    .font(.headline)
                     // Yingxia `MusicTrackRow`: the current track's
                     // title takes the theme accent.
                     .foregroundStyle(isCurrent ? player.themeAccent : .primary)
                     .lineLimit(1)
-                HStack(spacing: 6) {
-                    if let subtitle = subtitleText {
-                        Text(subtitle)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    ForEach(versionTags, id: \.self) { tag in
-                        Text(tag)
-                            .font(.caption2)
-                            .fontWeight(.semibold)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.15))
-                            .clipShape(Capsule())
-                    }
+                if let subtitle = subtitleText {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
-            Spacer()
+            Spacer(minLength: 8)
+            // Yingxia `Pill` (`GlassKit.swift:994`): `.caption` semibold, secondary tint, padding
+            // 10/5, glass capsule tinted 0.15.
+            ForEach(versionTags, id: \.self) { tag in
+                Text(tag)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .glassSurface(.regular.tint(.secondary.opacity(0.15)), in: Capsule())
+            }
             if isCurrent {
-                if player.isResolving {
-                    ProgressView()
-                } else {
-                    // Yingxia `MusicActivityMark`: the playing
-                    // waveform takes the theme accent.
-                    Image(systemName: "waveform")
-                        .foregroundStyle(player.themeAccent)
+                // Yingxia `MusicActivityMark` (`MusicPlayerViews.swift:45`): busy → ProgressView, playing
+                // → waveform in the theme accent, paused → speaker icon secondary; 24×24.
+                Group {
+                    if player.isResolving {
+                        ProgressView()
+                    } else if player.isPlaying {
+                        Image(systemName: "waveform")
+                            .foregroundStyle(player.themeAccent)
+                    } else {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .foregroundStyle(.secondary)
+                    }
                 }
+                .frame(width: 24, height: 24)
             }
             if showsLikeButton {
+                // The Favorites page's tap-to-unlike affordance (a plugin addition: Yingxia's liked rows
+                // show only the rose mark, with unlike in the menu). Liked = Yingxia's mark: heart.fill,
+                // 24pt semibold, `Brand.rose`.
                 Button {
                     Task { await viewModel.toggleLike(track: track) }
                 } label: {
                     Image(systemName: viewModel.isLikedSync(track: track) ? "heart.fill" : "heart")
-                        .foregroundStyle(viewModel.isLikedSync(track: track) ? .red : .secondary)
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(viewModel.isLikedSync(track: track) ? Color(red: 0.95, green: 0.38, blue: 0.42) : .secondary)
                 }
                 .buttonStyle(.plain)
+            } else if viewModel.isLikedSync(track: track) {
+                Image(systemName: "heart.fill")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42))
+                    .accessibilityHidden(true)
             }
             if let duration = track.durationSeconds {
-                Text(formatTrackDuration(duration))
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                ZStack(alignment: .trailing) {
+                    Text("00:00").hidden()
+                    Text(formatTrackDuration(duration))
+                }
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
             }
         }
+        .padding(.vertical, index == nil ? 6 : 10)
     }
 }
 
@@ -1241,7 +1288,7 @@ struct AddToPlaylistSheet: View {
             // which sizes the canvas to the whole page. (1.0.39)
             // The rows are cleared on each row, not on the List:
             // a List-level `.listRowBackground` never reaches
-            // the rows (see FavoritesView, 1.0.39).
+            // the rows (see LikedSongsView, 1.0.40).
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1254,5 +1301,92 @@ struct AddToPlaylistSheet: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Pushed search field (Yingxia #2443)
+
+/// The pushed search page's field, after Yingxia's `musicLikedSearch` (`MusicView.swift:1114`, #2443):
+/// on iOS 26+ a pinned Liquid Glass field under the navigation bar instead of a second `.searchable`
+/// drawer — pushing from the home's `.searchable` drawer (`AlohaHomeView`, `placement:
+/// .navigationBarDrawer(displayMode: .always)`) to this page's own `.searchable` drawer made UIKit hide
+/// both bars' Liquid Glass capsules until the navigation transition finished. Below iOS 26 the system
+/// drawer stays: the bug is iOS 26+ Liquid Glass only.
+struct PushedSearchField: ViewModifier {
+    @Binding var query: String
+    var prompt: String
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content
+                .scrollDismissesKeyboard(.interactively)
+                .topBar { PinnedSearchBar(text: $query, prompt: prompt) }
+        } else {
+            content
+                .searchable(text: $query, prompt: Text(prompt))
+        }
+    }
+}
+
+/// Pinned Liquid Glass search field for a pushed page on iOS 26+, matching the geometry of the
+/// home's navigation bar drawer without attaching a competing `UISearchController` — Yingxia's
+/// `MusicLikedSearchBar` (`MusicView.swift:1126`) verbatim in structure, with the page's prompt.
+/// Used by the pushed search page and by the liked-songs page (Yingxia's `musicLikedSearch`,
+/// `MusicView.swift:1114`). Submit still reaches the page's `.onSubmit(of: .search)`; the field
+/// itself only drops focus, as Yingxia's does.
+@available(iOS 26, *)
+struct PinnedSearchBar: View {
+    @Binding var text: String
+    var prompt: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        GlassGroup(spacing: 8) {
+            HStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .accessibilityHidden(true)
+                    TextField(prompt, text: $text)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .focused($focused)
+                        .onSubmit { focused = false }
+                    if !text.isEmpty {
+                        Button { text = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.body)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: 28)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L.string("home.clear"))
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .glassSurface(.regular.interactive(), in: Capsule())
+                .contentShape(Capsule())
+                .onTapGesture { if !focused { focused = true } }
+                if focused {
+                    Button { focused = false } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            .glassSurface(.regular.interactive(), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L.string("player.close"))
+                    .transition(.scale(scale: 0.7).combined(with: .opacity))
+                }
+            }
+        }
+        .animation(.snappy(duration: 0.25), value: focused)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
     }
 }

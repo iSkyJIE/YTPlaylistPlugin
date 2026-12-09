@@ -82,18 +82,22 @@ struct MusicBrowseShelves: View {
             }
             ForEach(orderedSections) { section in
                 VStack(alignment: .leading, spacing: 8) {
+                    // Yingxia `MusicSectionLink` (`MusicMacBrowse.swift:80`): HStack spacing 5, title
+                    // `.title3` bold, chevron `.subheadline` bold secondary, plain button, header trait.
                     Button {
                         gridSection = section
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 5) {
                             Text(shelfTitle(section.id))
                                 .font(.title3.bold())
                             Image(systemName: "chevron.right")
-                                .font(.footnote)
+                                .font(.subheadline.weight(.bold))
                                 .foregroundStyle(.secondary)
                         }
+                        .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(.isHeader)
                     ScrollStrip {
                         HStack(alignment: .top, spacing: 14) {
                             ForEach(section.collections) { collection in
@@ -195,43 +199,39 @@ struct MusicBrowseShelves: View {
 
 // MARK: - Whole-group grid page
 
-/// One shelf as a grid: two columns of the same 148pt-style
-/// cards, opening the collection page on tap. Reached from a
-/// shelf's title row.
+/// One shelf as a grid: Yingxia's adaptive grid of the same
+/// 148pt-style cards, opening the collection page on tap.
+/// Reached from a shelf's title row.
 struct MusicCollectionsPage: View {
     let section: MusicBrowseSection
     @ObservedObject var viewModel: AlohaViewModel
 
     var body: some View {
-        GeometryReader { geo in
-            ScrollView {
-                let columns = [
-                    GridItem(.flexible(), spacing: 14),
-                    GridItem(.flexible(), spacing: 14),
-                ]
-                let cardWidth = max((geo.size.width - 32 - 14) / 2, 0)
-                LazyVGrid(columns: columns, spacing: 20) {
-                    ForEach(section.collections) { collection in
-                        NavigationLink {
-                            MusicCollectionView(collection: collection, viewModel: viewModel)
+        // Yingxia `MusicCollectionsPage` (`MusicMacBrowse.swift:180`): an adaptive grid (minimum the
+        // 148pt cover, maximum 1.35×), 20pt between columns, 24pt between rows, page gutter 16 — so a
+        // wide canvas shows more columns instead of two stretched ones. (1.0.40: two fixed flexible
+        // columns with a GeometryReader-computed width.)
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 148, maximum: 148 * 1.35), spacing: 20, alignment: .top)], alignment: .leading, spacing: 24) {
+                ForEach(section.collections) { collection in
+                    NavigationLink {
+                        MusicCollectionView(collection: collection, viewModel: viewModel)
+                    } label: {
+                        CollectionCard(collection: collection, width: nil)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button {
+                            Task { await viewModel.toggleLike(collection: collection) }
                         } label: {
-                            CollectionCard(collection: collection, width: cardWidth)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button {
-                                Task { await viewModel.toggleLike(collection: collection) }
-                            } label: {
-                                Label(
-                                    L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
-                                    systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
-                            }
+                            Label(
+                                L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
+                                systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
                         }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
             }
+            .padding(.horizontal, 16)
         }
         // The theme canvas (1.0.37, Yingxia `screenBackdrop`):
         // this grid page never had one, so it showed no theme
@@ -257,20 +257,27 @@ struct MusicCollectionsPage: View {
 /// One collection card (spec §1): square cover (corner radius
 /// 12) + title (.subheadline.medium, one line) + subtitle
 /// (.caption grey, one line, `subtitle ?? platform name`). Shared
-/// by Browse, Favorites and the artist page.
+/// by Browse, Favorites and the artist page. Yingxia
+/// `MusicCollectionTile` (`MusicMacBrowse.swift:98`): VStack
+/// spacing 7, captions spacing 2, no caption padding, shadow
+/// black 0.12 r6 y3 on the artwork. A nil width fills the
+/// available width (Yingxia's adaptive grid passes no size —
+/// `MusicArtwork` with no size grows square in place).
 struct CollectionCard: View {
     let collection: MusicCollection
-    let width: CGFloat
+    let width: CGFloat?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             if let cover = collection.artworkURL {
                 AsyncImage(url: cover) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.secondary.opacity(0.2)
                 }
+                .aspectRatio(1, contentMode: .fit)
                 .frame(width: width, height: width)
+                .frame(maxWidth: width == nil ? .infinity : nil)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 // The cover lifts off the canvas (Yingxia
@@ -279,15 +286,19 @@ struct CollectionCard: View {
                 // y: 3)` on the artwork).
                 .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             } else {
-                Image(systemName: collection.kind == .album ? "opticaldisc" : "music.note.list")
-                    .font(.title)
-                    .foregroundStyle(.secondary)
-                    .frame(width: width, height: width)
-                    .background(Color.secondary.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
+                ZStack {
+                    Color.secondary.opacity(0.2)
+                    Image(systemName: collection.kind == .album ? "opticaldisc" : "music.note.list")
+                        .font(.title)
+                        .foregroundStyle(.secondary)
+                }
+                .aspectRatio(1, contentMode: .fit)
+                .frame(width: width, height: width)
+                .frame(maxWidth: width == nil ? .infinity : nil)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(collection.title)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
@@ -296,8 +307,8 @@ struct CollectionCard: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 2)
         }
         .frame(width: width, alignment: .top)
+        .frame(maxWidth: width == nil ? .infinity : nil, alignment: .top)
     }
 }
