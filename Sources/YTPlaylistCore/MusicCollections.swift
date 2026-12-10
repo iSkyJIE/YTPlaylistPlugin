@@ -159,10 +159,23 @@ public enum MusicAlbumLookup {
     }
 
     /// The album, from an ID the song carries, or else the first
-    /// catalog whose album search lists it.
+    /// catalog whose album search lists it. (1.0.93) The guard here
+    /// is the album name, not `canLook`: Yingxia's `find`
+    /// (`Sources/TVCore/MusicCollections.swift:105`, 36053c0) guards
+    /// `canLook`, and Yingxia's `canLook` (`:90`) is
+    /// `track.source == nil` — where `source` is `MusicSourceEpisode?`
+    /// (`MusicModels.swift:59-60`), set only for an episode of a
+    /// TVBox source. A song whose catalog identity was never kept —
+    /// Yingxia's own comment on `MusicAlbumLookup` says "a song saved
+    /// before those were kept" — is found by this name search, and a
+    /// cached song is exactly that: `DownloadedTrack` keeps the album
+    /// name but no album IDs. `known()` above still guards `canLook`,
+    /// so an ID-based lookup keeps needing a catalog source (the
+    /// `CollectionParsingTests.testAlbumLookupKnown` pin: a YouTube
+    /// track's stray album IDs open nothing).
     public static func find(_ track: PlaylistTrack, in sources: [any MusicCollectionSource]) async -> MusicCollection? {
         if let known = known(track) { return known }
-        guard canLook(track), let title = track.album else { return nil }
+        guard let title = track.album, !title.isEmpty else { return nil }
         let query = ([title] + [track.artist].compactMap { $0 }).joined(separator: " ")
         for platform in platforms {
             guard let source = sources.first(where: { $0.platform == platform }),

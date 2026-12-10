@@ -292,6 +292,69 @@ public enum MusicMatching {
             .map { String($0) }.joined()
     }
 
+    /// The title without its version parts, normalized (Yingxia
+    /// `MusicMatching.baseTitle`, `MusicMatching.swift:153-165`,
+    /// c7e2eba): bracketed segments and a spaced-dash suffix are
+    /// removed, then the text is folded the way Yingxia's
+    /// `normalize` folds it (width-folded, lowercased, letters
+    /// and digits only — no version stripping, which this
+    /// function already did). Falls back to the folded title
+    /// when stripping leaves nothing ("(Live)" still names a
+    /// title). Implemented with the same bracket scanner
+    /// `MusicVersionTag` uses — not Yingxia's two regexes
+    /// (`bracketed`, `dashSuffix`, `:29-31`), whose literal
+    /// parentheses trip this repo's `check-project.py` paren
+    /// counter — and with a *spaced*-dash cut only: Aloha's
+    /// `stripVersion` also drops an unspaced dash segment, which
+    /// Yingxia's `baseTitle` keeps, so this uses the fold-only
+    /// helper below, not `normalize`, to stay exact.
+    public static func baseTitle(_ title: String) -> String {
+        var stripped = ""
+        var depth = 0
+        for scalar in title.unicodeScalars {
+            if MusicBrackets.isOpener(scalar) { depth += 1; continue }
+            if MusicBrackets.isCloser(scalar) { if depth > 0 { depth -= 1 }; continue }
+            if depth == 0 { stripped.unicodeScalars.append(scalar) }
+        }
+        if let dash = spacedDashIndex(in: stripped) { stripped = String(stripped[..<dash]) }
+        let base = foldedAlphanumerics(stripped)
+        return base.isEmpty ? foldedAlphanumerics(title) : base
+    }
+
+    /// The tolerance for two durations of one recording: `max(3 s,
+    /// 2%)` (Yingxia `MusicMatching.durationTolerance`,
+    /// `MusicMatching.swift:168-170`, c7e2eba). Call with the
+    /// longer of the two durations, as Yingxia does
+    /// (`sameRecording`, `:187-191`).
+    public static func durationTolerance(_ seconds: Double) -> Double { max(3, seconds * 0.02) }
+
+    /// The start of the first spaced dash (" - ", " – ", " — ") in
+    /// a title, if it has one — Yingxia's dash suffix,
+    /// `MusicMatching.swift:20`: `\s[-–—]\s(.+)$`.
+    private static func spacedDashIndex(in title: String) -> String.Index? {
+        var previous: Character?
+        var index = title.startIndex
+        while index < title.endIndex {
+            let char = title[index]
+            if char == "-" || char == "–" || char == "—",
+               let prev = previous, prev.isWhitespace {
+                let after = title.index(after: index)
+                if after < title.endIndex, title[after].isWhitespace { return title.index(before: index) }
+            }
+            previous = char
+            index = title.index(after: index)
+        }
+        return nil
+    }
+
+    /// Width-folded, lowercased letters and digits only — Yingxia's
+    /// `normalize` (`MusicMatching.swift:36-42`, c7e2eba), without
+    /// Aloha's version stripping. Used only by `baseTitle`.
+    private static func foldedAlphanumerics(_ text: String) -> String {
+        let folded = text.precomposedStringWithCompatibilityMapping.lowercased()
+        return String(String.UnicodeScalarView(folded.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }))
+    }
+
     /// Pinyin fold of a string (Yingxia `MusicMatching.pinyin`,
     /// `MusicMatching.swift:27-35`): CJK characters become their
     /// toneless pinyin ("晴天" → "qingtian"), Latin text passes
@@ -341,7 +404,7 @@ public enum MusicMatching {
         if tagsA.intersection(MusicVersionTag.strong) != tagsB.intersection(MusicVersionTag.strong) { return false }
         if !tagsA.isEmpty, !tagsB.isEmpty, tagsA != tagsB { return false }
         if let da = a.durationSeconds, let db = b.durationSeconds,
-           abs(da - db) > max(3, 0.02 * max(da, db)) {
+           abs(da - db) > durationTolerance(max(da, db)) {
             return false
         }
         return true

@@ -379,7 +379,7 @@ struct MusicCollectionView: View {
         switch collection.platform {
         case .qq: return QQMusicCatalog()
         case .netease: return NeteaseMusicCatalog()
-        case .kuwo, .migu, .ext: return nil
+        case .kuwo, .migu, .ext, .server, .local: return nil
         }
     }
 

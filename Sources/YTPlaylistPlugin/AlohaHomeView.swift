@@ -820,13 +820,19 @@ struct AlohaHomeView: View {
         let likedCollectionCount: Int = viewModel.favorites.collections.count
         let playlistCount: Int = viewModel.playlists.count
         let historyCount: Int = viewModel.recentHistory.count
+        // (1.0.93) The listener's own servers and folders: the
+        // home shows their rows only once set up in Settings
+        // (Yingxia `MusicView.swift:451`, 65b207d).
+        let own = MusicOwnModel.shared
         return MusicHomeSections.sections(
             hasResume: hasResume,
             likedSongCount: likedSongCount,
             likedCollectionCount: likedCollectionCount,
             playlistCount: playlistCount,
             historyCount: historyCount,
-            browseLoaded: true
+            browseLoaded: true,
+            hasOwnServers: !own.servers.isEmpty,
+            showsLocal: own.showsLocal
         )
     }
 
@@ -1045,6 +1051,7 @@ struct AlohaHomeView: View {
         switch section {
         case .browse: return 28
         case .history, .empty: return 0
+        case .own: return 20
         default: return 20
         }
     }
@@ -1266,6 +1273,14 @@ struct AlohaHomeView: View {
                 )
             }
             .buttonStyle(.plain)
+        case .own:
+            // (1.0.93) The listener's own servers and folders
+            // (Yingxia `MusicOwnLinks`, `MusicView.swift:451`,
+            // 65b207d): one row per server plus the local row,
+            // nothing until set up in Settings — the gating lives
+            // in `MusicHomeSections.sections`, this only renders.
+            // The "我的歌单" shelf above is untouched.
+            MusicOwnLinks(viewModel: viewModel)
         case .browse:
             MusicBrowseShelves(viewModel: viewModel, browse: viewModel.browseModel)
         case .history:
@@ -1870,11 +1885,20 @@ struct MyPlaylistsView: View {
                     Label(L.string("search.newPlaylist"), systemImage: "plus")
                 }
                 .buttonStyle(GlassButtonStyle())
-                .padding(.bottom, 20)
                 // (1.0.47) The button row's own insets are 0
                 // vertical (they must not add to the 20) and 16
                 // horizontal, so it lines up with the 16-inset
                 // rows below it.
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                // (1.0.93) Yingxia `MusicPlaylistsView`
+                // (`App/MusicPlaylistViews.swift:168-172`, c7e2eba):
+                // the import link sits beside "New Playlist…".
+                // The 20pt below the section's buttons now hangs
+                // off this last row, not the button above.
+                MusicImportPlaylistLink(viewModel: viewModel)
+                .padding(.bottom, 20)
                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)

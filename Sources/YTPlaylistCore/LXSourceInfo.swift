@@ -44,14 +44,15 @@ public enum LXSourceKey: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// The LX key for a plugin platform, or nil for `.ext`.
+    /// The LX key for a plugin platform, or nil for `.ext` and the
+    /// listener's own platforms (neither is an LX source).
     public static func key(for platform: MusicPlatform) -> LXSourceKey? {
         switch platform {
         case .qq: return .tx
         case .netease: return .wy
         case .kuwo: return .kw
         case .migu: return .mg
-        case .ext: return nil
+        case .ext, .server, .local: return nil
         }
     }
 }
@@ -275,7 +276,7 @@ public enum LXMusicInfo {
                 info["copyrightId"] = ids.copyright
                 info["contentId"] = ids.content
             }
-        case .netease, .ext:
+        case .netease, .ext, .server, .local:
             break
         }
         return info

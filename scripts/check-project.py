@@ -249,11 +249,44 @@ sources_phase = set(re.findall(r"(\S+\.swift) in Sources", pbxproj))
 check(sources_phase == disk_swift, "all Swift files are in the Sources build phase")
 
 # 2. localization keys
+# `L.string` keys are found by scanning to the call's matching
+# close paren, so a key chosen by a ternary
+# (`L.string(liked ? "favorites.unlike" : "favorites.like")`)
+# is found like a plain literal (the old `L\.string\("..."\)`
+# regex missed those four `music.import.*` keys). A variable
+# argument (`L.string(errorKey)`) contributes no literal.
+def lstring_keys(text):
+    keys = set()
+    for m in re.finditer(r"L\.string\(", text):
+        i = m.end()
+        depth = 1
+        while i < len(text) and depth > 0:
+            c = text[i]
+            if c == '"':
+                i += 1
+                while i < len(text):
+                    if text[i] == "\\":
+                        i += 2
+                        continue
+                    if text[i] == '"':
+                        i += 1
+                        break
+                    i += 1
+                continue
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+            i += 1
+        keys |= set(re.findall(r'"([^"]+)"', text[m.end():i - 1]))
+    return keys
+
+
 used_keys = set()
 for sub in ("Sources/YTPlaylistPlugin",):
     for name in os.listdir(os.path.join(ROOT, sub)):
         if name.endswith(".swift"):
-            used_keys |= set(re.findall(r'L\.string\("([^"]+)"\)', open(os.path.join(ROOT, sub, name)).read()))
+            used_keys |= lstring_keys(open(os.path.join(ROOT, sub, name)).read())
 for lang in ("zh-Hans", "en"):
     path = os.path.join(ROOT, "Resources", f"{lang}.lproj", "Localizable.strings")
     text = open(path).read()
@@ -300,11 +333,155 @@ for path in swift_files:
         print("  hits:", [h.group(0) for h in hits][:5])
 
 # 5. brace balance
+# String literals (and comments, so a quote in a comment cannot
+# start a phantom string) are stripped first: a verbatim Yingxia
+# regex such as "[()]" carries a literal `)` that is not a code
+# paren — MusicLocalLibrary.swift counted 489 `(` / 490 `)` until
+# strings were stripped. Interpolation contents ARE code, so the
+# parens inside `\(` ... `)` are kept and counted; the real syntax
+# check is still `swift build` / `swiftc -parse`. Raw strings
+# (`#"..."#`, `#"""..."""#`) and multiline strings are handled.
+def strip_swift_strings_and_comments(text):
+    out = []
+    i, n = 0, len(text)
+    # Stack frames: ("string", hashes, multiline) or ("interp", depth).
+    stack = []
+    while i < n:
+        if not stack:
+            c = text[i]
+            if c == "/" and i + 1 < n and text[i + 1] == "/":
+                j = text.find("\n", i)
+                i = n if j == -1 else j
+                continue
+            if c == "/" and i + 1 < n and text[i + 1] == "*":
+                depth = 1
+                i += 2
+                while i < n and depth:
+                    if text.startswith("/*", i):
+                        depth += 1
+                        i += 2
+                    elif text.startswith("*/", i):
+                        depth -= 1
+                        i += 2
+                    else:
+                        i += 1
+                continue
+            if c == '"':
+                if text.startswith('"""', i):
+                    stack.append(("string", 0, True))
+                    i += 3
+                else:
+                    stack.append(("string", 0, False))
+                    i += 1
+                continue
+            if c == "#":
+                j = i
+                while j < n and text[j] == "#":
+                    j += 1
+                if j < n and text[j] == '"':
+                    hashes = j - i
+                    if text.startswith('"""', j):
+                        stack.append(("string", hashes, True))
+                        i = j + 3
+                    else:
+                        stack.append(("string", hashes, False))
+                        i = j + 1
+                    continue
+                out.append(c)
+                i += 1
+                continue
+            out.append(c)
+            i += 1
+            continue
+        if stack[-1][0] == "string":
+            _, hashes, multiline = stack[-1]
+            if text[i] == "\\":
+                # Interpolation opener: \( (plain) or \#( (raw, hashes match).
+                j = i + 1
+                k = 0
+                while j < n and text[j] == "#":
+                    j += 1
+                    k += 1
+                if k == hashes and j < n and text[j] == "(":
+                    out.append("(")
+                    stack.append(("interp", 1))
+                    i = j + 1
+                    continue
+                i += 2
+                continue
+            if multiline:
+                if text.startswith('"""', i):
+                    if hashes == 0 or text.startswith("#" * hashes, i + 3):
+                        stack.pop()
+                        i += 3 + hashes
+                        continue
+                i += 1
+                continue
+            if text[i] == '"':
+                if hashes == 0 or text.startswith("#" * hashes, i + 1):
+                    stack.pop()
+                    i += 1 + hashes
+                    continue
+                i += 1
+                continue
+            if text[i] == "\n":
+                stack.pop()
+                out.append("\n")
+                i += 1
+                continue
+            i += 1
+            continue
+        # Interpolation: code — copy it, tracking parens and nested strings.
+        _, depth = stack[-1]
+        c = text[i]
+        if c == '"':
+            if text.startswith('"""', i):
+                stack.append(("string", 0, True))
+                i += 3
+            else:
+                stack.append(("string", 0, False))
+                i += 1
+            continue
+        if c == "#":
+            j = i
+            while j < n and text[j] == "#":
+                j += 1
+            if j < n and text[j] == '"':
+                hashes = j - i
+                if text.startswith('"""', j):
+                    stack.append(("string", hashes, True))
+                    i = j + 3
+                else:
+                    stack.append(("string", hashes, False))
+                    i = j + 1
+                continue
+            out.append(c)
+            i += 1
+            continue
+        if c == "(":
+            stack[-1] = ("interp", depth + 1)
+            out.append(c)
+            i += 1
+            continue
+        if c == ")":
+            if depth == 1:
+                stack.pop()
+            else:
+                stack[-1] = ("interp", depth - 1)
+            out.append(c)
+            i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 for path in swift_files:
     text = open(path).read()
     rel = os.path.relpath(path, ROOT)
-    check(text.count("{") == text.count("}"), f"braces balanced in {rel}")
-    check(text.count("(") == text.count(")"), f"parens balanced in {rel}")
+    stripped = strip_swift_strings_and_comments(text)
+    check(stripped.count("{") == stripped.count("}"), f"braces balanced in {rel}")
+    check(stripped.count("(") == stripped.count(")"), f"parens balanced in {rel}")
 
 # 6. Single-module rule for the Xcode target: core + plugin sources
 # compile into ONE module, so plugin files must NOT import AlohaCore

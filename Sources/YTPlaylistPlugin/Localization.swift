@@ -69,6 +69,8 @@ public enum L {
         case .kuwo: return string("music.platform.kuwo")
         case .migu: return string("music.platform.migu")
         case .ext: return string("music.platform.ext")
+        case .server: return string("music.platform.server")
+        case .local: return string("music.platform.local")
         }
     }
 }

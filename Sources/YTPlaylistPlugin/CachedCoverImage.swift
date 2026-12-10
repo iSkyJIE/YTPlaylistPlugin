@@ -62,7 +62,25 @@ struct CachedCoverImage<Content: View, Placeholder: View>: View {
                     try? await Task.sleep(for: .seconds(2))
                     if Task.isCancelled { return }
                 }
-                guard let data = await CoverImageCache.shared.data(for: url),
+                // (1.0.93) The listener's own covers live under the
+                // plugin's own scheme (`yingxia-music://`, Yingxia
+                // `MusicOwnArtwork`, `MusicOwnLibraries.swift:209-277`,
+                // 65b207d): a server cover is an authenticated
+                // request per load, never a saved URL carrying
+                // credentials, and a local cover is the bytes
+                // inside the file (or beside it). They route to
+                // `MusicOwnArtwork.data(for:)` instead of the
+                // network cache — `URLSession` cannot fetch this
+                // scheme, and the answer is not cached like a
+                // remote cover (the server is asked again per
+                // load, as the plan requires).
+                let data: Data?
+                if MusicOwnArtwork.handles(url) {
+                    data = await MusicOwnArtwork.data(for: url)
+                } else {
+                    data = await CoverImageCache.shared.data(for: url)
+                }
+                guard let data,
                       let decoded = UIImage(data: data),
                       !Task.isCancelled
                 else { continue }

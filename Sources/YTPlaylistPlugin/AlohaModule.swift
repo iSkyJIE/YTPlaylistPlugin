@@ -100,7 +100,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         title: "Aloha",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.92"
+        version: "1.0.93"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -133,8 +133,8 @@ public final class AlohaModule: GnoixModule, ObservableObject {
                 guard let self, let context = self.lastContext else {
                     return AnyView(Text("请先打开一次Aloha"))
                 }
-                let (settingsStore, subscription, lxSources, extSources, healthStore, _, _) = self.sharedStores(context: context)
-                return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel?.player))
+                let (settingsStore, subscription, lxSources, extSources, healthStore, _, _, ownModel) = self.sharedStores(context: context)
+                return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel?.player, ownModel: ownModel))
             }
         ))
     }
@@ -226,7 +226,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         if let viewModel = sharedViewModel {
             return viewModel
         }
-        let (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore) = sharedStores(context: context)
+        let (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore, _) = sharedStores(context: context)
         let viewModel = AlohaViewModel(context: context, settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, historyStore: historyStore, lyricsStore: lyricsStore)
         sharedViewModel = viewModel
         // No track feed into `trackSubject` (1.0.20): the
@@ -272,7 +272,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         }
     }
 
-    private func sharedStores(context: GnoixModuleContext) -> (PluginSettingsStore, CloudMusicSubscription, LXSourceLibraryStore, ExtLibraryStore, SourceHealthStore, PlaybackHistoryStore, LyricsStore) {
+    private func sharedStores(context: GnoixModuleContext) -> (PluginSettingsStore, CloudMusicSubscription, LXSourceLibraryStore, ExtLibraryStore, SourceHealthStore, PlaybackHistoryStore, LyricsStore, MusicOwnModel) {
         // One-time data migration for the 1.0.13 id rename
         // (`ytplaylist` → `aloha`), before any store reads the
         // directory (see `migrateLegacyDataDirectoryIfNeeded`).
@@ -281,7 +281,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
            let lxSources = sharedLXSources, let extSources = sharedExtSources,
            let healthStore = sharedHealthStore, let historyStore = sharedHistoryStore,
            let lyricsStore = sharedLyricsStore {
-            return (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore)
+            return (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore, MusicOwnModel.shared)
         }
         let settingsStore = PluginSettingsStore(preferences: context.preferences)
         let subscription = CloudMusicSubscription(context: context)
@@ -297,7 +297,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         sharedHealthStore = healthStore
         sharedHistoryStore = historyStore
         sharedLyricsStore = lyricsStore
-        return (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore)
+        return (settingsStore, subscription, lxSources, extSources, healthStore, historyStore, lyricsStore, MusicOwnModel.shared)
     }
 
     public func makeRootView(context: GnoixModuleContext) -> AnyView {
@@ -331,6 +331,13 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         // per-view view model would die with it — mini player
         // and playback included.
         _ = sharedViewModel(context: context)
+        // (1.0.93) Wire the listener's own music to Liked Songs
+        // (Yingxia `Store.swift:398`): liking a server song stars
+        // it on the server. `install` is idempotent for the same
+        // view model; `moduleDidActivate` installs it too.
+        if let viewModel = sharedViewModel {
+            MusicOwnModel.install(viewModel)
+        }
         return AnyView(AlohaRootView(viewModel: sharedViewModel(context: context)))
     }
 
@@ -340,12 +347,20 @@ public final class AlohaModule: GnoixModule, ObservableObject {
     /// and lyrics, extensions, source health and the studio /
     /// turntable skins (1.0.8).
     public func makeSettingsView(context: GnoixModuleContext) -> AnyView? {
-        let (settingsStore, subscription, lxSources, extSources, healthStore, _, _) = sharedStores(context: context)
-        return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel?.player))
+        let (settingsStore, subscription, lxSources, extSources, healthStore, _, _, ownModel) = sharedStores(context: context)
+        return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel?.player, ownModel: ownModel))
     }
 
     public func moduleDidActivate() {
         lastContext?.logger.log("Aloha module activated", level: .info, tag: "AlohaPlugin")
+        // (1.0.93) Wire the listener's own music to Liked Songs
+        // (Yingxia `Store.swift:398,526` — `MusicOwnModel.install`
+        // at launch / profile switch): liking a server song stars
+        // it on the server. The root view installs it too; this
+        // covers activation before the tab was ever opened.
+        if let viewModel = sharedViewModel {
+            MusicOwnModel.install(viewModel)
+        }
     }
 
     public func moduleDidDeactivate() {

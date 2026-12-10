@@ -51,6 +51,10 @@ CORE_FILES = [
     "AppleMusicCatalog.swift",
     "FavoritesStore.swift",
     "MusicMatching.swift",
+    "Database.swift",
+    "MusicOwnLibraries.swift",
+    "LocalFolders.swift",
+    "MusicServerKeychain.swift",
     "MusicLyrics.swift",
     "MusicProber.swift",
     "MusicSourceHealth.swift",
@@ -65,6 +69,12 @@ CORE_FILES = [
     "MusicHomeSections.swift",
     "PlaybackStartWatch.swift",
     "CoverImageCache.swift",
+    "MusicServers.swift",
+    "MusicServerLibrary.swift",
+    "MusicLocalLibrary.swift",
+    "MusicPlaylistImport.swift",
+    "MusicPlaylistReaders.swift",
+    "MusicPlaylistMatching.swift",
 ]
 PLUGIN_FILES = [
     "AlohaPluginEntry.swift",
@@ -103,31 +113,44 @@ PLUGIN_FILES = [
     "TurntableStage.swift",
     "ColorThemes.swift",
     "CachedCoverImage.swift",
+    "MusicPlaylistImportView.swift",
+    "MusicServerViews.swift",
+    "MusicLocalViews.swift",
+    "MusicOwnViews.swift",
+    "MusicOwnSettings.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
-# The original 9 core files keep ids 01..09 and the original 7 plugin
-# files keep 0B..11. Files added later use disjoint ranges so the two
-# series can never meet: core 60.. and plugin 40... The 1000... ids
-# are the template's fixed ids for project / target / groups / phases
-# / configurations.
+# (1.0.93) The old scheme gave core and plugin their own two-hex
+# ranges that grew toward each other — core 60.. upward, plugin 40..
+# upward — and the 41st plugin file (the five Wave 3 view files) met
+# the core range at 0x60: a duplicate id makes Xcode silently drop a
+# file from the build (see below), so the scheme changed instead of
+# the ranges moving again. Ids are now three hex digits (21-char
+# prefix + %03X, still 24 chars): core 0x100 + index, plugin
+# 0x800 + index, loose resources 0xC00 + index. The three bands
+# can never meet (2048 slots each), and appending a file never
+# renumbers an existing one. The fixed template ids (0x00D,
+# 0x020..0x024) sit below all three bands and are untouched.
 #
-# History: core's extended range used to be 30.., which only holds
-# 16 files (30..3F). The 17th added core file (index 25,
-# FavoritesStore.swift) spilled into 40 and collided with plugin
-# index 7 (PluginSettingsStore.swift), so Xcode silently skipped the
-# duplicate build file and CI failed with "cannot find 'Favorites' in
-# scope" (Build #87). The generator now asserts all ids are unique.
+# History: the original 9 core files kept ids 01..09 and the
+# original 7 plugin files 0B..11; core's extended range used to be
+# 30.., which only holds 16 files (30..3F). The 17th added core file
+# (index 25, FavoritesStore.swift) spilled into 40 and collided with
+# plugin index 7 (PluginSettingsStore.swift), so Xcode silently
+# skipped the duplicate build file and CI failed with "cannot find
+# 'Favorites' in scope" (Build #87). The generator now asserts all
+# ids are unique.
 def core_id(i):
-    return 0x60 + (i - 9) if i >= 9 else i + 1
+    return 0x100 + i
 
 def plugin_id(i):
-    return 0x40 + (i - 7) if i >= 7 else i + 11
+    return 0x800 + i
 
-core_refs = {f: "3000000000000000000000%02X" % core_id(i) for i, f in enumerate(CORE_FILES)}
-plugin_refs = {f: "3000000000000000000000%02X" % plugin_id(i) for i, f in enumerate(PLUGIN_FILES)}
-core_builds = {f: "2000000000000000000000%02X" % core_id(i) for i, f in enumerate(CORE_FILES)}
-plugin_builds = {f: "2000000000000000000000%02X" % plugin_id(i) for i, f in enumerate(PLUGIN_FILES)}
+core_refs = {f: "300000000000000000000%03X" % core_id(i) for i, f in enumerate(CORE_FILES)}
+plugin_refs = {f: "300000000000000000000%03X" % plugin_id(i) for i, f in enumerate(PLUGIN_FILES)}
+core_builds = {f: "200000000000000000000%03X" % core_id(i) for i, f in enumerate(CORE_FILES)}
+plugin_builds = {f: "200000000000000000000%03X" % plugin_id(i) for i, f in enumerate(PLUGIN_FILES)}
 KIT_REF = "300000000000000000000020"
 KIT_BUILD = "200000000000000000000020"
 STRINGS_VARIANT = "300000000000000000000021"
@@ -142,10 +165,9 @@ PLIST_REF = "300000000000000000000024"
 # the turntable stage rendered nothing. They live here now.
 # (1.0.87) Their ids moved from 080..085 to 0C0..0C5: the core
 # extended range (60..) reached 0x80 with the 42nd core file and
-# collided with them. Note the plugin extended range (40..) now
-# ends at 0x5C with 36 plugin files — four more plugin files and
-# it meets the core range at 0x60; that collision needs a scheme
-# change, not another range move.
+# collided with them. (1.0.93) Under the three-hex scheme they are
+# 0xC00..0xC05; the core band (0x100..) and plugin band (0x800..)
+# can never reach them.
 RESOURCE_FILES = [
     ("VinylBase.png", "image.png"),
     ("VinylArm.png", "image.png"),
@@ -154,8 +176,8 @@ RESOURCE_FILES = [
     ("VinylNoise.png", "image.png"),
     ("turntable.glb", "file"),
 ]
-RESOURCE_IDS = ["3000000000000000000000%02X" % (0xC0 + i) for i in range(len(RESOURCE_FILES))]
-RESOURCE_BUILDS = ["2000000000000000000000%02X" % (0xC0 + i) for i in range(len(RESOURCE_FILES))]
+RESOURCE_IDS = ["300000000000000000000%03X" % (0xC00 + i) for i in range(len(RESOURCE_FILES))]
+RESOURCE_BUILDS = ["200000000000000000000%03X" % (0xC00 + i) for i in range(len(RESOURCE_FILES))]
 
 # Every generated id must be unique and exactly 24 hex chars: a
 # duplicate makes Xcode silently drop a file from the build (see the
