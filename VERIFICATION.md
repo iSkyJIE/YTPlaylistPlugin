@@ -1371,6 +1371,17 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.97
+
+### What changed
+
+- Version bumped to 1.0.97 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.96 remains in those places.
+- Fix 1 — My Playlists top buttons side by side: `AlohaHomeView.swift` (MyPlaylistsView top Section). The New Playlist button and `MusicImportPlaylistLink` were in two separate List rows (stacked); they are now in one row as an `HStack(spacing: 12)` with `.fixedSize()` and 20pt bottom padding, both keeping `GlassButtonStyle`. Yingxia source re-pulled and verified identical at c7e2eba and HEAD 1e1ac37: `App/MusicPlaylistViews.swift:161-175`.
+- Fix 2 — system PasteButton in the import input: `MusicPlaylistImportView.swift` `input()`. The hand-rolled UIPasteboard Button is replaced by `PasteButton(payloadType: String.self)` with `.labelStyle(.titleAndIcon).buttonBorderShape(.capsule).controlSize(.small)`. Yingxia source re-pulled and verified identical at c7e2eba and HEAD 1e1ac37: `App/MusicPlaylistImportView.swift:131-133`; `.appControlSize` is Yingxia's alias for `.controlSize` (`App/GlassKit.swift:352-354`). Clear branch, TextField, container, Import button and footnote untouched.
+- Audit (import page + My Playlists page only): `detected`, reading/Cancel, Import button, Save/Stop/Start Over, saved Open Playlist/Import Another, Include/Leave Out all match Yingxia's structure; no other deviation of this class found. Finding reported, not changed: Aloha's own-import block (no Yingxia source) still uses a hand-rolled UIPasteboard paste button (`MusicPlaylistImportView.swift:558`).
+- Strings unchanged, 524/524 per locale, no new strings.
+- Verification: swiftc -parse PARSE-OK on the changed Swift files; swift build complete; swift test 654 / 12 skipped / 0 failures; check-project.py all checks passed. Plugin-target SwiftUI cannot be type-checked on Linux — CI plugin-ios is the compile authority for these fixes.
+
 ## 1.0.96
 
 ### What changed
