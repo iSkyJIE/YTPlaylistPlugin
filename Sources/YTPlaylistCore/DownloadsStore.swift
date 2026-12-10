@@ -366,11 +366,43 @@ public final class DownloadsStore {
     /// must be completed and the file must exist; a missing file
     /// plays from the network again (`forgetMissing`, :157-162).
     /// Nil when the track was never saved, or its file is gone.
+    ///
+    /// (1.0.89) A saved single file is also probed before it is
+    /// mounted: a file whose content is playlist text / an error
+    /// page / empty is refused here (nil), so the player falls
+    /// through to the network instead of fake-playing a dead
+    /// file. Yingxia's `localSelection` never mounts a dead file
+    /// either — it requires the download's recorded `candidate`
+    /// AND `probe` (`:301`), recorded at resolve
+    /// (`MusicDownloads.swift:247`, inside `resolve` :241-249).
+    /// Only single files are probed: an HLS entry's media IS a
+    /// playlist by design. A file the probe cannot place
+    /// (`.unknown` binary) still mounts — the local branch's
+    /// watchdog / status KVO fails it loudly if it really is
+    /// dead.
     public func localFileURL(for track: PlaylistTrack) -> URL? {
         guard let saved = tracks.first(where: { $0.id == track.videoId }) else { return nil }
         let url = fileURL(for: saved)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        if saved.media == nil, !Self.isPlayableSavedFile(at: url) { return nil }
         return url
+    }
+
+    /// Whether a saved single file may be mounted for local
+    /// playback (1.0.89): read the first 16 KB and classify the
+    /// content (`MusicProber.classifySavedFileHead`). Known audio
+    /// and unplaceable binary mount; playlist text, error pages
+    /// and empty files do not. A missing or unreadable file does
+    /// not mount either — the caller falls through to the
+    /// network, as for a missing file.
+    public static func isPlayableSavedFile(at url: URL) -> Bool {
+        guard let handle = FileHandle(forReadingAtPath: url.path) else { return false }
+        defer { try? handle.close() }
+        let head = (try? handle.read(upToCount: MusicProber.probeBytes)) ?? Data()
+        switch MusicProber.classifySavedFileHead(head) {
+        case .audio, .unknown: return true
+        case .playlist, .notMedia: return false
+        }
     }
 
     // MARK: - Lyrics and cover saved with the song (1.0.81)
