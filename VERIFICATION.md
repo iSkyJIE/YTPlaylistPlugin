@@ -1371,6 +1371,40 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.85
+
+### What changed
+
+- Version bumped to 1.0.85 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.84 remains in those places.
+- The parallel wave's winner is order-gated, not arrival-gated. `SourceResolver.runParallelWave` now holds a later route's success while an earlier-priority route is still unanswered, for `SourceResolver.priorityGrace` (1 s): the held success is used as soon as every earlier route fails, or when the grace expires — whichever comes first. Only the earliest held success is kept, the grace clock starts at the first hold and is never restarted, and the grace timer is a second group task (index -2) following the existing -1 deadline-timer pattern. The earliest route winning first, a single route, and all-earlier-routes-failed all return at once with no added delay; the 15 s deadline timer is untouched, the 1.0.73 cancellation forwarding is untouched, all routes still start at t=0, and a later route is never starved by earlier failures. Jack's "parallel, fastest wins" (2026-12-09 08:41 HST) still holds within one priority: priority is the position in the wave's candidate list (subscription order, with a Channels-sheet preferred provider moved first).
+- The player now observes item failure. `PlayerViewModel` registers an `AVPlayerItemFailedToPlayToEndTime` observer in `init` (same shape as the end observer, stored in `PlayerObservationTokens.itemFailedObserver`, removed in its `deinit`): when the current item cannot be played, `handleItemFailed` runs the existing resolve-failure path — errorKey `source.error.noResource`, consecutive-failure counting, two-in-a-row `giveUpOnCurrentTrack`, otherwise advance after 1 s — through a new shared `notePlayFailure(run:)` that the three `playCurrent` catches now call, so a dead item follows exactly the same path as a failed resolve. The notification guard (`item == player.currentItem`) drops stale items after a stop or a newer tap, and the `isPlaying` guard keeps a paused dead item from auto-advancing. No new error UI was invented; the existing error bar and retry are reused, and no new strings were added (433 keys each locale, unchanged).
+
+### Reference (1.0.67 baseline — the resolver is Aloha's own, no Yingxia source to cite)
+
+- 1.0.67 (commit 5b108c0, verified against the original in the 1.0.73 investigation) raced only the first four routes in `select`, all subscription channels; LX sources lived in the serial remainder and were asked only if the first four all failed — so a bad LX answer could never beat a good channel, and tap-to-play was instant. 1.0.68 parallelised every usable route into one wave and made the winner arrival-gated; 1.0.85 keeps the parallel wave and re-imposes the order at the winner step instead of the asking step.
+- Grace value reasoning: healthy subscription channels answer in ~0.05–0.5 s (the 1.0.70/1.0.73 tests pin a 0.05 s fast win), so 1 s is ~2–20x healthy channel latency — a good earlier channel almost always answers inside the grace, while the worst added delay is one grace, paid only in the held case, and never approaches the 15 s budget.
+- Prober gap, re-read from the source (`Sources/YTPlaylistCore/MusicProber.swift:87, :105-113`): .m3u8 URLs are skipped, answers under 4 bytes pass through, and any network failure passes through — the prober only vetoes on positive evidence of garbage, by design, so a bad address can still reach the player. The item-failure observer is the backstop for exactly that gap.
+
+### Tests and verification
+
+- 3 new tests, 2 rewritten in `Tests/YTPlaylistCoreTests/SourceResolverTests.swift` (482 → 485 total): `testOrderGatedWinnerEarlyFailureUsesLateSuccess` (no starvation), `testOrderGatedWinnerEarliestWinsImmediately` (no grace delay on the earliest win), `testOrderGatedWinnerHeldSuccessReturnsAtGraceExpiry` (held returned at the ~1 s grace when the early route hangs 30 s), plus the rewritten `testParallelWaveEarlierRouteWinsWithinGrace` (GD 0.3 s beats Xinghai 0.05 s) and `testParallelWaveHeldSuccessReturnsWhenEarlierRouteFails` (held returned when the earlier route fails at 0.5 s). The two pinning tests pass on the old code too and say so in their comments; the other three are true regression tests — verified by reverting `runParallelWave` to the 1.0.68 shape and running `SourceResolverTests`: exactly those three tests failed (5 assertion failures: wrong upstream xinghai instead of gdstudio, elapsed 0.05 s against the 0.2 / 0.35 / 0.9 s lower bounds), the two pinning tests passed, and the rest of the class passed. The new wave was then restored byte-identical and the full suite re-run green.
+- No new tests for the item-failure observer: it is plugin-layer (NotificationCenter + AVPlayer), which SwiftPM cannot build — Linux only parses `PlayerViewModel.swift`, so the device check below is the real proof; CI `plugin-ios` is the compile authority. The wired path it calls (`notePlayFailure` → consecutive-failure counting / `giveUpOnCurrentTrack` / `nextTrack`) is the same code the resolve-failure catches already exercise.
+- No new strings: 433 keys each locale, unchanged (`source.error.noResource` and `play.error` reused).
+- Local verification: `swiftc -parse` on the three changed Swift files, `swift build` complete, `swift test` 485 tests / 10 skipped / 0 failures, `python3 scripts/check-project.py` all checks passed (results below in the run record). No new files, so no `gen-xcodeproj.py` change was needed.
+
+### Known limitations
+
+- The prober still passes .m3u8, short answers and network errors — a bad address can still reach the player. This version deliberately does not widen the probe (a flaky network must never make a good stream look bad, per `MusicProber`'s own rule); the item-failure observer now turns a dead item into a visible error or an advance instead of fake playing.
+- The grace costs at most 1 s of added delay, and only in the held case (a later-only success with earlier routes still unanswered). A slow-but-good earlier channel that takes longer than the 1 s grace still loses to the held success — the observer then catches it if the held stream is dead.
+- The item-failure observer fires for any current item that fails, including local-file and video items (they share the same `replaceCurrentItem` + `play()` tails) — a failed local or video item now also goes through the failure path instead of faking playing. Pausing a dead item before its failure surfaces does not advance (the `isPlaying` guard); the error appears only if it was playing.
+- The observer is plugin-layer: Linux only parses it, so the device check below is the real proof; CI `plugin-ios` is the compile authority.
+
+### Device check for Jack
+
+- QQ/NetEase songs play with sound and moving progress within ~1 s of tapping, including with cold LX sources loaded.
+- Repeated taps resolve to the good channel instead of a dead LX address; a song no channel can play shows its error (or advances) instead of sitting on fake playing.
+- YouTube playback stays exactly as before; cached/local songs play as before.
+
 ## 1.0.84
 
 ### What changed

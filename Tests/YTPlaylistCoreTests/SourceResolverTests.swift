@@ -43,12 +43,17 @@ final class SourceResolverTests: XCTestCase {
         ]
     }
 
-    func testParallelWaveFirstSuccessWins() async throws {
-        // The first wave runs in parallel: the first answer wins,
-        // not the first route in order. GD is earlier in the order
-        // but answers slowly; Xinghai answers fast and wins.
-        // (The old serial test asserted order-wins; the parallel
-        // wave deliberately replaces that with arrival-wins.)
+    func testParallelWaveEarlierRouteWinsWithinGrace() async throws {
+        // (1.0.85) The 1.0.68 contract was arrival-wins: the first
+        // answer won, not the first route in order — GD is earlier
+        // in the order but answers slowly, Xinghai answers fast
+        // and won. That let a fast bad answer from a low-priority
+        // source beat the good channel. The winner is order-gated
+        // now: Xinghai's fast success is held for the 1 s grace
+        // while GD is still unanswered, and GD's success at 0.3 s
+        // wins instead. The elapsed lower bound proves the hold
+        // happened — arrival-wins would have returned Xinghai at
+        // ~0.05 s — so this test fails on the old code.
         let resolver = SourceResolver(
             providers: [
                 FakeProvider(id: "vkeys", platforms: [.qq], result: .failure(.noResource)),
@@ -57,12 +62,16 @@ final class SourceResolverTests: XCTestCase {
             ],
             order: Self.order()
         )
+        let start = Date()
         let stream = try await resolver.select(
             trackIDs: [.qq: "001", .netease: "123"],
             quality: .high, key: ""
         )
-        XCTAssertEqual(stream.url.absoluteString, "https://example.com/xh.mp3")
-        XCTAssertEqual(stream.upstream, "xinghai")
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/gd.mp3")
+        XCTAssertEqual(stream.upstream, "gdstudio")
+        XCTAssertGreaterThanOrEqual(elapsed, 0.2)
+        XCTAssertLessThan(elapsed, 1.0)
     }
 
     func testDisabledChannelSkipped() async {
@@ -244,12 +253,18 @@ final class SourceResolverTests: XCTestCase {
         }
     }
 
-    func testParallelFirstWaveFirstSuccessWinsFast() async throws {
-        // Slow failure (2 s) vs fast success (0.05 s): the wave
-        // returns the fast answer, it does not wait for the slow one.
+    func testParallelWaveHeldSuccessReturnsWhenEarlierRouteFails() async throws {
+        // (1.0.85) Slow failure (0.5 s) vs fast success (0.05 s):
+        // the fast success is from the LATER route, so it is
+        // held while the earlier route is unanswered, and
+        // returned as soon as the earlier route fails at 0.5 s —
+        // the wave does not wait out the 15 s deadline for it.
+        // The elapsed lower bound proves the hold happened:
+        // arrival-wins would have returned at ~0.05 s, so this
+        // test fails on the old code.
         let resolver = SourceResolver(
             providers: [
-                DelayedProvider(id: "slow", platforms: [.qq], delayNanoseconds: 2_000_000_000, result: .failure(.noResource)),
+                DelayedProvider(id: "slow", platforms: [.qq], delayNanoseconds: 500_000_000, result: .failure(.noResource)),
                 DelayedProvider(id: "fast", platforms: [.qq], delayNanoseconds: 50_000_000, result: .success(Self.stream("https://example.com/fast.mp3", provider: "fast"))),
             ],
             order: [
@@ -261,6 +276,7 @@ final class SourceResolverTests: XCTestCase {
         let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
         let elapsed = Date().timeIntervalSince(start)
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/fast.mp3")
+        XCTAssertGreaterThanOrEqual(elapsed, 0.35)
         XCTAssertLessThan(elapsed, 1.0)
     }
 
@@ -556,6 +572,98 @@ final class SourceResolverTests: XCTestCase {
             XCTFail("wrong error type: \(error)")
         }
         XCTAssertLessThan(Date().timeIntervalSince(start), 2.0)
+    }
+
+    // MARK: - 1.0.85: order-gated winner
+
+    func testOrderGatedWinnerEarlyFailureUsesLateSuccess() async throws {
+        // (1.0.85) The early route fails fast (0.05 s) and the
+        // late route succeeds (0.3 s): the late success is used —
+        // holding a later success while earlier routes are
+        // unanswered must never starve it when those routes
+        // fail. This pins the new contract; it also passes on
+        // the old arrival-wins code (the late success was the
+        // only success there too), so it is not a regression
+        // test — the two tests above are.
+        let resolver = SourceResolver(
+            providers: [
+                DelayedProvider(id: "early", platforms: [.qq], delayNanoseconds: 50_000_000, result: .failure(.noResource)),
+                DelayedProvider(id: "late", platforms: [.qq], delayNanoseconds: 300_000_000, result: .success(Self.stream("https://example.com/late.mp3", provider: "late"))),
+            ],
+            order: [
+                MusicRoutes.Route(.qq, "early"),
+                MusicRoutes.Route(.qq, "late"),
+            ]
+        )
+        let start = Date()
+        let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/late.mp3")
+        XCTAssertEqual(stream.upstream, "late")
+        XCTAssertLessThan(elapsed, 1.0)
+    }
+
+    func testOrderGatedWinnerEarliestWinsImmediately() async throws {
+        // (1.0.85) The earliest route wins first (0.05 s) while
+        // a later route is still hanging: the success returns at
+        // once — the grace only applies when a LATER route wins
+        // while an earlier one is unanswered, never to the
+        // earliest route itself. This pins the new contract; it
+        // also passes on the old code (first-wins returned at
+        // once there too), so it is not a regression test.
+        let resolver = SourceResolver(
+            providers: [
+                DelayedProvider(id: "early", platforms: [.qq], delayNanoseconds: 50_000_000, result: .success(Self.stream("https://example.com/early.mp3", provider: "early"))),
+                DelayedProvider(id: "late", platforms: [.qq], delayNanoseconds: 2_000_000_000, result: .failure(.noResource)),
+            ],
+            order: [
+                MusicRoutes.Route(.qq, "early"),
+                MusicRoutes.Route(.qq, "late"),
+            ]
+        )
+        let start = Date()
+        let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/early.mp3")
+        XCTAssertEqual(stream.upstream, "early")
+        XCTAssertLessThan(elapsed, 1.0)
+    }
+
+    func testOrderGatedWinnerHeldSuccessReturnsAtGraceExpiry() async throws {
+        // (1.0.85) The early route hangs (30 s) and the late
+        // route succeeds fast (0.05 s): the late success is held
+        // for the 1 s grace, then returned — the wave does not
+        // wait for the hanging route or the 15 s deadline. The
+        // elapsed lower bound proves the grace ran: arrival-wins
+        // would have returned at ~0.05 s, so this test fails on
+        // the old code. The hanging route's sleep is cancelled
+        // when the wave returns (1.0.70/1.0.73), so the suite
+        // does not wait out its 30 s.
+        let resolver = SourceResolver(
+            providers: [
+                DelayedProvider(id: "hang", platforms: [.qq], delayNanoseconds: 30_000_000_000, result: .failure(.noResource)),
+                DelayedProvider(id: "late", platforms: [.qq], delayNanoseconds: 50_000_000, result: .success(Self.stream("https://example.com/late.mp3", provider: "late"))),
+            ],
+            order: [
+                MusicRoutes.Route(.qq, "hang"),
+                MusicRoutes.Route(.qq, "late"),
+            ]
+        )
+        let start = Date()
+        let result = await Self.race(
+            { try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "") },
+            timeout: 3
+        )
+        guard let result else {
+            XCTFail("select did not return within 3 s after the grace expired")
+            return
+        }
+        let stream = try result.get()
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/late.mp3")
+        XCTAssertEqual(stream.upstream, "late")
+        XCTAssertGreaterThanOrEqual(elapsed, 0.9)
+        XCTAssertLessThan(elapsed, 2.0)
     }
 
     func testCompanionFindsOtherPlatformID() async throws {
