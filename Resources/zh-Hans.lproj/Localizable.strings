@@ -13,6 +13,7 @@
 "home.collectedPlaylists" = "收藏歌单";
 "home.delete" = "删除";
 "home.tracksCount" = "%lld 首";
+"home.tracksCount.singular" = "1 首";
 "home.declaredTotal" = "共 %d 首";
 "home.incomplete" = "未读完";
 "home.refresh" = "刷新";
@@ -103,6 +104,7 @@
 "source.error.network" = "没有网络连接，请检查网络后重试。";
 "source.error.cancelled" = "已取消。";
 "source.error.noChannels" = "没有可用的音源通道，请检查设置里的音源开关。";
+"source.error.noSourceCouldPlay" = "洛雪音源都没能播放这首歌。";
 
 "lx.title" = "LX 音源";
 "lx.footer" = "LX 音源是社区写的 .js 脚本，插件自带 0 个，只运行你在这里明确导入的脚本。脚本只联网取音频地址，不访问手机文件；导入前请确认来源可信。";
@@ -303,6 +305,7 @@
 "collection.shuffle" = "随机播放";
 "collection.download" = "缓存";
 "collection.about" = "关于";
+"collection.released" = "发行于 %@";
 "artist.kind" = "艺人";
 "favorites.searchPlaceholder" = "搜索喜欢的歌曲";
 "downloads.title" = "已缓存的歌曲";
@@ -555,3 +558,4 @@
 "own.unableToAddFolder" = "无法添加文件夹";
 "own.unknownArtist" = "未知歌手";
 "own.username" = "用户名";
+"own.serverPasswordAgain" = "请在音乐设置中重新输入该服务器的密码。";
