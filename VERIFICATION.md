@@ -1371,6 +1371,15 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.91
+
+### What changed
+
+- Version bumped to 1.0.91 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.90 remains in those places.
+- Build #361 (1.0.90) went red in the "Package plugin" step with exactly 2 Swift errors, both in `MusicCollectionView.swift`: (1) `cannot find 'ShareSheet' in scope` at :418 — `ShareSheet` was `private struct` at `MusicDownloadsView.swift:1251`; `private` removed, now module-internal (same plugin target). Only one definition exists; no duplication. (2) Type-check timeout at `body` :71 — `body` split into three computed properties (`body` → `exportPresentation` → `collectionContent`); the export presentation chain (.sheet/.alert/.overlay) moved verbatim into `exportPresentation`, behavior identical.
+- Audit: all `private struct`/`class`/`enum` declarations in the plugin target checked for cross-file use — ShareSheet was the only genuine case; all other multi-file hits are comment mentions.
+- No behavior change, no new strings (434/434).
+
 ## 1.0.90
 
 ### What changed

@@ -69,6 +69,49 @@ struct MusicCollectionView: View {
     }
 
     var body: some View {
+        exportPresentation
+    }
+
+    /// The export presentation chain (1.0.91): the share sheet,
+    /// the failure alert, and the "Preparing to export…" card.
+    /// Split out of `body` — the 1.0.90 additions pushed the
+    /// already-huge body past the type-checker's reasonable-time
+    /// limit (Build #361).
+    private var exportPresentation: some View {
+        collectionContent
+        .sheet(item: $preparedExport) { export in
+            ShareSheet(url: export.url)
+                .onDisappear {
+                    export.cleanup()
+                    preparedExport = nil
+                }
+        }
+        .alert(L.string("download.exportFailed"), isPresented: $showExportFailed) {
+            Button(L.string("home.renameCancel"), role: .cancel) {}
+        }
+        // Yingxia's "Preparing to export…" card
+        // (`DownloadsView.swift:116-128`): the downloads
+        // page's overlay, same shape.
+        .overlay {
+            if isPreparingExport {
+                ZStack {
+                    Color.black.opacity(0.18).ignoresSafeArea()
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text(L.string("downloads.exportPreparing")).font(.callout)
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, 14)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .shadow(radius: 12)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    /// The page content without the export presentation chain
+    /// (1.0.91).
+    private var collectionContent: some View {
         // (1.0.52) Yingxia `MusicCollectionView`
         // (`MusicView.swift:1027-1028`): ScrollView +
         // LazyVStack, spacing `MusicLayout.rowSpacing` = 2
@@ -413,34 +456,6 @@ struct MusicCollectionView: View {
         .task {
             await loadTracks()
             await loadAppleEnrichment()
-        }
-        .sheet(item: $preparedExport) { export in
-            ShareSheet(url: export.url)
-                .onDisappear {
-                    export.cleanup()
-                    preparedExport = nil
-                }
-        }
-        .alert(L.string("download.exportFailed"), isPresented: $showExportFailed) {
-            Button(L.string("home.renameCancel"), role: .cancel) {}
-        }
-        // Yingxia's "Preparing to export…" card
-        // (`DownloadsView.swift:116-128`): the downloads
-        // page's overlay, same shape.
-        .overlay {
-            if isPreparingExport {
-                ZStack {
-                    Color.black.opacity(0.18).ignoresSafeArea()
-                    HStack(spacing: 12) {
-                        ProgressView()
-                        Text(L.string("downloads.exportPreparing")).font(.callout)
-                    }
-                    .padding(.horizontal, 20).padding(.vertical, 14)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .shadow(radius: 12)
-                }
-                .accessibilityElement(children: .combine)
-            }
         }
     }
 
