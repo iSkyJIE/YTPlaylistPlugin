@@ -56,8 +56,15 @@ enum MusicServerSection: String, CaseIterable, Hashable {
 
     var client: SubsonicClient? { MusicServerLibrary.shared.client(serverID) }
 
+    /// Why a server can't be asked: removed, or its password is no longer on this device.
+    /// (Yingxia `MusicServerPageModel.missing`, `MusicServerViews.swift:41-44`, HEAD 1e1ac37.)
+    static func missing(_ serverID: String) -> String {
+        MusicServerLibrary.shared.server(serverID) == nil ? L.string("own.serverRemoved")
+            : L.string("own.serverPasswordAgain")
+    }
+
     func load(_ section: MusicServerSection, again: Bool = false) async {
-        guard let client else { error = L.string("own.serverRemoved"); return }
+        guard let client else { error = Self.missing(serverID); return }
         switch section {
         case .recent, .albums: if albums[section] != nil && !again { return }
         case .artists: if artists != nil && !again { return }
@@ -116,6 +123,24 @@ enum MusicServerSection: String, CaseIterable, Hashable {
     }
 }
 
+/// Yingxia `ErrorPresentation.summarize` (`ErrorPresentation.swift:18-32`, HEAD 1e1ac37): a concise specific reason
+/// goes on the card; multi-line or oversized text stays behind "Show details". A single line of 220 characters or
+/// fewer IS the message, with no details; otherwise the card shows the first line (truncated to 219 + "…") and the
+/// full text is the details.
+private func summarizeServerError(_ raw: String, fallback: String) -> (message: String, details: String) {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return (fallback, "") }
+    let lines = trimmed.components(separatedBy: .newlines)
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+    guard let first = lines.first else { return (fallback, "") }
+    if lines.count == 1, first.count <= 220 {
+        return (first, "")
+    }
+    let summary = first.count > 220 ? String(first.prefix(219)) + "…" : first
+    return (summary, trimmed)
+}
+
 /// A server's page: recently added, albums, artists, playlists,
 /// starred and random songs, and search, each played through the
 /// queue like any list. (Yingxia `MusicServerView`,
@@ -125,6 +150,13 @@ struct MusicServerView: View {
     let viewModel: AlohaViewModel
     @State private var model: MusicServerPageModel
     @State private var query = ""
+    /// The songs list's edit mode (Yingxia `MusicServerView.picker`,
+    /// `MusicServerViews.swift:113`, HEAD 1e1ac37 — the shared
+    /// `MusicSongPicker`, context `.list`).
+    @State private var picker = MusicSongPicker(.list)
+    /// Where a song's "Go to Artist" goes (Yingxia
+    /// `MusicOwnArtistPage.view`, `MusicOwnViews.swift:280-288`).
+    @State private var artistPage: MusicOwnArtistPageDestination?
 
     init(serverID: String, viewModel: AlohaViewModel) {
         self.serverID = serverID
@@ -147,10 +179,15 @@ struct MusicServerView: View {
                 }
                 if model.loading { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40) }
                 if let error = model.error {
-                    emptyState(symbol: "exclamationmark.triangle", title: L.string("collection.loadFailed"), message: error,
+                    // (Yingxia `MusicServerView`, `MusicServerViews.swift:140-142`, HEAD 1e1ac37 — the error is
+                    // `ErrorPresentation.summarize`d onto the card, with the raw text behind "Show details",
+                    // a Retry, and the button busy while loading.)
+                    let shown = summarizeServerError(error, fallback: L.string("search.failedMessage"))
+                    emptyState(symbol: "exclamationmark.triangle", title: L.string("collection.loadFailed"), message: shown.message,
                                problem: true, actionTitle: L.string("collection.retry"),
                                actionPerform: { Task { await model.load(model.section, again: true) } },
-                               settings: viewModel.settingsStore.settings)
+                               settings: viewModel.settingsStore.settings,
+                               details: shown.details, actionDisabled: model.loading)
                         .padding(.vertical, 24)
                 }
             }
@@ -159,13 +196,26 @@ struct MusicServerView: View {
             .frame(maxWidth: .infinity)
         }
         .musicOwnSearch(text: $query, prompt: String(format: L.string("own.searchServer"), title))
-        .onChange(of: query) { _, text in model.search(text) }
+        .onChange(of: query) { _, text in picker.end(); model.search(text) }
+        .onChange(of: model.section) { _, _ in picker.end() }
+        .musicPickerBar(picker, tracks: shownSongs, viewModel: viewModel, player: viewModel.player)
+        .navigationDestination(item: $artistPage) { $0.page }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .task {
+            #if DEBUG
+            if let section = MusicOwnQA.section.flatMap(MusicServerSection.init(rawValue:)) { model.section = section }
+            if let text = MusicOwnQA.query { query = text }
+            #endif
             await model.load(model.section)
             await MusicOwnModel.shared.syncStars(serverID)
+            #if DEBUG
+            if MusicOwnQA.plays, let album = model.albums[.recent]?.first ?? model.albums[.albums]?.first,
+               let tracks = try? await MusicServerCatalog().tracks(of: album), !tracks.isEmpty {
+                MusicOwnPlayButtons.play(tracks, start: 0, source: album.title, player: viewModel.player)
+            }
+            #endif
         }
     }
 
@@ -239,10 +289,28 @@ struct MusicServerView: View {
                         ControlButtonLabel(title: L.string("own.newMix"), systemImage: "arrow.clockwise")
                     }
                     .buttonStyle(GlassButtonStyle())
+                    if !picker.active, !random.isEmpty {
+                        MusicSelectButton(picker: picker)
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(GlassButtonStyle())
+                            .accessibilityLabel(L.string("picker.select"))
+                    }
                 }
                 .fixedSize().padding(.bottom, 12)
                 songs(random, source: MusicServerSection.random.name)
             }
+        }
+    }
+
+    /// The songs listed now, which Select picks from. (Yingxia
+    /// `MusicServerView.shownSongs`, `MusicServerViews.swift:240-249`,
+    /// HEAD 1e1ac37.)
+    private var shownSongs: [PlaylistTrack] {
+        if !query.trimmingCharacters(in: .whitespaces).isEmpty { return model.results?.songs ?? [] }
+        switch model.section {
+        case .starred: return model.starred?.songs ?? []
+        case .random: return model.random ?? []
+        default: return []
         }
     }
 
@@ -258,7 +326,16 @@ struct MusicServerView: View {
 
     @ViewBuilder private func results(_ results: SubsonicClient.Results, source: String) -> some View {
         if !results.songs.isEmpty {
-            Text(L.string("search.kind.songs")).font(.title2.bold()).padding(.bottom, 4)
+            HStack {
+                Text(L.string("search.kind.songs")).font(.title2.bold()).padding(.bottom, 4)
+                Spacer()
+                if !picker.active {
+                    MusicSelectButton(picker: picker)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(GlassButtonStyle())
+                        .accessibilityLabel(L.string("picker.select"))
+                }
+            }
             songs(results.songs, source: source)
         }
         if !results.albums.isEmpty {
@@ -286,11 +363,24 @@ struct MusicServerView: View {
 
     private func songs(_ tracks: [PlaylistTrack], source: String) -> some View {
         ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-            MusicTrackRow(track: track, viewModel: viewModel)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    MusicOwnPlayButtons.play(tracks, start: index, source: source, player: viewModel.player)
+            MusicTrackRow(track: track, viewModel: viewModel, picker: picker, pickable: tracks) {
+                MusicOwnPlayButtons.play(tracks, start: index, source: source, player: viewModel.player)
+            }
+            .contextMenu {
+                if !picker.active {
+                    MusicOwnTrackMenu(track: track, tracks: tracks, index: index, viewModel: viewModel, play: {
+                        MusicOwnPlayButtons.play(tracks, start: index, source: source, player: viewModel.player)
+                    }, goToArtist: { track, artist in self.goToArtist(track: track, artist: artist) })
                 }
+            }
+        }
+    }
+
+    /// Pushes the artist's own page from a song's menu (Yingxia `MusicArtistMenu`,
+    /// `App/MusicView.swift:721-744`, HEAD 1e1ac37 — via `MusicOwnArtistPage.view`).
+    private func goToArtist(track: PlaylistTrack, artist: String) {
+        if let page = MusicOwnArtistPage.view(for: track, artist: artist, viewModel: viewModel) {
+            artistPage = MusicOwnArtistPageDestination(page: page)
         }
     }
 }
@@ -319,8 +409,9 @@ struct MusicServerArtistView: View {
                 .padding(.bottom, 20)
                 if albums == nil && error == nil { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60) }
                 if let error {
-                    emptyState(symbol: "exclamationmark.triangle", title: L.string("collection.loadFailed"), message: error,
-                               problem: true, settings: viewModel.settingsStore.settings)
+                    let shown = summarizeServerError(error, fallback: L.string("search.failedMessage"))
+                    emptyState(symbol: "exclamationmark.triangle", title: L.string("collection.loadFailed"), message: shown.message,
+                               problem: true, settings: viewModel.settingsStore.settings, details: shown.details)
                 } else if albums?.isEmpty == true {
                     emptyState(symbol: "square.stack", title: L.string("own.noAlbums"), message: nil,
                                settings: viewModel.settingsStore.settings)
@@ -345,7 +436,10 @@ struct MusicServerArtistView: View {
     }
 
     private func load() async {
-        guard albums == nil, let client = MusicServerLibrary.shared.client(serverID) else { return }
+        guard albums == nil else { return }
+        // (Yingxia `MusicServerArtistView.load`, `MusicServerViews.swift:321-322`, HEAD 1e1ac37 — a missing client
+        // is the `missing()` error, not a silent return that left the spinner up forever.)
+        guard let client = MusicServerLibrary.shared.client(serverID) else { error = MusicServerPageModel.missing(serverID); return }
         do {
             var id = artistID
             if id == nil {

@@ -114,6 +114,15 @@ struct MusicServersSection: View {
             Button(L.string("own.addServer")) { editing = MusicServerDraft() }
                 .accessibilityIdentifier("music.settings.addServer")
                 .id("music.settings.addServer")
+                #if DEBUG
+                .task {
+                    // After Music Settings has come up, and the QA server is in (the home's own task adds it).
+                    // (Yingxia `MusicServersSection`, `MusicOwnSettings.swift:118-122`, HEAD 1e1ac37.)
+                    guard MusicOwnQA.opensEditor else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    editing = MusicServerDraft(own.servers.first)
+                }
+                #endif
         } header: {
             Text(L.string("own.serversTitle"))
         } footer: {

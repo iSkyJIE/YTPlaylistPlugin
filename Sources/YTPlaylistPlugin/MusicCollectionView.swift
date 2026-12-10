@@ -8,19 +8,19 @@ import SwiftUI
 // cover, purple kind word ("Album" / "Playlist"), title
 // .title2.bold (at most 2 lines), a details line (.subheadline,
 // at most 3 lines: subtitle · track count · year · platform),
-// then Play / Shuffle / Download / Like (icon only) in a row
-// spaced 10. The page is a ScrollView + LazyVStack, exactly as
-// Yingxia's (`MusicView.swift:1027-1028`) — it was a List until
-// 1.0.52, and the List row kept the header title and details on
-// one truncated line on device. Tracks are numbered song rows;
-// when Apple Music has data for the album, an About section
-// (title + facts) follows.
+// then Play / Shuffle / Download / Like / Select (icon only)
+// in a row spaced 10. The page is a ScrollView + LazyVStack,
+// exactly as Yingxia's (`MusicView.swift:1027-1028`) — it was a
+// List until 1.0.52, and the List row kept the header title and
+// details on one truncated line on device. Tracks are numbered
+// song rows; when Apple Music has data for the album, an About
+// section (title + facts) follows.
 // Play All plays them as an ephemeral playlist; Save stores them
 // into the 收藏歌单 shelf (they never auto-sync — there is no
 // upstream list to re-fetch); the heart likes the collection into
-// Favorites. Albums are enriched with Apple Music metadata when
-// the collection itself lacks a year or genre (best-effort, no
-// failure shown).
+// Favorites. Albums are enriched with Apple Music metadata
+// (best-effort, no failure shown): the release date for the
+// About section and the sharper Apple cover for the header.
 
 struct MusicCollectionView: View {
     let collection: MusicCollection
@@ -28,7 +28,22 @@ struct MusicCollectionView: View {
     @State private var tracks: [PlaylistTrack] = []
     @State private var isLoading = false
     @State private var loadFailed = false
+    /// The load's error, for the ErrorState's message/details
+    /// (G4) — Yingxia `MusicCollectionView.error`
+    /// (`App/MusicView.swift:1033`): a failed load keeps the
+    /// error, not just a flag.
+    @State private var loadError: String?
+    /// Whether the ErrorState's details are shown (G4) — the
+    /// search page's `showsFailureDetails`, same look.
+    @State private var showsLoadDetails = false
     @State private var apple: AppleMusicMetadata?
+    /// Several songs at once (G1, 1.0.100) — Yingxia
+    /// `MusicCollectionView.picker`
+    /// (`App/MusicView.swift:1037`, HEAD #4486): a chart's
+    /// songs added to a playlist together. `.list`: a plain
+    /// list — nothing to remove — so the bar has no Remove
+    /// (`MusicSongPicker.swift`).
+    @State private var picker = MusicSongPicker(.list)
     /// The downloads store, observed so the Download button's
     /// Cached/Caching/Cache state follows it (1.0.78) — the
     /// wrapper pattern is the home page's
@@ -146,7 +161,14 @@ struct MusicCollectionView: View {
                 // max(4, 150 * 0.12) = 18.
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(alignment: .center, spacing: 19.6) {
-                        if let cover = collection.artworkURL {
+                        // (G5) Yingxia `MusicLargeArtwork`
+                        // (`App/MusicAppleViews.swift:99-135`): the
+                        // source's cover shows at once and Apple's
+                        // replaces it once loaded, so the cover never
+                        // goes blank in between. Aloha's Apple copy
+                        // is the iTunes 600px variant
+                        // (`AppleMusicCatalog.largerArtwork`).
+                        if let cover = apple?.artworkURL ?? collection.artworkURL {
                             AsyncImage(url: cover) { image in
                                 image.resizable().scaledToFill()
                             } placeholder: {
@@ -201,31 +223,37 @@ struct MusicCollectionView: View {
                             ControlButtonLabel(title: L.string("collection.shuffle"), systemImage: "shuffle")
                         }
                         .buttonStyle(GlassButtonStyle())
-                        // Yingxia `MusicDownloadButton`
-                        // (`App/MusicDownloadsView.swift:505-530`,
-                        // 36053c0): an icon-only control button —
-                        // "Cache" (`arrow.down.circle`) until every
-                        // song is saved or on its way, "Caching"
-                        // (dotted circle) while they run, "Cached"
-                        // (`checkmark.circle`) once every song is
-                        // saved. The record is what makes it
-                        // Cached: "Songs saved one by one before
-                        // still leave the button on until the album
-                        // or playlist is kept too" — the per-track
-                        // lookup is the store (`localFileURL(for:)`,
-                        // 1.0.77) plus the queue, so the old "no
-                        // per-track lookup" note is gone with this
-                        // version. Disabled while queued (which
-                        // includes done).
-                        Button {
-                            downloadAll()
-                        } label: {
-                            Label(downloadButton.label, systemImage: downloadButton.systemImage)
-                                .labelStyle(.iconOnly)
+                        // (G3) Yingxia's header
+                        // (`App/MusicView.swift:1137`): "A local
+                        // album is on this device already" — no
+                        // Download button for local collections.
+                        if collection.platform != .local {
+                            // Yingxia `MusicDownloadButton`
+                            // (`App/MusicDownloadsView.swift:505-530`,
+                            // 36053c0): an icon-only control button —
+                            // "Cache" (`arrow.down.circle`) until every
+                            // song is saved or on its way, "Caching"
+                            // (dotted circle) while they run, "Cached"
+                            // (`checkmark.circle`) once every song is
+                            // saved. The record is what makes it
+                            // Cached: "Songs saved one by one before
+                            // still leave the button on until the album
+                            // or playlist is kept too" — the per-track
+                            // lookup is the store (`localFileURL(for:)`,
+                            // 1.0.77) plus the queue, so the old "no
+                            // per-track lookup" note is gone with this
+                            // version. Disabled while queued (which
+                            // includes done).
+                            Button {
+                                downloadAll()
+                            } label: {
+                                Label(downloadButton.label, systemImage: downloadButton.systemImage)
+                                    .labelStyle(.iconOnly)
+                            }
+                            .buttonStyle(GlassButtonStyle())
+                            .disabled(downloadButton.disabled)
+                            .accessibilityLabel(downloadButton.label)
                         }
-                        .buttonStyle(GlassButtonStyle())
-                        .disabled(downloadButton.disabled)
-                        .accessibilityLabel(downloadButton.label)
                         // Yingxia `MusicCollectionLikeButton`
                         // (`MusicView.swift:660`, iconOnly):
                         // heart / heart.fill in a control button,
@@ -238,6 +266,22 @@ struct MusicCollectionView: View {
                         }
                         .buttonStyle(GlassButtonStyle())
                         .accessibilityLabel(L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"))
+                        // (G1) Yingxia's header
+                        // (`App/MusicView.swift:1139`): `if
+                        // !picker.active { MusicSelectButton(picker:
+                        // picker).labelStyle(.iconOnly).controlButton()
+                        // }`. Hidden while picking: the bar's Done
+                        // ends the mode instead. `GlassButtonStyle()`
+                        // is Aloha's `.controlButton()`; the
+                        // accessibility label is the iOS form of
+                        // `.help` — the cached page's shape
+                        // (`MusicDownloadsView.swift:347-351`).
+                        if !picker.active {
+                            MusicSelectButton(picker: picker)
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(GlassButtonStyle())
+                                .accessibilityLabel(L.string("picker.select"))
+                        }
                     }
                     // Yingxia's header button row takes
                     // `.fixedSize()` (`MusicView.swift:1124`): in
@@ -280,32 +324,43 @@ struct MusicCollectionView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 60)
             } else if loadFailed, tracks.isEmpty {
-                Label(L.string("collection.loadFailed"), systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                // Yingxia shows an `ErrorState` with retry
-                // (`MusicView.swift:878-884`): a failed load
-                // is retried from here, not by leaving the page.
-                Button(L.string("collection.retry")) {
-                    Task { await loadTracks() }
-                }
+                // (G4) Yingxia's `ErrorState` with summarized
+                // error/details (`App/MusicView.swift:1057-1064`):
+                // a failed load is retried from here, not by
+                // leaving the page. There is no shared `ErrorState`
+                // in this plugin, so the state is built here on the
+                // search page's look (1.0.98 G8): the problem-tone
+                // disc, title, message, Retry, and the details on
+                // demand.
+                collectionErrorState()
             } else if !tracks.isEmpty {
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                        MusicTrackRow(track: track, viewModel: viewModel, index: index)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                playTracks(from: index)
-                            }
+                        // (G1) Yingxia `MusicTrackRow`
+                        // (`App/MusicView.swift:1070`): the row
+                        // takes the picker, so a tap picks while the
+                        // edit mode is on and plays otherwise
+                        // (`MusicTrackRow.action`,
+                        // `MusicSearchView.swift`). The long-press
+                        // menu stays shut while picking — on iOS
+                        // Yingxia's picking branch of the row's
+                        // context menu is empty
+                        // (`App/MusicView.swift:636-645`, as the
+                        // search page does).
+                        MusicTrackRow(track: track, viewModel: viewModel, index: index, picker: picker, pickable: tracks) {
+                            playTracks(from: index)
+                        }
                             .contextMenu {
-                                MusicDownloadTrackMenu(
-                                    track: track,
-                                    viewModel: viewModel,
-                                    player: player,
-                                    downloadsStore: downloadsStore,
-                                    play: { playTracks(from: index) },
-                                    remove: { removeDownload(track) },
-                                    share: { share(track) }
-                                )
+                                if !picker.active {
+                                    MusicDownloadTrackMenu(
+                                        track: track,
+                                        viewModel: viewModel,
+                                        player: player,
+                                        downloadsStore: downloadsStore,
+                                        play: { playTracks(from: index) },
+                                        remove: { removeDownload(track) },
+                                        share: { share(track) }
+                                    )
+                                }
                             }
                     }
                     // (1.0.52) Yingxia's row rhythm
@@ -321,23 +376,27 @@ struct MusicCollectionView: View {
             // Yingxia `MusicAppleAlbumAbout`
             // (`MusicAppleViews.swift:66-96`): after the songs, an
             // "About" title (`.title3.bold`) and the facts as
-            // `.footnote` secondary, with 28 above. Apple's
-            // notes, label, copyright and credit link have no
-            // port — the iTunes lookup returns none of them —
-            // so the section is the title and the facts this
-            // plugin has (genre, year), and it is hidden when
-            // there is neither.
-            if let apple, apple.genre != nil || apple.year != nil {
+            // `.footnote` secondary, with 28 above. The facts are
+            // the release date, the label and the genres
+            // (`:83-86`); Apple's notes, label and copyright have
+            // no port — the iTunes lookup returns none of them
+            // (`AppleMusicCatalog.metadata` reads title/artist/
+            // cover/release date/genre only) — so the section is
+            // the title and the facts this plugin has (release
+            // date, genre), and it is hidden when there is
+            // neither (`MusicAppleAlbumAbout.shows`,
+            // `:69`: notes/label/released non-nil).
+            if let apple, apple.releaseDate != nil || apple.genre != nil {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(L.string("collection.about"))
                         .font(.title3.bold())
-                    if let genre = apple.genre {
-                        Text(genre)
+                    if let released = apple.releaseDate {
+                        Text(String(format: L.string("collection.released"), Self.appleDate(released)))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                    if let year = apple.year {
-                        Text(year)
+                    if let genre = apple.genre {
+                        Text(genre)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -364,6 +423,13 @@ struct MusicCollectionView: View {
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player)
+        // (G1) The edit mode's bar while the picker is active —
+        // Yingxia `.musicPickerBar(picker, tracks: tracks)`
+        // (`App/MusicView.swift:1083`): pinned to the bottom of
+        // the page. Applied after the player inset, so the strip
+        // sits at the very bottom with the picker bar above it —
+        // the search page's order (1.0.98).
+        .musicPickerBar(picker, tracks: tracks, viewModel: viewModel, player: player)
         .task {
             await loadTracks()
             await loadAppleEnrichment()
@@ -372,14 +438,23 @@ struct MusicCollectionView: View {
 
     // MARK: Load
 
-    /// The collection's own catalog (QQ or NetEase). A chart is a
-    /// QQ playlist whose tracks come from the chart endpoint (see
+    /// The collection's own catalog. Yingxia
+    /// `MusicSearchModel.source(for:)`
+    /// (`Sources/TVCore/MusicSearchModel.swift:67-79`): the
+    /// listener's own servers and folders open like any
+    /// catalog's (`ownSource`, `:74-79`) — a server album or
+    /// playlist through `MusicServerCatalog`, a local one
+    /// through `MusicLocalCatalog` — and the rest through the
+    /// search catalogs. A chart is a QQ playlist whose tracks
+    /// come from the chart endpoint (see
     /// QQMusicCatalog.tracks(of:)).
     private var source: (any MusicCollectionSource)? {
         switch collection.platform {
         case .qq: return QQMusicCatalog()
         case .netease: return NeteaseMusicCatalog()
-        case .kuwo, .migu, .ext, .server, .local: return nil
+        case .server: return MusicServerCatalog()
+        case .local: return MusicLocalCatalog()
+        case .kuwo, .migu, .ext: return nil
         }
     }
 
@@ -390,10 +465,12 @@ struct MusicCollectionView: View {
         // list — the error state above says so.
         guard let source else {
             loadFailed = true
+            loadError = nil
             return
         }
         guard !isLoading else { return }
         isLoading = true
+        loadError = nil
         defer { isLoading = false }
         do {
             tracks = try await source.tracks(of: collection)
@@ -403,20 +480,114 @@ struct MusicCollectionView: View {
             // nothing else — the blank page Jack reported.
             loadFailed = tracks.isEmpty
         } catch {
+            // (G4) Yingxia `MusicCollectionView.load`
+            // (`App/MusicView.swift:1147-1155`): the error is kept
+            // for the ErrorState, not just a flag.
             loadFailed = true
+            loadError = error.localizedDescription
         }
     }
 
-    /// Apple Music metadata for an album that lacks a year or
-    /// genre: the first album match for "title artist". Best
-    /// effort — a miss simply leaves the header as it is. The
-    /// match must be the same album (Yingxia's `cover()` guard):
-    /// a compilation or live album with a similar name must not
-    /// stand in for the studio album, so the title has to match
-    /// after normalizing (the search already ranks by title).
+    /// The failed-load state (G4) — Yingxia `ErrorState`
+    /// (`App/MusicView.swift:1057-1064`): title, summarized
+    /// message, details on demand, Retry, busy while loading.
+    /// Built on the search page's look (1.0.98 G8): the
+    /// problem-tone disc, title, message, Retry, and the details
+    /// on demand — there is no shared `ErrorState` in this
+    /// plugin.
+    private func collectionErrorState() -> some View {
+        let shown = Self.summarizeFailure(loadError ?? "", fallback: L.string("search.failedMessage"))
+        let amber = viewModel.settingsStore.settings.themeAmber
+        return VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 76 * 0.4, weight: .semibold))
+                .foregroundStyle(Color(light: Color(red: 0.88, green: 0.38, blue: 0.14), dark: amber))
+                .frame(width: 76, height: 76)
+                .glassSurface(.regular.tint(amber.opacity(0.08)), in: Circle())
+                .accessibilityHidden(true)
+                .padding(.bottom, 6)
+            VStack(spacing: 6) {
+                Text(L.string("collection.loadFailed"))
+                    .font(.system(size: 20, weight: .semibold))
+                Text(shown.message)
+                    .font(.system(size: 15))
+                    .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 420)
+            Button { Task { await loadTracks() } } label: {
+                Label(L.string("collection.retry"), systemImage: "arrow.clockwise").padding(.horizontal, 12)
+            }
+            .buttonStyle(GlassButtonStyle())
+            .padding(.top, 6)
+            .disabled(isLoading)
+            if !shown.details.isEmpty {
+                VStack(spacing: 12) {
+                    Button { withAnimation(.smooth(duration: 0.25)) { showsLoadDetails.toggle() } } label: {
+                        HStack(spacing: 6) {
+                            Text(L.string(showsLoadDetails ? "search.hideDetails" : "search.showDetails"))
+                            Image(systemName: "chevron.down").font(.caption2.weight(.bold)).rotationEffect(.degrees(showsLoadDetails ? 180 : 0))
+                        }
+                        .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .glassSurface(.regular.interactive(), in: Capsule()).contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    if showsLoadDetails {
+                        ScrollView {
+                            Text(shown.details).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                                .padding(16)
+                        }
+                        .frame(maxHeight: 180)
+                        .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .frame(maxWidth: 560)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+        .padding(.horizontal, 16)
+    }
+
+    /// Yingxia `ErrorPresentation.summarize`
+    /// (`Sources/TVCore/ErrorPresentation.swift:18-32`): a
+    /// concise specific reason goes on the card; multi-line or
+    /// oversized text stays behind "Show details". A single line
+    /// of 220 characters or fewer IS the message, with no
+    /// details; otherwise the card shows the first line
+    /// (truncated to 219 + "…") and the full text is the
+    /// details. Same copy as the search page's
+    /// `summarizeFailure` (1.0.98 G8).
+    private static func summarizeFailure(_ raw: String, fallback: String) -> (message: String, details: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return (fallback, "") }
+        let lines = trimmed.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard let first = lines.first else { return (fallback, "") }
+        if lines.count == 1, first.count <= 220 {
+            return (first, "")
+        }
+        let summary = first.count > 220 ? String(first.prefix(219)) + "…" : first
+        return (summary, trimmed)
+    }
+
+    /// Apple Music metadata for an album: the first album match
+    /// for "title artist". Best effort — a miss simply leaves
+    /// the header as it is. Yingxia loads it for every album
+    /// (`App/MusicView.swift:1101-1102`), not only one missing
+    /// a year: the About section's release date and the header's
+    /// sharper Apple cover need it even when the collection
+    /// already carries a year. The match must be the same album
+    /// (Yingxia's `cover()` guard): a compilation or live album
+    /// with a similar name must not stand in for the studio
+    /// album, so the title has to match after normalizing (the
+    /// search already ranks by title).
     private func loadAppleEnrichment() async {
-        guard collection.kind == .album,
-              collection.year == nil else { return }
+        guard collection.kind == .album else { return }
         let query = ([collection.title] + [collection.subtitle].compactMap { $0 }).joined(separator: " ")
         guard !query.isEmpty else { return }
         let matches = (try? await AppleMusicCatalog().searchAlbums(query)) ?? []
@@ -424,6 +595,17 @@ struct MusicCollectionView: View {
         if let match = matches.first(where: { SourcedSearch.normalize($0.title) == wanted }) {
             apple = match
         }
+    }
+
+    /// Apple's `2003-07-31` as the viewer writes dates; a year
+    /// alone stays a year — Yingxia
+    /// `MusicAppleAlbumAbout.date`
+    /// (`App/MusicAppleViews.swift:89-92`). Aloha's iTunes
+    /// lookup already trims the release date to ten characters
+    /// (`AppleMusicCatalog.metadata`).
+    private static func appleDate(_ text: String) -> String {
+        guard let date = try? Date(text, strategy: Date.ISO8601FormatStyle().year().month().day()) else { return text }
+        return date.formatted(date: .long, time: .omitted)
     }
 
     // MARK: Play / save / download
@@ -476,7 +658,7 @@ struct MusicCollectionView: View {
         var allAccounted = true
         var anyFailed = false
         for track in tracks {
-            if downloadsStore.localFileURL(for: track) != nil { continue }
+            if isSaved(track) { continue }
             allSaved = false
             if let item = player.downloadQueue?.item(id: track.videoId) {
                 if item.status == .failed { anyFailed = true }
@@ -489,6 +671,22 @@ struct MusicCollectionView: View {
         if done { return (L.string("downloads.cached"), "checkmark.circle", true) }
         if queued { return (L.string("downloads.caching"), "arrow.down.circle.dotted", true) }
         return (L.string("collection.download"), "arrow.down.circle", false)
+    }
+
+    /// Whether a track is saved (G8). The probe-gated
+    /// `localFileURL(for:)` answers it for entries saved since
+    /// 1.0.90; entries saved before 1.0.90 record no probe
+    /// (`DownloadedTrack.probe` nil,
+    /// `DownloadsStore.swift:67-69`), so that lookup misses
+    /// them and the button used to offer a re-download instead
+    /// of "Cached". Yingxia's `MusicDownloadButton`
+    /// (`App/MusicDownloadsView.swift:505-530`) counts every
+    /// download-library item, probe or not — so a record whose
+    /// file is on disk counts as saved here too.
+    private func isSaved(_ track: PlaylistTrack) -> Bool {
+        if downloadsStore.localFileURL(for: track) != nil { return true }
+        guard let saved = downloadsStore.tracks.first(where: { $0.id == track.videoId }) else { return false }
+        return FileManager.default.fileExists(atPath: downloadsStore.fileURL(for: saved).path)
     }
 
     /// Enqueue every track not saved yet, in order, and remember
@@ -505,7 +703,10 @@ struct MusicCollectionView: View {
         downloadsStore.recordCollection(collection, trackIDs: tracks.map(\.videoId))
         Task {
             for track in tracks {
-                guard downloadsStore.localFileURL(for: track) == nil else { continue }
+                // (G8) Already saved is skipped, including the
+                // pre-1.0.90 entries `isSaved` counts — a record
+                // whose file is on disk must not re-download.
+                guard !isSaved(track) else { continue }
                 await viewModel.player.download(track: track)
             }
         }

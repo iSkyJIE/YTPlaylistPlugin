@@ -1405,6 +1405,22 @@ public final class PlayerViewModel {
             errorKey = "download.notReady"
             return
         }
+        // (1.0.100) Already saved is not downloaded again — Yingxia
+        // `download(_:from:)` (`Sources/TVCore/MusicDownloads.swift:106-122`)
+        // skips an existing item unless it failed or is paused. The
+        // queue's `enqueue` already dedupes songs on their way; this
+        // is the saved side, and it must not require the recorded
+        // probe: a pre-1.0.90 entry carries a record and a file but
+        // no probe, so `localFileURL` refuses it and it would
+        // re-download on every tap. A record whose file is gone is
+        // not saved — it re-downloads (Yingxia `forgetMissing`,
+        // `:157-162`).
+        if let store = downloadsStore,
+           let saved = store.tracks.first(where: { $0.id == track.videoId }),
+           FileManager.default.fileExists(atPath: store.fileURL(for: saved).path) {
+            log("Already cached \(track.videoId), skipping download")
+            return
+        }
         queue.enqueue(track)
         log("Queued \(track.videoId) for download")
     }
@@ -1854,7 +1870,22 @@ public final class PlayerViewModel {
             if case .hls(let url) = media.audio { return (.hls(url: url, headers: [:]), candidate) }
             throw PlaylistError.noAudioFormat
         case .qq, .netease, .kuwo, .migu, .ext:
-            let resolved = try await resolveSourcedTrack(track)
+            // (1.0.100) LX sources asked and nothing to play —
+            // Yingxia `resolve` (`Sources/TVCore/MusicDownloads.swift:242-262`,
+            // #5175) catches `noChannels` where the resolver has
+            // channels and throws `NoSourceCouldPlay` ("No LX Music
+            // source could play it.") instead of the generic "none
+            // of your subscriptions lists music channels", which
+            // sent listeners looking for a subscription. The
+            // generic `noChannels` stays when there is nothing to
+            // ask at all (no subscription, no LX source, no
+            // extension).
+            let resolved: ResolvedSource
+            do {
+                resolved = try await resolveSourcedTrack(track)
+            } catch SourceError.noChannels where resolverHasProviders {
+                throw SourceError.noSourceCouldPlay
+            }
             let stream = resolved.stream
             let source = try await sniffDownloadSource(url: stream.url, headers: stream.headers)
             return (source, resolved.candidate)
@@ -2060,9 +2091,20 @@ public final class PlayerViewModel {
         } else if let lyrics = await lyricsStore?.fetchLyrics(for: track) {
             store.saveLyrics(lyrics, for: saved)
         }
-        if let coverURL = track.coverURL,
-           let (data, _) = try? await URLSession.shared.data(from: coverURL) {
-            store.saveArtwork(data, for: coverURL)
+        if let coverURL = track.coverURL {
+            // (1.0.100) An own address (`yingxia-music://`) cannot
+            // be fetched by plain URLSession — Yingxia `saveArtwork`
+            // (`Sources/TVCore/MusicDownloads.swift:338-345`)
+            // fetches it through `MusicOwnArtwork.data(for:)` when
+            // handled, and the network otherwise. Without this a
+            // cached own-server song kept its placeholder cover.
+            if MusicOwnArtwork.handles(coverURL) {
+                if let data = await MusicOwnArtwork.data(for: coverURL) {
+                    store.saveArtwork(data, for: coverURL)
+                }
+            } else if let (data, _) = try? await URLSession.shared.data(from: coverURL) {
+                store.saveArtwork(data, for: coverURL)
+            }
         }
     }
 
@@ -2277,10 +2319,11 @@ public final class PlayerViewModel {
         // lyric, or the file's sibling `.lrc` / tags, before any
         // catalog lookup by title and artist. It is fetched here
         // and stashed for the panel's `savedLyrics` baseline, so
-        // it shows at once; the loader still runs after it (a
-        // mirrored lyric can win over a saved baseline, as in
-        // 1.0.81 — making the own lyric win outright would need
-        // the loader itself to skip, in `LyricsStore.load`).
+        // it shows at once; (1.0.100) the baseline now wins
+        // outright — `LyricsStore.load` skips the catalog lookup
+        // when a saved/own lyric exists, so the keyword search
+        // can no longer replace it (only a mirrored lyric or a
+        // fresh online TTML lyric may).
         Task {
             if track.isOwn, let own = await MusicOwnPlayback.lyrics(for: track) {
                 ownLyricsKey = LyricsMirrorStore.trackKey(track)
@@ -2591,6 +2634,24 @@ public final class PlayerViewModel {
             cachedResolverFingerprint = fingerprint
         }
         return cachedResolver
+    }
+
+    /// Whether the resolver has any provider to ask at all —
+    /// Yingxia `MusicResolver.hasChannels`
+    /// (`Sources/TVCore/MusicResolution.swift:298`): any channel
+    /// (a listed one, an LX Music source or a music extension).
+    /// The same inputs `resolver(for:)` feeds `makeResolver`,
+    /// so this answers for the resolver that just failed. Used
+    /// by the download resolve (1.0.100): `noChannels` with
+    /// providers means the LX sources were asked and had nothing
+    /// (`NoSourceCouldPlay`), without them it means there is
+    /// nothing to ask at all.
+    private var resolverHasProviders: Bool {
+        guard let subscription else { return false }
+        if !subscription.listing.channels.isEmpty { return true }
+        if let lx = lxSources, !lx.providersAndRoutes().0.isEmpty { return true }
+        if let ext = extSources, !ext.providersAndRoutes().0.isEmpty { return true }
+        return false
     }
 
     /// Whether the HLS rendition picker prefers the high (LC-AAC)

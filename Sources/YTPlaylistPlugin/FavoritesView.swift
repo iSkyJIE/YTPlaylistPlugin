@@ -437,7 +437,14 @@ struct LikedCollectionsView: View {
 /// should pass their settings too (see the handoff).
 func emptyState(symbol: String, title: String, message: String?, problem: Bool = false,
                 actionTitle: String? = nil, actionSymbol: String = "arrow.counterclockwise",
-                actionPerform: (() -> Void)? = nil, settings: PluginSettings? = nil) -> some View {
+                actionPerform: (() -> Void)? = nil, settings: PluginSettings? = nil,
+                /// Multi-line or lengthy technical text kept behind "Show details", as Yingxia's `ErrorState`
+                /// does (`StateViews.swift:120-140`) — the card shows the summarized message, the raw text stays
+                /// one tap away. Empty means no disclosure.
+                details: String? = nil,
+                /// The action button is disabled while the page is busy retrying, as Yingxia's `ErrorState` does
+                /// (`StateViews.swift:210-243` — `retry` with `busy`).
+                actionDisabled: Bool = false) -> some View {
     // Yingxia `StateTone` (`StateViews.swift:13-27`): neutral
     // ink is fixed (deep blue light / light blue dark), the
     // disc tints and the problem ink are the theme's decor
@@ -473,6 +480,10 @@ func emptyState(symbol: String, title: String, message: String?, problem: Bool =
             }
             .buttonStyle(GlassButtonStyle())
             .padding(.top, 6)
+            .disabled(actionDisabled)
+        }
+        if let details, !details.isEmpty {
+            EmptyStateDetails(details: details)
         }
     }
     .frame(maxWidth: .infinity)
@@ -480,4 +491,37 @@ func emptyState(symbol: String, title: String, message: String?, problem: Bool =
     .padding(.horizontal, 16)
     .listRowBackground(Color.clear)
     .listRowSeparator(.hidden)
+}
+
+/// The technical text behind "Show details" on an error card — Yingxia `StateMessage`'s details
+/// (`StateViews.swift:120-140`): monospaced caption text in a glass box, up to 180pt tall, as the search page's
+/// failure state does (`MusicSearchView.swift:1624-1640`).
+private struct EmptyStateDetails: View {
+    let details: String
+    @State private var shown = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Button { withAnimation(.smooth(duration: 0.25)) { shown.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Text(L.string(shown ? "search.hideDetails" : "search.showDetails"))
+                    Image(systemName: "chevron.down").font(.caption2.weight(.bold)).rotationEffect(.degrees(shown ? 180 : 0))
+                }
+                .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .glassSurface(.regular.interactive(), in: Capsule()).contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            if shown {
+                ScrollView {
+                    Text(details).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                        .padding(16)
+                }
+                .frame(maxHeight: 180)
+                .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .frame(maxWidth: 560)
+            }
+        }
+    }
 }

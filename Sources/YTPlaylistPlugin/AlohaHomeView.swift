@@ -678,6 +678,11 @@ struct AlohaRootView: View {
     @StateObject private var language = LanguageRefresh()
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #if DEBUG
+    /// `-qaMusicOwnPage` (Yingxia `App/MusicOwnQA.swift`, `App/MusicView.swift:49,148-155`,
+    /// HEAD 1e1ac37): opens a server's or the local library's page.
+    @State private var qaOwnPage = false
+    #endif
 
     var body: some View {
         // The language identity lives on the home view only
@@ -717,6 +722,20 @@ struct AlohaRootView: View {
             // page sets `viewModel.playlistPrompt` — the menu, the
             // sheet, the My Playlists button.
             .musicPlaylistPrompts(viewModel: viewModel)
+            #if DEBUG
+            // (1.0.100) The own-libraries QA page (Area 5 G11,
+            // Yingxia `App/MusicOwnQA.swift`, `App/MusicView.swift:148-155`,
+            // HEAD 1e1ac37): `-qaMusicOwnPage` opens a server's or
+            // the local library's page; `setUp()` adds the QA
+            // server/folder at launch. DEBUG only.
+            .navigationDestination(isPresented: $qaOwnPage) {
+                MusicOwnQA.destination(viewModel: viewModel)
+            }
+            .task {
+                await MusicOwnQA.setUp()
+                if MusicOwnQA.page != nil { qaOwnPage = true }
+            }
+            #endif
             .sheet(item: $viewModel.addToPlaylistTrack) { track in
                 AddToPlaylistSheet(track: track, viewModel: viewModel)
             }
