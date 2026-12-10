@@ -324,8 +324,13 @@ struct MusicDownloadsView: View {
                             // (`App/MusicMiniPlayer.swift:8`). The
                             // AsyncImage + placeholder shape is the
                             // one the favorites rows already use.
+                            // (1.0.81) A cached song's own cover
+                            // file first — Yingxia `PosterLoader`
+                            // (`App/GlassKit.swift:1471`): saved
+                            // songs keep their covers, for
+                            // listening with no connection.
                             if let cover = track.coverURL {
-                                AsyncImage(url: cover) { image in
+                                SavedCoverImage(remote: cover, local: downloadsStore.localArtworkURL(for: track)) { image in
                                     image.resizable().scaledToFill()
                                 } placeholder: {
                                     Color.secondary.opacity(0.2)
@@ -655,8 +660,11 @@ private struct MusicDownloadedTile: View {
     var body: some View {
         let collection = entry.collection
         VStack(alignment: .leading, spacing: 7) {
+            // (1.0.81) The collection's art from the saved cover
+            // file when a song of it saved that address — Yingxia
+            // `PosterLoader` (`App/GlassKit.swift:1471`).
             if let cover = collection.artworkURL {
-                AsyncImage(url: cover) { image in
+                SavedCoverImage(remote: cover, local: downloadsStore.localArtworkURL(forCoverURL: cover)) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.secondary.opacity(0.2)
@@ -857,8 +865,12 @@ private struct MusicDownloadedCollectionView: View {
     private func header(_ collection: MusicCollection, _ tracks: [PlaylistTrack]) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .center, spacing: 19.6) {
+                // (1.0.81) The collection's art from the saved
+                // cover file when a song of it saved that address
+                // — Yingxia `PosterLoader`
+                // (`App/GlassKit.swift:1471`).
                 if let cover = collection.artworkURL {
-                    AsyncImage(url: cover) { image in
+                    SavedCoverImage(remote: cover, local: downloadsStore.localArtworkURL(forCoverURL: cover)) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
                         Color.secondary.opacity(0.2)

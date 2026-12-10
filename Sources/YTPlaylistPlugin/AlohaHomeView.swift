@@ -3143,8 +3143,11 @@ struct NowPlayingPanel: View {
 
     private var cover: some View {
         Group {
+            // (1.0.81) A cached song's own cover file first —
+            // Yingxia `PosterLoader`
+            // (`App/GlassKit.swift:1471`).
             if let coverURL = player.currentTrack?.coverURL {
-                AsyncImage(url: coverURL) { image in
+                SavedCoverImage(remote: coverURL, local: player.currentLocalCoverURL) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.secondary.opacity(0.2)
@@ -3399,8 +3402,11 @@ struct PlayerBar: View {
         HStack(spacing: 12) {
             // Track info.
             HStack(spacing: 12) {
+                // (1.0.81) A cached song's own cover file first —
+                // Yingxia `PosterLoader`
+                // (`App/GlassKit.swift:1471`).
                 if let cover = player.currentTrack?.coverURL {
-                    AsyncImage(url: cover) { image in
+                    SavedCoverImage(remote: cover, local: player.currentLocalCoverURL) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
                         Color.secondary.opacity(0.2)
@@ -3444,7 +3450,7 @@ struct PlayerBar: View {
             .opacity(1 - min(Double(abs(swipe)) / 120, 0.7))
             .frame(maxWidth: .infinity, alignment: .leading)
             .clipped()
-            .animation(.easeInOut(duration: 0.35), value: player.currentTrack?.coverURL)
+            .animation(.easeInOut(duration: 0.35), value: player.currentCoverURL)
 
             Group {
                 // Yingxia `MusicMiniPlayer` (`App/MusicMiniPlayer.swift:76-81`): failure

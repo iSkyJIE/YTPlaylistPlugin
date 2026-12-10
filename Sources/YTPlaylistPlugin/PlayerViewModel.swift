@@ -393,6 +393,12 @@ public final class PlayerViewModel {
         // The lyrics store reads the online-TTML switch + mirror
         // URL from the same settings (1.0.9).
         self.lyricsStore?.settingsStore = settingsStore
+        // (1.0.81) A cached song's own lyric is the baseline the
+        // panel shows at once — Yingxia `loadLyrics`
+        // (`App/MusicPlaybackSession.swift:1126-1148`).
+        self.lyricsStore?.savedLyrics = { [weak self] track in
+            self?.downloadsStore?.lyrics(for: track)
+        }
         self.log = log
         self.themeSettings = settingsStore?.settings ?? PluginSettings()
         // Colour-theme forwarding (1.0.35, reworked 1.0.45):
@@ -592,15 +598,20 @@ public final class PlayerViewModel {
                     // (1.0.79) An HLS result is a folder, adopted in
                     // place — the store only records it. A file
                     // result is a temp file, adopted by copy.
+                    let saved: DownloadedTrack
                     if let media = result.media {
-                        _ = try store.saveHLS(track: item.track, folder: result.fileURL, media: media)
+                        saved = try store.saveHLS(track: item.track, folder: result.fileURL, media: media)
                     } else {
-                        _ = try await store.save(
+                        saved = try await store.save(
                             track: item.track,
                             from: result.fileURL,
                             fileExtension: DownloadsStore.fileExtension(forMimeType: result.mimeType)
                         )
                     }
+                    // (1.0.81) The lyric and the cover are saved
+                    // beside the song — never allowed to fail the
+                    // download itself (see `saveDownloadExtras`).
+                    await self.saveDownloadExtras(for: item.track, saved: saved)
                 }
             )
         }
@@ -1552,6 +1563,58 @@ public final class PlayerViewModel {
     /// `MusicDownloadLibrary.localSelection(for:)` (`Sources/TVCore/MusicDownloads.swift:299-306`).
     private func localFileURL(for track: PlaylistTrack) -> URL? {
         downloadsStore?.localFileURL(for: track)
+    }
+
+    /// Save a finished download's lyric and cover beside it
+    /// (1.0.81) — Yingxia `MusicDownloads.start`
+    /// (`Sources/TVCore/MusicDownloads.swift:222-227`): the lyric
+    /// goes to `lyrics.json` in the song's folder (or the
+    /// sidecar beside a single file) and the cover to the shared
+    /// artwork file. Both are extras: a fetch that finds nothing
+    /// or fails only logs, and the song stays saved without
+    /// them. The lyric fetch is the playback loader itself
+    /// (`LyricsStore.fetchLyrics`), so the saved lyric is the
+    /// one the panel would have shown.
+    private func saveDownloadExtras(for track: PlaylistTrack, saved: DownloadedTrack) async {
+        guard let store = downloadsStore else { return }
+        if let lyrics = await lyricsStore?.fetchLyrics(for: track) {
+            store.saveLyrics(lyrics, for: saved)
+        }
+        if let coverURL = track.coverURL,
+           let (data, _) = try? await URLSession.shared.data(from: coverURL) {
+            store.saveArtwork(data, for: coverURL)
+        }
+    }
+
+    /// The saved cover file for a track, when it is on this
+    /// device — the artwork loader's first look, before the
+    /// network (Yingxia `PosterLoader`,
+    /// `App/GlassKit.swift:1471`).
+    public func localCoverURL(for track: PlaylistTrack) -> URL? {
+        downloadsStore?.localArtworkURL(for: track)
+    }
+
+    /// The cover to show for a track: the saved file when this
+    /// track is cached, else the listing's remote URL — same
+    /// Yingxia rule as `localCoverURL(for:)`.
+    public func coverURL(for track: PlaylistTrack) -> URL? {
+        if let local = localCoverURL(for: track) { return local }
+        return track.coverURL
+    }
+
+    /// The current track's cover, same rule — for the player
+    /// UI's cover loads (skins, average colour, glass scene).
+    public var currentCoverURL: URL? {
+        guard let track = currentTrack else { return nil }
+        return coverURL(for: track)
+    }
+
+    /// The current track's saved cover file, when it is cached
+    /// — for the player UI's `SavedCoverImage` sites, which
+    /// need the local file apart from the remote URL.
+    public var currentLocalCoverURL: URL? {
+        guard let track = currentTrack else { return nil }
+        return localCoverURL(for: track)
     }
 
     /// Start a downloaded file for the queue's current track
@@ -2706,6 +2769,19 @@ public final class PlayerViewModel {
     private func fetchArtwork(for track: PlaylistTrack) {
         if artworkCache[track.videoId] != nil {
             updateNowPlaying()
+            return
+        }
+        // (1.0.81) A cached song's own cover file first — Yingxia
+        // `PosterLoader` (`App/GlassKit.swift:1471`): "Saved songs
+        // keep their covers, for listening with no connection."
+        if let local = localCoverURL(for: track),
+           let data = try? Data(contentsOf: local),
+           let image = UIImage(data: data) {
+            let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            artworkCache[track.videoId] = artwork
+            if currentTrack?.videoId == track.videoId {
+                updateNowPlaying()
+            }
             return
         }
         guard let url = track.coverURL else { return }

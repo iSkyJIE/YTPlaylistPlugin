@@ -158,13 +158,13 @@ struct NowPlayingView: View {
         .foregroundStyle(.white)
         .interactiveDismissDisabled(player.presentedStyle == .turntable)
         .onAppear {
-            averageColor.load(url: player.currentTrack?.coverURL)
+            averageColor.load(url: player.currentCoverURL)
             withAnimation(.easeInOut(duration: 6).repeatForever(autoreverses: true)) {
                 breathing = true
             }
         }
         .onChange(of: player.currentTrack?.videoId) { _ in
-            averageColor.load(url: player.currentTrack?.coverURL)
+            averageColor.load(url: player.currentCoverURL)
         }
     }
 
@@ -410,8 +410,11 @@ struct NowPlayingView: View {
         return Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay {
+                // (1.0.81) A cached song's own cover file first —
+                // Yingxia `PosterLoader`
+                // (`App/GlassKit.swift:1471`).
                 if let coverURL = player.currentTrack?.coverURL {
-                    AsyncImage(url: coverURL) { image in
+                    SavedCoverImage(remote: coverURL, local: player.currentLocalCoverURL) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
                         Color.clear
@@ -437,8 +440,11 @@ struct NowPlayingView: View {
     /// back to a dark neutral gradient with no cover.
     private var standardBackground: some View {
         ZStack {
+            // (1.0.81) A cached song's own cover file first —
+            // Yingxia `PosterLoader`
+            // (`App/GlassKit.swift:1471`).
             if let cover = player.currentTrack?.coverURL {
-                AsyncImage(url: cover) { image in
+                SavedCoverImage(remote: cover, local: player.currentLocalCoverURL) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color(.systemGray6)
@@ -767,10 +773,10 @@ struct NowPlayingOpening: View {
         }
         .onDisappear { phaseStore.fadeTask?.cancel() }
         .onAppear {
-            averageColor.load(url: player.currentTrack?.coverURL)
+            averageColor.load(url: player.currentCoverURL)
         }
         .onChange(of: player.currentTrack?.videoId) { _ in
-            averageColor.load(url: player.currentTrack?.coverURL)
+            averageColor.load(url: player.currentCoverURL)
         }
     }
 }
@@ -1397,8 +1403,11 @@ struct UpNextPanelView: View {
             player.playTrack(at: index)
         } label: {
             HStack(spacing: 12) {
+                // (1.0.81) A cached song's own cover file first —
+                // Yingxia `PosterLoader`
+                // (`App/GlassKit.swift:1471`).
                 if let cover = track.coverURL {
-                    AsyncImage(url: cover) { image in
+                    SavedCoverImage(remote: cover, local: player.localCoverURL(for: track)) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
                         Color.secondary.opacity(0.2)

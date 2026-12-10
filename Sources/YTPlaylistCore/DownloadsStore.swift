@@ -320,6 +320,17 @@ public final class DownloadsStore {
         index.tracks.removeAll { $0.fileName == track.fileName || $0.id == track.id }
         try saveIndex(index)
         pruneCollections(dropping: [track.id])
+        // (1.0.81) A cover no saved song shows anymore goes too —
+        // Yingxia `MusicDownloadLibrary.remove(_:)`
+        // (`MusicDownloads.swift:129-138`): keep the covers the
+        // remaining songs still show, delete the rest.
+        if let coverURLString = track.coverURLString,
+           let coverURL = URL(string: coverURLString) {
+            let stillShown = Set(index.tracks.compactMap(\.coverURLString))
+            if !stillShown.contains(coverURLString) {
+                try? FileManager.default.removeItem(at: artworkFile(for: coverURL))
+            }
+        }
         refresh()
     }
 
@@ -348,6 +359,116 @@ public final class DownloadsStore {
         let url = fileURL(for: saved)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
+    }
+
+    // MARK: - Lyrics and cover saved with the song (1.0.81)
+
+    /// The lyric file name inside a song's folder — Yingxia
+    /// `MusicDownloads.swift:224-225`: the finished download
+    /// writes the fetched lyric, JSON-encoded, to
+    /// `folder/lyrics.json`.
+    public static let lyricsFileName = "lyrics.json"
+    /// The shared cover directory inside the downloads
+    /// directory — Yingxia `MusicDownloadLibrary.artworkFile`
+    /// (`MusicDownloads.swift:333-336`) keeps covers under the
+    /// library root's `Artwork` folder, not inside a song's
+    /// folder, so songs of one album share one file.
+    public static let artworkDirectoryName = "Artwork"
+
+    /// Where a saved song's lyric lives. An HLS song is a folder,
+    /// so its lyric is `folder/lyrics.json`, exactly Yingxia's
+    /// path; a single-file download has no folder, so its lyric
+    /// is the sidecar `<stem>.lyrics.json` beside the audio file
+    /// in the same directory (the flat-layout analogue of
+    /// `folder/lyrics.json` — the file name and the JSON shape
+    /// are Yingxia's, only the folder is flattened away).
+    public func lyricsURL(for track: DownloadedTrack) -> URL {
+        if track.media != nil {
+            return directory.appendingPathComponent(track.fileName)
+                .appendingPathComponent(Self.lyricsFileName)
+        }
+        let stem = URL(fileURLWithPath: track.fileName).deletingPathExtension().lastPathComponent
+        return directory.appendingPathComponent(stem + ".lyrics.json")
+    }
+
+    /// The lyric saved with a song, if it had any — Yingxia
+    /// `MusicDownloadLibrary.lyrics(for:)`
+    /// (`MusicDownloads.swift:325-328`): read `lyrics.json` from
+    /// the song's folder and decode it. A song cached before
+    /// 1.0.81 has no file and reads nil — old caches are kept,
+    /// never forced to re-download.
+    public func lyrics(for track: DownloadedTrack) -> Lyrics? {
+        guard let data = try? Data(contentsOf: lyricsURL(for: track)) else { return nil }
+        return try? JSONDecoder().decode(Lyrics.self, from: data)
+    }
+
+    /// The lyric saved with a track, by its id — nil when the
+    /// track was never saved, or its lyric file is gone.
+    public func lyrics(for track: PlaylistTrack) -> Lyrics? {
+        guard let saved = tracks.first(where: { $0.id == track.videoId }) else { return nil }
+        return lyrics(for: saved)
+    }
+
+    /// Write a lyric beside its song. A failure only logs — the
+    /// song is saved without it, exactly Yingxia's "Lyrics and
+    /// the cover are extras" (`MusicDownloads.swift:222`).
+    public func saveLyrics(_ lyrics: Lyrics, for track: DownloadedTrack) {
+        guard let data = try? JSONEncoder().encode(lyrics) else { return }
+        let url = lyricsURL(for: track)
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// Where a saved song's cover is kept, by its address —
+    /// Yingxia `MusicDownloadLibrary.artworkFile`
+    /// (`MusicDownloads.swift:333-336`): the shared `Artwork`
+    /// folder under the library root, named by the first 16
+    /// bytes of the address's SHA-256 as hex, with no extension.
+    /// Songs of one album share it.
+    public static func artworkFile(for coverURL: URL, in directory: URL) -> URL {
+        let digest = SHA256.hex(Data(coverURL.absoluteString.utf8)).prefix(32)
+        return directory.appendingPathComponent(artworkDirectoryName)
+            .appendingPathComponent(String(digest))
+    }
+
+    /// Where a saved song's cover is kept, in this store.
+    public func artworkFile(for coverURL: URL) -> URL {
+        Self.artworkFile(for: coverURL, in: directory)
+    }
+
+    /// Save a cover beside the songs, unless it is already there
+    /// — Yingxia `saveArtwork` (`MusicDownloads.swift:340-346`):
+    /// skip when the file exists, write atomically. A failure
+    /// only logs — the song is saved without it.
+    public func saveArtwork(_ data: Data, for coverURL: URL) {
+        let file = artworkFile(for: coverURL)
+        guard !FileManager.default.fileExists(atPath: file.path) else { return }
+        try? FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
+    }
+
+    /// The saved cover file for a cover address, when it is on
+    /// this device — the artwork loader's first look, before the
+    /// network (Yingxia `PosterLoader`,
+    /// `App/GlassKit.swift:1471`).
+    public func localArtworkURL(forCoverURL coverURL: URL?) -> URL? {
+        guard let coverURL else { return nil }
+        let file = artworkFile(for: coverURL)
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
+
+    /// The saved cover file for a downloaded track, when it is
+    /// on this device.
+    public func localArtworkURL(for track: DownloadedTrack) -> URL? {
+        localArtworkURL(forCoverURL: track.coverURL)
+    }
+
+    /// The saved cover file for a track, when it is on this
+    /// device.
+    public func localArtworkURL(for track: PlaylistTrack) -> URL? {
+        localArtworkURL(forCoverURL: track.coverURL)
     }
 
     /// The downloaded album/playlist with this id, if any —
@@ -500,6 +621,16 @@ public final class DownloadsStore {
     /// (`materialize`, `CachedExport.swift:155-161`) and a real copy
     /// when the link fails; the caller owns the folder through
     /// `PreparedExport.cleanup()`.
+    ///
+    /// (1.0.81) Lyrics and cover in an export: Yingxia's song
+    /// export is the audio file only — `CachedExport.songs`
+    /// (`CachedExport.swift:46-55`) never bundles the lyric or
+    /// the cover, so a single-file song still exports as one
+    /// audio file. An HLS song exports as one ZIP of its whole
+    /// folder (`videos`, `:43-51`), so a `lyrics.json` saved in
+    /// the folder rides along in the ZIP on its own; the cover
+    /// lives in the shared `Artwork` folder outside it and does
+    /// not — Yingxia's archive packs the folder as it is.
     ///
     /// Completed-only guard, Yingxia `exportAction`
     /// (`App/MusicDownloadsView.swift:166-172`): only a finished

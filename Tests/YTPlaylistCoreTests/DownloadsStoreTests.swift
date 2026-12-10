@@ -513,4 +513,188 @@ final class DownloadsStoreTests: XCTestCase {
         let store = DownloadsStore(directory: directory)
         XCTAssertTrue(store.tracks.isEmpty)
     }
+
+    // MARK: - Lyrics and cover saved with the song (1.0.81)
+
+    private func sampleLyrics() -> Lyrics {
+        Lyrics(
+            lines: [
+                LyricLine(time: 0, text: "hello"),
+                LyricLine(time: 5, text: "world", translation: "世界"),
+            ],
+            sourceLabel: "QQ")
+    }
+
+    func testLyricsRoundTripSingleFile() async throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let source = try writeSource("song.m4a", bytes: [1, 2, 3, 4])
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist",
+                                  durationSeconds: 180, source: .qq)
+        let saved = try await store.save(track: track, from: source)
+        let lyrics = sampleLyrics()
+        store.saveLyrics(lyrics, for: saved)
+        // The sidecar sits beside the audio file, not inside a
+        // folder the single-file layout does not have.
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: directory.appendingPathComponent("song-1.lyrics.json").path))
+        XCTAssertEqual(store.lyrics(for: saved), lyrics)
+        XCTAssertEqual(store.lyrics(for: track), lyrics)
+        // A refresh keeps the song and never lists the sidecar as
+        // an orphan file.
+        store.refresh()
+        XCTAssertEqual(store.tracks.count, 1)
+        XCTAssertEqual(store.lyrics(for: saved), lyrics)
+        // A fresh store on the same directory reads it back.
+        let reopened = DownloadsStore(directory: directory)
+        XCTAssertEqual(reopened.lyrics(for: track), lyrics)
+    }
+
+    func testLyricsRoundTripHLS() throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist",
+                                  durationSeconds: 180, source: .qq)
+        let folder = try writeHLSFolder("song-1", in: directory)
+        let saved = try store.saveHLS(track: track, folder: folder, media: "index.m3u8")
+        let lyrics = sampleLyrics()
+        store.saveLyrics(lyrics, for: saved)
+        // An HLS song is a folder, so its lyric is folder/lyrics.json,
+        // exactly Yingxia's path.
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: folder.appendingPathComponent("lyrics.json").path))
+        XCTAssertEqual(store.lyrics(for: saved), lyrics)
+        XCTAssertEqual(store.lyrics(for: track), lyrics)
+    }
+
+    func testLyricsMissingReturnsNil() async throws {
+        // A song cached before 1.0.81 has no lyric file: it reads
+        // nil and is kept, never forced to re-download.
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let source = try writeSource("song.m4a", bytes: [1, 2, 3, 4])
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
+        let saved = try await store.save(track: track, from: source)
+        XCTAssertNil(store.lyrics(for: saved))
+        XCTAssertNil(store.lyrics(for: track))
+        XCTAssertNil(store.lyrics(for: PlaylistTrack(videoId: "never-saved", title: "Nope")))
+    }
+
+    func testArtworkFileNameMatchesYingxia() {
+        // The shared Artwork folder, named by the first 16 bytes
+        // of the address's SHA-256 as hex, with no extension —
+        // Yingxia `artworkFile` (`MusicDownloads.swift:333-336`).
+        let directory = tempDirectory()
+        let url = URL(string: "https://example.com/cover.jpg")!
+        let file = DownloadsStore.artworkFile(for: url, in: directory)
+        let digest = String(SHA256.hex(Data(url.absoluteString.utf8)).prefix(32))
+        XCTAssertEqual(file, directory.appendingPathComponent("Artwork").appendingPathComponent(digest))
+        XCTAssertEqual(file.pathExtension, "")
+        XCTAssertNotEqual(
+            DownloadsStore.artworkFile(for: URL(string: "https://example.com/other.jpg")!, in: directory),
+            file)
+        XCTAssertEqual(DownloadsStore.artworkFile(for: url, in: directory), file)
+    }
+
+    func testSaveArtworkSkipsExisting() throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let url = URL(string: "https://example.com/cover.jpg")!
+        store.saveArtwork(Data([1, 2, 3]), for: url)
+        let file = store.artworkFile(for: url)
+        XCTAssertEqual(try Data(contentsOf: file), Data([1, 2, 3]))
+        // A second save does not overwrite the first.
+        store.saveArtwork(Data([9, 9, 9]), for: url)
+        XCTAssertEqual(try Data(contentsOf: file), Data([1, 2, 3]))
+    }
+
+    func testLocalArtworkURL() throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist",
+                                  coverURLString: "https://example.com/cover.jpg")
+        XCTAssertNil(store.localArtworkURL(for: track))
+        store.saveArtwork(Data([1, 2, 3]), for: track.coverURL!)
+        let local = store.localArtworkURL(for: track)
+        XCTAssertEqual(local, store.artworkFile(for: track.coverURL!))
+        XCTAssertEqual(try Data(contentsOf: local!), Data([1, 2, 3]))
+    }
+
+    func testDeletePrunesOrphanCover() async throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let cover = "https://example.com/shared.jpg"
+        let one = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "A",
+                                coverURLString: cover)
+        let two = PlaylistTrack(videoId: "song-2", title: "Song Two", artist: "A",
+                                coverURLString: cover)
+        let source = try writeSource("song.m4a", bytes: [1])
+        let savedOne = try await store.save(track: one, from: source)
+        let savedTwo = try await store.save(track: two, from: source)
+        store.saveArtwork(Data([1]), for: URL(string: cover)!)
+        let file = store.artworkFile(for: URL(string: cover)!)
+        // One song still shows the cover: the file stays.
+        try store.delete(savedOne)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        // No saved song shows it anymore: the file goes.
+        try store.delete(savedTwo)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    /// The entry names inside a stored ZIP, in order.
+    private func zipEntryNames(_ url: URL) throws -> [String] {
+        let bytes = [UInt8](try Data(contentsOf: url))
+        func u16(_ at: Int) -> UInt16 { UInt16(bytes[at]) | UInt16(bytes[at + 1]) << 8 }
+        func u32(_ at: Int) -> UInt32 {
+            UInt32(bytes[at]) | UInt32(bytes[at + 1]) << 8 | UInt32(bytes[at + 2]) << 16 | UInt32(bytes[at + 3]) << 24
+        }
+        var names: [String] = []
+        var offset = 0
+        while offset + 30 <= bytes.count, u32(offset) == 0x0403_4b50 {
+            let nameLength = Int(u16(offset + 26))
+            let extraLength = Int(u16(offset + 28))
+            let size = Int(u32(offset + 18))
+            let nameStart = offset + 30
+            let dataStart = nameStart + nameLength + extraLength
+            names.append(String(bytes: bytes[nameStart..<(nameStart + nameLength)], encoding: .utf8) ?? "")
+            offset = dataStart + size
+        }
+        return names
+    }
+
+    func testExportHLSIncludesLyrics() throws {
+        // An HLS export zips the whole folder, so a lyrics.json
+        // saved in it rides along in the ZIP on its own.
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
+        let folder = try writeHLSFolder("song-1", in: directory)
+        let saved = try store.saveHLS(track: track, folder: folder, media: "index.m3u8")
+        store.saveLyrics(sampleLyrics(), for: saved)
+        let prepared = try store.prepareExport(for: saved)
+        defer { prepared.cleanup() }
+        XCTAssertEqual(prepared.url.lastPathComponent, "Song One.zip")
+        XCTAssertEqual(
+            try zipEntryNames(prepared.url).sorted(),
+            ["index.m3u8", "lyrics.json", "parts/00000.ts"])
+    }
+
+    func testExportSingleFileIsAudioOnly() async throws {
+        // Yingxia's song export is the audio file only
+        // (`CachedExport.songs`, `CachedExport.swift:46-55`): the
+        // lyric and the cover are not bundled with it.
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let source = try writeSource("song.m4a", bytes: [1, 2, 3, 4])
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
+        let saved = try await store.save(track: track, from: source)
+        store.saveLyrics(sampleLyrics(), for: saved)
+        store.saveArtwork(Data([1, 2, 3]), for: URL(string: "https://example.com/cover.jpg")!)
+        let prepared = try store.prepareExport(for: saved)
+        defer { prepared.cleanup() }
+        XCTAssertEqual(prepared.url.lastPathComponent, "Song One.m4a")
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: prepared.url.deletingLastPathComponent().path),
+            ["Song One.m4a"])
+    }
 }

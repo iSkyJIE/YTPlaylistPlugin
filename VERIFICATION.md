@@ -1321,6 +1321,62 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - Local verification: swiftc -parse PARSE-OK on the changed Swift files (URLSession+Compat, JSCSourceRuntime, ExtRuntime, AlohaModule, SourceResolverTests); swift build complete; swift test 378 tests / 10 skipped / 0 failures; check-project.py all project checks passed. Strings still 403 keys each side. Versions agree: manifest 1.0.70, plist CFBundleShortVersionString + CFBundleVersion 1.0.70, module descriptor 1.0.70.
 - NOT claimed fixed — candidate fix, awaiting Jack's device test: QQ/NetEase songs start within 1–3 s, tapping several in a row never skips and gives up, cold sources do not drag the selection to timeout. NOT uploaded — parent handles upload, build-watch retarget + re-enable at 1-minute cadence, package verification, delivery.
 
+## 1.0.81
+
+### What changed
+
+- Version bumped to 1.0.81 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.80 remains in those places.
+- A cached song now saves its lyric and its cover with it. `DownloadsStore` gains: `lyricsFileName = "lyrics.json"`, `artworkDirectoryName = "Artwork"`; `lyricsURL(for:)` (HLS: `folder/lyrics.json`; single-file: sidecar `<stem>.lyrics.json` beside the audio file), `saveLyrics(_:for:)` (JSON-encode, atomic write, non-throwing), `lyrics(for:)` for both `DownloadedTrack` and `PlaylistTrack` (nil when absent); `artworkFile(for:in:)` (`directory/Artwork/<first 32 hex chars of SHA256(coverURL)>`, no extension), `saveArtwork(_:for:)` (skip if exists, atomic write, non-throwing), `localArtworkURL(forCoverURL:)` / `localArtworkURL(for:)` for both track types (nil when the file is absent); `delete(_:)` removes a cover no remaining saved song shows; `prepareExport` unchanged but documented (HLS ZIP carries the lyric, single-file export stays audio-only).
+- Core gains a pure-Swift SHA-256 in `Sources/YTPlaylistCore/SHA256.swift` (FIPS 180-4; Core builds on Linux, where CryptoKit does not exist, same reason `MD5.swift` is pure Swift). Registered in `scripts/gen-xcodeproj.py` CORE_FILES; `project.pbxproj` regenerated.
+- `LyricsView.swift` (`LyricsStore`): new `savedLyrics: ((PlaylistTrack) -> Lyrics?)?` provider; new `fetchLyrics(for:)` (runs the playback loader — mirror → TTML → catalog IDs → keyword — without touching loaded state); `load(for:)` shows the saved lyric at once as the baseline, still runs the loader, replaces it when the loader returns something different (a mirrored lyric wins; a fresh online TTML lyric replaces the saved one; offline the loader returns nil and the saved lyric stays); `isLoading` is only set when there is no saved lyric.
+- `PlayerViewModel.swift`: init wires `lyricsStore?.savedLyrics` from `downloadsStore`; `onFinished` captures the adopted `DownloadedTrack` and calls new `saveDownloadExtras(for:saved:)` (lyric via `lyricsStore.fetchLyrics`, cover data via `URLSession.shared.data`, both best-effort — extras never fail the download); new `localCoverURL(for:)`, `coverURL(for:)` (saved file first, else remote URL), `currentCoverURL`, `currentLocalCoverURL`; `fetchArtwork` reads the saved cover file first (Data → UIImage → MPMediaItemArtwork) before the network.
+- New `Sources/YTPlaylistPlugin/SavedCoverImage.swift` (registered in `gen-xcodeproj.py` PLUGIN_FILES; pbxproj regenerated): a cover view with the same `(content, placeholder)` shape as `AsyncImage` — reads the saved file as image data via `UIImage(data:)` (never hands a file URL to `AsyncImage`, so the offline path does not depend on how `AsyncImage` treats file URLs); falls back to remote `AsyncImage` when there is no saved file, to the placeholder when there is no cover at all, and to the network when a saved file fails to decode.
+- View swaps to `SavedCoverImage` (remote URL kept as the existence check and fallback): downloads cached-song row, collection tile, collection-page header; Now Playing standard `artworkOverlay` and `standardBackground`; Up Next queue rows; studio `recordArtwork`; home mini-bar cover and `PlayerBar`; glass scene task keyed on `player.currentCoverURL` (its `coverImage` reads via URLSession, which reads file URLs); all `averageColor.load` sites now pass `player.currentCoverURL`; `TurntableStage.loadCovers` now takes the player and resolves `player.coverURL(for:)` (URLSession-based, file URL works). Left unchanged deliberately: in-progress `MusicPendingRow` (no saved cover exists while downloading), home/browse/search/favorites tiles (not cached-song playback), collection art that is not a song cover.
+- Untouched: storage card, always-visible home link, row-menu "Remove from Cache"; no "download all" / auto-cache (Yingxia has none, Jack never decided it). No non-cached online lyric/cover path changed.
+
+### Yingxia references (baseline 36053c0, re-read from a fresh pull)
+
+- `MusicDownloads.swift:219-231` — `start()` task saves the lyric JSON and the cover after the audio is saved ("Lyrics and the cover are extras: the song is saved without them if they fail"). The brief's `MusicDownloads.swift:419-435` do not exist in the 394-line file.
+- `MusicDownloads.swift:325-328` — `lyrics(for:)` reads `folder/lyrics.json` and decodes `MusicLyrics`.
+- `MusicDownloads.swift:333-336` — `artworkFile(for:)` is the shared `defaultRoot/Artwork/<SHA256(url) first 16 bytes hex>`, no extension.
+- `MusicDownloads.swift:340-346` — `saveArtwork` skips when the file exists, atomic write.
+- `MusicDownloads.swift:129-138` — `remove(_:)` deletes covers no remaining saved song shows.
+- `App/MusicPlaybackSession.swift:1126-1148` — `loadLyrics` races the saved lyric as the baseline against online TTML ("...the saved lyrics are usually already there" — saved first, online wins when it arrives; "the lyric you saved wins" for a mirrored lyric).
+- `App/GlassKit.swift:1471` — `PosterLoader` cover order: disk cache → saved artwork file → own artwork → network ("Saved songs keep their covers, for listening with no connection").
+- `MusicLyrics.swift:34-...` — `MusicLyrics` shape: `lines`, `synced`, `platform`, `sourceName`. Aloha's `Lyrics` (lines / sourceLabel / isMirrored / synced) is the same shape with Aloha's label in place of the platform.
+- `CachedExport.swift:43-51` — `CachedExport.videos` zips the whole folder, so a saved `lyrics.json` inside rides along; `CachedExport.swift:46-55` — `CachedExport.songs` exports one audio file only, lyric and cover not bundled.
+- One layout difference, stated in the code: an HLS song is a folder, so its lyric is `folder/lyrics.json`, exactly Yingxia's path; a single-file download has no folder, so its lyric is the sidecar `<stem>.lyrics.json` beside the audio file (flat-layout analogue; the file name and JSON shape are Yingxia's, only the folder is flattened away). One loader difference, stated in the code: the lyric saved at download time comes from Aloha's playback loader (mirror/TTML/catalog/keyword), which is broader than Yingxia's download-time catalog fetch but is the same lyric playback shows.
+
+### Tests
+
+- New tests, 14 (474 total, was 460): 5 in `Tests/YTPlaylistCoreTests/SHA256Tests.swift` (empty, "abc", the 56-byte FIPS vector, one million "a"s, digest length / hex shape); 9 in `Tests/YTPlaylistCoreTests/DownloadsStoreTests.swift` (single-file lyric round-trip incl. refresh not listing the sidecar as an orphan; HLS lyric round-trip in `folder/lyrics.json`; a missing lyric reads nil for an old cache; the artwork file name matches Yingxia's rule; a second artwork save does not overwrite; `localArtworkURL` nil-then-file; deleting the last song showing a cover removes the file while a shared cover survives the first delete; an HLS export ZIP parsed back contains `lyrics.json`; a single-file export is one audio file only).
+- They pin the new contract (they call the new APIs, so old code does not compile); they are not old-code-fails/new-code-passes runtime regressions. The plugin-layer lyrics baseline and cover swaps have no Linux tests (plugin target, SwiftPM cannot build it) — device verification required.
+
+### Local verification
+
+- Version 1.0.81 in manifest, both plist fields, `AlohaModule.swift:103`; no stray 1.0.80 in those places.
+- `swiftc -parse` PARSE-OK on the 12 changed Swift files: `SHA256.swift`, `DownloadsStore.swift`, `LyricsView.swift`, `PlayerViewModel.swift`, `MusicDownloadsView.swift`, `NowPlayingView.swift`, `MusicPlayerSkins.swift`, `AlohaHomeView.swift`, `TurntableStage.swift`, `SavedCoverImage.swift`, `SHA256Tests.swift`, `DownloadsStoreTests.swift`.
+- `swift build` complete.
+- `swift test`: 474 tests / 10 skipped / 0 failures.
+- `python3 scripts/check-project.py`: all project checks passed.
+- Strings unchanged: 426 keys in en, 426 in zh-Hans (no new keys — the feature adds no user-visible text).
+- The `try? await` + tuple-destructure pattern in `saveDownloadExtras` was type-checked standalone against the Linux toolchain. Hand-checked for the 1.0.66 lesson: no switch changed, no `@ViewBuilder` body touched except the new `SavedCoverImage` (its `Group` branches are single-expression `if` / `else if` / `else`), `PlayerViewModel` is `@MainActor` so the `savedLyrics` wiring and the cover resolvers are main-actor safe, and `loadCovers` has exactly one call site, updated to pass the player.
+- Caveat: the plugin layer lives in `Sources/YTPlaylistPlugin` and is only syntax-checked locally — CI `plugin-ios` is the compile authority.
+
+### Known limitations
+
+- An HLS export ZIP carries the saved `lyrics.json` but not the cover (the cover lives in the shared `Artwork` folder outside the song folder, per Yingxia); a single-file export is audio-only per Yingxia `CachedExport.songs`. No Yingxia source bundles either with a single-file export, so nothing was invented — stated as a gap.
+- The cover file has no extension, Yingxia's own naming.
+- Home / browse / search / favorites tiles still load covers remotely (they are not cached-song surfaces).
+- The saved-lyrics baseline and all cover swaps are plugin-layer and need Jack's device check.
+
+### Device check for Jack
+
+- A newly cached song plays its lyric offline with no connection; the downloads row / Now Playing / mini bar show its cover offline.
+- Old caches without lyrics/cover keep working, with no forced re-download.
+- Deleting the last song sharing a cover removes the cover file.
+- A cached HLS song's lyric rides in the exported ZIP; a single-file export is still just the audio file.
+
 ## 1.0.80
 - Jack's report (2026-12-09 09:37–09:38 HST): the cached-songs page is not done right; 09:45 HST he picked the first three fixes, 09:46 HST he asked for all 14 audit deviations done per upstream, one version per item. Blank export was fixed in 1.0.71; row covers + album subtitle in 1.0.75; in-progress area in 1.0.76; header Play / Shuffle / Delete All, whole-table queue and local-play history in 1.0.77; playlist/album shelves and the Cached checkmark in 1.0.78; HLS caching in 1.0.79. This version is audit item 8 — resume, expired-link renewal and background continuation.
 - Root cause (verified by reading the code): pausing stopped the transfer and deleted the `.part` file (`DownloadQueue.pauseAll`, the 1.0.76 rule) or the HLS folder (1.0.79), so resuming restarted from byte 0; a 401/403/404/410 on an HLS part failed the song at once and a retry re-resolved from scratch (1.0.79), while a plain file download never checked the response status at all (`downloadFile` streamed `URLSession.bytes` without looking at the status — a 403 body would have been saved as the audio file); and no app-lifecycle hook existed anywhere in the plugin (no `scenePhase` / background observers; `TurntableStage.wake()` is unrelated turntable animation), so a backgrounded or killed download never continued from its breakpoint — `load()` re-queued in-progress items, but the part file had been deleted on pause, so there was nothing to resume from.

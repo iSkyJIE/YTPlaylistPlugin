@@ -242,9 +242,14 @@ struct GlassSkinView: View {
                         .padding(.top, insets.top + 6)
                 }
                 .frame(width: canvas.width, height: canvas.height)
-                .task(id: player.currentTrack?.coverURL) {
+                // (1.0.81) The scene draws from the cached song's
+                // own cover file when it has one — Yingxia
+                // `PosterLoader` (`App/GlassKit.swift:1471`).
+                // `coverImage` reads with URLSession, which also
+                // reads a file URL.
+                .task(id: player.currentCoverURL) {
                     // A new song clears the old scene first, so the previous song's cover never lingers.
-                    guard let url = player.currentTrack?.coverURL else { sceneCover = nil; return }
+                    guard let url = player.currentCoverURL else { sceneCover = nil; return }
                     sceneCover = nil
                     guard let image = await Self.coverImage(url: url), !Task.isCancelled else { return }
                     sceneCover = image
@@ -1464,8 +1469,11 @@ private struct StudioTurntableView: View {
     /// none.
     private func recordArtwork(diameter: CGFloat) -> some View {
         Group {
+            // (1.0.81) A cached song's own cover file first —
+            // Yingxia `PosterLoader`
+            // (`App/GlassKit.swift:1471`).
             if let cover = player.currentTrack?.coverURL {
-                AsyncImage(url: cover) { image in
+                SavedCoverImage(remote: cover, local: player.currentLocalCoverURL) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color(red: 0.1, green: 0.1, blue: 0.1)
@@ -1699,10 +1707,10 @@ struct TurntableSkinView: View {
         .preferredColorScheme(.dark)
         .task { await director.load() }
         .onAppear {
-            averageColor.load(url: player.currentTrack?.coverURL)
+            averageColor.load(url: player.currentCoverURL)
         }
         .onChange(of: player.currentTrack?.videoId) { _ in
-            averageColor.load(url: player.currentTrack?.coverURL)
+            averageColor.load(url: player.currentCoverURL)
         }
     }
 
