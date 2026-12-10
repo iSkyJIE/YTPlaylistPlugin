@@ -764,7 +764,7 @@ struct AlohaHomeView: View {
     /// compensation anywhere on the music path — no
     /// scrollPosition, no scrollTargetBehavior, no
     /// defaultScrollAnchor, no contentMargins
-    /// (`MusicView.swift:93-95` is bare ScrollView +
+    /// (`MusicView.swift:50-51` is bare ScrollView +
     /// LazyVStack(spacing: 2)).
     /// (1.0.61/1.0.62) Two rounds chased the jump with a
     /// `.scrollPosition` anchor instead. 1.0.61's anchor never
@@ -796,6 +796,23 @@ struct AlohaHomeView: View {
     /// the failed-catalog re-fetch on every appearance, the
     /// cover re-downloads, and the pointless history
     /// republication every 5 s of playback.
+    /// (1.0.88) The lock is now device-confirmed on a
+    /// Recently Played tap (Jack 2026-12-09 21:52 HST), and
+    /// the stack is quantified: the card leaving (-115pt),
+    /// the strip appearing (-48pt outer / -175pt inner
+    /// panel), and the tapped row moving to the top of
+    /// Recently Played on first real playback (net 0) — at
+    /// max scroll offset the viewport is pushed ~163pt
+    /// (outer) / ~290pt (inner) past the end of content.
+    /// The fix is two Aloha inventions, labelled as such
+    /// where they live: the resume section holds its height
+    /// with a transparent placeholder while playing
+    /// (`sectionView(.resume)`), and the strip reads the
+    /// live size class synchronously for its first frame
+    /// (`PlayerStrip.init`). No scroll clamping / anchors
+    /// are reintroduced (the 1.0.61/1.0.62 road: anchor
+    /// timing vs layout is not guaranteed, and it blanked
+    /// pages before).
     @State private var showSettings = false
     @State private var showImport = false
     /// The list being renamed (1.0.13): the alert edits its name.
@@ -815,7 +832,12 @@ struct AlohaHomeView: View {
         // Typed intermediates: one big call with seven member
         // accesses made the compiler give up type-checking this
         // property (Build #263, 1.0.42).
-        let hasResume: Bool = viewModel.resumablePoint != nil
+        // (1.0.88) The resume section also stays present while a
+        // track is playing: the card is replaced by a
+        // same-height placeholder (`sectionView(.resume)`),
+        // not removed, so tapping a song cannot shrink the
+        // content under the user's scroll offset.
+        let hasResume: Bool = viewModel.resumablePoint != nil || viewModel.player.currentTrack != nil
         let likedSongCount: Int = viewModel.favorites.tracks.count
         let likedCollectionCount: Int = viewModel.favorites.collections.count
         let playlistCount: Int = viewModel.playlists.count
@@ -1213,6 +1235,34 @@ struct AlohaHomeView: View {
         case .resume:
             if let point = viewModel.resumablePoint {
                 continueCard(point)
+            } else if viewModel.player.currentTrack != nil {
+                // (1.0.88) Placeholder, same height as the card —
+                // ALOHA INVENTION, no Yingxia source (Yingxia
+                // removes the card the same way,
+                // `MusicView.swift:355,372`, and has no
+                // scroll-compensation mechanism anywhere — no
+                // scrollPosition, no scrollTargetBehavior, no
+                // defaultScrollAnchor, no contentMargins in
+                // `MusicView.swift`). Tapping a history song used
+                // to drop the card (~95pt) out of the flow while
+                // the ScrollView kept its numeric offset, and
+                // the mini bar appearing took the viewport too —
+                // at max scroll offset the viewport was pushed
+                // past the end of content into a blank page that
+                // looked locked (Jack 2026-12-09 21:52 HST:
+                // home Recently Played, occasional). Holding the
+                // height keeps the content still at tap time, so
+                // the offset stays valid. Cost, stated plainly:
+                // while playing, the top of home keeps ~115pt of
+                // blank (placeholder + its 20pt section padding)
+                // where the card was, visible only when scrolled
+                // to the very top. When playback stops and the
+                // mini bar closes, the card returns (or the
+                // placeholder leaves with it) at the same height
+                // — no jump either way. Height mirrors
+                // `continueCard`: the 67.2pt cover (48 * 1.4)
+                // plus 14pt padding top and bottom.
+                Color.clear.frame(height: 48 * 1.4 + 14 * 2)
             }
         case .likedSongs:
             if !viewModel.favorites.tracks.isEmpty {
@@ -3057,10 +3107,16 @@ struct PlayerStrip: View {
     /// for the home content push-off (unproven; needs Jack's
     /// device test). The trait report fires on
     /// `traitCollectionDidChange`, so the switch follows the
-    /// live class instead of a post-layout width read. The
-    /// `@Environment` class is only the fallback before the
-    /// first report (nil = not reported yet, per
-    /// `LiveScene.swift`).
+    /// live class instead of a post-layout width read.
+    ///
+    /// (1.0.88) The first frame no longer waits for that
+    /// report: `liveHorizontal` starts from a synchronous read
+    /// off the app's own window scene (see `init` /
+    /// `initialHorizontalSizeClass`), so on the inner screen
+    /// the strip renders at panel height on its first frame
+    /// instead of flipping 48→175pt a frame later. The
+    /// `@Environment` class is only the fallback when the sync
+    /// read finds no window yet (nil = not read yet).
     ///
     /// Behavior change vs 1.0.17, stated plainly (Jack
     /// approved the switch knowing this): outer landscape
@@ -3078,6 +3134,36 @@ struct PlayerStrip: View {
     /// portrait (626/669pt, regular) panel, inner landscape
     /// left/right (951pt, regular) panel.
     @State private var liveHorizontal: UserInterfaceSizeClass?
+
+    init(player: PlayerViewModel) {
+        self.player = player
+        _liveHorizontal = State(initialValue: Self.initialHorizontalSizeClass())
+    }
+
+    /// The live horizontal size class, read once off the app's
+    /// own window scene at creation (1.0.88) — ALOHA INVENTION,
+    /// no Yingxia source: Yingxia reads `@Environment`
+    /// directly (`MusicPlayerViews.swift:12`) and its first
+    /// frame is already correct, because its app window is the
+    /// only window; the plugin's strip is created inside the
+    /// host's tab before the view has a window, so the first
+    /// frame fell back to `@Environment` and flipped 48→175pt
+    /// once `LiveTraitsReader` reported after
+    /// `didMoveToWindow`. A synchronously read scene can still
+    /// be stale across a fold — that is why `LiveTraitsReader`
+    /// exists — so this is only the FIRST value: the reader
+    /// keeps reporting and corrects it, and the strip is never
+    /// left in a wrong state. Nil when there is no window
+    /// scene yet (the `@Environment` fallback applies).
+    private static func initialHorizontalSizeClass() -> UserInterfaceSizeClass? {
+        guard let traits = UIApplication.shared.appWindowScene?.keyWindow?.traitCollection else { return nil }
+        switch traits.horizontalSizeClass {
+        case .compact: return .compact
+        case .regular: return .regular
+        case .unspecified: return nil
+        @unknown default: return nil
+        }
+    }
 
     private var showsPanel: Bool {
         if let liveHorizontal { return liveHorizontal == .regular }

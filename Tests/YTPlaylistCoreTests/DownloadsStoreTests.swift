@@ -272,6 +272,88 @@ final class DownloadsStoreTests: XCTestCase {
         XCTAssertNil(store.localFileURL(for: track))
     }
 
+    // MARK: - 1.0.88 dead cached files
+    //
+    // A signed QQ/NetEase/LX address whose content is a playlist
+    // was saved as a `.m4a` file of playlist text (Jack
+    // 2026-12-09 21:52 HST: cached non-YouTube songs fake-play;
+    // two songs cached under 1.0.87 both failed). The old
+    // `localFileURL` returned the file whenever it existed, so
+    // the player mounted it and faked "playing". The new lookup
+    // probes the content and falls through to the network, and
+    // the startup self-check deletes the dead file — including
+    // songs cached under 1.0.87, not only older versions.
+
+    func testLocalFileURLRefusesPlaylistTextFile() async throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist",
+                                  durationSeconds: 180, source: .qq)
+        let playlist = Data("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:10,\nhttps://example.com/seg0.ts\n#EXT-X-ENDLIST\n".utf8)
+        _ = try await store.save(track: track, from: try writeSource("dead.m4a", bytes: [UInt8](playlist)))
+        XCTAssertEqual(store.tracks.count, 1)
+        // Falls through to the network instead of mounting the dead file.
+        XCTAssertNil(store.localFileURL(for: track))
+    }
+
+    func testLocalFileURLRefusesHTMLErrorFile() async throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist",
+                                  durationSeconds: 180, source: .qq)
+        let html = Data("<!DOCTYPE html><html><body>403 Forbidden</body></html>".utf8)
+        _ = try await store.save(track: track, from: try writeSource("dead.m4a", bytes: [UInt8](html)))
+        XCTAssertNil(store.localFileURL(for: track))
+    }
+
+    func testStartupPruneDeletesDeadFilesAndKeepsGoodOnes() throws {
+        // Seed the directory as 1.0.87 left it: an index with a
+        // dead playlist-text file, a good MP3 file, an HLS song
+        // (its media IS a playlist — never probed), and an
+        // unplaceable-binary file (kept: never delete on a guess).
+        let directory = tempDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let dead = Data("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-ENDLIST\n".utf8)
+        try dead.write(to: directory.appendingPathComponent("dead-1.m4a"))
+        let good = Data([0xFF, 0xFB, 0x90, 0x00] + [UInt8](repeating: 0, count: 100))
+        try good.write(to: directory.appendingPathComponent("good-1.m4a"))
+        try Data([1, 2, 3, 4]).write(to: directory.appendingPathComponent("odd-1.m4a"))
+        let folder = try writeHLSFolder("hls-1", in: directory)
+        let index = """
+        {"tracks":[
+          {"id":"dead-1","title":"Dead Song","artist":"A","fileName":"dead-1.m4a","size":\(dead.count),"date":"2026-12-09T00:00:00Z"},
+          {"id":"good-1","title":"Good Song","artist":"A","fileName":"good-1.m4a","size":\(good.count),"date":"2026-12-09T00:00:00Z"},
+          {"id":"odd-1","title":"Odd Song","artist":"A","fileName":"odd-1.m4a","size":4,"date":"2026-12-09T00:00:00Z"},
+          {"id":"hls-1","title":"HLS Song","artist":"A","fileName":"hls-1","size":41,"date":"2026-12-09T00:00:00Z","media":"index.m3u8"}
+        ]}
+        """
+        try Data(index.utf8).write(to: directory.appendingPathComponent("downloads.json"))
+        let store = DownloadsStore(directory: directory)
+        // Only the dead file goes, with its index entry.
+        XCTAssertEqual(store.prunedDeadFiles.map(\.id), ["dead-1"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("dead-1.m4a").path))
+        XCTAssertEqual(Set(store.tracks.map(\.id)), ["good-1", "odd-1", "hls-1"])
+        // The good file still mounts; the HLS playlist still mounts.
+        let goodTrack = PlaylistTrack(videoId: "good-1", title: "Good Song", artist: "A")
+        XCTAssertNotNil(store.localFileURL(for: goodTrack))
+        let hlsTrack = PlaylistTrack(videoId: "hls-1", title: "HLS Song", artist: "A")
+        XCTAssertEqual(store.localFileURL(for: hlsTrack),
+                       folder.appendingPathComponent("index.m3u8"))
+    }
+
+    func testStartupPruneDeletesEmptyFile() throws {
+        let directory = tempDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data().write(to: directory.appendingPathComponent("empty-1.m4a"))
+        let index = """
+        {"tracks":[{"id":"empty-1","title":"Empty Song","artist":"A","fileName":"empty-1.m4a","size":0,"date":"2026-12-09T00:00:00Z"}]}
+        """
+        try Data(index.utf8).write(to: directory.appendingPathComponent("downloads.json"))
+        let store = DownloadsStore(directory: directory)
+        XCTAssertEqual(store.prunedDeadFiles.map(\.id), ["empty-1"])
+        XCTAssertTrue(store.tracks.isEmpty)
+    }
+
     // (1.0.78) Downloaded collections: the record a collection
     // page leaves behind, so the downloads page can shelf it
     // and its button can show Cached. These pin the new
