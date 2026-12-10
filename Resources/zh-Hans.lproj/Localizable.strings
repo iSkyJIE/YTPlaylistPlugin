@@ -280,6 +280,8 @@
 "search.noFilteredResults" = "没有匹配的结果";
 "search.noFilteredResultsHint" = "没有符合这些筛选条件的结果。只有 QQ 音乐收录的歌曲带有年份、流派和语言信息。";
 "search.failedMessage" = "请检查网络连接，然后重试。";
+"search.showDetails" = "显示详情";
+"search.hideDetails" = "隐藏详情";
 "search.noSongs" = "没有匹配的歌曲";
 "search.noSongsHint" = "试试完整歌名，或加上歌手。";
 "search.platformNoResponse" = "%@ 没有响应，以下结果来自另一个曲库。";
