@@ -271,4 +271,93 @@ final class DownloadsStoreTests: XCTestCase {
         // No refresh() — the lookup itself must notice the file is gone.
         XCTAssertNil(store.localFileURL(for: track))
     }
+
+    // (1.0.78) Downloaded collections: the record a collection
+    // page leaves behind, so the downloads page can shelf it
+    // and its button can show Cached. These pin the new
+    // contract (they call the new methods, so old code does
+    // not compile); they are not old-code-fails / new-code-passes
+    // runtime regressions.
+    private func playlist(_ id: String, title: String) -> MusicCollection {
+        MusicCollection(kind: .playlist, platform: .qq, collectionID: id,
+                        title: title, subtitle: "Creator")
+    }
+
+    func testRecordCollectionPersists() {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let collection = playlist("pl-1", title: "Playlist One")
+        store.recordCollection(collection, trackIDs: ["song-1", "song-2"])
+        // A fresh store on the same directory reads it back.
+        let reopened = DownloadsStore(directory: directory)
+        XCTAssertEqual(reopened.collections.count, 1)
+        let entry = reopened.collection(id: collection.id)
+        XCTAssertEqual(entry?.collection.title, "Playlist One")
+        XCTAssertEqual(entry?.trackIDs, ["song-1", "song-2"])
+    }
+
+    func testRecordCollectionReplacesSameId() {
+        let store = DownloadsStore(directory: tempDirectory())
+        let collection = playlist("pl-1", title: "Playlist One")
+        store.recordCollection(collection, trackIDs: ["song-1"])
+        store.recordCollection(collection, trackIDs: ["song-1", "song-2", "song-3"])
+        XCTAssertEqual(store.collections.count, 1)
+        XCTAssertEqual(store.collections.first?.trackIDs, ["song-1", "song-2", "song-3"])
+    }
+
+    func testRecordCollectionMostRecentFirst() {
+        let store = DownloadsStore(directory: tempDirectory())
+        store.recordCollection(playlist("pl-1", title: "One"), trackIDs: ["song-1"])
+        store.recordCollection(playlist("pl-2", title: "Two"), trackIDs: ["song-2"])
+        XCTAssertEqual(store.collections.map(\.id),
+                       [playlist("pl-2", title: "Two").id, playlist("pl-1", title: "One").id])
+    }
+
+    func testRemoveCollectionReturnsUnsharedTracks() {
+        let store = DownloadsStore(directory: tempDirectory())
+        store.recordCollection(playlist("pl-1", title: "One"), trackIDs: ["shared", "only-one"])
+        store.recordCollection(playlist("pl-2", title: "Two"), trackIDs: ["shared", "only-two"])
+        let doomed = store.removeCollection(id: playlist("pl-1", title: "One").id)
+        XCTAssertEqual(doomed, ["only-one"])
+        XCTAssertEqual(store.collections.count, 1)
+        XCTAssertEqual(store.collections.first?.trackIDs, ["shared", "only-two"])
+        // Removing an unknown collection removes nothing.
+        XCTAssertEqual(store.removeCollection(id: "qq:playlist:nope"), [])
+    }
+
+    func testDeletePrunesCollections() async throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let one = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
+        let two = PlaylistTrack(videoId: "song-2", title: "Song Two", artist: "Artist")
+        let savedOne = try await store.save(track: one, from: try writeSource("a.m4a", bytes: [1]))
+        let savedTwo = try await store.save(track: two, from: try writeSource("b.m4a", bytes: [2]))
+        store.recordCollection(playlist("pl-1", title: "One"), trackIDs: ["song-1", "song-2"])
+        try store.delete(savedOne)
+        XCTAssertEqual(store.collection(id: playlist("pl-1", title: "One").id)?.trackIDs, ["song-2"])
+        try store.delete(savedTwo)
+        XCTAssertNil(store.collection(id: playlist("pl-1", title: "One").id))
+        XCTAssertTrue(store.collections.isEmpty)
+    }
+
+    func testRefreshPrunesGoneFilesKeepsUnindexedIds() async throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let one = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
+        let two = PlaylistTrack(videoId: "song-2", title: "Song Two", artist: "Artist")
+        let savedOne = try await store.save(track: one, from: try writeSource("a.m4a", bytes: [1]))
+        let savedTwo = try await store.save(track: two, from: try writeSource("b.m4a", bytes: [2]))
+        // "never-saved" was never indexed: it may still be on
+        // its way in the queue, so refresh must keep it.
+        store.recordCollection(playlist("pl-1", title: "One"),
+                               trackIDs: ["song-1", "song-2", "never-saved"])
+        try FileManager.default.removeItem(at: store.fileURL(for: savedOne))
+        store.refresh()
+        XCTAssertEqual(store.collection(id: playlist("pl-1", title: "One").id)?.trackIDs,
+                       ["song-2", "never-saved"])
+        try FileManager.default.removeItem(at: store.fileURL(for: savedTwo))
+        store.refresh()
+        XCTAssertEqual(store.collection(id: playlist("pl-1", title: "One").id)?.trackIDs,
+                       ["never-saved"])
+    }
 }
