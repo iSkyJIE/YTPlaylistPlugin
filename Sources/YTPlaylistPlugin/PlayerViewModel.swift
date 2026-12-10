@@ -52,6 +52,12 @@ private final class PlayerObservationTokens {
     /// the session when an interruption ends, so the status bar
     /// does not stay empty after a call.
     var interruptionObserver: NSObjectProtocol?
+    /// Background / foreground observers for downloads (1.0.80):
+    /// backgrounding starts (or keeps) the background task so
+    /// transfers keep going; foregrounding wakes the queue so
+    /// anything suspended resumes from its breakpoint.
+    var backgroundObserver: NSObjectProtocol?
+    var foregroundObserver: NSObjectProtocol?
     /// (command, token) pairs from MPRemoteCommand.addTarget(handler:);
     /// the token is per-command, so it must be removed from the same
     /// command that issued it. Removing every target of a shared
@@ -65,6 +71,8 @@ private final class PlayerObservationTokens {
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
+        if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
+        if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
         for (command, token) in remoteCommandTokens {
             command.removeTarget(token)
         }
@@ -142,6 +150,11 @@ public final class PlayerViewModel {
     /// closures capture self, which a `let` assigned in the same
     /// statement could not do.
     public private(set) var downloadQueue: DownloadQueue? = nil
+    /// Background task keeping downloads going after the app
+    /// backgrounds (1.0.80) — Yingxia `onStart`
+    /// (`MusicDownloads.swift:64-65`). `.invalid` when no task is
+    /// active. Private: only the background-task helpers touch it.
+    private var downloadBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     /// Called after the player records a history entry, so the
     /// home view model can reload its published recent list. Set
     /// by the view model that owns the player.
@@ -528,6 +541,34 @@ public final class PlayerViewModel {
                 self.updateNowPlaying()
             }
         }
+        // Downloads across backgrounding (1.0.80): backgrounding
+        // starts (or keeps) the background task so transfers keep
+        // going — the task is what keeps the app alive to finish
+        // them, and it ends when the system ends it (see
+        // `beginDownloadBackgroundTask`'s expiration handler, which
+        // suspends the queue). Foregrounding wakes the queue so
+        // anything suspended resumes from its breakpoint, and ends
+        // the task — a foreground app does not need it. If the app
+        // is killed while backgrounded, the relaunch resumes the
+        // same way from `downloads-pending.json` (Yingxia `suspend`/
+        // `wake`, `MusicDownloads.swift:185-193`).
+        observationTokens.backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in self.beginDownloadBackgroundTask() }
+        }
+        observationTokens.foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in
+                self.downloadQueue?.wake()
+                self.endDownloadBackgroundTask()
+            }
+        }
         // The legacy remote-control registration the upstream
         // MusicPlugin also calls: make this app the remote-event
         // receiver alongside MPRemoteCommandCenter below.
@@ -569,8 +610,26 @@ public final class PlayerViewModel {
         downloadQueue?.onPendingChange = { [weak self] in
             guard let self else { return }
             self.isDownloading = !(self.downloadQueue?.pending.isEmpty ?? true)
+            // Nothing left on its way: the background task may end
+            // — there is nothing to keep alive for.
+            if self.downloadQueue?.pending.isEmpty == true {
+                self.endDownloadBackgroundTask()
+            }
         }
         isDownloading = !(downloadQueue?.pending.isEmpty ?? true)
+        // (1.0.80) A download starts running: start the background
+        // task that keeps it going after the app backgrounds —
+        // Yingxia `onStart` (`MusicDownloads.swift:64-65`). The
+        // queue's own init already resumed whatever was queued, so
+        // a task is also started now when anything is already
+        // running; later starts go through `onStart`.
+        downloadQueue?.onStart = { [weak self] in
+            guard let self else { return }
+            self.beginDownloadBackgroundTask()
+        }
+        if downloadQueue?.pending.contains(where: \.isActive) == true {
+            beginDownloadBackgroundTask()
+        }
     }
 
     // MARK: - Playback entry points
@@ -984,6 +1043,16 @@ public final class PlayerViewModel {
     private enum DownloadSource {
         case file(url: URL, headers: [String: String])
         case hls(url: URL, headers: [String: String])
+
+        /// The stored form, so a pause or a relaunch resumes
+        /// against the same address — Yingxia `TransferPlan`
+        /// (`Sources/TVCore/DownloadTransfer.swift:3-4, 38-43`).
+        var ref: DownloadSourceRef {
+            switch self {
+            case .file(let url, let headers): return DownloadSourceRef(url: url.absoluteString, headers: headers, isHLS: false)
+            case .hls(let url, let headers): return DownloadSourceRef(url: url.absoluteString, headers: headers, isHLS: true)
+            }
+        }
     }
 
     /// The queue's byte transfer (1.0.76): resolve the track as the
@@ -994,38 +1063,149 @@ public final class PlayerViewModel {
     /// it is the saved song. Cancelling the task ends the transfer
     /// with `CancellationError` — that is how pausing and cancelling
     /// stop a transfer.
+    ///
+    /// (1.0.80) Resume and renewal, Yingxia `Transfer.run` and
+    /// `renew` (`Sources/TVCore/DownloadTransfer.swift:110-141, 212-230`):
+    /// a run prefers the address the last run resolved (stored in
+    /// the queue item — Yingxia `plan.json`, `DownloadTransfer.swift:3-4`),
+    /// so a pause or a relaunch resumes against the same address
+    /// instead of resolving a new one (a re-resolve can return a
+    /// different URL, and resuming a byte prefix against a different
+    /// file would corrupt it). A fresh resolve stores its address
+    /// for the next run. When a request answers 401/403/404/410 the
+    /// link expired: the stored address is cleared, the track is
+    /// resolved again, and the transfer continues from the bytes
+    /// already down — up to 2 renewals, as Yingxia caps them
+    /// (`:135`). The file/HLS transfer itself checks the fresh
+    /// media is the same (Content-Range total, playlist text) and
+    /// starts over when it is not. A renewal is not a failure: the
+    /// row keeps showing its progress, it does not go to the failed
+    /// list.
     private func downloadTransfer(item: PendingDownload, report: @escaping (Int64, Int64?) -> Void) async throws -> DownloadTransferResult {
         let track = item.track
-        switch try await downloadSource(for: track) {
-        case .file(let url, let headers):
-            return try await downloadFile(track: track, url: url, headers: headers, report: report)
-        case .hls(let url, let headers):
-            return try await downloadHLS(track: track, playlistURL: url, headers: headers, report: report)
+        var renewals = 0
+        var source = storedSource(for: track)
+        while true {
+            if source == nil {
+                let fresh = try await downloadSource(for: track)
+                downloadQueue?.setSource(fresh.ref, for: track.videoId)
+                source = fresh
+            }
+            do {
+                switch source! {
+                case .file(let url, let headers):
+                    return try await downloadFile(
+                        track: track, url: url, headers: headers,
+                        expectedLength: downloadQueue?.item(id: track.videoId)?.expected,
+                        report: report)
+                case .hls(let url, let headers):
+                    return try await downloadHLS(track: track, playlistURL: url, headers: headers, report: report)
+                }
+            } catch let error as PlaylistError where error.isExpiredLink {
+                guard renewals < 2 else { throw error }
+                renewals += 1
+                downloadQueue?.clearSource(for: track.videoId)
+                source = nil
+            }
         }
     }
 
+    /// The address a run resolved, as the queue stored it — nil
+    /// until a run resolves, and after an expired link clears it.
+    private func storedSource(for track: PlaylistTrack) -> DownloadSource? {
+        guard let ref = downloadQueue?.item(id: track.videoId)?.source,
+              let url = URL(string: ref.url) else { return nil }
+        return ref.isHLS ? .hls(url: url, headers: ref.headers) : .file(url: url, headers: ref.headers)
+    }
+
     /// Stream a direct file into a `.part` file in the downloads
-    /// directory, reporting `(received, expected)` as each 64 KB
-    /// lands — the 1.0.76 transfer, unchanged.
-    private func downloadFile(track: PlaylistTrack, url: URL, headers: [String: String], report: @escaping (Int64, Int64?) -> Void) async throws -> DownloadTransferResult {
+    /// directory, resuming from the bytes already on disk — Yingxia
+    /// `Transfer.fetch(file:)` (`Sources/TVCore/DownloadTransfer.swift:303-361`):
+    /// a range request for the missing tail, `FileWriter` at the
+    /// offset, finished ranges marked in the plan. Aloha fetches one
+    /// sequential range instead of Yingxia's 4 MB chunks on 4
+    /// connections (`:98`, `:100`) — the same resume semantics, one
+    /// range. The part file is the plan: its size is the resume
+    /// point, and the resolved address is stored in the queue item
+    /// (`DownloadSourceRef`), so a pause or a relaunch asks the
+    /// same address again.
+    ///
+    /// The response decides what happens next (`DownloadRangeDecision`,
+    /// Yingxia `Receiver.accept`, `:388-404`): 206 continues the
+    /// range — but only when the range starts where the part file
+    /// ends and the file is the same length the part came from
+    /// (Yingxia `renew`, `:212-230`); otherwise the part is dropped
+    /// and the file starts over. A 200 to a range request, or a 416,
+    /// means the server will not resume (`rangeLost`, `:80`) and
+    /// also starts over. 401/403/404/410 throw `PlaylistError.httpStatus`
+    /// so `downloadTransfer` resolves again. (1.0.79 and earlier did
+    /// not check the status at all — a 403 body would have been
+    /// saved as the audio file.)
+    private func downloadFile(track: PlaylistTrack, url: URL, headers: [String: String], expectedLength: Int64?, report: @escaping (Int64, Int64?) -> Void) async throws -> DownloadTransferResult {
+        guard let store = downloadsStore else { throw CancellationError() }
+        let partURL = DownloadQueue.partURL(for: track.videoId, in: store.directory)
+        try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+        // A stale HLS folder for this track — an earlier run
+        // resolved it as a playlist — is not this download's file.
+        // Clear it, but only when the track is not already saved:
+        // a saved HLS song's folder must never be touched here.
+        if !store.tracks.contains(where: { $0.id == track.videoId }) {
+            try? FileManager.default.removeItem(at: DownloadQueue.folderURL(for: track.videoId, in: store.directory))
+        }
+        let offset = (try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size] as? NSNumber)?.int64Value ?? 0
         var request = URLRequest(url: url)
         for (field, value) in headers {
             request.setValue(value, forHTTPHeaderField: field)
         }
+        if offset > 0 {
+            request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
+        }
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
-        let expected: Int64? = response.expectedContentLength > 0 ? response.expectedContentLength : nil
-        guard let store = downloadsStore else { throw CancellationError() }
-        let partURL = DownloadQueue.partURL(for: track.videoId, in: store.directory)
-        try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
-        try? FileManager.default.removeItem(at: partURL)
-        _ = FileManager.default.createFile(atPath: partURL.path, contents: nil)
+        guard let http = response as? HTTPURLResponse else { throw PlaylistError.httpStatus(0) }
+        switch DownloadRangeDecision.decide(statusCode: http.statusCode, requestedRange: offset > 0) {
+        case .proceed:
+            if offset > 0 {
+                let total = DownloadRangeDecision.total(fromContentRange: http.value(forHTTPHeaderField: "Content-Range"))
+                let start = DownloadRangeDecision.start(fromContentRange: http.value(forHTTPHeaderField: "Content-Range"))
+                guard start == offset, expectedLength == nil || total == expectedLength else {
+                    // Not the same file the part came from: start
+                    // over (Yingxia `renew` — media differs).
+                    try? FileManager.default.removeItem(at: partURL)
+                    return try await downloadFile(track: track, url: url, headers: headers, expectedLength: expectedLength, report: report)
+                }
+                // The meter starts where the part ends, so the row
+                // does not drop back to zero on a resume.
+                report(offset, total ?? expectedLength)
+                return try await streamFileBytes(bytes, into: partURL, from: offset, expected: total ?? expectedLength, mimeType: http.mimeType, report: report)
+            }
+            let expected: Int64? = http.expectedContentLength > 0 ? http.expectedContentLength : nil
+            return try await streamFileBytes(bytes, into: partURL, from: 0, expected: expected, mimeType: http.mimeType, report: report)
+        case .restart:
+            try? FileManager.default.removeItem(at: partURL)
+            return try await downloadFile(track: track, url: url, headers: headers, expectedLength: expectedLength, report: report)
+        case .expired(let status):
+            throw PlaylistError.httpStatus(status)
+        case .http(let status):
+            throw PlaylistError.httpStatus(status)
+        }
+    }
+
+    /// Streams `bytes` into `partURL`, appending at `offset` when
+    /// resuming — the streaming half of `downloadFile`, split out so
+    /// the response decision above stays readable. The 64 KB
+    /// buffering is the 1.0.76 transfer, unchanged.
+    private func streamFileBytes(_ bytes: URLSession.AsyncBytes, into partURL: URL, from offset: Int64, expected: Int64?, mimeType: String?, report: @escaping (Int64, Int64?) -> Void) async throws -> DownloadTransferResult {
+        if !FileManager.default.fileExists(atPath: partURL.path) {
+            _ = FileManager.default.createFile(atPath: partURL.path, contents: nil)
+        }
         guard let handle = FileHandle(forWritingAtPath: partURL.path) else {
             throw URLError(.cannotWriteToFile)
         }
         defer { try? handle.close() }
+        if offset > 0 { try handle.seekToEnd() }
         var buffer = Data()
         buffer.reserveCapacity(64 * 1024)
-        var received: Int64 = 0
+        var received = offset
         for try await byte in bytes {
             buffer.append(byte)
             if buffer.count >= 64 * 1024 {
@@ -1040,12 +1220,12 @@ public final class PlayerViewModel {
             received += Int64(buffer.count)
             report(received, expected)
         }
-        return DownloadTransferResult(fileURL: partURL, mimeType: response.mimeType)
+        return DownloadTransferResult(fileURL: partURL, mimeType: mimeType)
     }
 
     /// Cache an HLS song (1.0.79) — Yingxia `Transfer.prepareHLS`
     /// + `fetch(.hls)` + `finish(.hls)`
-    /// (`Sources/TVCore/DownloadTransfer.swift:381-405,533-585,850-854`):
+    /// (`Sources/TVCore/DownloadTransfer.swift:196, 269, 419`):
     /// follow the master up to 3 levels, take the best variant by
     /// bandwidth, localize the media playlist to files under
     /// `parts/`, download the parts four at a time (skipping the
@@ -1054,20 +1234,40 @@ public final class PlayerViewModel {
     /// The folder is the result (`media: "index.m3u8"`) — the queue
     /// keeps it and the store records it. Progress reports bytes
     /// landed, with no expected total — Yingxia's `TransferPlan`
-    /// has no `expected` for HLS (`:105-113`), so the downloads row
-    /// shows its "caching" text and a sliver ring, as for any
-    /// unknown-size download. A live playlist or a protected one
-    /// fails with a translated reason; a part that fails fails the
-    /// whole song, and the queue's failed row offers the retry.
+    /// has no `expected` for HLS, so the downloads row shows its
+    /// "caching" text and a sliver ring, as for any unknown-size
+    /// download. A live playlist or a protected one fails with a
+    /// translated reason.
+    ///
+    /// (1.0.80) Renewal and resume, Yingxia `renew`
+    /// (`DownloadTransfer.swift:212-230`): the localized playlist
+    /// text is stored in the queue item (`TransferPlan.playlist`,
+    /// `:43`) as soon as it is written, so a renewal — or a
+    /// relaunch — can tell whether the fresh playlist is the same
+    /// media: equal keeps the parts already down and fetches only
+    /// the missing ones; different deletes `parts/` and starts
+    /// over, because the old parts belong to other segments. The
+    /// progress counter starts at the bytes already on disk, so a
+    /// resume does not drop the row's count back to zero. A part
+    /// that fails 401/403/404/410 throws `PlaylistError.httpStatus`
+    /// (see `fetchHLSPart`), so `downloadTransfer` resolves the
+    /// track again and this function runs again against the new
+    /// playlist — the parts already down are kept when the playlist
+    /// matches. A stale `.part` file for this track (an earlier run
+    /// resolved it as a file) is cleared at the start.
     private func downloadHLS(track: PlaylistTrack, playlistURL: URL, headers: [String: String], report: @escaping (Int64, Int64?) -> Void) async throws -> DownloadTransferResult {
         guard let store = downloadsStore else { throw CancellationError() }
         let folder = DownloadQueue.folderURL(for: track.videoId, in: store.directory)
         let partsFolder = folder.appendingPathComponent("parts", isDirectory: true)
         try FileManager.default.createDirectory(at: partsFolder, withIntermediateDirectories: true)
+        // A stale `.part` file for this track is not this
+        // download's folder — clear it (a `.part` file is never a
+        // saved song, so this cannot touch one).
+        try? FileManager.default.removeItem(at: DownloadQueue.partURL(for: track.videoId, in: store.directory))
 
         // A master playlist: take the best variant (by bandwidth),
         // which may itself be a master — Yingxia `prepareHLS`
-        // (`DownloadTransfer.swift:381-405`).
+        // (`DownloadTransfer.swift:196`).
         var (text, base) = try await Self.fetchHLSPlaylist(url: playlistURL, headers: headers)
         for _ in 0..<3 {
             guard let best = HLSPlaylist.variants(text, baseURL: base).max(by: { $0.bandwidth < $1.bandwidth }) else { break }
@@ -1079,9 +1279,22 @@ public final class PlayerViewModel {
         } catch let error as HLSError {
             throw DownloadFailure(hlsError: error)
         }
+        // Same media or not — Yingxia `renew`
+        // (`DownloadTransfer.swift:212-230`): the stored playlist
+        // text is the last run's; a different fresh playlist means
+        // the old parts belong to other segments, so they go.
+        // The new text is stored at once, so a later renewal (or a
+        // relaunch) compares against this run's playlist, not the
+        // previous run's.
+        if let previous = downloadQueue?.item(id: track.videoId)?.hlsPlaylist,
+           localized.text != previous {
+            try? FileManager.default.removeItem(at: partsFolder)
+            try FileManager.default.createDirectory(at: partsFolder, withIntermediateDirectories: true)
+        }
+        downloadQueue?.setHLSPlaylist(localized.text, for: track.videoId)
 
         // Only the parts missing on disk, four at a time — Yingxia
-        // `fetch(.hls)` (`DownloadTransfer.swift:533-585`). The
+        // `fetch(.hls)` (`DownloadTransfer.swift:269`). The
         // workers only touch Sendable counters; progress is
         // reported from here, since the queue's `report` touches
         // MainActor state. The queue ticks once a second anyway,
@@ -1090,6 +1303,14 @@ public final class PlayerViewModel {
             !FileManager.default.fileExists(atPath: folder.appendingPathComponent(part.name).path)
         }
         let received = HLSByteCounter()
+        // The parts already on disk count from the start, so a
+        // resume does not drop the row's byte count back to zero.
+        for part in localized.parts where !pending.contains(where: { $0.name == part.name }) {
+            if let size = try? folder.appendingPathComponent(part.name).resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                _ = received.add(Int64(size))
+            }
+        }
+        report(received.total(), nil)
         let progress = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
@@ -1119,7 +1340,7 @@ public final class PlayerViewModel {
         report(received.total(), nil)
 
         // The localized playlist, beside its parts — Yingxia
-        // `finish(.hls)` (`DownloadTransfer.swift:850-854`).
+        // `finish(.hls)` (`DownloadTransfer.swift:419`).
         try Data(localized.text.utf8).write(
             to: folder.appendingPathComponent("index.m3u8"), options: .atomic)
         return DownloadTransferResult(fileURL: folder, mimeType: nil, media: "index.m3u8")
@@ -1237,6 +1458,37 @@ public final class PlayerViewModel {
             }
             return .file(url: stream.url, headers: stream.headers)
         }
+    }
+
+    /// Starts the background task that keeps downloads going after
+    /// the app backgrounds — Yingxia `MusicDownloadLibrary.onStart`
+    /// (`Sources/TVCore/MusicDownloads.swift:64-65`): "Called each
+    /// time a download starts running. The iOS app uses it to keep
+    /// downloads going in the background." One task covers all
+    /// running downloads; it ends when the queue empties, when the
+    /// app foregrounds, or when the system ends it — then the queue
+    /// suspends, keeping its partials (`suspend`, `:187-189`), so
+    /// foregrounding resumes from the breakpoint. A no-op when a
+    /// task is already active or nothing is on its way.
+    private func beginDownloadBackgroundTask() {
+        guard downloadBackgroundTask == .invalid else { return }
+        guard !(downloadQueue?.pending.isEmpty ?? true) else { return }
+        downloadBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Aloha downloads") { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in
+                self.downloadQueue?.suspend()
+                self.endDownloadBackgroundTask()
+            }
+        }
+    }
+
+    /// Ends the downloads background task, if one is active. Called
+    /// when the queue empties, when the app foregrounds, and when
+    /// the system ends the task (after suspending the queue).
+    private func endDownloadBackgroundTask() {
+        guard downloadBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(downloadBackgroundTask)
+        downloadBackgroundTask = .invalid
     }
 
     /// Play a downloaded local file (1.0.9): the file URL becomes
