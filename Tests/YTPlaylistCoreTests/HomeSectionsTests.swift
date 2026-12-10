@@ -5,10 +5,13 @@ import XCTest
 // Home sections (UI spec §1): resume → liked songs → liked
 // collections → playlists → downloads → browse → history. Every
 // section except `.downloads` only renders when it has something
-// to show; `.downloads` always renders (1.0.83, audit item 11),
-// so the home is never empty because of downloads alone —
-// `sections()` with nothing else returns `[.downloads]`, and
-// `.empty` is only the safety-net fallback inside `sections()`.
+// to show; `.downloads` always renders (1.0.83, audit item 11).
+// The downloads *link* is not the downloads *library*: with
+// nothing else to show, `sections()` returns
+// `[.downloads, .empty]` (1.0.98 G5, Yingxia
+// `App/MusicView.swift:437`) — the link stays, and the empty
+// state renders after it. `.empty` is the safety-net fallback
+// inside `sections()`.
 
 final class HomeSectionsTests: XCTestCase {
 
@@ -18,7 +21,9 @@ final class HomeSectionsTests: XCTestCase {
         likedCollectionCount: Int = 0,
         playlistCount: Int = 0,
         historyCount: Int = 0,
-        browseLoaded: Bool = false
+        browseLoaded: Bool = false,
+        browseHasShelves: Bool = false,
+        browseLoading: Bool = false
     ) -> [HomeSection] {
         MusicHomeSections.sections(
             hasResume: hasResume,
@@ -26,15 +31,18 @@ final class HomeSectionsTests: XCTestCase {
             likedCollectionCount: likedCollectionCount,
             playlistCount: playlistCount,
             historyCount: historyCount,
-            browseLoaded: browseLoaded
+            browseLoaded: browseLoaded,
+            browseHasShelves: browseHasShelves,
+            browseLoading: browseLoading
         )
     }
 
     func testDownloadsAlwaysPresent() {
         // (1.0.83) The downloads link is the only entry to the
         // cached-songs page, so it renders even with nothing
-        // cached. Fails on the old code (which returned [.empty]).
-        XCTAssertEqual(sections(), [.downloads])
+        // cached. (1.0.98 G5) The link is not the library: with
+        // nothing cached the empty state renders after it.
+        XCTAssertEqual(sections(), [.downloads, .empty])
         XCTAssertEqual(sections(hasResume: true), [.resume, .downloads])
     }
 
@@ -55,7 +63,12 @@ final class HomeSectionsTests: XCTestCase {
     }
 
     func testBrowseKeepsPageNonEmpty() {
-        XCTAssertEqual(sections(browseLoaded: true), [.downloads, .browse])
+        // A browse section WITH shelves keeps the page non-empty.
+        XCTAssertEqual(sections(browseLoaded: true, browseHasShelves: true), [.downloads, .browse])
+        // (1.0.98 G5) A rendered browse section with no shelves
+        // does not: Yingxia's empty formula counts settled
+        // browse with no shelves as empty.
+        XCTAssertEqual(sections(browseLoaded: true), [.downloads, .browse, .empty])
     }
 
     func testHistoryKeepsPageNonEmpty() {

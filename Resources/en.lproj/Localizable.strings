@@ -280,6 +280,8 @@
 "search.noFilteredResults" = "No Matches";
 "search.noFilteredResultsHint" = "No results match these filters. Only songs QQ Music lists have a year, genre and language.";
 "search.failedMessage" = "Check your network connection and try again.";
+"search.showDetails" = "Show details";
+"search.hideDetails" = "Hide details";
 "search.noSongs" = "No Matching Songs";
 "search.noSongsHint" = "Try the song's full name, or add the artist.";
 "search.platformNoResponse" = "%@ didn't answer, so these results are from the other catalog.";

@@ -10,9 +10,11 @@ import Foundation
 // Order (UI spec §1):
 //   resume → likedSongs → likedCollections → playlists → downloads
 //   → own → browse → history
-// Empty state: when resume / liked / playlists / history are all
-// empty and browse has loaded nothing, the home shows only the
-// empty state (`.empty`: "search for a song").
+// Empty state: when Yingxia's `empty` holds (see `sections()` —
+// no resume point, no history, downloads library empty, browse
+// settled with no shelves, no playlists, no own servers or local
+// library), the home shows the empty state (`.empty`: "search for
+// a song") after the always-visible downloads link.
 //
 // Why `.downloads` is unconditional — and where Yingxia differs:
 // Yingxia's own Music page gates the link on a non-empty library
@@ -65,10 +67,13 @@ public enum HomeSection: Equatable, Sendable {
 
 public enum MusicHomeSections {
     /// The home sections for the given state, in display order.
-    /// `browseLoaded` is true once the browse shelves have loaded
-    /// at least one shelf's content (a failed/empty load is not
-    /// loaded content, and does not by itself keep the page
-    /// non-empty).
+    /// `browseLoaded` renders the `.browse` section — the home
+    /// passes true always, because the shelves view owns its own
+    /// loading / failure UI, so the section is rendered and the
+    /// shelves decide what to show. It is NOT the empty decision's
+    /// browse input: that is `browseHasShelves` + `browseLoading`
+    /// (Yingxia `App/MusicView.swift:437` — the page is empty only
+    /// once browse has settled with no shelves).
     public static func sections(
         hasResume: Bool,
         likedSongCount: Int,
@@ -77,7 +82,22 @@ public enum MusicHomeSections {
         historyCount: Int,
         browseLoaded: Bool,
         hasOwnServers: Bool = false,
-        showsLocal: Bool = false
+        showsLocal: Bool = false,
+        /// Whether the downloads library holds anything — Yingxia's
+        /// `empty` counts the *library* (`App/MusicView.swift:434,
+        /// 437`: `downloads = !MusicDownloadLibrary.shared.items.isEmpty`),
+        /// not the link: the link always renders (see the header
+        /// comment) but a non-empty library still means the page is
+        /// not empty.
+        hasDownloads: Bool = false,
+        /// Whether browse actually has shelves to show
+        /// (`!browse.sections.isEmpty`).
+        browseHasShelves: Bool = false,
+        /// Whether a browse load is in flight — Yingxia's `empty`
+        /// also requires `!browse.loading` (`App/MusicView.swift:437`):
+        /// while the shelves are still loading the spinner shows,
+        /// not the empty state.
+        browseLoading: Bool = false
     ) -> [HomeSection] {
         var sections: [HomeSection] = []
         if hasResume { sections.append(.resume) }
@@ -85,9 +105,8 @@ public enum MusicHomeSections {
         if likedCollectionCount > 0 { sections.append(.likedCollections) }
         if playlistCount > 0 { sections.append(.playlists) }
         // (1.0.83) Always present — see the header comment. The
-        // `.empty` fallback below is therefore unreachable while
-        // `.downloads` is unconditional; it stays as a safety net
-        // so the home never renders an empty section list.
+        // `.empty` decision below ignores it: the link is not the
+        // library, and the link stays in the list either way.
         sections.append(.downloads)
         // (1.0.93) The listener's own servers and folders, after
         // downloads and before browse (Yingxia
@@ -96,7 +115,24 @@ public enum MusicHomeSections {
         if hasOwnServers || showsLocal { sections.append(.own) }
         if browseLoaded { sections.append(.browse) }
         if historyCount > 0 { sections.append(.history) }
-        if sections.isEmpty { return [.empty] }
+        // (1.0.98 G5) The empty state, decided exactly how Yingxia
+        // decides it (`App/MusicView.swift:437`, HEAD 1e1ac37):
+        // history empty, no resume point, downloads library empty,
+        // browse settled with no shelves, no playlists, no own
+        // servers or local library. It is appended at the end, in
+        // the history block's slot — Yingxia's EmptyPage sits in
+        // the `else if empty` after the history list (`:519-524`).
+        // Liked songs and collections are NOT part of Yingxia's
+        // formula — their links render above (`:457-461`) and the
+        // empty page still follows when everything in the formula
+        // is absent — so they do not suppress it here either.
+        // Before this, `.empty` could never return: `.downloads`
+        // is unconditional, so the old `sections.isEmpty` fallback
+        // below it was always false.
+        let empty = !hasResume && historyCount == 0 && !hasDownloads
+            && !browseHasShelves && !browseLoading && playlistCount == 0
+            && !hasOwnServers && !showsLocal
+        if empty { sections.append(.empty) }
         return sections
     }
 }

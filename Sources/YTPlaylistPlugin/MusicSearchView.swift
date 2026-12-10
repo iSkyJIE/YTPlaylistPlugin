@@ -142,6 +142,18 @@ struct MusicSearchView: View {
     @State private var appleSongs: [AppleMusicMetadata] = []
     @State private var appleAlbums: [AppleMusicMetadata] = []
     @State private var failures: [MusicPlatform] = []
+    /// The per-platform reason, by platform, for the all-failed error state (Yingxia
+    /// `MusicView.failureDetails`, `MusicView.swift:352-354`): the search that failed
+    /// records the error each catalog threw, so the failure state can show it.
+    @State private var failureDetails: [MusicPlatform: String] = [:]
+    /// Whether the search's failure details are showing under the all-failed error
+    /// state (Yingxia `StateMessage.showsDetails`, `StateViews.swift:60-62`).
+    @State private var showsFailureDetails = false
+    /// Several songs found at once (1.0.98) — Yingxia `MusicView.picker`
+    /// (`MusicView.swift:36`, HEAD 1e1ac37): `MusicSongPicker(.list)`, shared with the
+    /// cached page (`MusicSongPicker.swift`). The search page had no picker at the
+    /// official release 36053c0; HEAD added it.
+    @State private var picker = MusicSongPicker(.list)
     /// Local-only filters (never re-query a platform).
     @State private var decadeFilter: Int?
     @State private var genreFilter: MusicGenre?
@@ -270,22 +282,25 @@ struct MusicSearchView: View {
         return true
     }
 
-    /// Whether the current kind shows any result after filtering
-    /// (Yingxia `content`, `MusicView.swift:293-297`): the
-    /// per-platform notices only show with results — a search
-    /// that found nothing shows the empty state instead, and a
-    /// search the filters hid everything from shows the
-    /// filtered-out state instead.
-    private var hasVisibleResults: Bool {
+    /// Whether anything was found at all, in any kind, before filtering (Yingxia
+    /// `MusicSearchModel.empty`, `MusicSearchModel.swift:30-31`: nothing found means the
+    /// unfiltered results AND collections are empty). The per-platform notices show
+    /// whenever that is false — a search that found songs but no albums still names the
+    /// failed platforms while the albums kind is showing (Yingxia `content`,
+    /// `MusicView.swift:311-313`).
+    private var hasAnyResults: Bool {
+        !results.isEmpty || !collections.isEmpty || !appleSongs.isEmpty || !appleAlbums.isEmpty
+    }
+
+    /// The songs the picker acts on: the current kind's shown song list (Yingxia
+    /// `MusicView` passes `search.results` to `.musicPickerBar`,
+    /// `MusicView.swift:190`; here the songs and artists kinds show the filtered song
+    /// lists, and the album/playlist kinds show no songs at all).
+    private var pickerTracks: [PlaylistTrack] {
         switch selectedKind {
-        case .songs:
-            return !filteredTracks.isEmpty || !filteredAppleSongs.isEmpty
-        case .artists:
-            return !artistTracks.isEmpty
-        case .albums:
-            return filteredCollections.contains { $0.kind == .album } || !filteredAppleAlbums.isEmpty
-        case .playlists:
-            return filteredCollections.contains { $0.kind == .playlist }
+        case .songs: filteredTracks
+        case .artists: artistTracks
+        case .albums, .playlists: []
         }
     }
 
@@ -538,7 +553,7 @@ struct MusicSearchView: View {
                 filterSection
             }
 
-            if hasSearched, !failures.isEmpty, !allCatalogsFailed, hasVisibleResults {
+            if hasSearched, !failures.isEmpty, !allCatalogsFailed, hasAnyResults, !filteredOutEverything {
                 Section {
                     // Yingxia `content` (`MusicView.swift:294-297`):
                     // one notice per failed platform, sorted by the
@@ -610,22 +625,15 @@ struct MusicSearchView: View {
                     }
                 } else if results.isEmpty, collections.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty {
                     if allCatalogsFailed {
-                        // Every catalog failed: a failure state
-                        // with a retry, not an empty state
-                        // (Yingxia `ErrorState`, `MusicView.swift:282-286`).
-                        // The message is Yingxia's fallback
-                        // (`ErrorPresentation.summarize`, `StateViews.swift:210`);
-                        // the per-platform details have no slot in
-                        // the local empty-state view — gap noted.
+                        // Every catalog failed: Yingxia's `ErrorState` with the
+                        // per-platform failure details (`MusicView.swift:299-302`,
+                        // `failureDetails` `:352-354`), not a generic empty state.
+                        // There is no shared `ErrorState` in this plugin (the local
+                        // `emptyState` has no details slot), so the state is built
+                        // here on the same look: the problem-tone disc, title,
+                        // message, Retry, and the details on demand.
                         Section {
-                            emptyState(symbol: "exclamationmark.triangle.fill",
-                                       title: L.string("search.failed"),
-                                       message: L.string("search.failedMessage"),
-                                       problem: true,
-                                       actionTitle: L.string("search.retry"),
-                                       actionSymbol: "arrow.clockwise",
-                                       actionPerform: { Task { await runSearch() } },
-                                       settings: viewModel.settingsStore.settings)
+                            searchErrorState()
                         }
                     } else {
                         // Yingxia `content` (`MusicView.swift:291-292`):
@@ -678,6 +686,12 @@ struct MusicSearchView: View {
         // Applied after the picker inset, so the strip sits at the
         // very bottom with the picker bar above it.
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)
+        // (1.0.98) The edit mode's bar while the picker is active —
+        // Yingxia `.musicPickerBar(picker, tracks: search.results)`
+        // (`MusicView.swift:190`): pinned to the bottom of the page.
+        // The mini-player inset above stays: the two bottom insets
+        // stack, bar at the very bottom.
+        .musicPickerBar(picker, tracks: pickerTracks, viewModel: viewModel, player: viewModel.player)
         // Return reaches this view as a token bump from the home
         // page (its `.searchable` owns the field): remember the
         // query, run at once, auto-play the direct hit — Yingxia
@@ -696,6 +710,10 @@ struct MusicSearchView: View {
         // `busy = true` up front (`MusicSearchModel.swift:89`),
         // so the spinner shows during the first pause too.
         .onChange(of: query, initial: true) { _, newValue in
+            // Yingxia `.onChange(of: search.query)`
+            // (`MusicView.swift:191`): a changed query ends the edit
+            // mode — the picked songs belong to the old results.
+            picker.end()
             debounceTask?.cancel()
             let text = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else {
@@ -704,6 +722,7 @@ struct MusicSearchView: View {
                 appleSongs = []
                 appleAlbums = []
                 failures = []
+                failureDetails = [:]
                 hasSearched = false
                 isSearching = false
                 return
@@ -716,9 +735,15 @@ struct MusicSearchView: View {
             }
         }
         .onChange(of: selectedKind) { _ in
-            // A filter means nothing on another kind (its results
-            // carry different fields), so switching kinds clears it.
-            clearFilters()
+            // (1.0.98) Switching kinds keeps the filters: Yingxia's
+            // filter is one shared `MusicSearchFilter` that "stays on
+            // for the next query until changed" (`MusicSearchModel.swift:10`),
+            // and `search(kind:)` never touches it (`:83-87`). A filter
+            // still narrows the new kind's results through the same
+            // `matchesDecade`/`matchesGenre`/`matchesLanguage` gates.
+            // The edit mode ends with the kind (Yingxia
+            // `.onChange(of: search.kind)`, `MusicView.swift:192`).
+            picker.end()
             // Yingxia's chip tap re-searches at once with the new
             // kind (`MusicView.swift:259`:
             // `search.search(query, kind: kind, immediately: true)`).
@@ -1040,6 +1065,7 @@ struct MusicSearchView: View {
 
     @ViewBuilder
     private var songsSections: some View {
+        selectButtonSection(tracks: filteredTracks)
         if !filteredTracks.isEmpty {
             Section {
                 searchTrackRows(filteredTracks)
@@ -1085,6 +1111,7 @@ struct MusicSearchView: View {
     /// Yingxia's search page.
     @ViewBuilder
     private var artistsSection: some View {
+        selectButtonSection(tracks: artistTracks)
         if !artistTracks.isEmpty {
             Section {
                 searchTrackRows(artistTracks)
@@ -1100,21 +1127,48 @@ struct MusicSearchView: View {
     }
 
 
-    /// The track rows of a search kind: a tap plays from the
-    /// tapped song, the long-press menu is always on (the
-    /// official release has no multi-select picker on this page).
+    /// The right-aligned "Select" above the song rows (1.0.98) — Yingxia `content`
+    /// (`MusicView.swift:320-332`): shown for the songs and artists kinds while there
+    /// are results and the edit mode is off; the bar's Done ends the mode instead. A
+    /// plain text button, not `MusicSelectButton`: Yingxia's search page uses the plain
+    /// form here, while the icon form lives in page headers (e.g. the cached page).
+    @ViewBuilder
+    private func selectButtonSection(tracks: [PlaylistTrack]) -> some View {
+        if !picker.active, !tracks.isEmpty {
+            Section {
+                HStack {
+                    Spacer()
+                    Button(L.string("picker.select")) { withAnimation(.smooth(duration: 0.2)) { picker.begin() } }
+                        .buttonStyle(.borderless)
+                        .font(.subheadline.weight(.medium))
+                        .accessibilityIdentifier("music.select")
+                }
+                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+        }
+    }
+
+    /// The track rows of a search kind (1.0.98) — Yingxia `MusicTrackRow`
+    /// (`MusicView.swift:587-590`): the row IS a Button, so it reads as a button to
+    /// VoiceOver and gives tap feedback; while the picker is on, the tap picks the song
+    /// instead of playing it (`MusicTrackRow`'s `action` does that switch). The heart
+    /// stays tappable without triggering the row tap: it sits beside the row's Button,
+    /// not inside it, exactly as Yingxia's row + `MusicRowHeart` arrangement does
+    /// (`MusicView.swift:580-584`). The long-press menu stays shut while picking — on
+    /// iOS Yingxia's picking branch of the row's context menu is empty
+    /// (`MusicView.swift:636-645`).
     @ViewBuilder
     private func searchTrackRows(_ tracks: [PlaylistTrack]) -> some View {
         ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-            HStack(spacing: 14) {
-                MusicTrackRow(track: track, viewModel: viewModel)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
+            MusicTrackRow(track: track, viewModel: viewModel, picker: picker, pickable: tracks) {
                 playTracks(tracks, from: index)
             }
             .contextMenu {
-                searchTrackMenu(track, in: tracks, index: index)
+                if !picker.active {
+                    searchTrackMenu(track, in: tracks, index: index)
+                }
             }
         }
     }
@@ -1297,23 +1351,21 @@ struct MusicSearchView: View {
     /// the top result's version tags match the query's, its core
     /// title is the query or the query names its title and artist,
     /// no other same-title song competes, and its duration group
-    /// outnumbers any other. Local helpers stand in for Yingxia's:
-    /// `MusicMatching.normalize` strips version segments like
-    /// `baseTitle`, `MusicVersionTag.tags(in:)` for the title's
-    /// tags and `tags(inQuery:)` for the query's
+    /// outnumbers any other. (1.0.98) The title is `baseTitle` and
+    /// the query is `coreQuery`, exactly as Yingxia's reads them
+    /// (`:186`): a bare version word in the query ("晴天 live")
+    /// is stripped before the title check, so it hits where the
+    /// old `normalize(query)` missed. `MusicVersionTag.tags(in:)`
+    /// for the title's tags and `tags(inQuery:)` for the query's
     /// (`MusicMatching.swift:63-79`), `durationSeconds` with the
-    /// `max(3 s, 2%)` tolerance (`MusicMatching.swift:91`). GAP: no `coreQuery` port — a
-    /// bare version word in the query ("晴天 live") is not
-    /// stripped, so the title check fails where Yingxia's would
-    /// pass; that matches the local `rank`/`isDirectHit`
-    /// behaviour.
+    /// `max(3 s, 2%)` tolerance (`MusicMatching.swift:91`).
     private func directHitTrack(query: String) -> PlaylistTrack? {
         let ranked = filteredTracks
         guard let top = ranked.first else { return nil }
         let wanted = MusicVersionTag.tags(inQuery: query)
         guard MusicVersionTag.tags(in: top.title) == wanted else { return nil }
-        let title = MusicMatching.normalize(top.title)
-        let core = MusicMatching.normalize(query)
+        let title = MusicMatching.baseTitle(top.title)
+        let core = MusicMatching.coreQuery(query)
         guard !title.isEmpty, !core.isEmpty else { return nil }
         let artists = MusicMatching.artistSet(top.artist)
         let namesArtist = core != title && core.contains(title) && artists.contains { core.contains($0) }
@@ -1323,11 +1375,11 @@ struct MusicSearchView: View {
         // another result's title starts or ends the query: the
         // query may be title plus artist.
         if core == title, ranked.contains(where: { other in
-            let shorter = MusicMatching.normalize(other.title)
+            let shorter = MusicMatching.baseTitle(other.title)
             return !shorter.isEmpty && shorter != title && (core.hasPrefix(shorter) || core.hasSuffix(shorter))
         }) { return nil }
         let peers = ranked.filter {
-            MusicMatching.normalize($0.title) == title
+            MusicMatching.baseTitle($0.title) == title
                 && MusicVersionTag.tags(in: $0.title) == MusicVersionTag.tags(in: top.title)
         }
         let ownPeers = peers.filter { !artists.isDisjoint(with: MusicMatching.artistSet($0.artist)) }
@@ -1347,11 +1399,17 @@ struct MusicSearchView: View {
     /// `searchesDeep`, `MusicSearchModel.swift:145-151`): page 1,
     /// plus page 2 when a filter is active, so filtered searches
     /// still find songs past the first page. A failed page 2
-    /// still returns page 1; a failed page 1 returns nil.
-    private static func searchDeep<C: MusicCatalogSource>(_ catalog: C, _ query: String, deep: Bool) async -> [PlaylistTrack]? {
-        guard let first = try? await catalog.search(query, page: 1) else { return nil }
-        guard deep, let second = try? await catalog.search(query, page: 2) else { return first }
-        return first + second
+    /// still returns page 1; a failed page 1 returns the error, so
+    /// the all-failed state can show what each catalog said
+    /// (Yingxia `MusicView.failureDetails`, `MusicView.swift:352-354`).
+    private static func searchDeep<C: MusicCatalogSource>(_ catalog: C, _ query: String, deep: Bool) async -> Result<[PlaylistTrack], Error> {
+        do {
+            let first = try await catalog.search(query, page: 1)
+            guard deep, let second = try? await catalog.search(query, page: 2) else { return .success(first) }
+            return .success(first + second)
+        } catch {
+            return .failure(error)
+        }
     }
 
     private func runSearch() async {
@@ -1363,6 +1421,8 @@ struct MusicSearchView: View {
         // (`MusicSearchModel.swift:89`): a re-search never shows
         // the last run's notices while it is still running.
         failures = []
+        failureDetails = [:]
+        showsFailureDetails = false
         defer { isSearching = false }
         // Songs: all four catalogs in parallel, plus the
         // enabled extensions (Phase 4). Yingxia always asks all
@@ -1381,23 +1441,30 @@ struct MusicSearchView: View {
         // an artist's songs fill more than one page.
         let extCatalogs = viewModel.extSources.catalogs()
         let deep = hasActiveFilters || selectedKind == .artists
-        let perPlatform = await withTaskGroup(of: (MusicPlatform, [PlaylistTrack]?).self) { group in
-            group.addTask { (.qq, try? await Self.searchDeep(QQMusicCatalog(), text, deep: deep)) }
-            group.addTask { (.netease, try? await Self.searchDeep(NeteaseMusicCatalog(), text, deep: deep)) }
-            group.addTask { (.migu, try? await Self.searchDeep(MiguMusicCatalog(), text, deep: deep)) }
-            group.addTask { (.kuwo, try? await Self.searchDeep(KuwoMusicCatalog(), text, deep: deep)) }
+        let perPlatform = await withTaskGroup(of: (MusicPlatform, Result<[PlaylistTrack], Error>).self) { group in
+            group.addTask { (.qq, await Self.searchDeep(QQMusicCatalog(), text, deep: deep)) }
+            group.addTask { (.netease, await Self.searchDeep(NeteaseMusicCatalog(), text, deep: deep)) }
+            group.addTask { (.migu, await Self.searchDeep(MiguMusicCatalog(), text, deep: deep)) }
+            group.addTask { (.kuwo, await Self.searchDeep(KuwoMusicCatalog(), text, deep: deep)) }
             for catalog in extCatalogs {
-                group.addTask { (.ext, try? await Self.searchDeep(catalog, text, deep: deep)) }
+                group.addTask { (.ext, await Self.searchDeep(catalog, text, deep: deep)) }
             }
-            var collected: [(MusicPlatform, [PlaylistTrack]?)] = []
+            var collected: [(MusicPlatform, Result<[PlaylistTrack], Error>)] = []
             for await item in group { collected.append(item) }
             return collected
         }
         var mergedLists: [[PlaylistTrack]] = []
         var failed: [MusicPlatform] = []
+        var details: [MusicPlatform: String] = [:]
         for platform in [MusicPlatform.qq, .netease, .migu, .kuwo] {
-            if let tracks = perPlatform.first(where: { $0.0 == platform })?.1 {
-                mergedLists.append(tracks)
+            if let entry = perPlatform.first(where: { $0.0 == platform }) {
+                switch entry.1 {
+                case .success(let tracks):
+                    mergedLists.append(tracks)
+                case .failure(let error):
+                    failed.append(platform)
+                    details[platform] = error.localizedDescription
+                }
             } else {
                 failed.append(platform)
             }
@@ -1406,12 +1473,16 @@ struct MusicSearchView: View {
         // table in typed steps: the one-line filter + compactMap
         // chain (and the `contains` closure below it) was too
         // much for the type-checker in a single expression.
-        let extEntries: [(MusicPlatform, [PlaylistTrack]?)] = perPlatform.filter { entry in
-            entry.0 == MusicPlatform.ext
-        }
-        let extResults: [[PlaylistTrack]] = extEntries.compactMap { entry in entry.1 }
-        let extFailed: Bool = perPlatform.contains { entry in
-            entry.0 == MusicPlatform.ext && entry.1 == nil
+        var extResults: [[PlaylistTrack]] = []
+        var extFailed = false
+        for entry in perPlatform where entry.0 == MusicPlatform.ext {
+            switch entry.1 {
+            case .success(let tracks):
+                extResults.append(tracks)
+            case .failure(let error):
+                extFailed = true
+                details[.ext] = error.localizedDescription
+            }
         }
         if !extResults.isEmpty {
             mergedLists.append(contentsOf: extResults)
@@ -1421,6 +1492,7 @@ struct MusicSearchView: View {
         let merged = SourcedSearch.merge(mergedLists, query: text)
         results = merged
         failures = failed
+        failureDetails = details
         // A catalog that failed this search is recorded in the
         // health store (Phase 4): the failure is a network-level
         // one (it never counts toward a cooldown), but the
@@ -1507,6 +1579,94 @@ struct MusicSearchView: View {
             source: tracks.first?.source
         )
         viewModel.player.play(playlist: playlist, at: index)
+    }
+
+    /// The all-catalogs-failed state: Yingxia `ErrorState` (`StateViews.swift:210-243`)
+    /// over `StateMessage` (`:48-145`): the problem-tone disc, the title, the summarized
+    /// message, a Retry button, and the per-platform details behind "Show details". The
+    /// disc, title, message and button are the local `emptyState`'s problem form, so this
+    /// page keeps one look; only the details disclosure is new. The details render as
+    /// monospaced caption text in a glass box, up to 180pt tall, as Yingxia's does
+    /// (`StateViews.swift:131-140`).
+    private func searchErrorState() -> some View {
+        let raw = failures.sorted { $0.rawValue < $1.rawValue }
+            .map { "\(L.platformName($0)): \(failureDetails[$0] ?? L.string("search.failedMessage"))" }
+            .joined(separator: "\n")
+        let shown = Self.summarizeFailure(raw, fallback: L.string("search.failedMessage"))
+        let amber = viewModel.settingsStore.settings.themeAmber
+        return VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 76 * 0.4, weight: .semibold))
+                .foregroundStyle(Color(light: Color(red: 0.88, green: 0.38, blue: 0.14), dark: amber))
+                .frame(width: 76, height: 76)
+                .glassSurface(.regular.tint(amber.opacity(0.08)), in: Circle())
+                .accessibilityHidden(true)
+                .padding(.bottom, 6)
+            VStack(spacing: 6) {
+                Text(L.string("search.failed"))
+                    .font(.system(size: 20, weight: .semibold))
+                Text(shown.message)
+                    .font(.system(size: 15))
+                    .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 420)
+            Button { Task { await runSearch() } } label: {
+                Label(L.string("search.retry"), systemImage: "arrow.clockwise").padding(.horizontal, 12)
+            }
+            .buttonStyle(GlassButtonStyle())
+            .padding(.top, 6)
+            .disabled(isSearching)
+            if !shown.details.isEmpty {
+                VStack(spacing: 12) {
+                    Button { withAnimation(.smooth(duration: 0.25)) { showsFailureDetails.toggle() } } label: {
+                        HStack(spacing: 6) {
+                            Text(L.string(showsFailureDetails ? "search.hideDetails" : "search.showDetails"))
+                            Image(systemName: "chevron.down").font(.caption2.weight(.bold)).rotationEffect(.degrees(showsFailureDetails ? 180 : 0))
+                        }
+                        .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .glassSurface(.regular.interactive(), in: Capsule()).contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    if showsFailureDetails {
+                        ScrollView {
+                            Text(shown.details).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                                .padding(16)
+                        }
+                        .frame(maxHeight: 180)
+                        .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .frame(maxWidth: 560)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+        .padding(.horizontal, 16)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    /// Yingxia `ErrorPresentation.summarize` (`ErrorPresentation.swift:18-32`): a concise
+    /// specific reason goes on the card; multi-line or oversized text stays behind "Show
+    /// details". A single line of 220 characters or fewer IS the message, with no details;
+    /// otherwise the card shows the first line (truncated to 219 + "…") and the full text
+    /// is the details.
+    private static func summarizeFailure(_ raw: String, fallback: String) -> (message: String, details: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return (fallback, "") }
+        let lines = trimmed.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard let first = lines.first else { return (fallback, "") }
+        if lines.count == 1, first.count <= 220 {
+            return (first, "")
+        }
+        let summary = first.count > 220 ? String(first.prefix(219)) + "…" : first
+        return (summary, trimmed)
     }
 
     // MARK: Rows
@@ -1678,13 +1838,20 @@ struct MusicTrackRow: View {
     /// context-menu branch); passed alongside `picker` for the
     /// struct's shape.
     var pickable: [PlaylistTrack] = []
+    /// What a tap does (1.0.98) — Yingxia `MusicTrackRow.action`
+    /// (`App/MusicView.swift:587-590`, HEAD 1e1ac37): when set, the row is a Button that
+    /// picks while the edit mode is on and runs this otherwise. Only the search page
+    /// passes one; every other caller leaves it nil and keeps its own tap handling, so
+    /// their rows do not change.
+    var action: (() -> Void)? = nil
     /// (1.0.45) Plain `let`: the player is `@Observable` now, so reads in `body` track without
     /// `@ObservedObject` (and the explicit `ObservedObject` wrapper in `init` is gone).
     private let player: PlayerViewModel
 
     init(track: PlaylistTrack, viewModel: AlohaViewModel, index: Int? = nil, showsFavoriteMark: Bool = true,
          downloadedMark: Bool = false, localCoverURL: URL? = nil,
-         picker: MusicSongPicker? = nil, pickable: [PlaylistTrack] = []) {
+         picker: MusicSongPicker? = nil, pickable: [PlaylistTrack] = [],
+         action: (() -> Void)? = nil) {
         self.track = track
         self.viewModel = viewModel
         self.index = index
@@ -1693,6 +1860,7 @@ struct MusicTrackRow: View {
         self.localCoverURL = localCoverURL
         self.picker = picker
         self.pickable = pickable
+        self.action = action
         self.player = viewModel.player
     }
 
@@ -1777,102 +1945,26 @@ struct MusicTrackRow: View {
     /// beside it.) (1.0.92: the download-state slot is `downloadedMark` — on for cached rows, whose
     /// records are always completed; the cover is `SavedCoverImage`, the saved file first when
     /// `localCoverURL` is set, else exactly the old remote `AsyncImage`.)
+    /// Yingxia `MusicTrackRow.row` (`App/MusicView.swift:587-590`, HEAD 1e1ac37): the row
+    /// itself is a Button — a tap picks while the edit mode is on, and runs `action`
+    /// otherwise — so it reads as a button to VoiceOver and gives tap feedback. Only
+    /// callers that pass `action` get the Button; the rest keep the plain row, so their
+    /// own tap handling does not change. The heart stays outside the Button, beside it
+    /// (`MusicView.swift:580-584`), so it stays tappable without triggering the row.
     var body: some View {
         HStack(spacing: 4) {
-            HStack(spacing: 14) {
-                // (1.0.93) The round check in front of the row in edit mode — Yingxia
-                // `MusicTrackRow.row` (`App/MusicView.swift:596`, HEAD 1e1ac37): `if picking {
-                // MusicPickMark(on: picker?.contains(track) == true) }`.
-                if picking {
-                    MusicPickMark(on: picker?.contains(track) == true, accent: player.themeAccent)
+            if let action {
+                Button {
+                    if picking, let picker { picker.toggle(track) } else { action() }
+                } label: {
+                    rowContent
+                        .contentShape(Rectangle())
                 }
-                if let index {
-                    Text("\(index + 1)")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(width: 48 * 0.6, alignment: .trailing)
-                } else if let cover = track.coverURL {
-                    // (1.0.92) The saved file first when there is one
-                    // (`SavedCoverImage` is exactly `AsyncImage` when
-                    // `local` is nil, so other pages do not change).
-                    SavedCoverImage(remote: cover, local: localCoverURL) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Color.secondary.opacity(0.2)
-                    }
-                    .frame(width: 48, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                } else {
-                    Image(systemName: "music.note")
-                        .frame(width: 48, height: 48)
-                        .background(Color.secondary.opacity(0.2))
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(track.title)
-                        .font(.headline)
-                        // Yingxia `MusicTrackRow`: the current track's
-                        // title takes the theme accent.
-                        .foregroundStyle(isCurrent ? player.themeAccent : .primary)
-                        .lineLimit(1)
-                    if let subtitle = subtitleText {
-                        Text(subtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 8)
-                // Yingxia `Pill` (`GlassKit.swift:994`): `.caption` semibold, secondary tint, padding
-                // 10/5, glass capsule tinted 0.15.
-                ForEach(versionTags, id: \.self) { tag in
-                    Text(tag)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .glassSurface(.regular.tint(.secondary.opacity(0.15)), in: Capsule())
-                }
-                if isCurrent {
-                    // Yingxia `MusicActivityMark` (`MusicPlayerViews.swift:45`): busy → ProgressView, failure →
-                    // exclamationmark.circle in amber (`errorKey` is this player's failure), playing →
-                    // waveform in the theme accent with the iterative variable-color effect, paused →
-                    // speaker icon secondary; 24×24.
-                    Group {
-                        if player.isResolving {
-                            ProgressView()
-                        } else if player.errorKey != nil {
-                            Image(systemName: "exclamationmark.circle")
-                                .foregroundStyle(viewModel.settingsStore.settings.themeAmber)
-                        } else if player.isPlaying {
-                            Image(systemName: "waveform")
-                                .foregroundStyle(player.themeAccent)
-                                .symbolEffect(.variableColor.iterative)
-                        } else {
-                            Image(systemName: "speaker.wave.2.fill")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(width: 24, height: 24)
-                }
-                // The download-state slot — Yingxia `MusicTrackRow`
-                // (`MusicView.swift:503-508`): a slot
-                // `DownloadState.size × 1.2` wide on every row with a
-                // library record. The cached pages pass `downloadedMark`
-                // for their saved rows (always completed); other pages
-                // leave it off, so their passed layout does not move.
-                if downloadedMark {
-                    DownloadState(status: .completed, fraction: 1, accent: player.themeAccent)
-                        .frame(width: DownloadState.size * 1.2)
-                }
-                if let duration = track.durationSeconds {
-                    ZStack(alignment: .trailing) {
-                        Text("00:00").hidden()
-                        Text(formatTrackDuration(duration))
-                    }
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text([track.title, track.displayArtist].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")))
+                .accessibilityAddTraits(picking && picker?.contains(track) == true ? .isSelected : [])
+            } else {
+                rowContent
             }
             // (1.0.93) The heart at the row's end — Yingxia `MusicTrackRow.body`
             // (`App/MusicView.swift:582`, HEAD 1e1ac37): `if showsFavoriteMark, !picking {
@@ -1885,6 +1977,113 @@ struct MusicTrackRow: View {
             }
         }
         .padding(.vertical, index == nil ? 6 : 10)
+    }
+
+    /// The row's content (cover/number, title, subtitle, pills, activity mark,
+    /// download slot, duration), shared by the Button and plain forms above.
+    private var rowContent: some View {
+        HStack(spacing: 14) {
+            // (1.0.93) The round check in front of the row in edit mode — Yingxia
+            // `MusicTrackRow.row` (`App/MusicView.swift:596`, HEAD 1e1ac37): `if picking {
+            // MusicPickMark(on: picker?.contains(track) == true) }`.
+            if picking {
+                MusicPickMark(on: picker?.contains(track) == true, accent: player.themeAccent)
+            }
+            if let index {
+                Text("\(index + 1)")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 48 * 0.6, alignment: .trailing)
+            } else if let cover = track.coverURL {
+                // (1.0.92) The saved file first when there is one
+                // (`SavedCoverImage` is exactly `AsyncImage` when
+                // `local` is nil, so other pages do not change).
+                SavedCoverImage(remote: cover, local: localCoverURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.2)
+                }
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                Image(systemName: "music.note")
+                    .frame(width: 48, height: 48)
+                    .background(Color.secondary.opacity(0.2))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(track.title)
+                    .font(.headline)
+                    // Yingxia `MusicTrackRow`: the current track's
+                    // title takes the theme accent.
+                    .foregroundStyle(isCurrent ? player.themeAccent : .primary)
+                    .lineLimit(1)
+                if let subtitle = subtitleText {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            // Yingxia `Pill` (`GlassKit.swift:994`): `.caption` semibold, secondary tint, padding
+            // 10/5, glass capsule tinted 0.15.
+            ForEach(versionTags, id: \.self) { tag in
+                Text(tag)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .glassSurface(.regular.tint(.secondary.opacity(0.15)), in: Capsule())
+            }
+            if isCurrent {
+                // Yingxia `MusicActivityMark` (`MusicPlayerViews.swift:45`): busy → ProgressView, failure →
+                // exclamationmark.circle in amber (`errorKey` is this player's failure), playing →
+                // waveform in the theme accent with the iterative variable-color effect, paused →
+                // speaker icon secondary; 24×24.
+                Group {
+                    if player.isResolving {
+                        ProgressView()
+                    } else if player.errorKey != nil {
+                        Image(systemName: "exclamationmark.circle")
+                            .foregroundStyle(viewModel.settingsStore.settings.themeAmber)
+                    } else if player.isPlaying {
+                        Image(systemName: "waveform")
+                            .foregroundStyle(player.themeAccent)
+                            .symbolEffect(.variableColor.iterative)
+                    } else {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 24, height: 24)
+            }
+            // The download-state slot — Yingxia `MusicTrackRow`
+            // (`App/MusicView.swift:609-614`, HEAD 1e1ac37): "A slot
+            // for the download state on every row, saved or not,
+            // and lengths at least as wide as "00:00", trailing:
+            // the marks and the lengths each stay in a column."
+            // The frame sits on the Group, so the
+            // `DownloadState.size × 1.2` width is reserved even
+            // when the row has no saved record. (1.0.98 G13:
+            // before this the frame was inside the
+            // `downloadedMark` branch, so durations shifted
+            // between downloaded and non-downloaded rows.)
+            Group {
+                if downloadedMark {
+                    DownloadState(status: .completed, fraction: 1, accent: player.themeAccent)
+                }
+            }
+            .frame(width: DownloadState.size * 1.2)
+            if let duration = track.durationSeconds {
+                ZStack(alignment: .trailing) {
+                    Text("00:00").hidden()
+                    Text(formatTrackDuration(duration))
+                }
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+        }
     }
 }
 

@@ -67,6 +67,18 @@ final class MusicMatchingTests: XCTestCase {
         XCTAssertEqual(MusicMatching.pinyin("Hello"), "hello")
     }
 
+    func testCoreQueryStripsVersionWords() {
+        // Yingxia `MusicMatching.coreQuery` (`MusicMatching.swift:243-251`): a bare version
+        // word in the query is stripped, so "晴天 live" names the studio title.
+        XCTAssertEqual(MusicMatching.coreQuery("晴天 live"), "晴天")
+        XCTAssertEqual(MusicMatching.coreQuery("晴天 Live 周杰伦"), "晴天周杰伦")
+        XCTAssertEqual(MusicMatching.coreQuery("晴天"), "晴天")
+        // Latin keywords match whole words only: "dj" is not stripped out of "adjust".
+        XCTAssertEqual(MusicMatching.coreQuery("adjust"), "adjust")
+        // Yingxia-exact quirk: the fold keeps bracket content, so the leftover "版" stays.
+        XCTAssertEqual(MusicMatching.coreQuery("晴天 (伴奏版)"), "晴天版")
+    }
+
     func testDirectHitByPinyin() {
         let t = track("a", title: "晴天")
         XCTAssertTrue(MusicMatching.isDirectHit(t, query: "qingtian"))

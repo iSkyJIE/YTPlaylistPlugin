@@ -38,6 +38,16 @@ final class RecentSearches: ObservableObject {
         persist()
     }
 
+    /// Forget one past search (Yingxia `SearchHistory.removing`,
+    /// `Sources/TVCore/SearchHistory.swift:21-23`, via the `remove:`
+    /// closure `MusicView` passes to its `RecentSearches`
+    /// (`App/MusicView.swift:65-66`, HEAD 1e1ac37) — the chip's
+    /// long-press Delete (`App/GlassKit.swift:1228-1237`)).
+    func remove(_ query: String) {
+        queries.removeAll { $0 == query }
+        persist()
+    }
+
     private static func load(from defaults: UserDefaults) -> [String] {
         guard let stored = defaults.object(forKey: defaultsKey) as? [String] else { return [] }
         return Array(stored.filter { !$0.isEmpty }.prefix(maxEntries))
