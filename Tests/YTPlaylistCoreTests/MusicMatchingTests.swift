@@ -32,6 +32,14 @@ final class MusicMatchingTests: XCTestCase {
         XCTAssertTrue(MusicVersionTag.tags(in: "晴天").isEmpty)
     }
 
+    func testTrackTags() {
+        // (1.0.99, G7) Yingxia `MusicTrack.tags` (`MusicModels.swift:56,81`): the version kinds
+        // the title names, for the import choice view's pills.
+        XCTAssertEqual(track("a", title: "晴天 (Live)").tags, [.live])
+        XCTAssertEqual(track("b", title: "晴天").tags, [])
+        XCTAssertEqual(track("c", title: "晴天 (伴奏版)").tags, [.instrumental])
+    }
+
     func testStripVersion() {
         XCTAssertEqual(MusicVersionTag.stripVersion(from: "晴天 (Live)"), "晴天")
         XCTAssertEqual(MusicVersionTag.stripVersion(from: "晴天 - Remix"), "晴天")

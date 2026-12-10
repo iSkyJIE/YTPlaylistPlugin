@@ -437,6 +437,26 @@ extension MusicPlaylistImportTests {
         XCTAssertNil(MusicPlaylistReader.spotifyEmbed("<html>{\"status\":451}</html>"))
     }
 
+    func testSpotifyEmbedTotalJudgedByRawList() {
+        // (1.0.99, G8) Yingxia `spotifyEmbed` (`MusicPlaylistReadersGlobal.swift:100`, #5799): the
+        // first-100 notice is judged by the raw list, not the songs kept — title-less tracks
+        // (unavailable, local files) are dropped, but a full page of 100 still reads as
+        // possibly cut off, so the total stays unknown.
+        let items = (0..<100).map { i in
+            i < 3 ? "{\"subtitle\": \"A\"}" : "{\"title\": \"Song \(i)\", \"subtitle\": \"A\", \"duration\": 180000}"
+        }.joined(separator: ",")
+        let page = """
+            <html><head><script id="__NEXT_DATA__" type="application/json">{"props": {"pageProps": {"state": {"data": {"entity": {
+            "name": "Big Mix", "subtitle": "Owner",
+            "trackList": [\(items)],
+            "coverArt": {"sources": []}
+            }}}}}}</script></head></html>
+            """
+        let playlist = MusicPlaylistReader.spotifyEmbed(page)
+        XCTAssertEqual(playlist?.songs.count, 97)
+        XCTAssertNil(playlist?.total)
+    }
+
     func testYouTubeSongsAndHeader() {
         let item: [String: Any] = [
             "musicResponsiveListItemRenderer": [
