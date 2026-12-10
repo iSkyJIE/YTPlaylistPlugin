@@ -1371,6 +1371,17 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.95
+
+### What changed
+
+- Version bumped to 1.0.95 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.94 remains in those places.
+- Build #368/#369 (run 48616810118, merge 01a2239) failed on plugin-ios with exactly 1 Swift error, again in `MusicLocalViews.swift`. Compile-only fix, no behavior change:
+  - `MusicLocalViews.swift:209:58`: "closure captures 'tracks' before it is declared" in `MusicLocalArtistView.body`. The `VStack` closure opens at `:209` and uses `tracks` at `:211` (`tracks.count`, the 1.0.94 fix) and `:212` (`tracks ?? []`), but the shadowing local `let tracks = tracks ?? []` was declared at `:215`, after the closure. Fixed by moving the declaration to the top of the `LazyVStack` scope, before the closure, and changing `:212` `tracks ?? []` to plain `tracks` (it now refers to the non-optional local; the CI log already warned at `:212:56` that the `??` is dead). Verified against the file on main (byte-identical to local, 236 lines); invented lines quoted in an earlier log summary do not exist in the file.
+- Audit across all plugin-target files for the same pattern (closure using a name a later `let <same name>` in the same scope shadows): only two `let x = x ?? ...` sites exist — the fixed one and `LXMusicProvider.swift:59` (first statement of its function body, all uses after it). All other collection-name `let` sites are first in their scope or fresh names; `MusicSearchView.swift:1399`'s `if let tracks` is block-scoped. No other fix needed.
+- Strings unchanged, 524/524 per locale, no new strings.
+- Verification: swiftc -parse PARSE-OK on the changed Swift file; swift build complete; swift test 654 / 12 skipped / 0 failures; check-project.py all checks passed. Plugin-target SwiftUI cannot be type-checked on Linux — CI plugin-ios is the compile authority for this fix.
+
 ## 1.0.94
 
 ### What changed
