@@ -40,18 +40,14 @@ import UIKit
 //   `-qaImportDemo` — plan §4) and no deep link
 //   (`yingxia://music/import` — not portable by a Gnoix
 //   plugin, plan §7).
-// - Cover: Yingxia's save downloads the source cover and
-//   stores it as the playlist's artwork
-//   (`MusicPlaylistArtwork.prepare` / `.save`, `:314-332`).
-//   Aloha stores NO playlist-cover file anywhere — every
-//   playlist row (`PlaylistShelfCard`, `MyPlaylistsView`) draws
-//   the first track's `coverURL`, and `SavedCoverImage` /
-//   `DownloadsStore.artworkFile` serve cached *songs* only, a
-//   store playlist rows never read. So there is no cover file
-//   to prepare here: the saved list's cover is its first saved
-//   track's cover, exactly as `saveSourcedPlaylist`'s lists
-//   display. The source cover is not downloaded; inventing a
-//   playlist-cover file would leave it unread by every row.
+// - Cover (1.0.99, G2): Yingxia's save downloads the source
+//   cover and stores it as the playlist's artwork
+//   (`MusicPlaylistArtwork.prepare` / `.save`,
+//   `MusicPlaylistImportView.swift:314-332`), and the saved
+//   state shows it through `PlaylistArtwork`. Rows draw it the
+//   same way (`PlaylistShelfCard`, `MyPlaylistsView`,
+//   `TrackListView`); without a stored cover they fall back to
+//   the first track's `coverURL`, as before.
 // - Save: the imported list is OWNED, not live. It is built
 //   as a `SavedPlaylist` with `sourceInput` = the pasted text,
 //   `declaredTotalCount` = the source's total, `isComplete`
@@ -452,11 +448,32 @@ struct MusicPlaylistImportView: View {
         saving = true
         saveFailed = false
         defer { saving = false }
-        let tracks = session.tracksToSave
-        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The source's cover, made small, as the list's own photo
+        // (G2, Yingxia `MusicPlaylistImportView.save`,
+        // `App/MusicPlaylistImportView.swift:314-332`, HEAD 1e1ac37):
+        // 10 seconds, the browser's user agent, only when the
+        // server answers well and the picture is under 8 MB.
+        // When the cover cannot be fetched, the list is still
+        // saved — it falls back to its first song's cover.
+        var cover: Data?
+        if let url = playlist.cover {
+            cover = await Task.detached(priority: .userInitiated) { () -> Data? in
+                var request = URLRequest(url: url, timeoutInterval: 10)
+                request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+                guard let (data, response) = try? await URLSession.shared.data(for: request),
+                      (response as? HTTPURLResponse)?.statusCode ?? 0 < 400, data.count < 8_000_000 else { return nil }
+                return MusicPlaylistArtwork.prepare(data)
+            }.value
+        }
+        let tracks = viewModel.dedupTracks(session.tracksToSave)
+        // (1.0.99, G12) A blank name takes the source's name, numbered
+        // when it is taken — Yingxia's save names its list through
+        // `create`, which numbers a taken fallback (`unused`).
+        var title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if title.isEmpty { title = viewModel.unusedName(defaultName(playlist)) }
         let created = SavedPlaylist(
             playlistId: "local-imported-\(UUID().uuidString)",
-            title: title.isEmpty ? defaultName(playlist) : title,
+            title: title,
             sourceInput: text.trimmingCharacters(in: .whitespacesAndNewlines),
             declaredTotalCount: playlist.total,
             isComplete: playlist.unread == 0,
@@ -466,6 +483,9 @@ struct MusicPlaylistImportView: View {
         do {
             let store = PlaylistStore(directory: viewModel.context.storage.dataDirectory)
             _ = try await store.add(created)
+            if let cover {
+                try? MusicPlaylistArtwork.save(cover, id: created.playlistId, directory: viewModel.context.storage.dataDirectory)
+            }
             await viewModel.reload()
             saved = created
         } catch {
@@ -476,21 +496,26 @@ struct MusicPlaylistImportView: View {
     /// Saved state (`:333-356`).
     private func savedState(_ playlist: SavedPlaylist) -> some View {
         VStack(spacing: 18) {
-            if let cover = playlist.tracks.first?.coverURL {
-                CachedCoverImage(url: cover) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Color.secondary.opacity(0.2)
-                }
-                .frame(width: 96, height: 96)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-            } else {
-                Image(systemName: "music.note.list")
-                    .font(.largeTitle)
-                    .foregroundStyle(.secondary)
+            // (1.0.99, G2) Yingxia `MusicPlaylistImportView.savedState`
+            // (`MusicPlaylistImportView.swift:333-336`): the list's own
+            // photo at twice the row size, else its first song's cover.
+            PlaylistArtwork(playlistId: playlist.playlistId, directory: viewModel.context.storage.dataDirectory, size: 96) {
+                if let cover = playlist.tracks.first?.coverURL {
+                    CachedCoverImage(url: cover) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.secondary.opacity(0.2)
+                    }
                     .frame(width: 96, height: 96)
-                    .background(Color.secondary.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
+                } else {
+                    Image(systemName: "music.note.list")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 96, height: 96)
+                        .background(Color.secondary.opacity(0.2))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
             }
             Text(L.string("music.import.saved")).font(.title3.weight(.semibold))
             Text(savedLine(playlist))
@@ -759,9 +784,11 @@ private struct MusicImportRow: View {
     /// match order — the Aloha form of Yingxia's
     /// `MusicPlatform.allCases.first { track.ids[$0] != nil }`
     /// (`:892-896`); `PlaylistTrack` carries its IDs in
-    /// `allSongIDs` (`Models.swift`).
+    /// `allSongIDs` (`Models.swift`). (1.0.99, G11) Yingxia's
+    /// order is qq, netease, migu, kuwo (`MusicModels.swift:4-7`):
+    /// a Kuwo+Migu track reads "Migu Music", not "Kuwo Music".
     static func platform(_ track: PlaylistTrack) -> String? {
-        [.qq, .netease, .kuwo, .migu].first { track.allSongIDs[$0] != nil }
+        [.qq, .netease, .migu, .kuwo].first { track.allSongIDs[$0] != nil }
             .map { L.platformName($0) }
     }
 }
@@ -863,6 +890,21 @@ struct MusicImportChoiceView: View {
                     }
                 }
                 Spacer(minLength: 8)
+                // (1.0.99, G7) Yingxia `MusicImportChoiceView.choice`
+                // (`MusicPlaylistImportView.swift:535`, HEAD 1e1ac37):
+                // the version pills sit between the spacer and the
+                // checkmark, so the reader can tell the live cut
+                // from the studio one before choosing. Same pill
+                // as the search row (Yingxia `Pill`,
+                // `GlassKit.swift:994`).
+                ForEach(MusicTrackRow.versionTagLabels(for: track.tags), id: \.self) { tag in
+                    Text(tag)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .glassSurface(.regular.tint(.secondary.opacity(0.15)), in: Capsule())
+                }
                 if picked {
                     Image(systemName: "checkmark").font(.headline).foregroundStyle(accent)
                 }

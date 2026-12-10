@@ -1197,36 +1197,54 @@ struct MusicDownloadTrackMenu: View {
 ///   closes once the picked songs land in a playlist.
 /// - The "Move to…" form (`moving:` in Yingxia HEAD) is not ported: it only exists for the
 ///   playlist context, which this page never uses.
-/// - New Playlist's name: Yingxia creates with an empty name and the "Untitled Playlist" fallback
-///   (`store.playlists.create(name: "", fallback: ...)`); Aloha names the new list after the song,
-///   as its `AddToPlaylistSheet` already does for a single track — the multi-track bar case takes
-///   the "Untitled Playlist" fallback instead.
+/// "Add to Playlist" in a song's menu (G5, G6, Yingxia
+/// `MusicPlaylistMenu`, `App/MusicPlaylistViews.swift:37-52`, HEAD
+/// 1e1ac37): New Playlist… first, which asks for a name at the
+/// root (`MusicPlaylistPrompt`) and makes one holding the songs,
+/// then the playlists. `excluding` is the list on screen, left out
+/// of the choices; with `moving`, the menu is the "Move to
+/// Playlist" form for songs picked in that list — they leave it
+/// for the one chosen. `done` runs after a choice is made, as edit
+/// mode ends — for New Playlist… it runs at once, when the prompt
+/// is asked, not when it is answered.
 struct MusicPlaylistMenu: View {
     let tracks: [PlaylistTrack]
     let viewModel: AlohaViewModel
+    /// The playlist on screen, left out of the choices.
     var excluding: String? = nil
+    /// The list the songs are being moved out of, or nil when they
+    /// are only being added.
+    var moving: String? = nil
+    /// After a choice is made, as edit mode ends.
     var done: (() -> Void)? = nil
 
     var body: some View {
         Menu {
             Button {
-                Task {
-                    let title = tracks.count == 1
-                        ? (tracks.first?.title ?? L.string("playlist.untitled"))
-                        : L.string("playlist.untitled")
-                    if await viewModel.saveSourcedPlaylist(title: title, tracks: tracks) {
-                        done?()
-                    }
-                }
+                viewModel.playlistPrompt = MusicPlaylistPrompt(.create(tracks, moveFrom: moving))
+                done?()
             } label: {
                 Label(L.string("search.newPlaylist"), systemImage: "plus")
             }
-            ForEach(viewModel.playlists.filter { $0.playlistId != excluding }) { playlist in
+            ForEach(viewModel.playlists.filter { $0.playlistId != excluding && $0.playlistId != moving }) { playlist in
                 Button {
                     Task {
                         var ok = true
                         for track in tracks {
                             ok = await viewModel.addTrack(track, to: playlist) && ok
+                        }
+                        // A move is an add plus a removal: the songs
+                        // land in the chosen list, then leave the one
+                        // they came from (Yingxia `MusicPlaylists.move`,
+                        // `MusicPlaylists.swift:118-124`). Each removal
+                        // reads the source list as it stands after the
+                        // last one, as the picker bar's remove does.
+                        if ok, let moving {
+                            for track in tracks {
+                                if let source = viewModel.playlists.first(where: { $0.playlistId == moving }) {
+                                    await viewModel.removeTrack(track, from: source)
+                                }
+                            }
                         }
                         if ok { done?() }
                     }
@@ -1235,7 +1253,11 @@ struct MusicPlaylistMenu: View {
                 }
             }
         } label: {
-            Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
+            if moving != nil {
+                Label(L.string("playlist.moveTo"), systemImage: "arrowshape.turn.up.right")
+            } else {
+                Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
+            }
         }
     }
 }
