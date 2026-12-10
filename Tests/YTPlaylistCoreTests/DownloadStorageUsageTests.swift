@@ -94,12 +94,11 @@ final class DownloadStorageUsageTests: XCTestCase {
         XCTAssertEqual(store.storageUsage.downloads, 0)
         try Data(count: 123).write(to: root.appendingPathComponent("song.m4a"))
         store.refresh()
-        // refresh() rewrites the (empty) index, so the walk counts
-        // the audio file plus the index bookkeeping file.
-        let attributes = try? FileManager.default.attributesOfItem(
-            atPath: root.appendingPathComponent("downloads.json").path)
-        let indexSize = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
-        XCTAssertGreaterThan(indexSize, 0)
-        XCTAssertEqual(store.storageUsage.downloads, 123 + indexSize)
+        // The orphan file is not a song (1.0.90: `load()` reads the
+        // index only), but the storage card measures the whole
+        // directory, so it still counts — and with no entries the
+        // refresh writes no index file at all.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("downloads.json").path))
+        XCTAssertEqual(store.storageUsage.downloads, 123)
     }
 }

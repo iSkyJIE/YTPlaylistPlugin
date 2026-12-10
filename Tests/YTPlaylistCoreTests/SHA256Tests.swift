@@ -4,7 +4,7 @@ import XCTest
 
 // SHA-256 (1.0.81): the downloads store names a saved cover by the
 // SHA-256 of its address (Yingxia `MusicDownloadLibrary.artworkFile`,
-// `Sources/TVCore/MusicDownloads.swift:333-336`), and Core builds on
+// `Sources/TVCore/MusicDownloads.swift:317-320`), and Core builds on
 // Linux where CryptoKit does not exist — so the digest is pure Swift
 // here, verified against the FIPS 180-4 vectors. The empty-string and
 // "abc" vectors are also cross-checked with the system sha256sum.

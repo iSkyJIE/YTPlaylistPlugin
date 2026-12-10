@@ -93,16 +93,17 @@ final class DownloadsStoreTests: XCTestCase {
         XCTAssertEqual(DownloadsStore(directory: directory).tracks.count, 0)
     }
 
-    func testRefreshListsOrphanFiles() throws {
+    func testRefreshIgnoresOrphanFiles() throws {
+        // (1.0.90) Yingxia `load()` (`MusicDownloads.swift:341-372`)
+        // reads the index only; an audio file on disk with no index
+        // record is not a song. The old behaviour listed it with
+        // title = filename and an empty artist.
         let directory = tempDirectory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data([9, 9]).write(to: directory.appendingPathComponent("orphan.mp3"))
         try Data([1]).write(to: directory.appendingPathComponent("notes.txt"))
         let store = DownloadsStore(directory: directory)
-        XCTAssertEqual(store.tracks.count, 1)
-        XCTAssertEqual(store.tracks.first?.fileName, "orphan.mp3")
-        XCTAssertEqual(store.tracks.first?.title, "orphan")
-        XCTAssertEqual(store.tracks.first?.size, 2)
+        XCTAssertTrue(store.tracks.isEmpty)
     }
 
     func testCorruptIndexReadsEmpty() throws {
@@ -131,15 +132,34 @@ final class DownloadsStoreTests: XCTestCase {
             "abc123.mp3")
     }
 
-    func testMimeTypeExtensionMapping() {
-        XCTAssertEqual(DownloadsStore.fileExtension(forMimeType: "audio/mp4"), "m4a")
-        XCTAssertEqual(DownloadsStore.fileExtension(forMimeType: "audio/mpeg"), "mp3")
-        XCTAssertEqual(DownloadsStore.fileExtension(forMimeType: "audio/flac"), "flac")
-        XCTAssertEqual(DownloadsStore.fileExtension(forMimeType: "audio/x-wav"), "wav")
-        XCTAssertEqual(DownloadsStore.fileExtension(forMimeType: "audio/mp4; codecs=\"mp4a.40.2\""), "m4a")
-        XCTAssertEqual(DownloadsStore.fileExtension(forMimeType: "AUDIO/MPEG"), "mp3")
-        XCTAssertNil(DownloadsStore.fileExtension(forMimeType: "application/octet-stream"))
-        XCTAssertNil(DownloadsStore.fileExtension(forMimeType: nil))
+    func testFileExtensionFollowsContentFirst() {
+        // (1.0.90) Yingxia `Transfer.fileExtension`
+        // (`DownloadTransfer.swift:468-496`): the first bytes win
+        // over the name — magic bytes first, then the URL
+        // extension, then the MIME type, then the default.
+        let url = URL(string: "https://example.com/a.mp3")!
+        // ID3 tag -> mp3, whatever the MIME says.
+        XCTAssertEqual(DownloadsStore.fileExtension(url: url, mimeType: "application/octet-stream", head: Data([0x49, 0x44, 0x33, 0x03])), "mp3")
+        // MPEG frame sync -> mp3.
+        XCTAssertEqual(DownloadsStore.fileExtension(url: url, mimeType: nil, head: Data([0xFF, 0xFB])), "mp3")
+        // ADTS sync -> aac, NOT mp3 (the 1.0.89 prober mapped all
+        // 0xFF 0xE0 to mp3).
+        XCTAssertEqual(DownloadsStore.fileExtension(url: url, mimeType: nil, head: Data([0xFF, 0xF1])), "aac")
+        XCTAssertEqual(DownloadsStore.fileExtension(url: url, mimeType: nil, head: Data([0xFF, 0xF9])), "aac")
+        // fLaC -> flac.
+        XCTAssertEqual(DownloadsStore.fileExtension(url: url, mimeType: nil, head: Data([0x66, 0x4C, 0x61, 0x43])), "flac")
+        // ftyp box -> mp4, even for an audio URL.
+        XCTAssertEqual(DownloadsStore.fileExtension(url: url, mimeType: "audio/mp4", head: Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x4D, 0x34, 0x41, 0x20])), "mp4")
+        // EBML -> mkv.
+        XCTAssertEqual(DownloadsStore.fileExtension(url: url, mimeType: nil, head: Data([0x1A, 0x45, 0xDF, 0xA3])), "mkv")
+        // Octet-stream MIME with MP3 bytes -> mp3, not .m4a (the
+        // 1.0.89 MIME-only naming saved these as .m4a).
+        XCTAssertEqual(DownloadsStore.fileExtension(url: URL(string: "https://example.com/a")!, mimeType: "application/octet-stream", head: Data([0xFF, 0xFB])), "mp3")
+        // Unrecognised bytes fall back to the URL extension, then
+        // the MIME type, then the default mp4.
+        XCTAssertEqual(DownloadsStore.fileExtension(url: url, mimeType: nil, head: Data([0x00, 0x01])), "mp3")
+        XCTAssertEqual(DownloadsStore.fileExtension(url: URL(string: "https://example.com/a")!, mimeType: "audio/mpeg", head: Data([0x00, 0x01])), "mp3")
+        XCTAssertEqual(DownloadsStore.fileExtension(url: URL(string: "https://example.com/a")!, mimeType: nil, head: Data([0x00, 0x01])), "mp4")
     }
 
     func testSaveFromTmpSourceUsesGivenExtension() async throws {
@@ -243,6 +263,26 @@ final class DownloadsStoreTests: XCTestCase {
         XCTAssertNil(store.tracks.first?.album)
     }
 
+    func testOldIndexWithoutCandidateAndProbeDecodesButDoesNotMount() throws {
+        // An index written before 1.0.90 has neither key: the
+        // entry still decodes and still lists, but `localFileURL`
+        // is nil — the song plays from the network until it is
+        // downloaded again.
+        let directory = tempDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data([0xFF, 0xFB]).write(to: directory.appendingPathComponent("old-1.mp3"))
+        let json = """
+        {"tracks":[{"id":"old-1","title":"Old Song","artist":"Old Artist","fileName":"old-1.mp3","size":2,"date":"2026-12-09T00:00:00Z"}]}
+        """
+        try Data(json.utf8).write(to: directory.appendingPathComponent("downloads.json"))
+        let store = DownloadsStore(directory: directory)
+        XCTAssertEqual(store.tracks.count, 1)
+        XCTAssertNil(store.tracks.first?.candidate)
+        XCTAssertNil(store.tracks.first?.probe)
+        let track = PlaylistTrack(videoId: "old-1", title: "Old Song", artist: "Old Artist")
+        XCTAssertNil(store.localFileURL(for: track))
+    }
+
     // (1.0.77) The player's local-play check: the saved file for a
     // track, nil when it was never saved or its file is gone.
     // These pin the new contract (they call the new method, so old
@@ -252,8 +292,24 @@ final class DownloadsStoreTests: XCTestCase {
         let directory = tempDirectory()
         let store = DownloadsStore(directory: directory)
         let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
-        let saved = try await store.save(track: track, from: try writeSource("a.m4a", bytes: [1, 2]))
+        let saved = try await store.save(
+            track: track, from: try writeSource("a.m4a", bytes: [1, 2]),
+            candidate: DownloadCandidate(platform: .qq, songID: "song-1", provider: "qq"),
+            probe: DownloadProbe(container: .mp3, isHLS: false, byteLength: 2))
         XCTAssertEqual(store.localFileURL(for: track), store.fileURL(for: saved))
+    }
+
+    func testLocalFileURLReturnsNilForLegacyEntryWithoutProbe() async throws {
+        // (1.0.90) Strict Yingxia `localSelection`
+        // (`MusicDownloads.swift:299-306`): no recorded
+        // candidate+probe, no local selection — even when the
+        // file is there and is valid MP3. The song plays from
+        // the network until it is downloaded again.
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
+        _ = try await store.save(track: track, from: try writeSource("a.mp3", bytes: [0xFF, 0xFB, 0x90, 0x00]))
+        XCTAssertNil(store.localFileURL(for: track))
     }
 
     func testLocalFileURLReturnsNilForUnsavedTrack() {
@@ -272,20 +328,20 @@ final class DownloadsStoreTests: XCTestCase {
         XCTAssertNil(store.localFileURL(for: track))
     }
 
-    // (1.0.89) A saved file whose content is playlist text is a
-    // dead file from the old URL-string classification: it must
-    // not mount (localFileURL is nil, so the player falls
-    // through to the network), and tapping it drops the dead
-    // file so the song plays over the network instead. The nil
-    // assertion is a true runtime regression: on 1.0.87 code
-    // localFileURL returned the dead file and the song
-    // fake-played.
-    func testLocalFileURLReturnsNilForDeadPlaylistFile() async throws {
+    // (1.0.90) A download whose recorded probe places nothing
+    // (playlist text / error page) must not mount: localFileURL
+    // is nil, so the player falls through to the network. The
+    // record and the file stay — nothing is deleted — until the
+    // user deletes the entry or downloads the song again.
+    func testLocalFileURLReturnsNilForDeadRecordedProbe() async throws {
         let directory = tempDirectory()
         let store = DownloadsStore(directory: directory)
         let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
         let playlist = Array("#EXTM3U\n#EXTINF:10,\nhttp://x/y.ts\n".utf8)
-        _ = try await store.save(track: track, from: try writeSource("a.m4a", bytes: playlist))
+        _ = try await store.save(
+            track: track, from: try writeSource("a.m4a", bytes: playlist),
+            candidate: DownloadCandidate(platform: .qq, songID: "song-1", provider: "qq"),
+            probe: DownloadProbe(container: nil, isHLS: false, byteLength: Int64(playlist.count)))
         XCTAssertNil(store.localFileURL(for: track))
     }
 
@@ -406,7 +462,9 @@ final class DownloadsStoreTests: XCTestCase {
         let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist",
                                   durationSeconds: 180, source: .qq)
         let folder = try writeHLSFolder("song-1", in: directory)
-        let saved = try store.saveHLS(track: track, folder: folder, media: "index.m3u8")
+        let saved = try store.saveHLS(track: track, folder: folder, media: "index.m3u8",
+                                      candidate: DownloadCandidate(platform: .qq, songID: "song-1", provider: "qq"),
+                                      probe: DownloadProbe(container: nil, isHLS: true, byteLength: nil))
         XCTAssertEqual(saved.media, "index.m3u8")
         XCTAssertEqual(saved.fileName, "song-1")
         // The size is the whole folder, playlist + parts.
@@ -443,7 +501,9 @@ final class DownloadsStoreTests: XCTestCase {
         let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
         _ = try store.saveHLS(track: track,
                               folder: try writeHLSFolder("song-1", in: directory),
-                              media: "index.m3u8")
+                              media: "index.m3u8",
+                              candidate: DownloadCandidate(platform: .qq, songID: "song-1", provider: "qq"),
+                              probe: DownloadProbe(container: nil, isHLS: true, byteLength: nil))
         store.refresh()
         XCTAssertEqual(store.tracks.count, 1)
         XCTAssertEqual(store.tracks.first?.size, 38 + 3)
@@ -600,7 +660,7 @@ final class DownloadsStoreTests: XCTestCase {
     func testArtworkFileNameMatchesYingxia() {
         // The shared Artwork folder, named by the first 16 bytes
         // of the address's SHA-256 as hex, with no extension —
-        // Yingxia `artworkFile` (`MusicDownloads.swift:333-336`).
+        // Yingxia `artworkFile` (`MusicDownloads.swift:317-320`).
         let directory = tempDirectory()
         let url = URL(string: "https://example.com/cover.jpg")!
         let file = DownloadsStore.artworkFile(for: url, in: directory)
@@ -698,7 +758,7 @@ final class DownloadsStoreTests: XCTestCase {
 
     func testExportSingleFileIsAudioOnly() async throws {
         // Yingxia's song export is the audio file only
-        // (`CachedExport.songs`, `CachedExport.swift:46-55`): the
+        // (`CachedExport.songs`, `CachedExport.swift:34-40`): the
         // lyric and the cover are not bundled with it.
         let directory = tempDirectory()
         let store = DownloadsStore(directory: directory)

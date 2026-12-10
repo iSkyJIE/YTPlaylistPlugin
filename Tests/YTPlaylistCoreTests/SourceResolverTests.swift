@@ -66,7 +66,7 @@ final class SourceResolverTests: XCTestCase {
         let stream = try await resolver.select(
             trackIDs: [.qq: "001", .netease: "123"],
             quality: .high, key: ""
-        )
+        ).stream
         let elapsed = Date().timeIntervalSince(start)
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/gd.mp3")
         XCTAssertEqual(stream.upstream, "gdstudio")
@@ -105,7 +105,7 @@ final class SourceResolverTests: XCTestCase {
         )
         let stream = try await resolver.select(
             trackIDs: [.qq: "001"], quality: .high, key: ""
-        )
+        ).stream
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/qq.mp3")
     }
 
@@ -190,7 +190,7 @@ final class SourceResolverTests: XCTestCase {
             videoId: "004abc", title: "晴天", artist: "周杰伦",
             durationSeconds: 259, source: .qq, catalogIDs: [.qq: "004abc"])
         let stream = try await resolver.select(
-            trackIDs: track.allSongIDs, track: track, quality: .high, key: "")
+            trackIDs: track.allSongIDs, track: track, quality: .high, key: "").stream
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/lx.mp3")
         XCTAssertEqual(provider.seenTrack?.title, "晴天")
         XCTAssertEqual(provider.seenTrack?.artist, "周杰伦")
@@ -207,7 +207,7 @@ final class SourceResolverTests: XCTestCase {
             order: [MusicRoutes.Route(.netease, "gdstudio")],
             budgets: ["gdstudio": 1]
         )
-        let first = try await resolver.select(trackIDs: [.netease: "123"], quality: .high, key: "")
+        let first = try await resolver.select(trackIDs: [.netease: "123"], quality: .high, key: "").stream
         XCTAssertEqual(first.url.absoluteString, "https://example.com/gd.mp3")
         do {
             _ = try await resolver.select(trackIDs: [.netease: "123"], quality: .high, key: "")
@@ -273,7 +273,7 @@ final class SourceResolverTests: XCTestCase {
             ]
         )
         let start = Date()
-        let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
+        let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "").stream
         let elapsed = Date().timeIntervalSince(start)
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/fast.mp3")
         XCTAssertGreaterThanOrEqual(elapsed, 0.35)
@@ -296,7 +296,7 @@ final class SourceResolverTests: XCTestCase {
         order.append(MusicRoutes.Route(.qq, "tail"))
         let resolver = SourceResolver(providers: providers, order: order)
         let start = Date()
-        let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
+        let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "").stream
         let elapsed = Date().timeIntervalSince(start)
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/tail.mp3")
         XCTAssertEqual(stream.upstream, "tail")
@@ -455,7 +455,7 @@ final class SourceResolverTests: XCTestCase {
             XCTFail("select did not return within 2 s after the fast win")
             return
         }
-        let stream = try result.get()
+        let stream = try result.get().stream
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/fast.mp3")
         XCTAssertEqual(stream.upstream, "fast")
         XCTAssertTrue(hanging.entered, "the hanging route was never asked")
@@ -512,7 +512,7 @@ final class SourceResolverTests: XCTestCase {
             XCTFail("select did not return within 2 s after the fast win")
             return
         }
-        let stream = try result.get()
+        let stream = try result.get().stream
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/fast.mp3")
         XCTAssertEqual(stream.upstream, "fast")
         XCTAssertLessThan(Date().timeIntervalSince(start), 1.0)
@@ -596,7 +596,7 @@ final class SourceResolverTests: XCTestCase {
             ]
         )
         let start = Date()
-        let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
+        let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "").stream
         let elapsed = Date().timeIntervalSince(start)
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/late.mp3")
         XCTAssertEqual(stream.upstream, "late")
@@ -622,7 +622,7 @@ final class SourceResolverTests: XCTestCase {
             ]
         )
         let start = Date()
-        let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
+        let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "").stream
         let elapsed = Date().timeIntervalSince(start)
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/early.mp3")
         XCTAssertEqual(stream.upstream, "early")
@@ -658,7 +658,7 @@ final class SourceResolverTests: XCTestCase {
             XCTFail("select did not return within 3 s after the grace expired")
             return
         }
-        let stream = try result.get()
+        let stream = try result.get().stream
         let elapsed = Date().timeIntervalSince(start)
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/late.mp3")
         XCTAssertEqual(stream.upstream, "late")
@@ -688,7 +688,7 @@ final class SourceResolverTests: XCTestCase {
             catalogs: [FakeCatalog(platform: .netease, tracks: [companion])]
         )
         let stream = try await resolver.select(
-            trackIDs: track.allSongIDs, track: track, quality: .high, key: "")
+            trackIDs: track.allSongIDs, track: track, quality: .high, key: "").stream
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/gd.mp3")
     }
 
@@ -728,7 +728,7 @@ final class SourceResolverTests: XCTestCase {
             ]
         )
         let stream = try await resolver.select(
-            trackIDs: track.allSongIDs, track: track, quality: .high, key: "")
+            trackIDs: track.allSongIDs, track: track, quality: .high, key: "").stream
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/gd.mp3")
     }
 
@@ -766,7 +766,7 @@ final class SourceResolverTests: XCTestCase {
             ]
         )
         let stream = try await resolver.select(
-            trackIDs: track.allSongIDs, track: track, quality: .high, key: "")
+            trackIDs: track.allSongIDs, track: track, quality: .high, key: "").stream
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/kw.mp3")
     }
 
@@ -819,7 +819,7 @@ final class SourceResolverTests: XCTestCase {
             order: [MusicRoutes.Route(.qq, "vkeys")],
             verifier: { _, _ in nil }
         )
-        let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
+        let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "").stream
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/ok.mp3")
     }
 }

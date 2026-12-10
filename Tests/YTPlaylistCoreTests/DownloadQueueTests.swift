@@ -180,8 +180,14 @@ final class DownloadQueueTests: XCTestCase {
         let queue = DownloadQueue(directory: directory, transfer: { item, report in
             try await fake.transfer(item, report: report)
         }, onFinished: { item, result in
+            // (1.0.90) Mirrors the real finisher: the head is
+            // sniffed once at finish time and the probe recorded.
+            let data = (try? Data(contentsOf: result.fileURL)) ?? Data()
+            let head = Data(data.prefix(65536))
+            let ext = DownloadsStore.fileExtension(url: result.fileURL, mimeType: result.mimeType, head: head)
+            let probe = DownloadProbe(container: MusicProber.sniff([UInt8](head)), isHLS: false, byteLength: Int64(data.count))
             _ = try await store.save(track: item.track, from: result.fileURL,
-                                     fileExtension: DownloadsStore.fileExtension(forMimeType: result.mimeType))
+                                     fileExtension: ext, candidate: item.candidate, probe: probe)
         })
         let file = try resultFile("a.m4a", bytes: [1, 2, 3, 4])
         await fake.setResult(.success(DownloadTransferResult(fileURL: file, mimeType: "audio/mp4")), for: "a")
