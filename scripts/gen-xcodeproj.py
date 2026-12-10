@@ -63,6 +63,7 @@ CORE_FILES = [
     "HLSPlaylist.swift",
     "ZipArchive.swift",
     "MusicHomeSections.swift",
+    "PlaybackStartWatch.swift",
 ]
 PLUGIN_FILES = [
     "AlohaPluginEntry.swift",
