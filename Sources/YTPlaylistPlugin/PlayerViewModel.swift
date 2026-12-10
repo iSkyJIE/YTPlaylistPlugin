@@ -340,6 +340,20 @@ public final class PlayerViewModel {
     /// whenever the player is not waiting there. Reset with
     /// `hasSynthesizedEnd` whenever a new track loads.
     private var endStallSeconds = 0.0
+    /// Whether this track's play has already been counted on its
+    /// server (1.0.93, Yingxia `MusicServerScrobble`,
+    /// `MusicServers.swift:773-785`, 65b207d): reset with
+    /// `hasSynthesizedEnd` whenever a new track loads. The tick
+    /// sets it when the due point is reached; the play-start
+    /// scrobble (`submission: false`) does not set it — it is a
+    /// now-playing notice, not the counted play.
+    private var scrobbleSubmitted = false
+    /// The current track's own lyric, fetched before the panel
+    /// loads (1.0.93): the `savedLyrics` baseline for an own
+    /// track, keyed by the mirror key so a stale fetch can never
+    /// serve the wrong track. Only the current track is kept.
+    private var ownLyricsKey: String?
+    private var ownLyricsValue: Lyrics?
     /// Spotify tracks resolved to YouTube videoIds, in memory for
     /// the session only (track id -> YouTube videoId).
     private var resolvedVideoIDs: [String: String] = [:]
@@ -438,6 +452,7 @@ public final class PlayerViewModel {
         // still unassigned.
         self.lyricsStore?.savedLyrics = { [weak self] track in
             self?.downloadsStore?.lyrics(for: track)
+                ?? self?.ownLyrics(for: track)
         }
         // Colour-theme forwarding (1.0.35, reworked 1.0.45):
         // the theme lives in the settings store, while the
@@ -523,6 +538,20 @@ public final class PlayerViewModel {
                 // leaves a point for the previous track.
                 if self.isPlaying {
                     self.saveResumePoint(force: false)
+                }
+                // (1.0.93) A server play is counted once the song
+                // is due — half of it, or 240 s into a long one
+                // (Yingxia `MusicServerScrobble`,
+                // `MusicServers.swift:773-785`, 65b207d; the due
+                // point itself, `MusicPlaybackSession.swift:1445-1447`).
+                // Once per track (`scrobbleSubmitted`, reset when
+                // a new track loads); failures are silent.
+                if !self.scrobbleSubmitted, let track = self.currentTrack,
+                   track.catalogIDs?[.server] != nil,
+                   MusicServerScrobble.isDue(position: reconciled.displayTime,
+                                             duration: self.trustedDuration ?? reconciled.displayDuration) {
+                    self.scrobbleSubmitted = true
+                    MusicServerLibrary.shared.scrobble(track, submission: true)
                 }
                 if reconciled.hasEnded, !self.hasSynthesizedEnd, self.currentTrack != nil {
                     self.hasSynthesizedEnd = true
@@ -994,6 +1023,24 @@ public final class PlayerViewModel {
         }
         let at = min(queue.currentIndex + 1, tracks.count)
         tracks.insert(track, at: at)
+        _ = queue.replaceTracks(tracks)
+        self.queue = queue
+        clearPrefetch()
+    }
+
+    /// Play several tracks next, in their order (1.0.93, the picker's "Play Next" —
+    /// Yingxia `MusicPickerActions` plays the picked songs with `store.music.playNext(picked)`).
+    /// The batch goes in right after the current track, in order; tracks already in the queue
+    /// are not duplicated (the `enqueue(tracks:)` rule, 1.0.40).
+    public func playNext(tracks newTracks: [PlaylistTrack]) {
+        guard var queue else { return }
+        var tracks = queue.tracks
+        let fresh = newTracks.filter { track in
+            !tracks.contains(where: { $0.videoId == track.videoId })
+        }
+        guard !fresh.isEmpty else { return }
+        let at = min(queue.currentIndex + 1, tracks.count)
+        tracks.insert(contentsOf: fresh, at: at)
         _ = queue.replaceTracks(tracks)
         self.queue = queue
         clearPrefetch()
@@ -1775,6 +1822,24 @@ public final class PlayerViewModel {
     /// a candidate with no platform (`MusicPlatform` has no
     /// youtube case) and provider `"youtube"`.
     private func downloadSource(for track: PlaylistTrack) async throws -> (source: DownloadSource, candidate: DownloadCandidate) {
+        // (1.0.93) Own tracks never go through the catalog
+        // resolver here either (plan §5.6): a server song caches
+        // its stream at original quality
+        // (`MusicServerLibrary.selection(download:)`), and a
+        // local file cannot be cached at all
+        // (`MusicOwnLibraries.swift:66-67`, 65b207d) — its
+        // selection with `download: true` is nil, so the
+        // transfer fails instead of caching a wrong song.
+        if track.isOwn {
+            guard let stream = try await MusicOwnPlayback.selection(for: track, download: true) else {
+                throw SourceError.noResource
+            }
+            let source = try await sniffDownloadSource(url: stream.url, headers: stream.headers)
+            let candidate = DownloadCandidate(platform: .server,
+                                              songID: track.catalogIDs?[.server] ?? "",
+                                              provider: stream.upstream ?? "server")
+            return (source, candidate)
+        }
         switch track.effectiveSource {
         case .youtube, .spotify:
             let videoId = try await youTubeVideoID(for: track)
@@ -1963,6 +2028,15 @@ public final class PlayerViewModel {
         downloadsStore?.localFileURL(for: track)
     }
 
+    /// The current track's own lyric, when it was fetched for
+    /// this track (1.0.93): the panel's `savedLyrics` baseline
+    /// (see `playCurrent`). The key check keeps a stale fetch
+    /// from serving the wrong track after a fast track change.
+    private func ownLyrics(for track: PlaylistTrack) -> Lyrics? {
+        guard let key = ownLyricsKey, key == LyricsMirrorStore.trackKey(track) else { return nil }
+        return ownLyricsValue
+    }
+
     /// Save a finished download's lyric and cover beside it
     /// (1.0.81) — Yingxia `MusicDownloads.start`
     /// (`Sources/TVCore/MusicDownloads.swift:222-227`): the lyric
@@ -1975,7 +2049,15 @@ public final class PlayerViewModel {
     /// one the panel would have shown.
     private func saveDownloadExtras(for track: PlaylistTrack, saved: DownloadedTrack) async {
         guard let store = downloadsStore else { return }
-        if let lyrics = await lyricsStore?.fetchLyrics(for: track) {
+        // (1.0.93) An own track's lyric comes from where the song
+        // lives first (Yingxia `loadLyrics`,
+        // `App/MusicPlaybackSession.swift:1139`): the server's
+        // lyric for a cached server song, before the catalog
+        // lookup by title and artist. A local song is never
+        // downloaded, so this branch never fires for one.
+        if let lyrics = await MusicOwnPlayback.lyrics(for: track) {
+            store.saveLyrics(lyrics, for: saved)
+        } else if let lyrics = await lyricsStore?.fetchLyrics(for: track) {
             store.saveLyrics(lyrics, for: saved)
         }
         if let coverURL = track.coverURL,
@@ -2189,11 +2271,28 @@ public final class PlayerViewModel {
         }
         // Lyrics follow the track (Phase 4): the panel displays
         // whatever this loads, or nothing when there is no lyric.
-        Task { await lyricsStore?.load(for: track) }
+        // (1.0.93) An own track's lyric comes from where the song
+        // lives first — Yingxia `loadLyrics`
+        // (`App/MusicPlaybackSession.swift:1139`): the server's
+        // lyric, or the file's sibling `.lrc` / tags, before any
+        // catalog lookup by title and artist. It is fetched here
+        // and stashed for the panel's `savedLyrics` baseline, so
+        // it shows at once; the loader still runs after it (a
+        // mirrored lyric can win over a saved baseline, as in
+        // 1.0.81 — making the own lyric win outright would need
+        // the loader itself to skip, in `LyricsStore.load`).
+        Task {
+            if track.isOwn, let own = await MusicOwnPlayback.lyrics(for: track) {
+                ownLyricsKey = LyricsMirrorStore.trackKey(track)
+                ownLyricsValue = own
+            }
+            await lyricsStore?.load(for: track)
+        }
         errorKey = nil
         isResolving = true
         hasSynthesizedEnd = false
         endStallSeconds = 0
+        scrobbleSubmitted = false
         // (1.0.86) A fresh load is a fresh tap: the one-time stall
         // retry is available again, and any watchdog / status KVO
         // from the outgoing item is dropped before the next item
@@ -2245,6 +2344,50 @@ public final class PlayerViewModel {
         // 1.0.89 draft and was removed: it was invented, with
         // no Yingxia source.
         do {
+            // (1.0.93) An own track plays from where it lives —
+            // Yingxia `loadCurrent`
+            // (`App/MusicPlaybackSession.swift:840-850`): the
+            // cached-download branch above already had its turn,
+            // and the own branch runs BEFORE any network resolve —
+            // own tracks never go through the catalog resolver.
+            // `MusicOwnPlayback.selection` is the server's stream
+            // at the quality for this network, or the local file
+            // on disk; the mount is the sourced tail below (an
+            // `AVURLAsset` mounts a file URL as well as a stream),
+            // with the provider's own name as the channel label.
+            if track.isOwn {
+                guard let stream = try await MusicOwnPlayback.selection(for: track) else {
+                    throw SourceError.noResource
+                }
+                // (1.0.58) Same generation guard as the branches
+                // below (Yingxia `loadCurrent`,
+                // `MusicPlaybackSession.swift:906`): stopped or
+                // superseded while resolving.
+                guard playGeneration == run else { return }
+                consecutiveFailures = 0
+                resolvedMedia = nil
+                resolvedChannelLabel = stream.upstream
+                trustedDuration = track.durationSeconds
+                let item = AVPlayerItem(asset: AVURLAsset(url: stream.url))
+                // (1.0.86) Watch this item's status and arm the
+                // start watchdog (see observeItemStatus /
+                // armStartWatch): a resolved-but-dead address must
+                // fail loudly instead of faking "playing".
+                observeItemStatus(item, run: run)
+                player.replaceCurrentItem(with: item)
+                currentTime = 0
+                duration = trustedDuration ?? 0
+                player.play()
+                armStartWatch(run: run)
+                isPlaying = true
+                resumeIfNeeded(for: track, at: resumePosition)
+                recordStartedPlaying()
+                updateNowPlaying()
+                fetchArtwork(for: track)
+                log("Playing own track \(track.videoId) via \(stream.upstream ?? "own library")")
+                prefetchNext()
+                return
+            }
             switch track.effectiveSource {
             case .youtube, .spotify:
                 let videoId = try await youTubeVideoID(for: track)
@@ -2542,6 +2685,12 @@ public final class PlayerViewModel {
         // over the network would be wasted, and the prefetched
         // stream would sit unused.
         guard localFileURL(for: next) == nil else { return }
+        // (1.0.93) An own next song plays from where it lives
+        // (`playCurrent`'s own branch) — resolving its stream
+        // through the catalog chain would be wasted, and wrong:
+        // own tracks never go through the resolver (Yingxia
+        // `MusicPlaybackSession.swift:756`: `!next.isOwn`).
+        guard !next.isOwn else { return }
         prefetchTask = Task {
             switch next.effectiveSource {
             case .youtube, .spotify:
@@ -2581,6 +2730,12 @@ public final class PlayerViewModel {
     /// track is the faithful port of Yingxia's condition.
     private func recordStartedPlaying() {
         guard let track = currentTrack else { return }
+        // (1.0.93) A server play is told to the server at once
+        // (`submission: false` = now playing, not the counted
+        // play — Yingxia `MusicPlaybackSession.swift:1538`).
+        // Failures are silent (`MusicServerLibrary.scrobble`);
+        // a non-server track no-ops there.
+        MusicServerLibrary.shared.scrobble(track, submission: false)
         Task {
             if let collection = queue?.collection {
                 try? await historyStore?.record(collection: collection)

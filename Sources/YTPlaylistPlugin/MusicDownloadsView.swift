@@ -136,6 +136,12 @@ struct MusicDownloadsView: View {
     /// beside every NavigationLink row (the 1.0.47 pattern in
     /// `AlohaHomeView.swift:1784`).
     @State private var selectedDownloadedCollection: DownloadedCollection?
+    /// Several saved songs at once (1.0.93) — Yingxia
+    /// `MusicSongPicker(.downloads)`
+    /// (`App/MusicDownloadsView.swift:13`, HEAD 1e1ac37): the
+    /// header's Select button starts the edit mode, and the bar
+    /// acts on the picked songs together.
+    @State private var picker = MusicSongPicker(.downloads)
 
     init(downloadsStore: DownloadsStore, player: PlayerViewModel, viewModel: AlohaViewModel) {
         self.downloadsStore = downloadsStore
@@ -327,6 +333,23 @@ struct MusicDownloadsView: View {
                             .buttonStyle(GlassButtonStyle())
                             .accessibilityLabel(L.string("downloads.deleteAll"))
                         }
+                        // (1.0.93) "Select" beside Delete — Yingxia
+                        // `MusicDownloadsView.header`
+                        // (`App/MusicDownloadsView.swift:165`, HEAD
+                        // 1e1ac37): `if !tracks.isEmpty,
+                        // !picker.active { MusicSelectButton(picker:
+                        // picker).labelStyle(.iconOnly).controlButton()
+                        // .help(L10n.text("Select")) }`. Hidden while
+                        // picking: the bar's Done ends the mode
+                        // instead. `GlassButtonStyle()` is Aloha's
+                        // `.controlButton()`; the accessibility label
+                        // is the iOS form of `.help`.
+                        if !downloadsStore.tracks.isEmpty, !picker.active {
+                            MusicSelectButton(picker: picker)
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(GlassButtonStyle())
+                                .accessibilityLabel(L.string("picker.select"))
+                        }
                     }
                     .fixedSize()
                 }
@@ -410,24 +433,42 @@ struct MusicDownloadsView: View {
                         // copy of the row is gone — it had drifted
                         // from the shared row, and its activity
                         // mark missed the failure branch.)
+                        // (1.0.93) The row takes the picker's edit
+                        // mode — Yingxia `MusicDownloadsView.list`
+                        // (`App/MusicDownloadsView.swift:96`, HEAD
+                        // 1e1ac37): `MusicTrackRow(track: track,
+                        // picker: picker, pickable: tracks, ...)`.
+                        // A tap picks while the mode is on instead
+                        // of playing (Yingxia `MusicTrackRow.row`,
+                        // HEAD `App/MusicView.swift:591-593`), and
+                        // the long-press menu stays shut while
+                        // picking (on iOS Yingxia's picking branch
+                        // of the row's context menu is empty).
                         let playlistTrack = playlistTrack(for: track)
                         MusicTrackRow(track: playlistTrack, viewModel: viewModel,
                                       downloadedMark: true,
-                                      localCoverURL: downloadsStore.localArtworkURL(for: track))
+                                      localCoverURL: downloadsStore.localArtworkURL(for: track),
+                                      picker: picker, pickable: cachedTracks)
                             .contentShape(Rectangle())
                             .onTapGesture {
-                                play(track)
+                                if picker.active {
+                                    picker.toggle(playlistTrack)
+                                } else {
+                                    play(track)
+                                }
                             }
                             .contextMenu {
-                                MusicDownloadTrackMenu(
-                                    track: playlistTrack,
-                                    viewModel: viewModel,
-                                    player: player,
-                                    downloadsStore: downloadsStore,
-                                    play: { play(track) },
-                                    remove: { removeDownload(track) },
-                                    share: { share(track) }
-                                )
+                                if !picker.active {
+                                    MusicDownloadTrackMenu(
+                                        track: playlistTrack,
+                                        viewModel: viewModel,
+                                        player: player,
+                                        downloadsStore: downloadsStore,
+                                        play: { play(track) },
+                                        remove: { removeDownload(track) },
+                                        share: { share(track) }
+                                    )
+                                }
                             }
                     }
                 }
@@ -464,6 +505,12 @@ struct MusicDownloadsView: View {
         }
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: player, contentGap: 16)
+        // (1.0.93) The edit mode's bar while the picker is active —
+        // Yingxia `.musicPickerBar(picker, tracks: tracks)`
+        // (`App/MusicDownloadsView.swift:36`, HEAD 1e1ac37): pinned
+        // to the bottom of the page. The mini-player inset above
+        // stays: the two bottom insets stack, bar at the very bottom.
+        .musicPickerBar(picker, tracks: cachedTracks, viewModel: viewModel, player: player, downloadsStore: downloadsStore)
         // Yingxia `.task { library.forgetMissing() }`
         // (`App/MusicDownloadsView.swift:29`): entries whose file
         // is gone are dropped on appear — `refresh()` is that
@@ -526,8 +573,18 @@ struct MusicDownloadsView: View {
 
     /// One saved song as a play track (1.0.75: cover + album ride
     /// along so the mini bar / Now Playing get the cover).
+    /// (1.0.93) The source rides along too: the winning route's
+    /// platform (`DownloadedTrack.candidate`, recorded at download
+    /// time) is the song's catalog identity. Without it the track
+    /// reads as YouTube (a nil source decodes as `.youtube`) and
+    /// `MusicAlbumLookup.canLook` — which needs a catalog source —
+    /// never holds, so the row menu lost Go to Album (Jack
+    /// 2026-12-10 05:14 HST: the menu showed 8 items and no
+    /// 查看专辑). Entries saved before 1.0.90 record no candidate,
+    /// so their source stays nil; the menu shows the album item for
+    /// those on the album name alone (see `MusicDownloadTrackMenu`).
     private func playlistTrack(for track: DownloadedTrack) -> PlaylistTrack {
-        PlaylistTrack(videoId: track.id, title: track.title, artist: track.artist, durationSeconds: track.duration, coverURLString: track.coverURLString, album: track.album)
+        PlaylistTrack(videoId: track.id, title: track.title, artist: track.artist, durationSeconds: track.duration, coverURLString: track.coverURLString, source: track.candidate?.platform.flatMap { playlistSource(for: $0) }, album: track.album)
     }
 
     /// Play the whole cached table from the top — Yingxia header
@@ -612,6 +669,20 @@ struct MusicDownloadsView: View {
                 showExportFailed = true
             }
         }
+    }
+}
+
+/// The `PlaylistSource` a download route's platform maps to — the
+/// same mapping as `LXMusicProvider.platformSource` (`.ext` has no
+/// `PlaylistSource`). A saved song's winning route platform is its
+/// catalog identity (`DownloadedTrack.candidate`).
+fileprivate func playlistSource(for platform: MusicPlatform) -> PlaylistSource? {
+    switch platform {
+    case .qq: return .qq
+    case .netease: return .netease
+    case .kuwo: return .kuwo
+    case .migu: return .migu
+    case .ext, .server, .local: return nil
     }
 }
 
@@ -892,9 +963,11 @@ private struct MusicDownloadedCollectionView: View {
 
     /// One saved song as a play track (the downloads page's
     /// helper, same shape: cover + album ride along so the mini
-    /// bar / Now Playing get the cover).
+    /// bar / Now Playing get the cover). (1.0.93) The source rides
+    /// along too, from the winning route's platform — see the
+    /// downloads page's `playlistTrack(for:)` note.
     private func playlistTrack(for track: DownloadedTrack) -> PlaylistTrack {
-        PlaylistTrack(videoId: track.id, title: track.title, artist: track.artist, durationSeconds: track.duration, coverURLString: track.coverURLString, album: track.album)
+        PlaylistTrack(videoId: track.id, title: track.title, artist: track.artist, durationSeconds: track.duration, coverURLString: track.coverURLString, source: track.candidate?.platform.flatMap { playlistSource(for: $0) }, album: track.album)
     }
 
     /// Remove one saved song from the cache — the same path as
@@ -1007,11 +1080,15 @@ struct MusicDownloadTrackMenu: View {
         } label: {
             Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
         }
-        Button {
-            viewModel.addToPlaylistTrack = track
-        } label: {
-            Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
-        }
+        // (1.0.93) Add to Playlist is a submenu, not a sheet button
+        // — Yingxia `MusicPlaylistMenu`
+        // (`App/MusicPlaylistViews.swift:37-52`, 36053c0): a `Menu`
+        // of New Playlist plus the playlists, so the row shows the
+        // `>` chevron Jack's Yingxia screenshot has. The old button
+        // set `viewModel.addToPlaylistTrack` and opened the
+        // `AddToPlaylistSheet`; the sheet stays for the other pages'
+        // menus (`TrackRowMenu`), which still use it.
+        MusicPlaylistMenu(tracks: [track], viewModel: viewModel)
         if let artist = track.displayArtist {
             Button {
                 viewModel.artistDestination = artist
@@ -1019,7 +1096,20 @@ struct MusicDownloadTrackMenu: View {
                 Label(L.string("artist.viewArtist"), systemImage: "music.mic")
             }
         }
-        if MusicAlbumLookup.canLook(track) {
+        // (1.0.93) Go to Album shows whenever the song names its
+        // album, not only when `canLook` holds. `canLook` needs a
+        // catalog source, and a song saved before 1.0.90 records no
+        // candidate, so its source is nil and `canLook` is false —
+        // that is how the item went missing from this menu (Jack
+        // 2026-12-10 05:14 HST). Yingxia's `MusicAlbumMenu`
+        // (`App/MusicView.swift:586-599`, 36053c0) shows the item
+        // whenever `canLook` holds, and Yingxia's `canLook`
+        // (`Sources/TVCore/MusicCollections.swift:90`) is
+        // `track.source == nil` — the TVBox-episode check, not a
+        // catalog check. The tap still works for a sourceless song:
+        // `MusicAlbumLookup.find` falls back to searching QQ/NetEase
+        // albums by the album name + artist (see its 1.0.93 note).
+        if MusicAlbumLookup.canLook(track) || !(track.album ?? "").isEmpty {
             Button {
                 Task { await viewModel.openAlbum(for: track) }
             } label: {
@@ -1039,6 +1129,20 @@ struct MusicDownloadTrackMenu: View {
         // tapping Cache on a saved song never re-enqueues it.
         let isSaved = downloadsStore.tracks.contains(where: { $0.id == track.videoId })
         let pendingItem = player.downloadQueue?.item(id: track.videoId)
+        // (1.0.93) Own tracks: a server song caches its stream
+        // like any other song — Cache / Remove below work on the
+        // stream, at original quality (see `downloadSource`). A
+        // local file is not a cache entry, so it has NO Cache item
+        // at all. A local row can only be here as a legacy entry
+        // (a local download fails since 1.0.93, before any record
+        // is written); its Remove drops the row and the store's
+        // copy, and NEVER the listener's file: `DownloadsStore.save`
+        // copies bytes into its own directory, `fileName(for:)`
+        // sanitizes the id to one file name under it, and `delete`
+        // only removes under that directory — the file in the
+        // listener's folder is never the target.
+        let isLocalOwn = track.catalogIDs?[.local] != nil
+            || downloadsStore.tracks.first(where: { $0.id == track.videoId })?.candidate?.platform == .local
         if isSaved && pendingItem == nil {
             Button(role: .destructive, action: remove) {
                 Label(L.string("downloads.removeFromCache"), systemImage: "trash")
@@ -1047,7 +1151,7 @@ struct MusicDownloadTrackMenu: View {
             Button(role: .destructive, action: remove) {
                 Label(L.string("downloads.cancelCaching"), systemImage: "trash")
             }
-        } else {
+        } else if !isLocalOwn {
             Button {
                 Task { await player.download(track: track) }
             } label: {
@@ -1080,6 +1184,295 @@ struct MusicDownloadTrackMenu: View {
                 player.openMusicVideo()
             }
         }
+    }
+}
+
+/// "Add to Playlist" in a song's menu: New Playlist, which makes one holding the songs, then the
+/// playlists — Yingxia `MusicPlaylistMenu` (`App/MusicPlaylistViews.swift:37-52`, 36053c0).
+/// `viewModel` is passed in: Yingxia reads its `Store` from the environment; this plugin passes
+/// its view model explicitly, as every menu here does.
+/// - `excluding`: a playlist to leave out — Yingxia HEAD passes the playlist whose own page the
+///   picker is on (`App/MusicSongPicker.swift`, `MusicPickerActions`); the cached page passes nil.
+/// - `done`: called after a successful add — Yingxia HEAD passes `picker.end`, so the edit mode
+///   closes once the picked songs land in a playlist.
+/// - The "Move to…" form (`moving:` in Yingxia HEAD) is not ported: it only exists for the
+///   playlist context, which this page never uses.
+/// - New Playlist's name: Yingxia creates with an empty name and the "Untitled Playlist" fallback
+///   (`store.playlists.create(name: "", fallback: ...)`); Aloha names the new list after the song,
+///   as its `AddToPlaylistSheet` already does for a single track — the multi-track bar case takes
+///   the "Untitled Playlist" fallback instead.
+struct MusicPlaylistMenu: View {
+    let tracks: [PlaylistTrack]
+    let viewModel: AlohaViewModel
+    var excluding: String? = nil
+    var done: (() -> Void)? = nil
+
+    var body: some View {
+        Menu {
+            Button {
+                Task {
+                    let title = tracks.count == 1
+                        ? (tracks.first?.title ?? L.string("playlist.untitled"))
+                        : L.string("playlist.untitled")
+                    if await viewModel.saveSourcedPlaylist(title: title, tracks: tracks) {
+                        done?()
+                    }
+                }
+            } label: {
+                Label(L.string("search.newPlaylist"), systemImage: "plus")
+            }
+            ForEach(viewModel.playlists.filter { $0.playlistId != excluding }) { playlist in
+                Button {
+                    Task {
+                        var ok = true
+                        for track in tracks {
+                            ok = await viewModel.addTrack(track, to: playlist) && ok
+                        }
+                        if ok { done?() }
+                    }
+                } label: {
+                    Label(playlist.displayTitle, systemImage: "music.note.list")
+                }
+            }
+        } label: {
+            Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
+        }
+    }
+}
+
+// MARK: - Song picker (several saved songs at once)
+
+/// The songs picked on one list, and what the list is, which decides what Remove means —
+/// Yingxia `MusicSongPicker` (`App/MusicSongPicker.swift:9-42`, HEAD 1e1ac37), with
+/// `PlaylistTrack` in place of Yingxia's `MusicTrack` (its `id` is the track id, as
+/// `PlaylistTrack.id` is the `videoId`). Only the `.downloads` context is constructed on
+/// this page; the other cases are Yingxia's enum, kept whole.
+@MainActor @Observable final class MusicSongPicker {
+    enum Context: Equatable {
+        /// One of the listener's playlists: Remove takes songs out of it, and they can move to another.
+        case playlist(String)
+        /// Liked Songs: Remove unlikes them.
+        case liked
+        /// Cached Songs: Remove deletes the saved copies.
+        case downloads
+        /// Search results, an album, a catalog's playlist or chart, an artist's songs: nothing to remove.
+        case list
+    }
+
+    let context: Context
+    private(set) var active = false
+    private(set) var ids: Set<String> = []
+
+    init(_ context: Context) { self.context = context }
+
+    func begin() { ids = []; active = true }
+    func end() { active = false; ids = [] }
+    func toggle(_ track: PlaylistTrack) { if ids.contains(track.videoId) { ids.remove(track.videoId) } else { ids.insert(track.videoId) } }
+    func contains(_ track: PlaylistTrack) -> Bool { ids.contains(track.videoId) }
+    func selectAll(_ tracks: [PlaylistTrack]) { ids = Set(tracks.map(\.videoId)) }
+    /// The picked songs in the list's order, once each.
+    func picked(_ tracks: [PlaylistTrack]) -> [PlaylistTrack] {
+        var seen = Set<String>()
+        return tracks.filter { ids.contains($0.videoId) && seen.insert($0.videoId).inserted }
+    }
+    /// Songs picked that left the list (removed elsewhere) no longer count.
+    func keep(_ tracks: [PlaylistTrack]) {
+        let present = Set(tracks.map(\.videoId))
+        if !ids.isSubset(of: present) { ids.formIntersection(present) }
+    }
+}
+
+/// "Select" in a list's header: starts its edit mode — Yingxia `MusicSelectButton`
+/// (`App/MusicSongPicker.swift:45-54`, HEAD 1e1ac37).
+struct MusicSelectButton: View {
+    let picker: MusicSongPicker
+
+    var body: some View {
+        Button { withAnimation(.smooth(duration: 0.2)) { picker.begin() } } label: {
+            Label(L.string("picker.select"), systemImage: "checkmark.circle")
+        }
+        .accessibilityIdentifier("music.select")
+    }
+}
+
+/// The round check in front of a row in edit mode — Yingxia `MusicPickMark`
+/// (`App/MusicSongPicker.swift:56-66`, HEAD 1e1ac37). 22pt on iOS (`MusicLayout.pickMark`,
+/// `App/MusicView.swift:421`). The accent is passed in: Yingxia uses `Brand.accent`; Aloha's
+/// accent is the theme accent.
+struct MusicPickMark: View {
+    let on: Bool
+    let accent: Color
+
+    var body: some View {
+        Image(systemName: on ? "checkmark.circle.fill" : "circle")
+            .font(.system(size: 22, weight: .regular))
+            .foregroundStyle(on ? AnyShapeStyle(accent) : AnyShapeStyle(.tertiary))
+            .contentTransition(.symbolEffect(.replace))
+            .accessibilityHidden(true)
+    }
+}
+
+/// What can be done with the picked songs, as buttons and menus: the bar's actions — Yingxia
+/// `MusicPickerActions` (`App/MusicSongPicker.swift:68-147`, HEAD 1e1ac37), downloads context
+/// only. The playlist-context branches (Move, Remove from Playlist) and the liked-context
+/// branch (Unlike) are not ported: this page's picker is always `.downloads`, so they can
+/// never run here. `viewModel`/`player`/`downloadsStore` are passed in — Yingxia reads its
+/// `Store` from the environment; this plugin passes its objects explicitly, as every view
+/// here does.
+struct MusicPickerActions: View {
+    let picker: MusicSongPicker
+    /// The list's songs in its order.
+    let tracks: [PlaylistTrack]
+    let viewModel: AlohaViewModel
+    let player: PlayerViewModel
+    let downloadsStore: DownloadsStore
+
+    var body: some View {
+        let picked = picker.picked(tracks)
+        let none = picked.isEmpty
+        Group {
+            MusicPlaylistMenu(tracks: picked, viewModel: viewModel, done: { picker.end() })
+                .disabled(none)
+            Button { player.enqueue(tracks: picked); picker.end() } label: {
+                Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
+            }
+            .disabled(none)
+            // In a playlist the bar has Move and Remove too, so Like waits in More: five fit
+            // across a phone. This page is the downloads context, so Like is a top-level action
+            // (Yingxia `:107-108`).
+            like(picked)
+            remove(picked)
+            Menu {
+                Button { player.playNext(tracks: picked); picker.end() } label: {
+                    Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+                // (Yingxia `:120`) The download items are skipped for the downloads context:
+                // these songs are already saved.
+            } label: {
+                Label(L.string("player.more"), systemImage: "ellipsis.circle")
+            }
+            .disabled(none)
+        }
+    }
+
+    /// Like for the picked songs, or Unlike when every one of them is liked already
+    /// (Yingxia `:124-135`).
+    private func like(_ picked: [PlaylistTrack]) -> some View {
+        let allLiked = !picked.isEmpty && picked.allSatisfy { viewModel.isLikedSync(track: $0) }
+        return Button {
+            Task {
+                if allLiked {
+                    for track in picked { await viewModel.toggleLike(track: track) }
+                } else {
+                    // Yingxia likes every picked song; a toggle would unlike the ones already
+                    // liked, so only the unliked ones are toggled.
+                    for track in picked where !viewModel.isLikedSync(track: track) {
+                        await viewModel.toggleLike(track: track)
+                    }
+                }
+                picker.end()
+            }
+        } label: {
+            Label(L.string(allLiked ? "favorites.unlike" : "favorites.like"), systemImage: allLiked ? "heart.slash" : "heart")
+        }
+        .disabled(picked.isEmpty)
+    }
+
+    /// Delete the picked saved copies (Yingxia `:138-146`, downloads case): a menu asks once
+    /// more — deleting saved copies can't be undone. Not a dialog: one on a pushed page hangs
+    /// tvOS 27 (Yingxia `:140-141`). The same path as the row menu's remove: stop the
+    /// transfer, then delete the file.
+    private func remove(_ picked: [PlaylistTrack]) -> some View {
+        Menu {
+            Button(role: .destructive) {
+                let ids = picked.map(\.videoId)
+                player.downloadQueue?.remove(ids)
+                for id in ids {
+                    if let saved = downloadsStore.tracks.first(where: { $0.id == id }) {
+                        try? downloadsStore.delete(saved)
+                    }
+                }
+                picker.end()
+            } label: {
+                Label(picked.count == 1 ? L.string("picker.deleteSong") : String(format: L.string("picker.deleteSongs"), picked.count), systemImage: "trash")
+            }
+        } label: { Label(L.string("home.delete"), systemImage: "trash") }
+        .disabled(picked.isEmpty)
+    }
+}
+
+/// The bar a list shows in edit mode: how many are picked, Select All, Done, and the actions.
+/// Along the bottom on iPhone and iPad — Yingxia `MusicPickerBar`
+/// (`App/MusicSongPicker.swift:150-213`, HEAD 1e1ac37), iOS branch only: the tvOS branch (bar
+/// at the head of the list) and the macOS branch (bar at the top) are not ported — this plugin
+/// builds for iOS only. 16pt horizontal padding is `Layout.gutter` on iOS (Yingxia
+/// `GlassKit.swift:627`); 560pt is Yingxia's cap.
+struct MusicPickerBar: View {
+    let picker: MusicSongPicker
+    let tracks: [PlaylistTrack]
+    let viewModel: AlohaViewModel
+    let player: PlayerViewModel
+    let downloadsStore: DownloadsStore
+
+    var body: some View {
+        let count = picker.picked(tracks).count
+        let all = count == Set(tracks.map(\.id)).count && count > 0
+        VStack(spacing: 6) {
+            HStack(spacing: 12) {
+                Button { all ? picker.selectAll([]) : picker.selectAll(tracks) } label: { Text(L.string(all ? "picker.deselectAll" : "picker.selectAll")) }
+                    .buttonStyle(.plain)
+                Spacer(minLength: 8)
+                Text(String(format: L.string("picker.selected"), count)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1)
+                Spacer(minLength: 8)
+                Button { withAnimation(.smooth(duration: 0.2)) { picker.end() } } label: { Text(L.string("videoplayer.done")).fontWeight(.semibold) }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("music.select.done")
+            }
+            .font(.subheadline)
+            .frame(height: 30)
+            HStack(spacing: 0) {
+                MusicPickerActions(picker: picker, tracks: tracks, viewModel: viewModel, player: player, downloadsStore: downloadsStore)
+                    .labelStyle(MusicPickerLabelStyle())
+                    .buttonStyle(.plain)
+                    .menuStyle(.button)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .frame(maxWidth: 560)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+/// An action in the bar: its symbol over a short name, each taking an equal share of the width —
+/// Yingxia `MusicPickerLabelStyle` (`App/MusicSongPicker.swift:217-231`, HEAD 1e1ac37), iOS only.
+private struct MusicPickerLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 3) {
+            configuration.icon.font(.system(size: 17, weight: .medium)).frame(height: 22)
+            configuration.title.font(.caption2).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.85)
+                .frame(maxHeight: .infinity, alignment: .top)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .fixedSize(horizontal: false, vertical: true)
+        .contentShape(.rect)
+    }
+}
+
+extension View {
+    /// The edit mode's bar, while `picker` is active: pinned to the bottom of the page on iPhone
+    /// and iPad — Yingxia `.musicPickerBar` (`App/MusicSongPicker.swift:234-268`, HEAD 1e1ac37),
+    /// iOS branch only (the macOS top-bar and tvOS no-op branches are not ported — this plugin
+    /// builds for iOS only). `viewModel`/`player`/`downloadsStore` are passed in: Yingxia reads
+    /// its `Store` from the environment; this plugin passes its objects explicitly.
+    @ViewBuilder func musicPickerBar(_ picker: MusicSongPicker, tracks: [PlaylistTrack], viewModel: AlohaViewModel, player: PlayerViewModel, downloadsStore: DownloadsStore) -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            if picker.active { MusicPickerBar(picker: picker, tracks: tracks, viewModel: viewModel, player: player, downloadsStore: downloadsStore) }
+        }
+        .onChange(of: tracks.map(\.id)) { picker.keep(tracks) }
     }
 }
 

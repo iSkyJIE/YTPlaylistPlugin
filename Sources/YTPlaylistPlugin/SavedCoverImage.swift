@@ -21,6 +21,11 @@ struct SavedCoverImage<Content: View, Placeholder: View>: View {
     let content: (Image) -> Content
     let placeholder: () -> Placeholder
     @State private var localImage: UIImage?
+    /// The remote cover when it is one of the listener's own
+    /// (`yingxia-music://`, 1.0.93 — see `CachedCoverImage`):
+    /// `AsyncImage` cannot fetch that scheme, so it is loaded
+    /// through `MusicOwnArtwork.data(for:)` instead.
+    @State private var ownImage: UIImage?
 
     init(
         remote: URL?,
@@ -38,7 +43,9 @@ struct SavedCoverImage<Content: View, Placeholder: View>: View {
         Group {
             if let localImage {
                 content(Image(uiImage: localImage))
-            } else if let remote {
+            } else if let ownImage {
+                content(Image(uiImage: ownImage))
+            } else if let remote, !MusicOwnArtwork.handles(remote) {
                 AsyncImage(url: remote, content: content, placeholder: placeholder)
             } else {
                 placeholder()
@@ -50,6 +57,14 @@ struct SavedCoverImage<Content: View, Placeholder: View>: View {
                   let data = try? Data(contentsOf: local),
                   let image = UIImage(data: data) else { return }
             localImage = image
+        }
+        .task(id: remote) {
+            ownImage = nil
+            guard let remote, MusicOwnArtwork.handles(remote),
+                  let data = await MusicOwnArtwork.data(for: remote),
+                  let image = UIImage(data: data),
+                  !Task.isCancelled else { return }
+            ownImage = image
         }
     }
 }

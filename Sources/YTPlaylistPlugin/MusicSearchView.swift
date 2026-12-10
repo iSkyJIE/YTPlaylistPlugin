@@ -159,6 +159,13 @@ struct MusicSearchView: View {
     /// — same view-model calls, same string keys — because the
     /// suggestion row that opens it lives on this view.
     @State private var showImportSheet = false
+    /// The Yingxia import page, opened from the widened import
+    /// suggestion (plan §5.1): a Yingxia-service playlist link
+    /// or a multi-line song list opens `MusicPlaylistImportView`
+    /// with the text as its initial text, while a YouTube/Spotify
+    /// video link still opens the own-import sheet above.
+    @State private var showImportPage = false
+    @State private var importInitialText = ""
     /// An Apple album pushed from an Apple song row (the song's
     /// own album, synthesized from its collection ID).
     @State private var appleAlbumDestination: AppleMusicMetadata?
@@ -460,10 +467,11 @@ struct MusicSearchView: View {
     /// a YouTube/Spotify playlist reference. Returns the link
     /// itself — the import sheet's field takes the link, not the
     /// surrounding words, because the local importer parses the
-    /// whole field. GAP: Yingxia also offers import for a pasted
-    /// multi-line list of songs ("A list of songs"); the local
-    /// importer takes playlist links only, so bare multi-line
-    /// text shows no suggestion.
+    /// whole field. This is Aloha's OWN import only: a
+    /// music.youtube.com link parses here too (the parser accepts
+    /// that host), but it is a YouTube Music link, so the
+    /// suggestion below sends it to the Yingxia import page
+    /// instead (plan §5.1).
     private func importSuggestionLink(in text: String) -> (link: String, source: PlaylistSource)? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -476,6 +484,31 @@ struct MusicSearchView: View {
             }
         }
         return nil
+    }
+
+    /// Whether the detected own-import link is a YouTube Music
+    /// link (`music.youtube.com`): Yingxia's YouTube Music reader
+    /// owns those (`MusicPlaylistReadersGlobal.swift:103-125`),
+    /// not the own importer — a YouTube *video* playlist link
+    /// keeps the own import, a YouTube Music link goes to the
+    /// new import page. The two suggestions never show for the
+    /// same text: the own one wins except for this host.
+    private func isYouTubeMusicLink(_ link: String) -> Bool {
+        link.lowercased().contains("music.youtube.com")
+    }
+
+    /// Whether the field holds something the Yingxia import page
+    /// reads (plan §5.1): a Yingxia-service playlist link
+    /// (`MusicPlaylistLinks.find`, `MusicPlaylistLinks.swift:56`)
+    /// or a multi-line song list
+    /// (`MusicPlaylistImportView.swift:558-587`: `link != nil ||
+    /// trimmed.contains("\n")`). Checked only after the own
+    /// import above has had its turn, so both suggestions never
+    /// show for the same text.
+    private func showsYingxiaImportSuggestion(in text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return MusicPlaylistLinks.find(in: trimmed) != nil || trimmed.contains("\n")
     }
 
     private func importServiceName(_ source: PlaylistSource) -> String {
@@ -713,6 +746,9 @@ struct MusicSearchView: View {
         .sheet(isPresented: $showImportSheet) {
             importSheet
         }
+        .navigationDestination(isPresented: $showImportPage) {
+            MusicPlaylistImportView(viewModel: viewModel, initialText: importInitialText)
+        }
     }
 
     /// The import paste sheet: this view's own copy of the home
@@ -777,9 +813,15 @@ struct MusicSearchView: View {
     /// playlist as the subtitle, a chevron — 6pt of row padding
     /// and 12pt below it before the next row. It sits first on the
     /// page, above the kind chips (`MusicView.swift:71`).
+    /// Widened (plan §5.1): a YouTube/Spotify video link still
+    /// opens Aloha's own import sheet, while a Yingxia-service
+    /// link or a multi-line song list opens the new import page
+    /// (`MusicImportSuggestion`). The two never show for the same
+    /// text: the own link wins, except a music.youtube.com link,
+    /// which is a YouTube Music link and goes to the new page.
     @ViewBuilder
     private var importSuggestionSection: some View {
-        if let link = importSuggestionLink(in: query) {
+        if let link = importSuggestionLink(in: query), !isYouTubeMusicLink(link.link) {
             Section {
                 Button {
                     viewModel.urlText = link.link
@@ -808,6 +850,17 @@ struct MusicSearchView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .accessibilityIdentifier("music.import.suggestion")
+            }
+        } else if showsYingxiaImportSuggestion(in: query) {
+            Section {
+                MusicImportSuggestion(text: query, viewModel: viewModel) { initial in
+                    importInitialText = initial
+                    showImportPage = true
+                }
+                .padding(.bottom, 10)
+                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
         }
     }
@@ -1613,20 +1666,40 @@ struct MusicTrackRow: View {
     /// songs keep their covers. With no saved file the cover is
     /// exactly today's remote `AsyncImage`.
     var localCoverURL: URL? = nil
+    /// The list's edit mode (1.0.93) — Yingxia `MusicTrackRow.picker`
+    /// (`App/MusicView.swift:565-567`, HEAD 1e1ac37): while it is on,
+    /// a tap picks the song instead of playing it. Only the cached
+    /// page passes one; other pages leave it nil and do not change.
+    var picker: MusicSongPicker? = nil
+    /// The list's songs, for what a picked row's long press does to
+    /// all the picked ones on Apple TV — Yingxia
+    /// `MusicTrackRow.pickable` (`App/MusicView.swift:568-569`, HEAD
+    /// 1e1ac37). Unused on iOS (Yingxia only reads it in its tvOS
+    /// context-menu branch); passed alongside `picker` for the
+    /// struct's shape.
+    var pickable: [PlaylistTrack] = []
     /// (1.0.45) Plain `let`: the player is `@Observable` now, so reads in `body` track without
     /// `@ObservedObject` (and the explicit `ObservedObject` wrapper in `init` is gone).
     private let player: PlayerViewModel
 
     init(track: PlaylistTrack, viewModel: AlohaViewModel, index: Int? = nil, showsFavoriteMark: Bool = true,
-         downloadedMark: Bool = false, localCoverURL: URL? = nil) {
+         downloadedMark: Bool = false, localCoverURL: URL? = nil,
+         picker: MusicSongPicker? = nil, pickable: [PlaylistTrack] = []) {
         self.track = track
         self.viewModel = viewModel
         self.index = index
         self.showsFavoriteMark = showsFavoriteMark
         self.downloadedMark = downloadedMark
         self.localCoverURL = localCoverURL
+        self.picker = picker
+        self.pickable = pickable
         self.player = viewModel.player
     }
+
+    /// Whether the list is in its edit mode (1.0.93) — Yingxia
+    /// `MusicTrackRow` (`App/MusicView.swift:578`): `let picking =
+    /// picker?.active == true`.
+    private var picking: Bool { picker?.active == true }
 
     private var isCurrent: Bool {
         player.currentTrack?.videoId == track.videoId
@@ -1690,117 +1763,158 @@ struct MusicTrackRow: View {
     /// official release 36053c0): HStack gap 14, 48pt art (or a number
     /// `.subheadline` monospacedDigit secondary in an art×0.6 column), VStack spacing 3, title
     /// `.headline` (theme accent when current), subtitle `.subheadline` secondary, tags as `Pill`s
-    /// after the spacer, activity mark 24×24, liked heart 13pt semibold rose before the duration
-    /// (only when liked, `MusicView.swift:508-512`), duration `.subheadline` monospaced with a hidden
-    /// "00:00" for a steady column. (1.0.59 reverts the tappable `MusicRowHeart` that 1.0.54 took
-    /// from the unreleased 44a7eac.) Row `.padding(.vertical, 6)` (10 when numbered). (1.0.43: the heart
+    /// after the spacer, activity mark 24×24, duration `.subheadline` monospaced with a hidden
+    /// "00:00" for a steady column. (1.0.93) The heart is the tappable `MusicRowHeart` after the
+    /// duration (17pt, hollow when unliked) — Yingxia HEAD `MusicTrackRow.body`
+    /// (`App/MusicView.swift:580-584`): an outer `HStack(spacing: 4)` of the row and the heart,
+    /// off while picking and off where the list draws its own heart (`showsFavoriteMark` false).
+    /// The 36053c0 row's inner 13pt filled heart (only when liked, `MusicView.swift:508-512`) is
+    /// gone on iOS in HEAD — only its tvOS branch keeps it — so this row has no inner heart
+    /// anymore. (1.0.59 had reverted the tappable heart that 1.0.54 took from the unreleased
+    /// 44a7eac; Jack's installed Yingxia has it, and he asked for it back 2026-12-10 05:14 HST.)
+    /// Row `.padding(.vertical, 6)` (10 when numbered). (1.0.43: the heart
     /// was 24pt, the tags were capped at two, and the liked page's heart sat inside the row instead of
     /// beside it.) (1.0.92: the download-state slot is `downloadedMark` — on for cached rows, whose
     /// records are always completed; the cover is `SavedCoverImage`, the saved file first when
     /// `localCoverURL` is set, else exactly the old remote `AsyncImage`.)
     var body: some View {
-        HStack(spacing: 14) {
-            if let index {
-                Text("\(index + 1)")
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 48 * 0.6, alignment: .trailing)
-            } else if let cover = track.coverURL {
-                // (1.0.92) The saved file first when there is one
-                // (`SavedCoverImage` is exactly `AsyncImage` when
-                // `local` is nil, so other pages do not change).
-                SavedCoverImage(remote: cover, local: localCoverURL) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Color.secondary.opacity(0.2)
+        HStack(spacing: 4) {
+            HStack(spacing: 14) {
+                // (1.0.93) The round check in front of the row in edit mode — Yingxia
+                // `MusicTrackRow.row` (`App/MusicView.swift:596`, HEAD 1e1ac37): `if picking {
+                // MusicPickMark(on: picker?.contains(track) == true) }`.
+                if picking {
+                    MusicPickMark(on: picker?.contains(track) == true, accent: player.themeAccent)
                 }
-                .frame(width: 48, height: 48)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-            } else {
-                Image(systemName: "music.note")
-                    .frame(width: 48, height: 48)
-                    .background(Color.secondary.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(track.title)
-                    .font(.headline)
-                    // Yingxia `MusicTrackRow`: the current track's
-                    // title takes the theme accent.
-                    .foregroundStyle(isCurrent ? player.themeAccent : .primary)
-                    .lineLimit(1)
-                if let subtitle = subtitleText {
-                    Text(subtitle)
-                        .font(.subheadline)
+                if let index {
+                    Text("\(index + 1)")
+                        .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .frame(width: 48 * 0.6, alignment: .trailing)
+                } else if let cover = track.coverURL {
+                    // (1.0.92) The saved file first when there is one
+                    // (`SavedCoverImage` is exactly `AsyncImage` when
+                    // `local` is nil, so other pages do not change).
+                    SavedCoverImage(remote: cover, local: localCoverURL) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.secondary.opacity(0.2)
+                    }
+                    .frame(width: 48, height: 48)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                } else {
+                    Image(systemName: "music.note")
+                        .frame(width: 48, height: 48)
+                        .background(Color.secondary.opacity(0.2))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
                 }
-            }
-            Spacer(minLength: 8)
-            // Yingxia `Pill` (`GlassKit.swift:994`): `.caption` semibold, secondary tint, padding
-            // 10/5, glass capsule tinted 0.15.
-            ForEach(versionTags, id: \.self) { tag in
-                Text(tag)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .glassSurface(.regular.tint(.secondary.opacity(0.15)), in: Capsule())
-            }
-            if isCurrent {
-                // Yingxia `MusicActivityMark` (`MusicPlayerViews.swift:45`): busy → ProgressView, failure →
-                // exclamationmark.circle in amber (`errorKey` is this player's failure), playing →
-                // waveform in the theme accent with the iterative variable-color effect, paused →
-                // speaker icon secondary; 24×24.
-                Group {
-                    if player.isResolving {
-                        ProgressView()
-                    } else if player.errorKey != nil {
-                        Image(systemName: "exclamationmark.circle")
-                            .foregroundStyle(viewModel.settingsStore.settings.themeAmber)
-                    } else if player.isPlaying {
-                        Image(systemName: "waveform")
-                            .foregroundStyle(player.themeAccent)
-                            .symbolEffect(.variableColor.iterative)
-                    } else {
-                        Image(systemName: "speaker.wave.2.fill")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(track.title)
+                        .font(.headline)
+                        // Yingxia `MusicTrackRow`: the current track's
+                        // title takes the theme accent.
+                        .foregroundStyle(isCurrent ? player.themeAccent : .primary)
+                        .lineLimit(1)
+                    if let subtitle = subtitleText {
+                        Text(subtitle)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
-                .frame(width: 24, height: 24)
-            }
-            // The download-state slot — Yingxia `MusicTrackRow`
-            // (`MusicView.swift:503-508`): a slot
-            // `DownloadState.size × 1.2` wide on every row with a
-            // library record. The cached pages pass `downloadedMark`
-            // for their saved rows (always completed); other pages
-            // leave it off, so their passed layout does not move.
-            if downloadedMark {
-                DownloadState(status: .completed, fraction: 1, accent: player.themeAccent)
-                    .frame(width: DownloadState.size * 1.2)
-            }
-            // The official release's row (`MusicView.swift:508-512`
-            // at 36053c0): the liked mark is a plain 13pt filled
-            // rose heart before the duration, only when liked.
-            // The tappable `MusicRowHeart` (17pt, after the
-            // duration, hollow when unliked) came with the
-            // unreleased 44a7eac and is reverted in 1.0.59.
-            if showsFavoriteMark, viewModel.isLikedSync(track: track) {
-                Image(systemName: "heart.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42))
-                    .accessibilityHidden(true)
-            }
-            if let duration = track.durationSeconds {
-                ZStack(alignment: .trailing) {
-                    Text("00:00").hidden()
-                    Text(formatTrackDuration(duration))
+                Spacer(minLength: 8)
+                // Yingxia `Pill` (`GlassKit.swift:994`): `.caption` semibold, secondary tint, padding
+                // 10/5, glass capsule tinted 0.15.
+                ForEach(versionTags, id: \.self) { tag in
+                    Text(tag)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .glassSurface(.regular.tint(.secondary.opacity(0.15)), in: Capsule())
                 }
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.secondary)
+                if isCurrent {
+                    // Yingxia `MusicActivityMark` (`MusicPlayerViews.swift:45`): busy → ProgressView, failure →
+                    // exclamationmark.circle in amber (`errorKey` is this player's failure), playing →
+                    // waveform in the theme accent with the iterative variable-color effect, paused →
+                    // speaker icon secondary; 24×24.
+                    Group {
+                        if player.isResolving {
+                            ProgressView()
+                        } else if player.errorKey != nil {
+                            Image(systemName: "exclamationmark.circle")
+                                .foregroundStyle(viewModel.settingsStore.settings.themeAmber)
+                        } else if player.isPlaying {
+                            Image(systemName: "waveform")
+                                .foregroundStyle(player.themeAccent)
+                                .symbolEffect(.variableColor.iterative)
+                        } else {
+                            Image(systemName: "speaker.wave.2.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(width: 24, height: 24)
+                }
+                // The download-state slot — Yingxia `MusicTrackRow`
+                // (`MusicView.swift:503-508`): a slot
+                // `DownloadState.size × 1.2` wide on every row with a
+                // library record. The cached pages pass `downloadedMark`
+                // for their saved rows (always completed); other pages
+                // leave it off, so their passed layout does not move.
+                if downloadedMark {
+                    DownloadState(status: .completed, fraction: 1, accent: player.themeAccent)
+                        .frame(width: DownloadState.size * 1.2)
+                }
+                if let duration = track.durationSeconds {
+                    ZStack(alignment: .trailing) {
+                        Text("00:00").hidden()
+                        Text(formatTrackDuration(duration))
+                    }
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                }
+            }
+            // (1.0.93) The heart at the row's end — Yingxia `MusicTrackRow.body`
+            // (`App/MusicView.swift:582`, HEAD 1e1ac37): `if showsFavoriteMark, !picking {
+            // MusicRowHeart(track: track) }`. It is in the shared row, so every list using
+            // this row gets it, as in Yingxia HEAD ("in charts, search results and every
+            // list", `MusicRowHeart` doc, `:671-672`); only the liked page passes
+            // `showsFavoriteMark: false` and keeps no heart.
+            if showsFavoriteMark, !picking {
+                MusicRowHeart(track: track, viewModel: viewModel)
             }
         }
         .padding(.vertical, index == nil ? 6 : 10)
+    }
+}
+
+/// The heart at a song row's end (#3182, #5108): likes the song where it is listed, without
+/// opening its menu. Quiet until liked, then rose — Yingxia `MusicRowHeart`
+/// (`App/MusicView.swift:673-709`, HEAD 1e1ac37), iOS values: 17pt, 36pt side, 44pt high.
+/// `viewModel` is passed in: Yingxia reads its `Store` from the environment; this plugin
+/// passes its view model explicitly. The rose is the same value the old inner liked mark
+/// used (`Color(red: 0.95, green: 0.38, blue: 0.42)`, Yingxia `Brand.rose`).
+struct MusicRowHeart: View {
+    let track: PlaylistTrack
+    let viewModel: AlohaViewModel
+    /// Whether a song not liked shows its outline; a Mac table shows it only under the pointer.
+    /// (Yingxia's default is `true`; this plugin is iOS-only, so it stays on.)
+    var revealed = true
+
+    var body: some View {
+        let on = viewModel.isLikedSync(track: track)
+        Button { Task { await viewModel.toggleLike(track: track) } } label: {
+            Image(systemName: on ? "heart.fill" : "heart")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(on ? AnyShapeStyle(Color(red: 0.95, green: 0.38, blue: 0.42)) : AnyShapeStyle(.tertiary))
+                .contentTransition(.symbolEffect(.replace))
+                .opacity(on || revealed ? 1 : 0)
+                .frame(width: 36, height: 44)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(L.string(on ? "favorites.unlike" : "favorites.like"))
+        .accessibilityLabel(L.string(on ? "favorites.unlike" : "favorites.like"))
     }
 }
 
