@@ -206,13 +206,13 @@ struct MusicLocalArtistView: View {
         let title = name.isEmpty ? L.string("own.unknownArtist") : name
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
+                let tracks = tracks ?? []
                 VStack(alignment: .leading, spacing: 14) {
                     Text(L.string("own.artist")).font(.caption.weight(.semibold)).foregroundStyle(viewModel.player.themeAccent)
                     Text(String(format: L.string("home.tracksCount"), tracks.count)).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
-                    MusicOwnPlayButtons(tracks: tracks ?? [], source: title, player: viewModel.player)
+                    MusicOwnPlayButtons(tracks: tracks, source: title, player: viewModel.player)
                 }
                 .padding(.bottom, 20)
-                let tracks = tracks ?? []
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                     MusicTrackRow(track: track, viewModel: viewModel)
                         .contentShape(Rectangle())
