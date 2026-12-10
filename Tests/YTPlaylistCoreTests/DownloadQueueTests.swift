@@ -23,6 +23,10 @@ final class DownloadQueueTests: XCTestCase {
     /// answers from a result table, or reports progress on demand.
     private actor FakeTransfer {
         var started: [String] = []
+        /// The byte count each started transfer saw — what the queue
+        /// seeded from disk (1.0.80 resume: a resumed transfer
+        /// starts at the part file's size).
+        var startedReceived: [(id: String, received: Int64)] = []
         var finished: [String] = []
         private var continuations: [String: CheckedContinuation<DownloadTransferResult, Error>] = [:]
         private var reports: [String: (Int64, Int64?) -> Void] = [:]
@@ -30,6 +34,7 @@ final class DownloadQueueTests: XCTestCase {
 
         func transfer(_ item: PendingDownload, report: @escaping (Int64, Int64?) -> Void) async throws -> DownloadTransferResult {
             started.append(item.id)
+            startedReceived.append((item.id, item.received))
             reports[item.id] = report
             if let result = results[item.id] { return try result.get() }
             // A cancelled transfer resumes with CancellationError
@@ -70,6 +75,7 @@ final class DownloadQueueTests: XCTestCase {
         }
 
         func startedIDs() -> [String] { started }
+        func startedReceived(for id: String) -> [Int64] { startedReceived.filter { $0.id == id }.map(\.received) }
         func finishedIDs() -> [String] { finished }
         func startedCount() -> Int { started.count }
     }
@@ -249,8 +255,9 @@ final class DownloadQueueTests: XCTestCase {
         // The cancelled transfers never fail their items.
         try? await Task.sleep(for: .milliseconds(100))
         XCTAssertTrue(queue.pending.allSatisfy { $0.status == .paused })
-        // Resume re-queues all three from the start: the two free
-        // slots start at once, the third waits queued.
+        // Resume re-queues all three: the two free slots start at
+        // once, the third waits queued. Nothing was on disk, so
+        // they start from byte 0.
         queue.resumeAll()
         XCTAssertEqual(queue.pending.first { $0.id == "a" }?.status, .downloading)
         XCTAssertEqual(queue.pending.first { $0.id == "b" }?.status, .downloading)
@@ -395,7 +402,7 @@ final class DownloadQueueTests: XCTestCase {
         XCTAssertTrue(queue.pending.isEmpty)
     }
 
-    func testPauseAllDeletesHLSFolder() async throws {
+    func testPauseAllKeepsHLSFolder() async throws {
         let directory = tempDirectory()
         let fake = FakeTransfer()
         let queue = makeQueue(directory: directory, fake: fake)
@@ -404,8 +411,112 @@ final class DownloadQueueTests: XCTestCase {
         await waitFor { await fake.startedCount() == 1 }
         queue.pauseAll()
         XCTAssertEqual(queue.pending.first?.status, .paused)
-        // Pause drops the partial download: the folder goes, so a
-        // resume restarts the song from byte 0 (the 1.0.76 rule).
-        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        // Pause keeps the partial download (1.0.80): the folder and
+        // its parts stay, so a resume fetches only what is missing.
+        // This replaces the 1.0.76 test that asserted the folder was
+        // deleted — that was the old restart behavior, removed here
+        // by design. Only cancelling (`remove`) deletes the folder.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: folder.appendingPathComponent("parts/00000.ts").path))
+        // Resume re-starts the transfer, which sees the folder's
+        // bytes as already down: "#EXTM3U\n" (8) + one segment (1).
+        // Both starts see 9: the folder existed before the first
+        // start too, so the first run already seeds from disk.
+        queue.resumeAll()
+        await waitFor { await fake.startedCount() == 2 }
+        let received = await fake.startedReceived(for: "a")
+        XCTAssertEqual(received, [9, 9])
+    }
+
+    // MARK: - 1.0.80 resume / renewal / background
+
+    // Pause keeps the partial file and resume continues from it;
+    // suspend/wake stop and restart running downloads without
+    // failing them; `onStart` fires when a download starts; the
+    // resolved address and the HLS playlist survive a relaunch.
+    // These pin the new contract (they call new queue APIs, so old
+    // code does not compile) — except `testPauseKeepsPartFile...`,
+    // which fails on the old code: pause deleted the part file.
+
+    func testPauseKeepsPartFileAndResumeContinuesFromIt() async throws {
+        let directory = tempDirectory()
+        let fake = FakeTransfer()
+        let queue = makeQueue(directory: directory, fake: fake)
+        queue.enqueue(track("a"))
+        await waitFor { await fake.startedCount() == 1 }
+        // A partial file left behind by the transfer: 100 bytes down.
+        let part = DownloadQueue.partURL(for: "a", in: directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(repeating: 0, count: 100).write(to: part)
+        queue.pauseAll()
+        XCTAssertEqual(queue.pending.first?.status, .paused)
+        // Pause keeps the partial file (1.0.80): on 1.0.76 it was
+        // deleted, so the resumed transfer started at byte 0.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: part.path))
+        queue.resumeAll()
+        await waitFor { await fake.startedCount() == 2 }
+        let received = await fake.startedReceived(for: "a")
+        XCTAssertEqual(received, [0, 100])
+    }
+
+    func testSuspendQueuesRunningAndWakeRestarts() async {
+        let fake = FakeTransfer()
+        let queue = makeQueue(directory: tempDirectory(), fake: fake)
+        queue.enqueue(track("a"))
+        await waitFor { await fake.startedCount() == 1 }
+        queue.suspend()
+        XCTAssertEqual(queue.pending.first?.status, .queued)
+        // The cancelled transfer never fails its item, and nothing
+        // restarts on its own: only `wake()` does.
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(queue.pending.first?.status, .queued)
+        let started = await fake.startedCount()
+        XCTAssertEqual(started, 1)
+        queue.wake()
+        await waitFor { await fake.startedCount() == 2 }
+    }
+
+    func testOnStartCalledWhenDownloadStarts() async {
+        let fake = FakeTransfer()
+        let queue = makeQueue(directory: tempDirectory(), fake: fake)
+        let counter = OnStartCounter()
+        queue.onStart = { counter.value += 1 }
+        queue.enqueue(track("a"))
+        await waitFor { await fake.startedCount() == 1 }
+        XCTAssertEqual(counter.value, 1)
+        // A second song starts its own run — `onStart` fires per start.
+        queue.enqueue(track("b"))
+        await waitFor { await fake.startedCount() == 2 }
+        XCTAssertEqual(counter.value, 2)
+    }
+
+    func testSourceAndHLSPlaylistPersistAcrossRelaunch() async {
+        let directory = tempDirectory()
+        let fake = FakeTransfer()
+        var queue: DownloadQueue? = makeQueue(directory: directory, fake: fake)
+        queue?.enqueue(track("a"))
+        await waitFor { await fake.startedCount() == 1 }
+        let ref = DownloadSourceRef(
+            url: "https://example.invalid/audio.m4a",
+            headers: ["Range": "bytes=0-"], isHLS: false)
+        queue?.setSource(ref, for: "a")
+        queue?.setHLSPlaylist("#EXTM3U\n#EXT-X-VERSION:3\n", for: "a")
+        // Pause first so the running transfer ends cleanly; the
+        // source and playlist stay on the paused item.
+        queue?.pauseAll()
+        queue = nil
+        let queue2 = makeQueue(directory: directory, fake: fake)
+        let reloaded = queue2.item(id: "a")
+        XCTAssertEqual(reloaded?.source, ref)
+        XCTAssertEqual(reloaded?.hlsPlaylist, "#EXTM3U\n#EXT-X-VERSION:3\n")
+        XCTAssertEqual(reloaded?.status, .paused)
     }
 }
+
+/// A plain box for `onStart` counts — the queue calls `onStart` on
+/// the main actor, and the test reads it there too.
+private final class OnStartCounter {
+    var value = 0
+}
+
