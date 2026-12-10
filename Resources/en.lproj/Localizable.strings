@@ -310,6 +310,10 @@
 "downloads.deleteAllConfirm" = "Delete all cached songs?";
 "downloads.progressOf" = "%@ of %@";
 "downloads.inQueue" = "In Queue";
+"downloads.playlists" = "Playlists";
+"downloads.albums" = "Albums";
+"downloads.removeFromCache" = "Remove from Cache";
+"downloads.songs" = "Songs";
 "player.openNowPlaying" = "Now Playing";
 "player.next" = "Next";
 "player.previous" = "Previous";
