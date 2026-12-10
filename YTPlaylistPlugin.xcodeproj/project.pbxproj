@@ -48,6 +48,7 @@
 		20000000000000000000007D /* ZipArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000007D /* ZipArchive.swift */; };
 		20000000000000000000007E /* MusicHomeSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000007E /* MusicHomeSections.swift */; };
 		20000000000000000000007F /* PlaybackStartWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000007F /* PlaybackStartWatch.swift */; };
+		200000000000000000000080 /* CoverImageCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000080 /* CoverImageCache.swift */; };
 		20000000000000000000000B /* AlohaPluginEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000B /* AlohaPluginEntry.swift */; };
 		20000000000000000000000C /* AlohaModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000C /* AlohaModule.swift */; };
 		20000000000000000000000D /* AlohaHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000D /* AlohaHomeView.swift */; };
@@ -83,14 +84,15 @@
 		200000000000000000000059 /* LiveScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000059 /* LiveScene.swift */; };
 		20000000000000000000005A /* TurntableStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000005A /* TurntableStage.swift */; };
 		20000000000000000000005B /* ColorThemes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000005B /* ColorThemes.swift */; };
+		20000000000000000000005C /* CachedCoverImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000005C /* CachedCoverImage.swift */; };
 		200000000000000000000020 /* GnoixPluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 300000000000000000000020 /* GnoixPluginKit.framework */; };
 		200000000000000000000021 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
-		200000000000000000000080 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000080 /* VinylBase.png */; };
-		200000000000000000000081 /* VinylArm.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000081 /* VinylArm.png */; };
-		200000000000000000000082 /* VinylOverlay.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000082 /* VinylOverlay.png */; };
-		200000000000000000000083 /* VinylSpindle.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000083 /* VinylSpindle.png */; };
-		200000000000000000000084 /* VinylNoise.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000084 /* VinylNoise.png */; };
-		200000000000000000000085 /* turntable.glb in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000085 /* turntable.glb */; };
+		2000000000000000000000C0 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 3000000000000000000000C0 /* VinylBase.png */; };
+		2000000000000000000000C1 /* VinylArm.png in Resources */ = {isa = PBXBuildFile; fileRef = 3000000000000000000000C1 /* VinylArm.png */; };
+		2000000000000000000000C2 /* VinylOverlay.png in Resources */ = {isa = PBXBuildFile; fileRef = 3000000000000000000000C2 /* VinylOverlay.png */; };
+		2000000000000000000000C3 /* VinylSpindle.png in Resources */ = {isa = PBXBuildFile; fileRef = 3000000000000000000000C3 /* VinylSpindle.png */; };
+		2000000000000000000000C4 /* VinylNoise.png in Resources */ = {isa = PBXBuildFile; fileRef = 3000000000000000000000C4 /* VinylNoise.png */; };
+		2000000000000000000000C5 /* turntable.glb in Resources */ = {isa = PBXBuildFile; fileRef = 3000000000000000000000C5 /* turntable.glb */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -136,6 +138,7 @@
 		30000000000000000000007D /* ZipArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZipArchive.swift; sourceTree = "<group>"; };
 		30000000000000000000007E /* MusicHomeSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicHomeSections.swift; sourceTree = "<group>"; };
 		30000000000000000000007F /* PlaybackStartWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackStartWatch.swift; sourceTree = "<group>"; };
+		300000000000000000000080 /* CoverImageCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverImageCache.swift; sourceTree = "<group>"; };
 		30000000000000000000000B /* AlohaPluginEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginEntry.swift; sourceTree = "<group>"; };
 		30000000000000000000000C /* AlohaModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaModule.swift; sourceTree = "<group>"; };
 		30000000000000000000000D /* AlohaHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaHomeView.swift; sourceTree = "<group>"; };
@@ -171,16 +174,17 @@
 		300000000000000000000059 /* LiveScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveScene.swift; sourceTree = "<group>"; };
 		30000000000000000000005A /* TurntableStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurntableStage.swift; sourceTree = "<group>"; };
 		30000000000000000000005B /* ColorThemes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorThemes.swift; sourceTree = "<group>"; };
+		30000000000000000000005C /* CachedCoverImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CachedCoverImage.swift; sourceTree = "<group>"; };
 		300000000000000000000022 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000023 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000020 /* GnoixPluginKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GnoixPluginKit.framework; path = "$(GNOIX_PATH)/GnoixPluginKit.framework"; sourceTree = SOURCE_ROOT; };
 		300000000000000000000024 /* GnoixPlugin-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "GnoixPlugin-Info.plist"; sourceTree = "<group>"; };
-		300000000000000000000080 /* VinylBase.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylBase.png; sourceTree = "<group>"; };
-		300000000000000000000081 /* VinylArm.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylArm.png; sourceTree = "<group>"; };
-		300000000000000000000082 /* VinylOverlay.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylOverlay.png; sourceTree = "<group>"; };
-		300000000000000000000083 /* VinylSpindle.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylSpindle.png; sourceTree = "<group>"; };
-		300000000000000000000084 /* VinylNoise.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylNoise.png; sourceTree = "<group>"; };
-		300000000000000000000085 /* turntable.glb */ = {isa = PBXFileReference; lastKnownFileType = file; path = turntable.glb; sourceTree = "<group>"; };
+		3000000000000000000000C0 /* VinylBase.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylBase.png; sourceTree = "<group>"; };
+		3000000000000000000000C1 /* VinylArm.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylArm.png; sourceTree = "<group>"; };
+		3000000000000000000000C2 /* VinylOverlay.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylOverlay.png; sourceTree = "<group>"; };
+		3000000000000000000000C3 /* VinylSpindle.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylSpindle.png; sourceTree = "<group>"; };
+		3000000000000000000000C4 /* VinylNoise.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylNoise.png; sourceTree = "<group>"; };
+		3000000000000000000000C5 /* turntable.glb */ = {isa = PBXFileReference; lastKnownFileType = file; path = turntable.glb; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -258,7 +262,8 @@
 				30000000000000000000007C /* HLSPlaylist.swift */,
 				30000000000000000000007D /* ZipArchive.swift */,
 				30000000000000000000007E /* MusicHomeSections.swift */,
-				30000000000000000000007F /* PlaybackStartWatch.swift */
+				30000000000000000000007F /* PlaybackStartWatch.swift */,
+				300000000000000000000080 /* CoverImageCache.swift */
 			);
 			path = YTPlaylistCore;
 			sourceTree = "<group>";
@@ -300,7 +305,8 @@
 				300000000000000000000058 /* GlassKit.swift */,
 				300000000000000000000059 /* LiveScene.swift */,
 				30000000000000000000005A /* TurntableStage.swift */,
-				30000000000000000000005B /* ColorThemes.swift */
+				30000000000000000000005B /* ColorThemes.swift */,
+				30000000000000000000005C /* CachedCoverImage.swift */
 			);
 			path = YTPlaylistPlugin;
 			sourceTree = "<group>";
@@ -309,12 +315,12 @@
 			isa = PBXGroup;
 			children = (
 				300000000000000000000021 /* Localizable.strings */,
-				300000000000000000000080 /* VinylBase.png */,
-				300000000000000000000081 /* VinylArm.png */,
-				300000000000000000000082 /* VinylOverlay.png */,
-				300000000000000000000083 /* VinylSpindle.png */,
-				300000000000000000000084 /* VinylNoise.png */,
-				300000000000000000000085 /* turntable.glb */,
+				3000000000000000000000C0 /* VinylBase.png */,
+				3000000000000000000000C1 /* VinylArm.png */,
+				3000000000000000000000C2 /* VinylOverlay.png */,
+				3000000000000000000000C3 /* VinylSpindle.png */,
+				3000000000000000000000C4 /* VinylNoise.png */,
+				3000000000000000000000C5 /* turntable.glb */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -394,12 +400,12 @@
 			buildActionMask = 2147483647;
 			files = (
 				200000000000000000000021 /* Localizable.strings in Resources */,
-				200000000000000000000080 /* VinylBase.png in Resources */,
-				200000000000000000000081 /* VinylArm.png in Resources */,
-				200000000000000000000082 /* VinylOverlay.png in Resources */,
-				200000000000000000000083 /* VinylSpindle.png in Resources */,
-				200000000000000000000084 /* VinylNoise.png in Resources */,
-				200000000000000000000085 /* turntable.glb in Resources */,
+				2000000000000000000000C0 /* VinylBase.png in Resources */,
+				2000000000000000000000C1 /* VinylArm.png in Resources */,
+				2000000000000000000000C2 /* VinylOverlay.png in Resources */,
+				2000000000000000000000C3 /* VinylSpindle.png in Resources */,
+				2000000000000000000000C4 /* VinylNoise.png in Resources */,
+				2000000000000000000000C5 /* turntable.glb in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -451,6 +457,7 @@
 				20000000000000000000007D /* ZipArchive.swift in Sources */,
 				20000000000000000000007E /* MusicHomeSections.swift in Sources */,
 				20000000000000000000007F /* PlaybackStartWatch.swift in Sources */,
+				200000000000000000000080 /* CoverImageCache.swift in Sources */,
 				20000000000000000000000B /* AlohaPluginEntry.swift in Sources */,
 				20000000000000000000000C /* AlohaModule.swift in Sources */,
 				20000000000000000000000D /* AlohaHomeView.swift in Sources */,
@@ -485,7 +492,8 @@
 				200000000000000000000058 /* GlassKit.swift in Sources */,
 				200000000000000000000059 /* LiveScene.swift in Sources */,
 				20000000000000000000005A /* TurntableStage.swift in Sources */,
-				20000000000000000000005B /* ColorThemes.swift in Sources */
+				20000000000000000000005B /* ColorThemes.swift in Sources */,
+				20000000000000000000005C /* CachedCoverImage.swift in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
