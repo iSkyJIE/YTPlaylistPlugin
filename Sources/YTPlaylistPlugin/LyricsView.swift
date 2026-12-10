@@ -58,6 +58,13 @@ final class LyricsStore: ObservableObject {
     /// Set by PlayerViewModel, which owns both stores.
     var settingsStore: PluginSettingsStore?
 
+    /// The lyric saved with a cached song, if it has one — set by
+    /// PlayerViewModel from the downloads store (1.0.81). The
+    /// loader below still runs, so a mirrored lyric or a fresh
+    /// online TTML lyric wins over the saved one; offline the
+    /// loader returns nil and the saved lyric stays.
+    var savedLyrics: ((PlaylistTrack) -> Lyrics?)?
+
     private let mirror: LyricsMirrorStore
     private let session: URLSession
     private var loadedTrackKey: String?
@@ -85,6 +92,15 @@ final class LyricsStore: ObservableObject {
         return LyricsLoader(mirror: mirror, session: session, ttml: ttml)
     }
 
+    /// Fetch the lyric for a track without touching the loaded
+    /// state (1.0.81): the download finisher saves it beside the
+    /// song. Same loader as playback (mirror, then TTML, then
+    /// the catalog IDs, then keyword search), but the panel
+    /// keeps whatever it is showing.
+    func fetchLyrics(for track: PlaylistTrack) async -> Lyrics? {
+        await loader().load(track: track)
+    }
+
     /// Load the lyric for a track (no-op when it is already the
     /// loaded one). Mirrored lyrics win over online ones; a track
     /// with no lyric anywhere ends with `lyrics == nil`. The
@@ -98,9 +114,23 @@ final class LyricsStore: ObservableObject {
         timeOffset = key.map { Self.savedTimeOffset(for: $0) } ?? 0
         lyrics = nil
         guard let track else { return }
-        isLoading = true
-        defer { isLoading = false }
-        lyrics = await loader().load(track: track)
+        // (1.0.81) A cached song's own lyric shows at once —
+        // Yingxia `loadLyrics`
+        // (`App/MusicPlaybackSession.swift:1126-1148`): the saved
+        // lyric is the baseline in the race with online TTML,
+        // which wins when it arrives. The loader still runs below
+        // (a mirrored lyric wins over the saved one, and a fresh
+        // online lyric replaces it); offline it returns nil and
+        // the saved lyric stays on screen.
+        if let saved = savedLyrics?(track) {
+            lyrics = saved
+        } else {
+            isLoading = true
+        }
+        if let loaded = await loader().load(track: track), loaded != lyrics {
+            lyrics = loaded
+        }
+        isLoading = false
     }
 
     /// Forget the loaded track (after a mirror save / delete, so

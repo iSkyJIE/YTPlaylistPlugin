@@ -1823,7 +1823,7 @@ final class TurntableStageDirector: ObservableObject {
         inputs.bottom = bottom / size.height
         stage.inputs = inputs
         focused = stage.focused
-        loadCovers(around: [focused, player.queue?.currentIndex ?? 0])
+        loadCovers(around: [focused, player.queue?.currentIndex ?? 0], player: player)
     }
 
     /// Covers for the sleeves near the front and near the song playing, each once; those far
@@ -1834,7 +1834,7 @@ final class TurntableStageDirector: ObservableObject {
     /// same 400px Yingxia used on a phone. No upscaling is attempted (gap G1, minor: the
     /// listing thumbnails are already ~336px, so the stage's 512px label print gets a
     /// near-native image; nothing is invented to replace the upscaler).
-    private func loadCovers(around places: [Int]) {
+    private func loadCovers(around places: [Int], player: PlayerViewModel) {
         guard let stage else { return }
         for id in requested {
             guard let index = Int(id.prefix { $0 != ":" }), !places.contains(where: { abs($0 - index) <= 12 }) else { continue }
@@ -1846,7 +1846,11 @@ final class TurntableStageDirector: ObservableObject {
             for index in max(0, place - 8)...max(0, min(tracks.count - 1, place + 8)) where tracks.indices.contains(index) {
                 let track = tracks[index]
                 let id = Self.id(index, track)
-                guard let url = track.coverURL, !requested.contains(id) else { continue }
+                // (1.0.81) A cached song's own cover file first —
+                // Yingxia `PosterLoader`
+                // (`App/GlassKit.swift:1471`); `coverImage` reads
+                // with URLSession, which also reads a file URL.
+                guard let url = player.coverURL(for: track), !requested.contains(id) else { continue }
                 requested.insert(id)
                 Task {
                     if let image = await Self.coverImage(url: url, pixels: pixels),
