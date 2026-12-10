@@ -6,11 +6,8 @@ import Foundation
 // detail page fetches its tracks when opened. Adapted from Yingxia's
 // collection model and ranking — the same shapes (kind / platform /
 // collectionID / title / subtitle / artwork / trackCount / year) and
-// the same ranking idea (exact title first, then artist match, then
-// title containment), rewritten against this plugin's PlaylistTrack
-// and SourcedSearch.normalize (the full MusicMatching pinyin/tags
-// machinery is not in this plugin; see the Phase 3 record in
-// docs/YINGXIA-FULL-PORT-PLAN.md).
+// Yingxia's exact ranking (`MusicCollections.rank`, HEAD 1e1ac37),
+// against this plugin's PlaylistTrack and `MusicMatching` fold.
 
 /// An album or a playlist in one catalog. Its tracks are fetched
 /// when the detail page opens.
@@ -108,21 +105,25 @@ public enum MusicCollections {
     public static let trackLimit = 500
 
     /// Best first: the title the query names, then an album whose
-    /// artist is the whole query, then titles holding the query,
-    /// then a subtitle (artist/creator) the query mentions; ties
-    /// keep catalog order. Simplified from Yingxia's rank (which
-    /// also weighs pinyin and full-artist-name matching).
+    /// title AND artist the query names, then an artist who is the
+    /// whole query (by name, or by pinyin typed in Latin letters:
+    /// "xufei" is 许飞), then titles holding the query, then a
+    /// subtitle (artist/creator) the query mentions; ties keep
+    /// catalog order. An artist's own albums come before someone
+    /// else's titled "… ft. Xufei Gao" (Yingxia `MusicCollections.rank`,
+    /// `Sources/TVCore/MusicCollections.swift:62-84`, HEAD 1e1ac37).
     public static func rank(_ collections: [MusicCollection], query: String) -> [MusicCollection] {
-        let core = SourcedSearch.normalize(query)
+        let core = MusicMatching.coreQuery(query)
         let scores: [Int] = collections.map { collection in
-            let title = SourcedSearch.normalize(collection.title)
-            let owner = SourcedSearch.normalize(collection.subtitle ?? "")
-            if title == core { return 100 }
-            if !title.isEmpty && !owner.isEmpty && core.contains(title) && core.contains(owner) { return 90 }
-            if !owner.isEmpty && owner == core { return 70 }
-            if !title.isEmpty && (core.contains(title) || title.contains(core)) { return 60 }
-            if !owner.isEmpty && (core.contains(owner) || owner.contains(core)) { return 40 }
-            return 0
+            let title = MusicMatching.foldedAlphanumerics(collection.title)
+            let owner = MusicMatching.foldedAlphanumerics(collection.subtitle ?? "")
+            var score = 0
+            if title == core { score = 100 }
+            else if !title.isEmpty && core.contains(title) && !owner.isEmpty && core.contains(owner) { score = 110 }
+            else if !core.isEmpty && MusicMatching.names(core, artist: collection.subtitle ?? "", whole: true) { score = 70 }
+            else if !title.isEmpty && (core.contains(title) || title.contains(core)) { score = 60 }
+            else if MusicMatching.mentions(core, artist: collection.subtitle ?? "") { score = 40 }
+            return score
         }
         let order = collections.indices.sorted { a, b in
             scores[a] == scores[b] ? a < b : scores[a] > scores[b]
@@ -149,8 +150,25 @@ public enum MusicAlbumLookup {
     }
 
     /// The album from an ID the song carries, without a request.
+    /// (Yingxia `MusicAlbumLookup.known`, `Sources/TVCore/MusicCollections.swift:93-100`,
+    /// HEAD 1e1ac37.) A song of the listener's own server or folder opens its album there,
+    /// never a catalog's — so the own-library branch comes first, before the catalog guard
+    /// (`!track.isOwn`): an own song's album IDs are server/local IDs, and the catalog branch
+    /// below would never match them. The own branch is deliberately NOT guarded by `canLook`:
+    /// Aloha's `canLook` means "a catalog song" (a source is set, not YouTube/Spotify), while
+    /// an own song carries no `source` at all — it is identified by its server/local catalog
+    /// IDs. Yingxia's `canLook` is the opposite test (`source == nil`, where `source` is a
+    /// TV episode), so it passes for own songs; requiring Aloha's `canLook` here made this
+    /// branch dead — own tracks never satisfied it.
     public static func known(_ track: PlaylistTrack) -> MusicCollection? {
-        guard canLook(track), let title = track.album, let ids = track.albumIDs,
+        if let title = track.album, !title.isEmpty,
+           let platform = [MusicPlatform.server, .local].first(where: { track.albumIDs?[$0] != nil }),
+           let id = track.albumIDs?[platform] {
+            return MusicCollection(
+                kind: .album, platform: platform, collectionID: id, title: title,
+                subtitle: track.artist, artworkURLString: track.coverURLString)
+        }
+        guard canLook(track), !track.isOwn, let title = track.album, let ids = track.albumIDs,
               let platform = platforms.first(where: { ids[$0] != nil }),
               let id = ids[platform] else { return nil }
         return MusicCollection(
@@ -175,7 +193,10 @@ public enum MusicAlbumLookup {
     /// track's stray album IDs open nothing).
     public static func find(_ track: PlaylistTrack, in sources: [any MusicCollectionSource]) async -> MusicCollection? {
         if let known = known(track) { return known }
-        guard let title = track.album, !title.isEmpty else { return nil }
+        // (1.0.99, G14) Yingxia `find` (`MusicCollections.swift:105`) also guards `!track.isOwn`:
+        // an own song with no album ID has no catalog album to find — its album lives on its own
+        // server or in its own folder, and a catalog name search would open someone else's album.
+        guard !track.isOwn, let title = track.album, !title.isEmpty else { return nil }
         let query = ([title] + [track.artist].compactMap { $0 }).joined(separator: " ")
         for platform in platforms {
             guard let source = sources.first(where: { $0.platform == platform }),

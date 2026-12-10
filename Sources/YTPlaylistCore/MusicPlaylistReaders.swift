@@ -535,7 +535,8 @@ extension MusicPlaylistReader {
                 Self.nested(data, "props", "pageProps", "state", "data", "entity")),
             let name = Self.asString(entity["name"]) ?? Self.asString(entity["title"])
         else { return nil }
-        let songs: [MusicImportSong] = Self.asDictArray(entity["trackList"]).compactMap { item in
+        let rawTracks = Self.asDictArray(entity["trackList"])
+        let songs: [MusicImportSong] = rawTracks.compactMap { item in
             guard let title = Self.asString(item["title"]), !title.isEmpty else { return nil }
             let artists = (Self.asString(item["subtitle"]) ?? "").components(separatedBy: ", ").map
             { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -547,10 +548,13 @@ extension MusicPlaylistReader {
             Self.asString($0["url"])
         })
         // The page never says how long the playlist is: a full page of songs may be only the start.
+        // Judged by the raw list, not the songs kept: title-less tracks (unavailable, local files)
+        // are dropped above, and a full page short of them read as a whole 97-song playlist,
+        // notice and all (Yingxia `spotifyEmbed`, `MusicPlaylistReadersGlobal.swift:100`, HEAD 1e1ac37, #5799).
         return MusicImportedPlaylist(
             service: .spotify, name: name, cover: cover.flatMap(URL.init(string:)),
             owner: Self.asString(entity["subtitle"]), songs: songs,
-            total: songs.count >= spotifyEmbedLimit ? nil : songs.count)
+            total: rawTracks.count >= spotifyEmbedLimit ? nil : songs.count)
     }
 }
 

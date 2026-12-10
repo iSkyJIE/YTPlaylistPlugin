@@ -160,6 +160,19 @@ public struct PlaylistTrack: Identifiable, Hashable, Codable, Sendable {
         return artist
     }
 
+    /// The version kinds the title names (G7, Yingxia
+    /// `MusicTrack.tags`, `Sources/TVCore/MusicModels.swift:56,81`,
+    /// HEAD 1e1ac37): live, remix, cover, … — what the import
+    /// choice view's pills show, so the reader can tell the live
+    /// cut from the studio one before choosing. Yingxia's is a
+    /// `Set` of tag structs carrying `.name`; Aloha's kinds are
+    /// the same seven plus `alternate`, already in display order,
+    /// and the localized names come from the plugin's
+    /// `MusicTrackRow.versionTagLabels`.
+    public var tags: [MusicVersionTagKind] {
+        MusicVersionTag.displayKinds(in: title)
+    }
+
     /// Effective source (`.youtube` unless the track says otherwise).
     public var effectiveSource: PlaylistSource { source ?? .youtube }
 
