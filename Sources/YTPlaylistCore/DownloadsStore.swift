@@ -22,9 +22,11 @@ import Combine
 //
 // One downloaded track is one audio file plus one entry in the
 // `downloads.json` index in the same directory. The index is the
-// source of titles/artists/dates; files on disk without an index
-// entry are still listed (title = file name, artist empty) so a
-// hand-placed or orphaned file is not silently hidden. A missing
+// source of titles/artists/dates — Yingxia `load()`
+// (`Sources/TVCore/MusicDownloads.swift:341-372`) reads the
+// index only, and files on disk without an index entry are
+// ignored (1.0.90: the old orphan listing — title = file name,
+// artist empty — had no Yingxia source and is gone). A missing
 // file drops its index entry on `refresh()`.
 
 /// One saved audio file.
@@ -54,6 +56,17 @@ public struct DownloadedTrack: Identifiable, Codable, Equatable, Sendable {
     public var size: Int64
     public var date: Date
     public var duration: Double?
+    /// What the download resolved as — Yingxia
+    /// `MusicDownload.candidate`
+    /// (`Sources/TVCore/MusicDownloads.swift:15`): the winning
+    /// route's platform, song id and provider, recorded at
+    /// download time (`resolve`, `:247`). Nil for entries saved
+    /// before 1.0.90, which record no candidate.
+    public var candidate: DownloadCandidate?
+    /// What the downloaded bytes are — Yingxia
+    /// `MusicDownload.probe` (`:18`), recorded at download time
+    /// with the candidate. Nil for entries saved before 1.0.90.
+    public var probe: DownloadProbe?
 
     public init(
         id: String,
@@ -65,7 +78,9 @@ public struct DownloadedTrack: Identifiable, Codable, Equatable, Sendable {
         duration: Double? = nil,
         album: String? = nil,
         coverURLString: String? = nil,
-        media: String? = nil
+        media: String? = nil,
+        candidate: DownloadCandidate? = nil,
+        probe: DownloadProbe? = nil
     ) {
         self.id = id
         self.title = title
@@ -77,6 +92,8 @@ public struct DownloadedTrack: Identifiable, Codable, Equatable, Sendable {
         self.size = size
         self.date = date
         self.duration = duration
+        self.candidate = candidate
+        self.probe = probe
     }
 
     /// The cover URL, when the listing carried one — same shape
@@ -93,6 +110,76 @@ public struct DownloadedTrack: Identifiable, Codable, Equatable, Sendable {
     public var displayArtist: String? {
         artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : artist
     }
+}
+
+/// What a download resolved as — Yingxia `MusicCandidate`
+/// (`Sources/TVCore/MusicModels.swift:192-202`, 36053c0): the
+/// platform the winning route resolved on, its song id, and
+/// the provider that answered. Recorded at download time
+/// (`MusicDownloads.resolve`, `MusicDownloads.swift:247`) and
+/// checked at playback (`localSelection`, `:299-306`).
+/// `platform` is nil for a YouTube/Spotify direct download:
+/// Yingxia's candidate always carries a platform, but
+/// `MusicPlatform` has no youtube case (qq/netease/migu/kuwo/
+/// ext only), so the direct branch records no platform — the
+/// provider string (`"youtube"`) names it instead. The
+/// provider is the route's id (`MusicRoutes.Route.provider`),
+/// the same string the subscription order and the Channels
+/// sheet use.
+public struct DownloadCandidate: Codable, Equatable, Hashable, Sendable {
+    public var platform: MusicPlatform?
+    public var songID: String
+    public var provider: String
+
+    public init(platform: MusicPlatform?, songID: String, provider: String) {
+        self.platform = platform
+        self.songID = songID
+        self.provider = provider
+    }
+}
+
+/// What probing the downloaded bytes established — Yingxia
+/// `MusicProbeResult` (`Sources/TVCore/MusicModels.swift:154-169`,
+/// 36053c0): the format, the byte length and when it was
+/// probed. Aloha's probe carries only what its head sniff can
+/// place: the container (`MusicProber.sniff`), or nil when the
+/// head matched no known container, and whether the media is
+/// an HLS playlist (a playlist head has no audio container to
+/// sniff). What it does NOT carry is the gap, stated plainly:
+/// Yingxia's probe also has a codec-level format (sample rate,
+/// bit depth, bitrate, lossless flag), a duration, a
+/// completeness verdict and the evidence (header vs decoder),
+/// from its deep AVFoundation inspector
+/// (`MusicResolution.swift:8-80`) — Aloha has no such
+/// inspector, so a recorded probe says "these bytes are this
+/// container" and nothing finer. The local-play check only
+/// needs that much: a probe is playable when it placed a
+/// container, or when the media is HLS.
+public struct DownloadProbe: Codable, Equatable, Hashable, Sendable {
+    /// The audio container the head sniff placed, nil when the
+    /// head matched no known container.
+    public var container: AudioContainer?
+    /// True for an HLS song: the media is a playlist, not a
+    /// file, so there is no container to sniff.
+    public var isHLS: Bool
+    /// Bytes in the whole file, when known (the finished
+    /// file's size; nil for HLS, whose size is a folder).
+    public var byteLength: Int64?
+    public var probedAt: Date
+
+    public init(container: AudioContainer?, isHLS: Bool, byteLength: Int64? = nil, probedAt: Date = Date()) {
+        self.container = container
+        self.isHLS = isHLS
+        self.byteLength = byteLength
+        self.probedAt = probedAt
+    }
+
+    /// Whether the recorded probe lets the song mount for
+    /// local play — Yingxia `localSelection`
+    /// (`MusicDownloads.swift:299-306`) requires a probe; a
+    /// probe that placed nothing (and is not HLS) is a dead
+    /// recording, not a playable one.
+    public var isPlayable: Bool { isHLS || container != nil }
 }
 
 /// The downloads index file (`downloads.json` in the directory).
@@ -129,7 +216,10 @@ public struct DownloadedCollection: Identifiable, Codable, Hashable, Sendable {
 /// plain stored list, so `swift build` / `swift test` still pass.
 /// Callers on Apple platforms should touch it from the main actor.
 public final class DownloadsStore {
-    /// Audio extensions recognised for orphan files on disk.
+    /// Audio extensions recognised when naming a file
+    /// (`fileName`): a URL extension outside this set is not
+    /// an audio extension. (1.0.90: the set no longer lists
+    /// orphan files on disk — see `refresh()`.)
     public static let audioExtensions: Set<String> = [
         "m4a", "mp3", "flac", "wav", "aac", "ogg", "opus", "aiff",
     ]
@@ -178,8 +268,10 @@ public final class DownloadsStore {
     }
 
     /// Re-read the directory: index entries whose file is gone are
-    /// dropped (and the index rewritten); audio files with no index
-    /// entry are listed as orphans. Newest first.
+    /// dropped (and the index rewritten); files on disk with no
+    /// index entry are ignored — Yingxia `load()`
+    /// (`Sources/TVCore/MusicDownloads.swift:341-372`) reads the
+    /// index only. Newest first.
     public func refresh() {
         let indexed = loadIndex().tracks
         let onDisk = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey])) ?? []
@@ -188,7 +280,7 @@ public final class DownloadsStore {
         for var entry in indexed where onDiskNames.contains(entry.fileName) {
             // (1.0.79) An HLS entry is a folder: the song is there
             // only when its playlist is — Yingxia `hasMedia`
-            // (`MusicDownloads.swift:635-641`) checks the media
+            // (`MusicDownloads.swift:336-339`) checks the media
             // file itself, not the folder. Its size is the whole
             // folder (playlist + parts).
             if let media = entry.media {
@@ -200,33 +292,11 @@ public final class DownloadsStore {
             }
             kept.append(entry)
         }
-        let keptNames = Set(kept.map { $0.fileName })
-        for url in onDisk where !keptNames.contains(url.lastPathComponent) {
-            // (1.0.79) A song folder is a directory, never an
-            // orphan audio file — an HLS folder's name has no audio
-            // extension anyway, but a track id ending in one (say
-            // `.mp3`) would otherwise list the whole folder as a
-            // file. Directories are skipped outright.
-            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey])
-            guard values?.isDirectory != true else { continue }
-            let ext = url.pathExtension.lowercased()
-            guard Self.audioExtensions.contains(ext), url.lastPathComponent != Self.indexFileName else { continue }
-            kept.append(DownloadedTrack(
-                id: url.deletingPathExtension().lastPathComponent,
-                title: url.deletingPathExtension().lastPathComponent,
-                artist: "",
-                fileName: url.lastPathComponent,
-                size: Int64(values?.fileSize ?? 0),
-                date: values?.contentModificationDate ?? Date(),
-                duration: nil
-            ))
-        }
         kept.sort { $0.date > $1.date }
-        let keptNamesOnly = Set(kept.map { $0.fileName })
-        if keptNamesOnly != Set(indexed.map { $0.fileName }) {
+        if kept.count != indexed.count {
             // An index entry lost its file: rewrite the index
-            // without it (orphans are listed, never indexed).
-            try? saveIndex(DownloadsIndex(tracks: kept.filter { indexed.map({ $0.fileName }).contains($0.fileName) }))
+            // without it.
+            try? saveIndex(DownloadsIndex(tracks: kept))
         }
         // (1.0.82) The storage card reads from here.
         storageUsage = DownloadStorageUsage.measure(downloadsDirectory: directory)
@@ -247,11 +317,18 @@ public final class DownloadsStore {
 
     /// Download `url`'s data and save it as this track's file.
     /// The file name is the sanitized track id plus `fileExtension`
-    /// when the caller knows it (the download response's MIME type,
-    /// 1.0.71), else the extension taken from the URL, or `.m4a`
-    /// when the URL has none or a non-audio one. The list is
-    /// refreshed before returning.
-    public func save(track: PlaylistTrack, from url: URL, fileExtension: String? = nil) async throws -> DownloadedTrack {
+    /// when the caller knows it (1.0.90: the content-sniffed
+    /// extension — `fileExtension(url:mime:head:)`, Yingxia
+    /// `Transfer.fileExtension`, `DownloadTransfer.swift:468-496`
+    /// — never the MIME alone), else the extension taken from the
+    /// URL, or `.m4a` when the URL has none or a non-audio one.
+    /// The download's recorded candidate+probe ride along when
+    /// the caller has them (Yingxia `resolve`,
+    /// `MusicDownloads.swift:247`): without them the song plays
+    /// from the network, never from its file (`localFileURL`).
+    /// The list is refreshed before returning.
+    public func save(track: PlaylistTrack, from url: URL, fileExtension: String? = nil,
+                     candidate: DownloadCandidate? = nil, probe: DownloadProbe? = nil) async throws -> DownloadedTrack {
         let data: Data
         if url.isFileURL {
             data = try Data(contentsOf: url)
@@ -272,7 +349,9 @@ public final class DownloadsStore {
             date: Date(),
             duration: track.durationSeconds,
             album: track.album,
-            coverURLString: track.coverURLString
+            coverURLString: track.coverURLString,
+            candidate: candidate,
+            probe: probe
         )
         var index = loadIndex()
         index.tracks.removeAll { $0.fileName == fileName || $0.id == saved.id }
@@ -284,14 +363,17 @@ public final class DownloadsStore {
 
     /// Adopt an HLS song's folder into the index (1.0.79): the
     /// transfer already wrote `index.m3u8` + `parts/…` into
-    /// `folder`, so this only records it — Yingxia `finish`
-    /// (`Sources/TVCore/MusicDownloads.swift:419-435`) sets `media`
-    /// to the playable path inside the folder and `size` to the
-    /// folder's allocated size. `fileName` is the folder name, so
+    /// `folder`, so this only records it — Yingxia `Transfer.finish`
+    /// (`Sources/TVCore/DownloadTransfer.swift:419-457`) returns
+    /// the playable path inside the folder (`"index.m3u8"` for
+    /// HLS) as `media`, and the library's size is the folder's
+    /// allocated size. `fileName` is the folder name, so
     /// `fileURL(for:)` + `media` reads the playlist back. The
-    /// folder is already on disk; nothing is copied. The list is
+    /// folder is already on disk; nothing is copied. The
+    /// candidate+probe ride along as in `save`. The list is
     /// refreshed before returning.
-    public func saveHLS(track: PlaylistTrack, folder: URL, media: String) throws -> DownloadedTrack {
+    public func saveHLS(track: PlaylistTrack, folder: URL, media: String,
+                        candidate: DownloadCandidate? = nil, probe: DownloadProbe? = nil) throws -> DownloadedTrack {
         let fileName = folder.lastPathComponent
         let saved = DownloadedTrack(
             id: track.videoId,
@@ -303,7 +385,9 @@ public final class DownloadsStore {
             duration: track.durationSeconds,
             album: track.album,
             coverURLString: track.coverURLString,
-            media: media
+            media: media,
+            candidate: candidate,
+            probe: probe
         )
         var index = loadIndex()
         index.tracks.removeAll { $0.fileName == fileName || $0.id == saved.id }
@@ -348,7 +432,7 @@ public final class DownloadsStore {
 
     /// The audio file for a downloaded track — Yingxia
     /// `MusicDownloadLibrary.file(for:)`
-    /// (`Sources/TVCore/MusicDownloads.swift:553-561`): `folder(id)`
+    /// (`Sources/TVCore/MusicDownloads.swift:292-297`): `folder(id)`
     /// + `media`, only when the item is completed and the file
     /// exists (the existence check lives in `localFileURL`). An
     /// HLS song's file is its playlist inside its folder; a
@@ -363,46 +447,26 @@ public final class DownloadsStore {
     /// — the player's local-play check. Yingxia
     /// `MusicDownloadLibrary.localSelection(for:)`
     /// (`Sources/TVCore/MusicDownloads.swift:299-306`): the item
-    /// must be completed and the file must exist; a missing file
-    /// plays from the network again (`forgetMissing`, :157-162).
-    /// Nil when the track was never saved, or its file is gone.
-    ///
-    /// (1.0.89) A saved single file is also probed before it is
-    /// mounted: a file whose content is playlist text / an error
-    /// page / empty is refused here (nil), so the player falls
-    /// through to the network instead of fake-playing a dead
-    /// file. Yingxia's `localSelection` never mounts a dead file
-    /// either — it requires the download's recorded `candidate`
-    /// AND `probe` (`:301`), recorded at resolve
-    /// (`MusicDownloads.swift:247`, inside `resolve` :241-249).
-    /// Only single files are probed: an HLS entry's media IS a
-    /// playlist by design. A file the probe cannot place
-    /// (`.unknown` binary) still mounts — the local branch's
-    /// watchdog / status KVO fails it loudly if it really is
-    /// dead.
+    /// must be completed, have media, and carry the candidate+probe
+    /// recorded at download time (`resolve`, `:247`), and the file
+    /// must exist. A missing file plays from the network again
+    /// (`forgetMissing`, `:157-162`).
+    /// Nil when the track was never saved, its file is gone, or
+    /// its record carries no playable probe — that last case is
+    /// the 1.0.90 redo: 1.0.89 probed the saved file's head at
+    /// playback time, an adaptation; the recorded probe is the
+    /// only check now. Entries saved before 1.0.90 record no
+    /// candidate+probe, so they play from the network until they
+    /// are downloaded again — the strict Yingxia behaviour, no
+    /// backfill is invented for them. A dead file stays listed
+    /// until the user deletes it or re-downloads over it.
     public func localFileURL(for track: PlaylistTrack) -> URL? {
-        guard let saved = tracks.first(where: { $0.id == track.videoId }) else { return nil }
+        guard let saved = tracks.first(where: { $0.id == track.videoId }),
+              saved.candidate != nil,
+              let probe = saved.probe, probe.isPlayable else { return nil }
         let url = fileURL(for: saved)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        if saved.media == nil, !Self.isPlayableSavedFile(at: url) { return nil }
         return url
-    }
-
-    /// Whether a saved single file may be mounted for local
-    /// playback (1.0.89): read the first 16 KB and classify the
-    /// content (`MusicProber.classifySavedFileHead`). Known audio
-    /// and unplaceable binary mount; playlist text, error pages
-    /// and empty files do not. A missing or unreadable file does
-    /// not mount either — the caller falls through to the
-    /// network, as for a missing file.
-    public static func isPlayableSavedFile(at url: URL) -> Bool {
-        guard let handle = FileHandle(forReadingAtPath: url.path) else { return false }
-        defer { try? handle.close() }
-        let head = (try? handle.read(upToCount: MusicProber.probeBytes)) ?? Data()
-        switch MusicProber.classifySavedFileHead(head) {
-        case .audio, .unknown: return true
-        case .playlist, .notMedia: return false
-        }
     }
 
     // MARK: - Lyrics and cover saved with the song (1.0.81)
@@ -414,7 +478,7 @@ public final class DownloadsStore {
     public static let lyricsFileName = "lyrics.json"
     /// The shared cover directory inside the downloads
     /// directory — Yingxia `MusicDownloadLibrary.artworkFile`
-    /// (`MusicDownloads.swift:333-336`) keeps covers under the
+    /// (`MusicDownloads.swift:317-320`) keeps covers under the
     /// library root's `Artwork` folder, not inside a song's
     /// folder, so songs of one album share one file.
     public static let artworkDirectoryName = "Artwork"
@@ -437,7 +501,7 @@ public final class DownloadsStore {
 
     /// The lyric saved with a song, if it had any — Yingxia
     /// `MusicDownloadLibrary.lyrics(for:)`
-    /// (`MusicDownloads.swift:325-328`): read `lyrics.json` from
+    /// (`MusicDownloads.swift:309-313`): read `lyrics.json` from
     /// the song's folder and decode it. A song cached before
     /// 1.0.81 has no file and reads nil — old caches are kept,
     /// never forced to re-download.
@@ -466,7 +530,7 @@ public final class DownloadsStore {
 
     /// Where a saved song's cover is kept, by its address —
     /// Yingxia `MusicDownloadLibrary.artworkFile`
-    /// (`MusicDownloads.swift:333-336`): the shared `Artwork`
+    /// (`MusicDownloads.swift:317-320`): the shared `Artwork`
     /// folder under the library root, named by the first 16
     /// bytes of the address's SHA-256 as hex, with no extension.
     /// Songs of one album share it.
@@ -482,7 +546,7 @@ public final class DownloadsStore {
     }
 
     /// Save a cover beside the songs, unless it is already there
-    /// — Yingxia `saveArtwork` (`MusicDownloads.swift:340-346`):
+    /// — Yingxia `saveArtwork` (`MusicDownloads.swift:322-328`):
     /// skip when the file exists, write atomically. A failure
     /// only logs — the song is saved without it.
     public func saveArtwork(_ data: Data, for coverURL: URL) {
@@ -569,8 +633,9 @@ public final class DownloadsStore {
     /// extension (or `.m4a`). Pure, covered by tests.
     ///
     /// (1.0.71) The extension is `fileExtension` when the caller
-    /// knows it (the download response's MIME type); otherwise it
-    /// is the URL's extension — but only when it is an audio
+    /// knows it (1.0.90: the content-sniffed extension from
+    /// `fileExtension(url:mime:head:)`); otherwise it is the
+    /// URL's extension — but only when it is an audio
     /// extension. A download temp file is `CFNetworkDownload_*.tmp`
     /// and its `.tmp` used to be kept verbatim, so every cached
     /// file was `<id>.tmp` and the share sheet could not tell its
@@ -594,27 +659,72 @@ public final class DownloadsStore {
         return stem + "." + ext
     }
 
-    /// The audio extension a download response's MIME type stands
-    /// for (1.0.71): `download()` keeps the `URLResponse` it used
-    /// to throw away and asks here, instead of letting `fileName`
-    /// guess from the temp file's URL. `nil` when the type is
-    /// unknown or not audio — the caller then falls back to the
-    /// URL extension / `.m4a`. Parameters (`; codecs=…`) are
-    /// stripped before matching.
-    public static func fileExtension(forMimeType mimeType: String?) -> String? {
-        guard let mimeType else { return nil }
-        let type = mimeType.split(separator: ";").first
+    /// The extension a downloaded file is saved under — Yingxia
+    /// `Transfer.fileExtension`
+    /// (`Sources/TVCore/DownloadTransfer.swift:468-496`, 36053c0):
+    /// "The first bytes win over the name" (`:469`). The head
+    /// bytes decide first (ftyp → mp4, `qt ` → mov; EBML →
+    /// mkv; fLaC → flac; ID3 → mp3; ADTS → aac; MPEG sync →
+    /// mp3), then a URL extension in the known list, then the
+    /// MIME type, then the default `mp4`. (1.0.90: the old
+    /// MIME-only `fileExtension(forMimeType:)` named by the
+    /// response type alone and fell back to `.m4a` for anything
+    /// unknown — `application/octet-stream` included — so MP3
+    /// bytes were saved as `.m4a`. The MIME is now only the
+    /// third step, and the fallback is Yingxia's `mp4`, never
+    /// `.m4a`.) Parameters (`; codecs=…`) are stripped before
+    /// matching. Pure, covered by tests. Two stated gaps
+    /// against Yingxia: `DiscImage.handles(head)` (`:470`, an
+    /// ISO image) has no Aloha counterpart — an ISO can never
+    /// be a music download, so it falls through to the URL /
+    /// MIME / default instead; and the known-extension list
+    /// below is Yingxia's video-inclusive list verbatim
+    /// (`:481-482`), kept whole so a video extension is never
+    /// renamed by accident.
+    public static func fileExtension(url: URL, mimeType: String?, head: Data) -> String {
+        let bytes = [UInt8](head.prefix(12))
+        // The first bytes win over the name (`:469-478`).
+        if bytes.count >= 12,
+           bytes[4] == 0x66, bytes[5] == 0x74, bytes[6] == 0x79, bytes[7] == 0x70 {
+            // "ftyp" at offset 4; a "qt  " major brand is QuickTime.
+            return bytes[8] == 0x71 && bytes[9] == 0x74 && bytes[10] == 0x20 && bytes[11] == 0x20 ? "mov" : "mp4"
+        }
+        if bytes.count >= 4,
+           bytes[0] == 0x1A, bytes[1] == 0x45, bytes[2] == 0xDF, bytes[3] == 0xA3 {
+            return "mkv" // EBML
+        }
+        if bytes.count >= 4,
+           bytes[0] == 0x66, bytes[1] == 0x4C, bytes[2] == 0x61, bytes[3] == 0x43 {
+            return "flac" // "fLaC"
+        }
+        if bytes.count >= 3,
+           bytes[0] == 0x49, bytes[1] == 0x44, bytes[2] == 0x33 {
+            return "mp3" // ID3
+        }
+        if bytes.count >= 2, bytes[0] == 0xFF, (bytes[1] & 0xF6) == 0xF0 {
+            return "aac" // ADTS
+        }
+        if bytes.count >= 2, bytes[0] == 0xFF, (bytes[1] & 0xE0) == 0xE0 {
+            return "mp3" // MPEG frame sync
+        }
+        // A known URL extension keeps its name (`:481-483`).
+        let known = ["mp4", "m4v", "mov", "mkv", "webm", "flv", "avi", "ts", "mp3", "m4a", "aac", "flac",
+                     "iso", "f4v", "wmv", "asf", "rm", "rmvb", "mpg", "mpeg", "vob", "divx", "xvid"]
+        let named = url.pathExtension.lowercased()
+        if known.contains(named) { return named }
+        // The MIME type (`:485-494`), parameters stripped.
+        let type = (mimeType ?? "").split(separator: ";").first
             .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() } ?? ""
         switch type {
-        case "audio/mp4", "audio/m4a", "audio/x-m4a": return "m4a"
-        case "audio/mpeg", "audio/mp3": return "mp3"
+        case "video/x-matroska": return "mkv"
+        case "video/webm": return "webm"
+        case "video/mp2t": return "ts"
+        case "video/x-flv": return "flv"
+        case "application/x-iso9660-image": return "iso"
+        case "audio/mpeg": return "mp3"
         case "audio/flac", "audio/x-flac": return "flac"
-        case "audio/x-wav", "audio/wav", "audio/wave": return "wav"
-        case "audio/aac": return "aac"
-        case "audio/ogg": return "ogg"
-        case "audio/opus": return "opus"
-        case "audio/aiff", "audio/x-aiff": return "aiff"
-        default: return nil
+        case "audio/mp4", "audio/x-m4a": return "m4a"
+        default: return "mp4"
         }
     }
 
@@ -639,7 +749,7 @@ public final class DownloadsStore {
     }
 
     /// A cached song's export file name, Yingxia `CachedExport.songs`
-    /// (`CachedExport.swift:46-55`): the song title made file-safe,
+    /// (`CachedExport.swift:34-40`): the song title made file-safe,
     /// plus the saved file's own audio extension — `.m4a` when the
     /// stored name has none (an old `.tmp` cache, whose content type
     /// was never recorded, exports as `.m4a`, the same fallback
@@ -668,7 +778,7 @@ public final class DownloadsStore {
     ///
     /// (1.0.81) Lyrics and cover in an export: Yingxia's song
     /// export is the audio file only — `CachedExport.songs`
-    /// (`CachedExport.swift:46-55`) never bundles the lyric or
+    /// (`CachedExport.swift:34-40`) never bundles the lyric or
     /// the cover, so a single-file song still exports as one
     /// audio file. An HLS song exports as one ZIP of its whole
     /// folder (`videos`, `:43-51`), so a `lyrics.json` saved in
@@ -692,7 +802,7 @@ public final class DownloadsStore {
             let target = folder.appendingPathComponent(exportFileName(for: track, untitled: untitled))
             // (1.0.79) An HLS song exports as one ZIP of its folder
             // — Yingxia `CachedExportWriter.archive`
-            // (`CachedExport.swift:264-284`): the playlist and its
+            // (`CachedExport.swift:142-151`): the playlist and its
             // relative segment paths survive the trip. `source` is
             // the playlist inside the folder; the folder itself is
             // `directory/fileName`.
@@ -722,7 +832,7 @@ public final class DownloadsStore {
     /// The bytes in a folder, recursively — an HLS song's size is
     /// its playlist plus its parts (Yingxia `finish` sets `size =
     /// DownloadLibrary.allocatedSize(folder)`,
-    /// `MusicDownloads.swift:419-435`). A missing folder is 0.
+    /// `MusicDownloads.swift:228-229`). A missing folder is 0.
     private func directorySize(of url: URL) -> Int64 {
         DownloadStorageUsage.directorySize(of: url)
     }

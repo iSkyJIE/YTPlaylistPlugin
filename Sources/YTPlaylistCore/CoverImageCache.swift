@@ -26,7 +26,7 @@ import FoundationNetworking
 //   playlist-shelf covers are catalog artwork, never saved songs,
 //   and a downloaded song's cover already lives in the downloads
 //   store's shared `Artwork` directory (`DownloadsStore.artworkFile`,
-//   `MusicDownloads.swift:333-336`), which `SavedCoverImage` reads
+//   `MusicDownloads.swift:317-320`), which `SavedCoverImage` reads
 //   on the saved-song surfaces. Re-checking it here would only
 //   duplicate that view's job.
 // - No pixel downscaling: Yingxia decodes at `standardPixels` 720

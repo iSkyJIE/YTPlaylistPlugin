@@ -117,6 +117,24 @@ public struct ResolveAttempt: Sendable, Equatable {
 // The resolver is an actor because it owns the mutable budget; all
 // of its state is Sendable, so it can be used from any task.
 
+/// What a resolve returns: the stream to play or download, and
+/// the route that won it as a download candidate — Yingxia
+/// `MusicResolver.select` returns a selection carrying both
+/// (`MusicDownloads.resolve` records `selection.candidate` +
+/// `selection.probe`, `MusicDownloads.swift:247`). Playback uses
+/// the stream and ignores the candidate; the download path
+/// records it on the queue item so the finisher can store it
+/// with the song (1.0.90).
+public struct ResolvedSource: Sendable {
+    public let stream: ResolvedSourceStream
+    public let candidate: DownloadCandidate
+
+    public init(stream: ResolvedSourceStream, candidate: DownloadCandidate) {
+        self.stream = stream
+        self.candidate = candidate
+    }
+}
+
 public actor SourceResolver {
     /// Overall budget for one selection, as in Yingxia.
     public static let selectionTimeout: TimeInterval = 15
@@ -252,7 +270,7 @@ public actor SourceResolver {
         disabledProviders: Set<String> = [],
         requiresLossless: Bool = false,
         preferredProvider: String? = nil
-    ) async throws -> ResolvedSourceStream {
+    ) async throws -> ResolvedSource {
         let deadline = Date().addingTimeInterval(timeout)
         // Usable routes, in subscription order: a provider that
         // exists, covers the platform, has an ID for it, and is
@@ -355,7 +373,8 @@ public actor SourceResolver {
                 guard !attemptedKeys.contains(key) else { continue }
                 attemptedKeys.insert(key)
                 do {
-                    return try await resolveOne((route, provider, songID), track: track, quality: quality, key: key, requiresLossless: requiresLossless)
+                    let stream = try await resolveOne((route, provider, songID), track: track, quality: quality, key: key, requiresLossless: requiresLossless)
+                    return ResolvedSource(stream: stream, candidate: DownloadCandidate(platform: route.platform, songID: songID, provider: route.provider))
                 } catch let error as SourceError {
                     lastError = error
                 } catch {
@@ -483,18 +502,19 @@ public actor SourceResolver {
     private func runParallelWave(
         _ items: [(route: MusicRoutes.Route, provider: any MusicStreamProvider, songID: String)],
         track: PlaylistTrack?, quality: MusicAudioQuality, key: String, deadline: Date, requiresLossless: Bool = false
-    ) async throws -> ResolvedSourceStream {
+    ) async throws -> ResolvedSource {
         guard !items.isEmpty else { throw SourceError.noResource }
         // The deadline used to be received but never enforced: a
         // cold LX route (~30 s) held the wave open long past the
         // 15 s budget while the tail was never asked. A timer
         // task now fires at the deadline so the wave ends on time
         // (1.0.68).
-        return try await withThrowingTaskGroup(of: (Int, Result<ResolvedSourceStream, SourceError>).self) { group in
+        return try await withThrowingTaskGroup(of: (Int, Result<ResolvedSource, SourceError>).self) { group in
             for (index, item) in items.enumerated() {
                 group.addTask {
                     do {
-                        return (index, .success(try await self.resolveOne(item, track: track, quality: quality, key: key, requiresLossless: requiresLossless)))
+                        let stream = try await self.resolveOne(item, track: track, quality: quality, key: key, requiresLossless: requiresLossless)
+                        return (index, .success(ResolvedSource(stream: stream, candidate: DownloadCandidate(platform: item.route.platform, songID: item.songID, provider: item.route.provider))))
                     } catch let error as SourceError {
                         return (index, .failure(error))
                     } catch {
@@ -517,7 +537,7 @@ public actor SourceResolver {
             // when the grace runs out — whichever comes first.
             // Only the earliest held success is kept: a later
             // success never displaces an earlier one.
-            var held: (index: Int, stream: ResolvedSourceStream)?
+            var held: (index: Int, resolved: ResolvedSource)?
             var graceTimerAdded = false
             for try await (index, result) in group {
                 // Index -1 is the deadline timer: the budget ran
@@ -528,7 +548,7 @@ public actor SourceResolver {
                 if index == -1 {
                     if let held {
                         group.cancelAll()
-                        return held.stream
+                        return held.resolved
                     }
                     if case .failure(let error) = result { throw error }
                     throw SourceError.timeout
@@ -539,13 +559,13 @@ public actor SourceResolver {
                 if index == -2 {
                     if let held {
                         group.cancelAll()
-                        return held.stream
+                        return held.resolved
                     }
                     continue
                 }
                 unanswered.remove(index)
                 switch result {
-                case .success(let stream):
+                case .success(let resolved):
                     // No earlier route is still unanswered: this
                     // success wins at once — the common case
                     // (the earliest route answered first, or
@@ -553,7 +573,7 @@ public actor SourceResolver {
                     // no grace at all.
                     guard unanswered.contains(where: { $0 < index }) else {
                         group.cancelAll()
-                        return stream
+                        return resolved
                     }
                     // An earlier route is still unanswered: hold
                     // this success and give the earlier route a
@@ -564,9 +584,9 @@ public actor SourceResolver {
                     // second success.
                     switch held {
                     case .none:
-                        held = (index, stream)
+                        held = (index, resolved)
                     case .some(let current) where index < current.index:
-                        held = (index, stream)
+                        held = (index, resolved)
                     case .some:
                         break
                     }
@@ -588,7 +608,7 @@ public actor SourceResolver {
                     // by earlier failures.
                     if let held, !unanswered.contains(where: { $0 < held.index }) {
                         group.cancelAll()
-                        return held.stream
+                        return held.resolved
                     }
                     if unanswered.isEmpty {
                         // Every route answered: no reason to wait
@@ -598,7 +618,7 @@ public actor SourceResolver {
                     }
                 }
             }
-            if let held { return held.stream }
+            if let held { return held.resolved }
             throw failures[failures.keys.max() ?? 0] ?? .noResource
         }
     }

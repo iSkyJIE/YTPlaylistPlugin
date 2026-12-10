@@ -143,7 +143,7 @@ final class QualityMappingTests: XCTestCase {
         let stream = try await resolver.select(
             trackIDs: [.qq: "001", .netease: "123"],
             quality: .lossless, key: "", requiresLossless: true
-        )
+        ).stream
         XCTAssertEqual(stream.upstream, "gdstudio")
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/loss.flac")
     }
@@ -181,7 +181,7 @@ final class QualityMappingTests: XCTestCase {
         )
         let stream = try await resolver.select(
             trackIDs: [.qq: "001"], quality: .lossless, key: ""
-        )
+        ).stream
         XCTAssertEqual(stream.upstream, "vkeys")
     }
 }

@@ -101,7 +101,7 @@ public struct DownloadSourceRef: Codable, Hashable, Sendable {
 public struct PendingDownload: Identifiable, Codable, Hashable, Sendable {
 
     /// Yingxia `DownloadItem.Status`
-    /// (`MusicDownloads.swift:17`, shared with the episode queue):
+    /// (`MusicDownloads.swift:15`, shared with the episode queue):
     /// queued, downloading, finishing, paused, failed — completed
     /// songs are not pending items and never appear here.
     public enum Status: String, Codable, Sendable {
@@ -131,6 +131,11 @@ public struct PendingDownload: Identifiable, Codable, Hashable, Sendable {
     /// media: equal keeps the parts already down, different starts
     /// over (`renew`, `:212-230`). Nil for file downloads.
     public var hlsPlaylist: String? = nil
+    /// What the last resolve won — Yingxia `MusicDownload.candidate`
+    /// (`MusicDownloads.swift:15`), recorded at download time
+    /// (`resolve`, `:247`) so the finisher can store it with the
+    /// song. Nil until a run resolves; a renewal replaces it.
+    public var candidate: DownloadCandidate? = nil
 
     public init(track: PlaylistTrack, created: Date) {
         self.track = track
@@ -202,6 +207,14 @@ private final class DownloadMeter {
     /// (`DownloadTransfer.swift:3-4`).
     public func setSource(_ source: DownloadSourceRef, for id: String) {
         update(id) { $0.source = source }
+        save()
+    }
+
+    /// Remembers what the last resolve won, so the finisher can
+    /// store it with the song — Yingxia `resolve`
+    /// (`MusicDownloads.swift:247`). A renewal replaces it.
+    public func setCandidate(_ candidate: DownloadCandidate, for id: String) {
+        update(id) { $0.candidate = candidate }
         save()
     }
 
