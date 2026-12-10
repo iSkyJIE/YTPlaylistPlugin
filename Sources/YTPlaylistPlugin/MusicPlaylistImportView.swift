@@ -173,15 +173,17 @@ struct MusicPlaylistImportView: View {
                     detected
                     Spacer(minLength: 0)
                     if text.isEmpty {
-                        Button {
-                            if let pasted = UIPasteboard.general.string {
-                                text = pasted
-                            }
-                        } label: {
-                            Label(L.string("home.paste"), systemImage: "doc.on.clipboard")
-                        }
-                        .buttonStyle(.plain).font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        // (1.0.97) Yingxia `input()`
+                        // (`App/MusicPlaylistImportView.swift:131-133`,
+                        // c7e2eba and HEAD 1e1ac37 — identical): the
+                        // system PasteButton, not a hand-rolled
+                        // pasteboard button. Yingxia's
+                        // `.appControlSize` is its alias for
+                        // `.controlSize`
+                        // (`App/GlassKit.swift:352-354`), so
+                        // `.controlSize(.small)` here is the same call.
+                        PasteButton(payloadType: String.self) { strings in if let pasted = strings.first { text = pasted } }
+                            .labelStyle(.titleAndIcon).buttonBorderShape(.capsule).controlSize(.small)
                     } else {
                         Button { text = "" } label: {
                             Label(L.string("home.clear"), systemImage: "xmark.circle")

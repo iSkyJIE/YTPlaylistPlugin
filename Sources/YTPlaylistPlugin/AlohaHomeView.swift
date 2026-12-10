@@ -1883,26 +1883,30 @@ struct MyPlaylistsView: View {
             // a "New Playlist" button leads the page, then the
             // empty state or the rows.
             Section {
-                Button {
-                    createName = ""
-                    creatingPlaylist = true
-                } label: {
-                    Label(L.string("search.newPlaylist"), systemImage: "plus")
+                // (1.0.97) Yingxia `MusicPlaylistsView`
+                // (`App/MusicPlaylistViews.swift:161-175`, c7e2eba
+                // and HEAD 1e1ac37 — identical): a VStack
+                // (spacing 14) holds an HStack (spacing 12) with
+                // the New Playlist button and the import link side
+                // by side, the HStack `.fixedSize()`, the VStack
+                // `.padding(.bottom, 20)`. The 1.0.93 port put the
+                // two in separate List rows (stacked); Jack's
+                // screenshot caught it — they belong in one row.
+                HStack(spacing: 12) {
+                    Button {
+                        createName = ""
+                        creatingPlaylist = true
+                    } label: {
+                        Label(L.string("search.newPlaylist"), systemImage: "plus")
+                    }
+                    .buttonStyle(GlassButtonStyle())
+                    MusicImportPlaylistLink(viewModel: viewModel)
                 }
-                .buttonStyle(GlassButtonStyle())
+                .fixedSize()
                 // (1.0.47) The button row's own insets are 0
                 // vertical (they must not add to the 20) and 16
                 // horizontal, so it lines up with the 16-inset
                 // rows below it.
-                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                // (1.0.93) Yingxia `MusicPlaylistsView`
-                // (`App/MusicPlaylistViews.swift:168-172`, c7e2eba):
-                // the import link sits beside "New Playlist…".
-                // The 20pt below the section's buttons now hangs
-                // off this last row, not the button above.
-                MusicImportPlaylistLink(viewModel: viewModel)
                 .padding(.bottom, 20)
                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 .listRowBackground(Color.clear)
