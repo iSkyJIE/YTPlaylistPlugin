@@ -310,6 +310,10 @@
 "downloads.deleteAllConfirm" = "删除全部已缓存歌曲？";
 "downloads.progressOf" = "%@ / %@";
 "downloads.inQueue" = "排队中";
+"downloads.playlists" = "歌单";
+"downloads.albums" = "专辑";
+"downloads.removeFromCache" = "从缓存中移除";
+"downloads.songs" = "歌曲";
 "player.openNowPlaying" = "正在播放";
 "player.next" = "下一首";
 "player.previous" = "上一首";
