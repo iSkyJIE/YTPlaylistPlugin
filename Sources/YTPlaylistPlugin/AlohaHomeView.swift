@@ -993,13 +993,18 @@ struct AlohaHomeView: View {
                 }
             }
             .sheet(isPresented: $showSettings) {
+                // (1.0.96) Pass the own model: without it the
+                // servers + local sections never rendered here
+                // (`SettingsView` gates them on `ownModel`), so
+                // Jack saw no servers/local in this sheet.
                 SettingsView(
                     settingsStore: viewModel.settingsStore,
                     subscription: viewModel.subscription,
                     lxSources: viewModel.lxSources,
                     extSources: viewModel.extSources,
                     healthStore: viewModel.healthStore,
-                    player: viewModel.player
+                    player: viewModel.player,
+                    ownModel: MusicOwnModel.shared
                 )
             }
             .sheet(isPresented: $showImport) {
