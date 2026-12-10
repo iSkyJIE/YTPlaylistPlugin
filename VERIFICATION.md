@@ -1371,6 +1371,16 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.96
+
+### What changed
+
+- Version bumped to 1.0.96 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.95 remains in those places.
+- Jack device-tested 1.0.95 and reported Import Playlist, Local Music and Subsonic servers all missing. The code is in the build (import/own/picker strings and binary symbols verified in the 1.0.95 package), so this is a surfacing/wiring bug. Root cause, verified in the files: `AlohaHomeView.swift:996` opens the in-app settings sheet without `ownModel`; `SettingsView` defaults it to nil (`SettingsView.swift:80`) and gates both sections behind `if let ownModel` (`:156`), so `MusicServersSection` and `MusicLocalFoldersSection` never render in the sheet Jack opens from the home gear button. The host settings entries (`AlohaModule.swift:137, 351`) pass `ownModel` from `sharedStores` (`MusicOwnModel.shared`, `:284/:300`), so only the in-app sheet was broken. Fix: pass `ownModel: MusicOwnModel.shared` in the AlohaHomeView sheet; the init default and the gate are untouched.
+- Same-bug audit across all plugin-target files: only three `SettingsView(` call sites exist — AlohaHomeView:996 (fixed) and AlohaModule:137/:351 (both pass ownModel, non-nil from the non-optional `MusicOwnModel.shared`). `MusicServersSection`/`MusicLocalFoldersSection` are used only in SettingsView:157-158. `MusicPlaylistImportView` has two uses, both with a non-optional viewModel. `MusicImportPlaylistLink` in MyPlaylistsView is an unconditional NavigationLink in an unconditional Section, reached by an unconditional NavigationLink from the home shelf title — no condition can hide it, nothing changed. The search-suggestion import entry shows only when the query holds a detectable playlist link or multi-line song list; the home toolbar import button shows only while the search field is non-empty — both by Yingxia design. `lxSources`/`extSources`/`healthStore` are non-optional through `AlohaViewModel` init and passed to the settings sheet, so their gates pass. `MusicOwnLinks` and the local/server pages read `MusicOwnModel.shared` directly.
+- Strings unchanged, 524/524 per locale, no new strings.
+- Verification: swiftc -parse PARSE-OK on the changed Swift file; swift build complete; swift test 654 / 12 skipped / 0 failures; check-project.py all checks passed. Plugin-target SwiftUI cannot be type-checked on Linux — CI plugin-ios is the compile authority for this fix.
+
 ## 1.0.95
 
 ### What changed
