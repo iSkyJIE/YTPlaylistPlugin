@@ -365,7 +365,9 @@
 "download.notReady" = "Downloads are not ready yet";
 "download.failed" = "Download failed";
 "download.exportFailed" = "Export failed";
-"download.hlsUnsupported" = "This audio is a stream and cannot be downloaded";
+"download.hlsLive" = "Live streams can't be cached";
+"download.hlsProtected" = "This audio is protected and can't be cached";
+"download.hlsNotMedia" = "This link didn't return a stream and can't be cached";
 "studio.endsIn" = "Ends in %@";
 "studio.dragToSeek" = "Drag to Seek";
 "studio.nextSong" = "Next song in %@";
