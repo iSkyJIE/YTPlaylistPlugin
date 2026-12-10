@@ -1248,7 +1248,9 @@ private struct DownloadState: View {
 // MARK: - Share sheet
 
 /// UIActivityViewController over one file URL.
-private struct ShareSheet: UIViewControllerRepresentable {
+/// (1.0.91) Module-internal, not private: the collection page's
+/// export sheet (`MusicCollectionView`) uses it too.
+struct ShareSheet: UIViewControllerRepresentable {
     let url: URL
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
