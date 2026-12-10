@@ -100,7 +100,9 @@ final class LXSourceLibraryStore: ObservableObject {
     /// the live record and its script, or nil when the source is
     /// gone or disabled. Weak capture — the store owns the runtime.
     private func wireScriptLoader() {
-        runtime.scriptLoader = { [weak self] id in
+        // `setScriptLoader` is nonisolated: the runtime is a plain
+        // actor and this runs in `init`, which cannot await.
+        runtime.setScriptLoader { [weak self] id in
             guard let self else { return nil }
             guard let source = self.sources.first(where: { $0.id == id }),
                   source.enabled,
@@ -202,7 +204,7 @@ final class LXSourceLibraryStore: ObservableObject {
         } catch {
             // A script that cannot load is not saved: roll back.
             _ = try? await library.remove(id: added.id)
-            runtime.drop(sourceID: added.id)
+            await runtime.drop(sourceID: added.id)
             throw LXImportError.loadFailed
         }
         sources = await library.loadAll()
@@ -228,7 +230,7 @@ final class LXSourceLibraryStore: ObservableObject {
     func setEnabled(_ source: LXSource, enabled: Bool) async {
         sources = (try? await library.setEnabled(id: source.id, enabled: enabled)) ?? sources
         if !enabled {
-            runtime.drop(sourceID: source.id)
+            await runtime.drop(sourceID: source.id)
         } else if let script = await library.scriptText(source.id) {
             _ = try? await runtime.load(source: source, script: script)
         }
@@ -239,7 +241,7 @@ final class LXSourceLibraryStore: ObservableObject {
     }
 
     func remove(_ source: LXSource) async {
-        runtime.drop(sourceID: source.id)
+        await runtime.drop(sourceID: source.id)
         sources = (try? await library.remove(id: source.id)) ?? sources
     }
 
@@ -277,7 +279,7 @@ final class LXSourceLibraryStore: ObservableObject {
         // session by id, and the new script must be the one that
         // loads. If the new script fails to load, the old script
         // is still on disk and `refresh()` reloads it.
-        runtime.drop(sourceID: source.id)
+        await runtime.drop(sourceID: source.id)
         do {
             let declared = try await runtime.load(source: source, script: text)
             _ = try await library.update(id: source.id, script: text, sources: encodeDeclared(declared))
@@ -392,7 +394,7 @@ final class LXSourceLibraryStore: ObservableObject {
             _ = try? await library.recordUpdateCheck(id: source.id)
             return .upToDate
         }
-        runtime.drop(sourceID: source.id)
+        await runtime.drop(sourceID: source.id)
         do {
             let declared = try await runtime.load(source: source, script: text)
             _ = try await library.update(id: source.id, script: text, sources: encodeDeclared(declared))
