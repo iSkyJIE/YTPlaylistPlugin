@@ -84,11 +84,13 @@ struct MusicBrowseShelves: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Button(L.string("browse.retry")) {
-                        // Yingxia `MusicView.swift:387-388`: the retry
+                        // Yingxia `MusicView.swift:753-755`: the retry
                         // is a plain `load()` — it re-asks only the
                         // catalogs whose shelves are missing, the
-                        // shown shelves stay.
-                        Task { await browse.load() }
+                        // shown shelves stay. (1.0.87: the button is
+                        // an explicit retry, so it bypasses the
+                        // five-minute failure backoff.)
+                        Task { await browse.load(bypassBackoff: true) }
                     }
                     .font(.footnote)
                 }
@@ -147,10 +149,12 @@ struct MusicBrowseShelves: View {
                         Text(L.string("browse.partialFailed"))
                             .foregroundStyle(.secondary)
                         Button(L.string("browse.retry")) {
-                            // Yingxia `MusicView.swift:387-388`: plain
+                            // Yingxia `MusicView.swift:753-755`: plain
                             // `load()` re-asks only the missing
-                            // catalogs.
-                            Task { await browse.load() }
+                            // catalogs. (1.0.87: an explicit retry,
+                            // so it bypasses the five-minute failure
+                            // backoff.)
+                            Task { await browse.load(bypassBackoff: true) }
                         }
                         .buttonStyle(.bordered)
                     }
@@ -168,14 +172,14 @@ struct MusicBrowseShelves: View {
                 MusicCollectionsPage(section: section, viewModel: viewModel)
             }
         }
-        // First display loads the shelves; later displays reuse
-        // the shared model — a fresh load inside the lifetime is
-        // a no-op in `MusicBrowseModel.load` (Yingxia
-        // `App/MusicView.swift:136`: `.task(id:
-        // search.query.isEmpty)`, a no-op when fresh).
-        .task {
-            await browse.load()
-        }
+        // (1.0.87) No `.task` here any more: the load lives on the
+        // home page itself (Yingxia `App/MusicView.swift:266`,
+        // `.task(id: search.query.isEmpty)` on the whole page), so
+        // scrolling never restarts it. Hanging it on this shelf
+        // view meant every scroll-away, tab switch and
+        // search-and-clear rebuilt the view, restarted the task
+        // and re-asked the failed catalogs (now also gated by the
+        // five-minute backoff in `MusicBrowseModel.load`).
     }
 
     /// Shelf title from the shelf id. Written out as a switch so
@@ -278,7 +282,12 @@ struct CollectionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             if let cover = collection.artworkURL {
-                AsyncImage(url: cover) { image in
+                // (1.0.87) The cover goes through the shared cache
+                // (Yingxia `PosterImage`, `App/GlassKit.swift:2862`),
+                // not a bare `AsyncImage`: a rebuilt row draws the
+                // cached cover at once instead of re-downloading it
+                // while the card shows the grey block.
+                CachedCoverImage(url: cover) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.secondary.opacity(0.2)

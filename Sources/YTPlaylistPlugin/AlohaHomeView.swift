@@ -210,11 +210,23 @@ final class AlohaViewModel: ObservableObject {
     /// The whole list is read (the store caps at 50) so the total
     /// count is known for the home "See All" row; the published
     /// home list itself stays capped at 20.
+    ///
+    /// (1.0.87) Only publishes when something actually changed:
+    /// the 0.5 s playback tick saves a resume point every 5 s of
+    /// progress, and every save used to rewrite all three
+    /// `@Published` values here, so the home body recomputed
+    /// every 5 s of playback even when nothing moved. The 5 s
+    /// save cadence is unchanged — only the pointless
+    /// republication is gone.
     func reloadHistory() async {
         let all = await historyStore.recent(limit: PlaybackHistoryStore.maxEntries)
-        historyTotalCount = all.count
-        recentHistory = Array(all.prefix(20))
-        resumePoint = await historyStore.resumePoint()
+        let newTotal = all.count
+        let newRecent = Array(all.prefix(20))
+        let newPoint = await historyStore.resumePoint()
+        guard newTotal != historyTotalCount || newRecent != recentHistory || newPoint != resumePoint else { return }
+        historyTotalCount = newTotal
+        recentHistory = newRecent
+        resumePoint = newPoint
     }
 
     /// The full recent list (for the "view all" page), newest first.
@@ -645,6 +657,12 @@ struct AlohaRootView: View {
         // (and, before the shared view model, the player) on
         // every language change. Now only the home content
         // re-renders.
+        // (1.0.87) Verified by grep: nothing in this repo posts
+        // `.languageDidChange` — the host's `LanguageManager`
+        // owns it (`Localization.swift:12-13`), so how often it
+        // fires is unverifiable here and the mechanism is left
+        // untouched; its frequency stays a host-side open
+        // question, not a fix in this version.
         AlohaHomeView(viewModel: viewModel)
             .id(language.tick)
             // The colour theme (1.0.31, Yingxia ColorThemes):
@@ -765,6 +783,19 @@ struct AlohaHomeView: View {
     /// tap (`MusicPlaybackSession.swift:900-932`, `:918/:924`)
     /// and the track is a computed property of the queue
     /// (`:57`); only the stream lookup runs later.
+    /// (1.0.87) Re-checked against a fresh 36053c0 pull for the
+    /// scroll-lock report (Jack 2026-12-09 20:50 HST): the whole
+    /// `MusicView.swift` has no `scrollPosition`,
+    /// `scrollTargetBehavior`, `defaultScrollAnchor` or
+    /// `contentMargins` anywhere, and `MusicHome` is plain
+    /// conditional sections — Yingxia has no scroll-offset
+    /// stabilization to port when the Continue card leaves or
+    /// sections merge. So no offset hack is added here: the
+    /// height-change lock stays an open gap, stated plainly.
+    /// What this version does remove is the churn around it —
+    /// the failed-catalog re-fetch on every appearance, the
+    /// cover re-downloads, and the pointless history
+    /// republication every 5 s of playback.
     @State private var showSettings = false
     @State private var showImport = false
     /// The list being renamed (1.0.13): the alert edits its name.
@@ -905,6 +936,22 @@ struct AlohaHomeView: View {
             // sits above the branch, so typing swaps the content
             // below it without moving the field or the keyboard.
             .searchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .always), prompt: L.string("search.prompt"))
+            // (1.0.87) The browse shelves load here, on the whole
+            // page — Yingxia `App/MusicView.swift:266`:
+            // `.task(id: search.query.isEmpty) { if
+            // search.query.isEmpty { await
+            // store.musicBrowse.load() } }` — so scrolling never
+            // restarts the load and only search-and-clear does
+            // (the `load()` itself is a no-op while fresh, and a
+            // failed catalog sits out its five-minute backoff).
+            // The old `.task` hung on the shelf view itself, so
+            // every scroll-away, tab switch and search-and-clear
+            // rebuilt it and re-asked the failed catalogs.
+            .task(id: searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    await viewModel.browseModel.load()
+                }
+            }
             .onSubmit(of: .search) {
                 searchSubmitToken += 1
             }
@@ -1736,7 +1783,12 @@ private struct PlaylistShelfCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             if let cover = playlist.tracks.first?.coverURL {
-                AsyncImage(url: cover) { image in
+                // (1.0.87) The cover goes through the shared cache
+                // (Yingxia `PosterImage`, `App/GlassKit.swift:2862`),
+                // not a bare `AsyncImage`: a rebuilt row draws the
+                // cached cover at once instead of re-downloading it
+                // while the card shows the grey block.
+                CachedCoverImage(url: cover) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.secondary.opacity(0.2)
