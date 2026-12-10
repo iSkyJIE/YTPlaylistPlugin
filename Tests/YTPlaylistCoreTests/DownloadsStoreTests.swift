@@ -272,6 +272,23 @@ final class DownloadsStoreTests: XCTestCase {
         XCTAssertNil(store.localFileURL(for: track))
     }
 
+    // (1.0.89) A saved file whose content is playlist text is a
+    // dead file from the old URL-string classification: it must
+    // not mount (localFileURL is nil, so the player falls
+    // through to the network), and tapping it drops the dead
+    // file so the song plays over the network instead. The nil
+    // assertion is a true runtime regression: on 1.0.87 code
+    // localFileURL returned the dead file and the song
+    // fake-played.
+    func testLocalFileURLReturnsNilForDeadPlaylistFile() async throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
+        let playlist = Array("#EXTM3U\n#EXTINF:10,\nhttp://x/y.ts\n".utf8)
+        _ = try await store.save(track: track, from: try writeSource("a.m4a", bytes: playlist))
+        XCTAssertNil(store.localFileURL(for: track))
+    }
+
     // (1.0.78) Downloaded collections: the record a collection
     // page leaves behind, so the downloads page can shelf it
     // and its button can show Cached. These pin the new
