@@ -1371,6 +1371,32 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.98
+
+### What changed
+
+- Version bumped to 1.0.98 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.97 remains in those places.
+- Area 1 of the full-project audit (Home + Search), 16 of 17 gaps; G4 (Liked Artists home link) deferred to 1.0.107. All Yingxia citations are HEAD 1e1ac37 unless noted.
+- G1 — search history is focus-gated: `AlohaHomeView.swift` wraps `recentSearchChips` in a file-scope `WhileSearching` reading `@Environment(\.isSearching)`; shown only while the field is in use AND the query is empty (`App/MusicView.swift:63-72`, `:10-25`).
+- G2 — search page Select/picker: NEW shared `Sources/YTPlaylistPlugin/MusicSongPicker.swift` (generalized from the cached page's picker; `MusicDownloadsView.swift` repointed with identical behavior) plus search-page picker state, Select button, picking rows and picker bar (`App/MusicView.swift:36,190-192,320-332`; `App/MusicSongPicker.swift:45-67,234-256`). No new strings.
+- G3 — history chip long-press Delete: `RecentSearches.remove(_:)` + per-chip destructive Delete context menu (`App/GlassKit.swift:1228-1237`; `App/MusicView.swift:65-66`).
+- G5 — home empty state renders again: `MusicHomeSections.sections()` takes `hasDownloads`/`browseHasShelves`/`browseLoading` and decides empty by Yingxia's formula (`App/MusicView.swift:437`, `:519-524`); the always-visible downloads link stays. Tests updated (`testDownloadsAlwaysPresent`, `testBrowseKeepsPageNonEmpty`).
+- G6 — filters persist across search-kind switches (`Sources/TVCore/MusicSearchModel.swift:133-143`; `App/MusicView.swift:191-192`).
+- G7 — per-platform failure notices show regardless of kind (`App/MusicView.swift:308-312`).
+- G8 — all-catalogs-failed shows an ErrorState with per-platform details + Show/Hide details disclosure (`App/MusicView.swift:299-303,352-354`; `App/StateViews.swift:210-243,48-145`; `Sources/TVCore/ErrorPresentation.swift:18-32`). New strings `search.showDetails` / `search.hideDetails` in both locales.
+- G9 — `coreQuery` ported (`Sources/TVCore/MusicMatching.swift:183-209,243-251`); direct-hit matching uses `baseTitle` + `coreQuery`; new test `testCoreQueryStripsVersionWords`.
+- G10 — search rows are Buttons via `MusicTrackRow(action:)`; heart stays outside the Button (`App/MusicView.swift:587-590`, `:580-584`).
+- G11 — browse incomplete state is one full-width retry label-button after the shelves (`App/MusicView.swift:478-493`); retry keeps `bypassBackoff: true` (approved 1.0.87 behavior). `browse.retry` string now unused, left in place.
+- G12 — browse loading is a bare `ProgressView` with 60pt vertical padding (`App/MusicView.swift:476-477`).
+- G13 — home history rows and `HistoryAllView` rows use the shared `MusicTrackRow` with tag pills + tappable 17pt `MusicRowHeart` (`App/MusicView.swift:582-584,587-650,673-709`); hand-rolled rows deleted. Shared-row download slot now reserved on every row (`App/MusicView.swift:609-614`). `TrackListView` rows left for 1.0.99 (A4-G3).
+- G14 — menu icons fixed: Add to Up Next `text.line.last.and.arrowtriangle.forward` (`MusicView.swift:636`); Play MV `music.note.tv` (`MusicVideoViews.swift:70`).
+- G15 — own-section bottom padding is 20pt total (`sectionBottomPadding(.own)` returns 0; `App/MusicOwnViews.swift:148-176`).
+- G16 — stale "no picker on this page" comment fixed (HEAD `App/MusicView.swift:36`).
+- G17 — stale `isResumable` comment fixed (`App/MusicView.swift:433`); behavior unchanged.
+- New file registered: `MusicSongPicker.swift` added to `scripts/gen-xcodeproj.py` `PLUGIN_FILES`; `project.pbxproj` regenerated (diff is exactly the new file's entries).
+- Strings 526/526 per locale (+2 keys, both locales).
+- Verification: swiftc -parse PARSE-OK on all changed Swift files; swift build complete; swift test 655 / 12 skipped / 0 failures; check-project.py all checks passed. Plugin-target SwiftUI cannot be type-checked on Linux — CI plugin-ios is the compile authority for these fixes.
+
 ## 1.0.97
 
 ### What changed
