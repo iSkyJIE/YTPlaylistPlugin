@@ -5,7 +5,7 @@ import Foundation
 // The core must build on Linux, where CryptoKit does not exist,
 // and the downloads store names a saved cover by the SHA-256 of
 // its address (Yingxia `MusicDownloadLibrary.artworkFile`,
-// `Sources/TVCore/MusicDownloads.swift:333-336`). So the digest
+// `Sources/TVCore/MusicDownloads.swift:317-320`). So the digest
 // lives here as plain Swift, same shape as `MD5`: the standard
 // eight-word construction over 512-bit blocks, verified against
 // the FIPS 180-4 vectors in `SHA256Tests` (empty string, "abc",

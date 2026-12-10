@@ -21,12 +21,17 @@ import FoundationNetworking
 // Playlist URLs (.m3u8) are skipped: a playlist's first bytes
 // are text, not audio, and AVPlayer handles them itself.
 
-public enum AudioContainer: String, Sendable {
+public enum AudioContainer: String, Codable, Sendable {
     case mp3
     case flac
     case mp4
     case ogg
     case wav
+    /// ADTS-framed AAC — Yingxia `Transfer.fileExtension`
+    /// (`Sources/TVCore/DownloadTransfer.swift:477`, 36053c0):
+    /// `0xFF, byte & 0xF6 == 0xF0`, checked BEFORE the MPEG
+    /// sync below (`:478`), or ADTS AAC is misread as MP3.
+    case aac
 }
 
 public enum MusicProber {
@@ -41,14 +46,21 @@ public enum MusicProber {
 
     /// Sniff the container from leading bytes. Pure, covered by
     /// tests. MP3: ID3 tag or an MPEG frame sync (0xFF 0xFB/0xF3/
-    /// 0xF2); FLAC: "fLaC"; MP4/M4A: "ftyp" at offset 4; Ogg:
-    /// "OggS"; WAV: "RIFF" + "WAVE" at offset 8. Anything else —
-    /// including an angle bracket (HTML) or a brace (JSON) at the
-    /// start — is nil.
+    /// 0xF2); AAC: an ADTS sync (0xFF 0xF1/0xF9), checked BEFORE
+    /// the MPEG sync — Yingxia `Transfer.fileExtension`
+    /// (`DownloadTransfer.swift:477-478`, 36053c0) splits ADTS
+    /// AAC (`byte & 0xF6 == 0xF0`) from MPEG MP3 (`byte & 0xE0
+    /// == 0xE0`), ADTS first; FLAC: "fLaC"; MP4/M4A: "ftyp" at
+    /// offset 4; Ogg: "OggS"; WAV: "RIFF" + "WAVE" at offset 8.
+    /// Anything else — including an angle bracket (HTML) or a
+    /// brace (JSON) at the start — is nil.
     public static func sniff(_ bytes: [UInt8]) -> AudioContainer? {
         guard !bytes.isEmpty else { return nil }
         if bytes.count >= 3, bytes[0] == 0x49, bytes[1] == 0x44, bytes[2] == 0x33 {
             return .mp3 // ID3
+        }
+        if bytes.count >= 2, bytes[0] == 0xFF, (bytes[1] & 0xF6) == 0xF0 {
+            return .aac // ADTS
         }
         if bytes.count >= 2, bytes[0] == 0xFF, (bytes[1] & 0xE0) == 0xE0 {
             return .mp3 // MPEG frame sync
@@ -165,14 +177,16 @@ public enum MusicProber {
     /// (`:173`) — `text/html` or `application/json` is not
     /// media; anything else is a file, whose extension comes
     /// from `fileExtension(base, mime: mime, head: head)`
-    /// (`:177`, sniffing the head at `:468-479`, "The first
+    /// (`:177`, sniffing the head at `:468-496`, "The first
     /// bytes win over the name"). `prepare` has NO text-head
     /// rule and NO empty-head rule, so this function has
     /// neither: an empty answer falls through to `.file`, and
     /// an error page with a missing or wrong MIME is saved as
-    /// a file — the saved-file probe at playback time
-    /// (`classifySavedFileHead`) refuses it instead, so it can
-    /// never fake-play. Deliberately narrower than the
+    /// a file — the download's recorded probe refuses it at
+    /// local play instead (1.0.90: `DownloadsStore.localFileURL`
+    /// reads the probe recorded at download time, Yingxia
+    /// `localSelection`, `MusicDownloads.swift:299-306`), so it
+    /// can never fake-play. Deliberately narrower than the
     /// reverted 1.0.88, which sniffed the head before the MIME
     /// check and vetoed text heads here; both extras had no
     /// `prepare` source and are gone.
@@ -184,76 +198,20 @@ public enum MusicProber {
         return .file
     }
 
-    // MARK: - Saved-file content probe (1.0.89)
+    // MARK: - Saved-file content probe (1.0.89, removed 1.0.90)
     //
-    // What a cached single file's first bytes say it is. The
-    // local-play backstop (`DownloadsStore.localFileURL`) uses
-    // this. Only POSITIVE evidence of non-audio refuses a
-    // mount: playlist text, an HTML/JSON error page, plain
-    // text, or an empty file. A binary the sniffer cannot
-    // place (`.unknown`) is KEPT and still mounts — a good
-    // file in an exotic container must never be refused on a
-    // guess, and the local branch's watchdog / status KVO
-    // (1.0.86, armed for local items in 1.0.89) fails it loudly
-    // if it really is dead. An HLS song's media IS a playlist
-    // by design, so HLS entries (`media != nil`) are never
-    // probed at all. Refusing a mount NEVER deletes the file:
-    // Yingxia has no such mechanism — `localSelection`
-    // (`Sources/TVCore/MusicDownloads.swift:299-306`) only
-    // refuses to select a song without a recorded
-    // candidate+probe, and `forgetMissing` (`:157-162`) only
-    // forgets entries whose file is GONE. A dead file stays
+    // 1.0.89 probed a saved file's head at PLAYBACK time
+    // (`classifySavedFileHead`) and refused the mount when the
+    // head looked dead. That timing was adapted, not Yingxia's:
+    // Yingxia records the candidate+probe at DOWNLOAD time
+    // (`resolve`, `MusicDownloads.swift:247`) and
+    // `localSelection` (`:299-306`) only checks the RECORDED
+    // values — it never re-reads the file. The whole
+    // playback-time probe (`SavedFileKind`,
+    // `classifySavedFileHead`, `isTextHead`) is deleted in
+    // 1.0.90; the recorded probe is what `localFileURL` reads
+    // now (see `DownloadsStore.DownloadProbe`). Refusing a
+    // mount still NEVER deletes the file: a dead file stays
     // listed until the user deletes it or re-downloads over
-    // it (the probe makes `localFileURL` return nil, so the
-    // re-download is no longer skipped as "already cached");
-    // the tap just plays it over the network instead.
-
-    /// What a saved single file's head is.
-    public enum SavedFileKind: Sendable, Equatable {
-        /// A known audio container.
-        case audio(AudioContainer)
-        /// `#EXTM3U` text saved as an audio file.
-        case playlist
-        /// HTML / JSON / plain text, or an empty file.
-        case notMedia
-        /// Binary, none of the known containers: kept, still
-        /// mounts.
-        case unknown
-    }
-
-    /// Classify a saved single file's first bytes (1.0.89).
-    /// Pure, covered by tests. Empty head means an empty file.
-    public static func classifySavedFileHead(_ head: Data) -> SavedFileKind {
-        let bytes = [UInt8](head)
-        guard !bytes.isEmpty else { return .notMedia }
-        if HLSPlaylist.isPlaylist(head) { return .playlist }
-        if let container = sniff(bytes) { return .audio(container) }
-        if isTextHead(bytes) { return .notMedia }
-        return .unknown
-    }
-
-    /// True when the bytes are printable ASCII text (after an
-    /// optional UTF-8 BOM): HTML error pages, JSON error
-    /// bodies, plain-text messages. Audio data is binary — a
-    /// real audio file's first bytes always contain
-    /// non-printable bytes, or a known container magic checked
-    /// first. Non-ASCII text (a UTF-8 error page) is NOT
-    /// text by this rule: it falls through to `.unknown` and
-    /// is kept, never deleted. At least 8 bytes are needed:
-    /// "all printable" on a 2-byte sample proves nothing
-    /// (random binary passes it ~14% of the time), and every
-    /// real dead file — playlist text, an HTML error page, a
-    /// JSON error body — is far longer than 8 bytes. Shorter
-    /// heads are `.unknown` and kept.
-    private static func isTextHead(_ bytes: [UInt8]) -> Bool {
-        guard bytes.count >= 8 else { return false }
-        var start = bytes.startIndex
-        if bytes.count >= 3, bytes[0] == 0xEF, bytes[1] == 0xBB, bytes[2] == 0xBF { start = 3 }
-        guard start < bytes.endIndex else { return false }
-        for byte in bytes[start...] {
-            if byte == 0x09 || byte == 0x0A || byte == 0x0D || (byte >= 0x20 && byte < 0x7F) { continue }
-            return false
-        }
-        return true
-    }
+    // it; the tap just plays it over the network instead.
 }
