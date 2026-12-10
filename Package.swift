@@ -23,8 +23,24 @@ let package = Package(
         .library(name: "AlohaCore", targets: ["AlohaCore"]),
     ],
     targets: [
+        // Linux only: the system SQLite3 module. This VM's Swift and
+        // the CI ubuntu-24.04 runner have the libsqlite3 runtime but
+        // no `SQLite3` Swift module and no sqlite3.h header, so
+        // `Database.swift` imports `CSQLite3` there (see its header
+        // comment). The header comes from libsqlite3-dev, installed
+        // in the core-linux CI job; on Apple platforms the SDK's
+        // `SQLite3` module is used and this target is not linked.
+        .systemLibrary(
+            name: "CSQLite3",
+            path: "Sources/CSQLite3",
+            pkgConfig: "sqlite3",
+            providers: [.apt(["libsqlite3-dev"])]
+        ),
         .target(
             name: "AlohaCore",
+            dependencies: [
+                .target(name: "CSQLite3", condition: .when(platforms: [.linux])),
+            ],
             path: "Sources/YTPlaylistCore"
         ),
         .testTarget(
