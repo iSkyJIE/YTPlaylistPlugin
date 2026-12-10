@@ -297,104 +297,15 @@ struct MusicCollectionView: View {
                                 playTracks(from: index)
                             }
                             .contextMenu {
-                                // Yingxia `MusicTrackRow`'s menu
-                                // (`App/MusicView.swift:527-545`): Like,
-                                // Play Next, Add to Up Next, Add to
-                                // Playlist, Go to Artist, Go to
-                                // Album, Play MV, then the download
-                                // item, then Export.
-                                Button {
-                                    Task { await viewModel.toggleLike(track: track) }
-                                } label: {
-                                    Label(
-                                        L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
-                                        systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
-                                }
-                                Button {
-                                    viewModel.player.playNext(track: track)
-                                } label: {
-                                    Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
-                                }
-                                Button {
-                                    viewModel.player.enqueue(track: track)
-                                } label: {
-                                    Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
-                                }
-                                Button {
-                                    viewModel.addToPlaylistTrack = track
-                                } label: {
-                                    Label(L.string("search.addToPlaylist"), systemImage: "plus")
-                                }
-                                if let artist = track.artist, !artist.isEmpty {
-                                    Button {
-                                        viewModel.artistDestination = artist
-                                    } label: {
-                                        Label(L.string("artist.viewArtist"), systemImage: "person")
-                                    }
-                                }
-                                if MusicAlbumLookup.canLook(track) {
-                                    Button {
-                                        Task { await viewModel.openAlbum(for: track) }
-                                    } label: {
-                                        Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
-                                    }
-                                }
-                                Button {
-                                    playMusicVideo(for: track, at: index)
-                                } label: {
-                                    Label(L.string("search.playMV"), systemImage: "play.rectangle")
-                                }
-                                Divider()
-                                // (1.0.90, B1) The download item is
-                                // dynamic — Yingxia
-                                // `MusicDownloadMenuItems`
-                                // (`App/MusicDownloadsView.swift:485-503`):
-                                // a saved song with no download
-                                // running shows the destructive
-                                // "Remove from Cache"; a song with
-                                // a record that is not finished —
-                                // including a failed or paused
-                                // re-download — or any download
-                                // running shows "Cancel Caching";
-                                // anything else shows "Cache". The
-                                // check is the saved record plus
-                                // the queue, not `localFileURL`:
-                                // a legacy entry with no recorded
-                                // probe still shows Remove, and
-                                // tapping Cache on a saved song never
-                                // re-enqueues it.
-                                let isSaved = downloadsStore.tracks.contains(where: { $0.id == track.videoId })
-                                let pendingItem = player.downloadQueue?.item(id: track.videoId)
-                                if isSaved && pendingItem == nil {
-                                    Button(role: .destructive) {
-                                        removeDownload(track)
-                                    } label: {
-                                        Label(L.string("downloads.removeFromCache"), systemImage: "trash")
-                                    }
-                                } else if isSaved || pendingItem != nil {
-                                    Button(role: .destructive) {
-                                        removeDownload(track)
-                                    } label: {
-                                        Label(L.string("downloads.cancelCaching"), systemImage: "trash")
-                                    }
-                                } else {
-                                    Button {
-                                        Task { await viewModel.player.download(track: track) }
-                                    } label: {
-                                        Label(L.string("search.download"), systemImage: "arrow.down.to.line")
-                                    }
-                                }
-                                // (1.0.90, B2) Export — Yingxia
-                                // `exportAction`
-                                // (`App/MusicDownloadsView.swift:288-300`):
-                                // only a finished (saved) file exports.
-                                if downloadsStore.tracks.contains(where: { $0.id == track.videoId }) {
-                                    Button {
-                                        share(track)
-                                    } label: {
-                                        Label(L.string("downloads.export"), systemImage: "square.and.arrow.up")
-                                    }
-                                }
+                                MusicDownloadTrackMenu(
+                                    track: track,
+                                    viewModel: viewModel,
+                                    player: player,
+                                    downloadsStore: downloadsStore,
+                                    play: { playTracks(from: index) },
+                                    remove: { removeDownload(track) },
+                                    share: { share(track) }
+                                )
                             }
                     }
                     // (1.0.52) Yingxia's row rhythm

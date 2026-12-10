@@ -1602,15 +1602,29 @@ struct MusicTrackRow: View {
     /// `MusicTrackRow.showsFavoriteMark`, `MusicView.swift:474`
     /// at the official release 36053c0).
     var showsFavoriteMark: Bool = true
+    /// The download-state slot is on: the row is a saved file —
+    /// Yingxia `MusicTrackRow` (`MusicView.swift:503-508`): a slot
+    /// `DownloadState.size × 1.2` wide on every row with a library
+    /// record. Only the cached pages pass it; other pages leave it
+    /// off so their passed layout does not move.
+    var downloadedMark: Bool = false
+    /// The saved cover file, when the row is a cached song —
+    /// Yingxia `PosterLoader` (`App/GlassKit.swift:1471`): saved
+    /// songs keep their covers. With no saved file the cover is
+    /// exactly today's remote `AsyncImage`.
+    var localCoverURL: URL? = nil
     /// (1.0.45) Plain `let`: the player is `@Observable` now, so reads in `body` track without
     /// `@ObservedObject` (and the explicit `ObservedObject` wrapper in `init` is gone).
     private let player: PlayerViewModel
 
-    init(track: PlaylistTrack, viewModel: AlohaViewModel, index: Int? = nil, showsFavoriteMark: Bool = true) {
+    init(track: PlaylistTrack, viewModel: AlohaViewModel, index: Int? = nil, showsFavoriteMark: Bool = true,
+         downloadedMark: Bool = false, localCoverURL: URL? = nil) {
         self.track = track
         self.viewModel = viewModel
         self.index = index
         self.showsFavoriteMark = showsFavoriteMark
+        self.downloadedMark = downloadedMark
+        self.localCoverURL = localCoverURL
         self.player = viewModel.player
     }
 
@@ -1681,8 +1695,9 @@ struct MusicTrackRow: View {
     /// "00:00" for a steady column. (1.0.59 reverts the tappable `MusicRowHeart` that 1.0.54 took
     /// from the unreleased 44a7eac.) Row `.padding(.vertical, 6)` (10 when numbered). (1.0.43: the heart
     /// was 24pt, the tags were capped at two, and the liked page's heart sat inside the row instead of
-    /// beside it. The download-state slot has no port: this plugin's store holds finished files only,
-    /// with no per-track in-progress state — see the 1.0.40 gap note in VERIFICATION.md.)
+    /// beside it.) (1.0.92: the download-state slot is `downloadedMark` — on for cached rows, whose
+    /// records are always completed; the cover is `SavedCoverImage`, the saved file first when
+    /// `localCoverURL` is set, else exactly the old remote `AsyncImage`.)
     var body: some View {
         HStack(spacing: 14) {
             if let index {
@@ -1691,7 +1706,10 @@ struct MusicTrackRow: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 48 * 0.6, alignment: .trailing)
             } else if let cover = track.coverURL {
-                AsyncImage(url: cover) { image in
+                // (1.0.92) The saved file first when there is one
+                // (`SavedCoverImage` is exactly `AsyncImage` when
+                // `local` is nil, so other pages do not change).
+                SavedCoverImage(remote: cover, local: localCoverURL) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.secondary.opacity(0.2)
@@ -1750,6 +1768,16 @@ struct MusicTrackRow: View {
                     }
                 }
                 .frame(width: 24, height: 24)
+            }
+            // The download-state slot — Yingxia `MusicTrackRow`
+            // (`MusicView.swift:503-508`): a slot
+            // `DownloadState.size × 1.2` wide on every row with a
+            // library record. The cached pages pass `downloadedMark`
+            // for their saved rows (always completed); other pages
+            // leave it off, so their passed layout does not move.
+            if downloadedMark {
+                DownloadState(status: .completed, fraction: 1, accent: player.themeAccent)
+                    .frame(width: DownloadState.size * 1.2)
             }
             // The official release's row (`MusicView.swift:508-512`
             // at 36053c0): the liked mark is a plain 13pt filled

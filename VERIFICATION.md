@@ -1371,6 +1371,16 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.92
+
+### What changed
+
+- Version bumped to 1.0.92 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.91 remains in those places.
+- The cached-songs page long-press menu now matches Yingxia's `MusicTrackRow` menu (`App/MusicView.swift:527-545`, 36053c0): 10 items in Yingxia's order — Like, Play Next, Add to Up Next, Add to Playlist, Go to Artist, Go to Album, Play MV, Divider, download item, Export. Previously the two cached-page menus had only 5 items (Like, Go to Artist, Divider, Remove from Cache, Export); the missing five now use the collection page's working equivalents (`player.playNext`, `player.enqueue`, `viewModel.addToPlaylistTrack`, `MusicAlbumLookup.canLook` + `viewModel.openAlbum`, play-then-open-MV), all of which already existed.
+- One shared menu struct `MusicDownloadTrackMenu` (`MusicDownloadsView.swift`) serves all three call sites (collection page, cached-songs table, downloaded-collection page); the old remove-only private `MusicDownloadMenuItems` is deleted. Download item is Yingxia's record rule (`App/MusicDownloadsView.swift:485-503`, three-state); Export only for finished files (`exportAction`, `:288-300`). Icons corrected to Yingxia's (`text.badge.plus`, `music.mic`, `square.stack`, `music.note.tv`, `arrow.down.circle`).
+- Page port (same version, after Jack said the page was still invented): the whole page re-read against Yingxia `App/MusicDownloadsView.swift` (36053c0, 530 lines) and rewritten section by section — see BUILD_LOG.md for the full audit. Saved-section header now uses Yingxia's exact condition (`:88-90`): shows only with saved songs AND pending songs or shelves; with saved songs alone there is no header. Saved table now uses the shared `MusicTrackRow` (Yingxia `:89`); the hand-built row copy (~100 lines) is deleted, along with its invented "unknown artist" subtitle fallback. Shared row gains optional `downloadedMark` (DownloadState slot, `MusicView.swift:503-508`) and `localCoverURL` (SavedCoverImage, PosterLoader); other pages pass neither and do not change. Downloaded-collection page rows gain the same slot + saved cover (Yingxia `:217-218`). `DownloadState` is module-internal (was private). Verified matching, no change: header, pending section, shelves, collection header/pending/toolbar/empty state, empty-state condition, export sheet, storage card (kept exactly per Jack). Gap: a checkmark-circle in the header area of Jack's screenshot is in neither Yingxia's header nor row code at 36053c0 — not ported, not invented.
+- No new strings (434/434).
+
 ## 1.0.91
 
 ### What changed
