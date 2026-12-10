@@ -13,6 +13,7 @@
 "home.collectedPlaylists" = "Collected Playlists";
 "home.delete" = "Delete";
 "home.tracksCount" = "%lld songs";
+"home.tracksCount.singular" = "1 song";
 "home.declaredTotal" = "%d total";
 "home.incomplete" = "Incomplete";
 "home.refresh" = "Refresh";
@@ -103,6 +104,7 @@
 "source.error.network" = "No internet connection. Check your network and try again.";
 "source.error.cancelled" = "Cancelled.";
 "source.error.noChannels" = "No source channels are available — check the Sources switches in Settings.";
+"source.error.noSourceCouldPlay" = "No LX Music source could play it.";
 
 "lx.title" = "LX Sources";
 "lx.footer" = "LX sources are community-written .js scripts. The plugin ships with none — only scripts you explicitly add here ever run. A script only fetches audio addresses over the network; it never touches your files. Only add scripts from sources you trust.";
@@ -303,6 +305,7 @@
 "collection.shuffle" = "Shuffle";
 "collection.download" = "Cache";
 "collection.about" = "About";
+"collection.released" = "Released %@";
 "artist.kind" = "Artist";
 "favorites.searchPlaceholder" = "Search Liked Songs";
 "downloads.title" = "Cached Songs";
@@ -555,3 +558,4 @@
 "own.unableToAddFolder" = "Unable to Add Folder";
 "own.unknownArtist" = "Unknown Artist";
 "own.username" = "User Name";
+"own.serverPasswordAgain" = "Enter this server's password again in Music Settings.";
