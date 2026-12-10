@@ -393,14 +393,20 @@ public final class PlayerViewModel {
         // The lyrics store reads the online-TTML switch + mirror
         // URL from the same settings (1.0.9).
         self.lyricsStore?.settingsStore = settingsStore
+        self.log = log
+        self.themeSettings = settingsStore?.settings ?? PluginSettings()
         // (1.0.81) A cached song's own lyric is the baseline the
         // panel shows at once — Yingxia `loadLyrics`
-        // (`App/MusicPlaybackSession.swift:1126-1148`).
+        // (`App/MusicPlaybackSession.swift:1126-1148`). This
+        // closure captures self, so it sits here, AFTER every
+        // stored property is assigned: at its old place (before
+        // `self.log = log`) Build #341 failed with "variable
+        // 'self.log' used before being initialized" — a closure
+        // may not capture self while any stored property is
+        // still unassigned.
         self.lyricsStore?.savedLyrics = { [weak self] track in
             self?.downloadsStore?.lyrics(for: track)
         }
-        self.log = log
-        self.themeSettings = settingsStore?.settings ?? PluginSettings()
         // Colour-theme forwarding (1.0.35, reworked 1.0.45):
         // the theme lives in the settings store, while the
         // player views observe this view model. The store is

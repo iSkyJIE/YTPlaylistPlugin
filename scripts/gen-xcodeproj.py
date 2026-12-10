@@ -59,6 +59,7 @@ CORE_FILES = [
     "DownloadsStore.swift",
     "DownloadQueue.swift",
     "DownloadResume.swift",
+    "DownloadStorageUsage.swift",
     "HLSPlaylist.swift",
     "ZipArchive.swift",
     "MusicHomeSections.swift",

@@ -29,6 +29,87 @@ import UIKit
 // the whole saved table from that row, through
 // `player.playLocalTracks` — the queue, not a single file.
 
+/// Space used by downloads against the rest of the device, as one
+/// bar — Yingxia `StorageCard` (`App/DownloadsView.swift:1249-1373`,
+/// 36053c0): the drive icon in `Brand.accent` beside "Storage",
+/// "%@ free" on the right, the cache size big and bold with "used
+/// by the cache", then — when the device capacity is known — a
+/// segmented bar (cache cyan, other, free) with a legend. Not
+/// tappable; Yingxia gives it no button and no cleanup entry.
+/// Aloha's music page IS the downloads page, so the card sits at
+/// the top of this view — Yingxia's own `DownloadsView.content`
+/// puts its `DownloadStorageSection` first (`:408-428`), above the
+/// queue. `DownloadMetrics.thumb` is 46 on iOS (see
+/// `AlohaHomeView.swift:2410`), so the padding is 18 and the bar
+/// 10 (`:1315`, `:1341`).
+private struct StorageCard: View {
+    let usage: DownloadStorageUsage
+    /// Yingxia `Brand.accent` — the theme accent here.
+    let accent: Color
+    /// Yingxia `Brand.cyan` — the theme's first decor colour.
+    let cyan: Color
+
+    var body: some View {
+        let downloads = usage.downloads
+        let capacity = usage.capacity ?? 0
+        let free = usage.available ?? 0
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "internaldrive.fill").foregroundStyle(accent).accessibilityHidden(true)
+                Text(L.string("downloads.storage")).font(.headline)
+                Spacer(minLength: 8)
+                if usage.available != nil {
+                    Text(String(format: L.string("downloads.free"), Self.sizeFormatter.string(fromByteCount: free)))
+                        .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(Self.sizeFormatter.string(fromByteCount: downloads))
+                    .font(.system(.title, design: .rounded).weight(.bold)).monospacedDigit()
+                Text(L.string("downloads.usedByCache")).font(.subheadline).foregroundStyle(.secondary)
+            }
+            if capacity > 0 {
+                GeometryReader { proxy in
+                    let width = proxy.size.width
+                    let share = { (bytes: Int64) in width * CGFloat(usage.fraction(of: bytes)) }
+                    HStack(spacing: 2) {
+                        Rectangle().fill(cyan).frame(width: downloads > 0 ? max(4, share(downloads)) : 0)
+                        Rectangle().fill(Color.primary.opacity(0.28)).frame(width: share(usage.other))
+                        Rectangle().fill(Color.primary.opacity(0.08))
+                    }
+                    .clipShape(Capsule())
+                }
+                .frame(height: 10)
+                .accessibilityHidden(true)
+                HStack(spacing: 18) {
+                    legend(cyan, L.string("downloads.offlineCache"), downloads)
+                    legend(Color.primary.opacity(0.28), L.string("downloads.other"), usage.other)
+                    legend(Color.primary.opacity(0.12), L.string("downloads.freeLabel"), free)
+                }
+                .font(.caption)
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentPanel(cornerRadius: 22)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func legend(_ color: Color, _ title: String, _ bytes: Int64) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(title).foregroundStyle(.secondary)
+            Text(Self.sizeFormatter.string(fromByteCount: bytes)).monospacedDigit()
+        }.lineLimit(1)
+    }
+
+    private static let sizeFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+}
+
 struct MusicDownloadsView: View {
     @ObservedObject var downloadsStore: DownloadsStore
     /// The player the rows play through (local queue, theme
@@ -181,6 +262,25 @@ struct MusicDownloadsView: View {
 
     var body: some View {
         List {
+            // The storage card (1.0.82) — Yingxia
+            // `DownloadStorageSection`
+            // (`App/DownloadsView.swift:435-461`): first on the
+            // page, above the queue. It shows only when something
+            // is cached or on its way: with an empty library
+            // Yingxia shows one message instead of a card above
+            // it — a 0 KB total says nothing new
+            // (`DownloadsView.swift:320-324`); the free-space
+            // figure lives on the empty state below instead
+            // (`EmptyDownloads`, `:1234-1238`).
+            if !downloadsStore.tracks.isEmpty || !(player.downloadQueue?.pending.isEmpty ?? true) {
+                Section {
+                    StorageCard(usage: downloadsStore.storageUsage, accent: player.themeAccent,
+                                cyan: player.themeSettings.themeCyan)
+                        .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
             Section {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(downloadsSubtitle)
@@ -286,6 +386,21 @@ struct MusicDownloadsView: View {
                     // line — on the theme canvas.
                     emptyState(symbol: "arrow.down.circle", title: L.string("downloads.empty"),
                                message: L.string("downloads.emptyMessage"), settings: player.themeSettings)
+                    // Yingxia `EmptyDownloads`
+                    // (`DownloadsView.swift:1234-1238`): with
+                    // nothing cached the page says how much room
+                    // the device has, instead of the card above.
+                    if let available = downloadsStore.storageUsage.available {
+                        Label(String(format: L.string("downloads.availableOnDevice"),
+                                     Self.sizeFormatter.string(fromByteCount: available)),
+                              systemImage: "internaldrive")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
                 }
             } else {
                 Section {

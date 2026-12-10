@@ -314,6 +314,13 @@
 "downloads.albums" = "Albums";
 "downloads.removeFromCache" = "Remove from Cache";
 "downloads.songs" = "Songs";
+"downloads.storage" = "Storage";
+"downloads.free" = "%@ free";
+"downloads.usedByCache" = "used by the cache";
+"downloads.offlineCache" = "Offline Cache";
+"downloads.other" = "Other";
+"downloads.freeLabel" = "Free";
+"downloads.availableOnDevice" = "%@ available on this device";
 "player.openNowPlaying" = "Now Playing";
 "player.next" = "Next";
 "player.previous" = "Previous";

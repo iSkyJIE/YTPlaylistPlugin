@@ -158,6 +158,16 @@ public final class DownloadsStore {
 
     public var hasDownloads: Bool { !tracks.isEmpty }
 
+    /// Storage used by the downloads against the rest of the
+    /// device (1.0.82) — the inputs of Yingxia's `StorageCard`
+    /// (`App/DownloadsView.swift:1249-1373`). Refreshed with the
+    /// track list, so the card follows every save and delete.
+    #if canImport(Combine)
+    @Published public private(set) var storageUsage = DownloadStorageUsage(downloads: 0, capacity: nil, available: nil)
+    #else
+    public private(set) var storageUsage = DownloadStorageUsage(downloads: 0, capacity: nil, available: nil)
+    #endif
+
     /// Create the directory (and the index, when missing) and read
     /// whatever is already there.
     public init(directory: URL) {
@@ -218,6 +228,8 @@ public final class DownloadsStore {
             // without it (orphans are listed, never indexed).
             try? saveIndex(DownloadsIndex(tracks: kept.filter { indexed.map({ $0.fileName }).contains($0.fileName) }))
         }
+        // (1.0.82) The storage card reads from here.
+        storageUsage = DownloadStorageUsage.measure(downloadsDirectory: directory)
         // A collection keeps the songs it was downloaded with:
         // drop the ids whose file is gone — Yingxia `load()`
         // (`Sources/TVCore/MusicDownloads.swift:367-372`) — but
@@ -680,15 +692,7 @@ public final class DownloadsStore {
     /// DownloadLibrary.allocatedSize(folder)`,
     /// `MusicDownloads.swift:419-435`). A missing folder is 0.
     private func directorySize(of url: URL) -> Int64 {
-        guard let enumerator = FileManager.default.enumerator(
-            at: url, includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey]) else { return 0 }
-        var total: Int64 = 0
-        for case let fileURL as URL in enumerator {
-            let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
-            guard values?.isDirectory != true else { continue }
-            total += Int64(values?.fileSize ?? 0)
-        }
-        return total
+        DownloadStorageUsage.directorySize(of: url)
     }
 
     private func loadIndex() -> DownloadsIndex {

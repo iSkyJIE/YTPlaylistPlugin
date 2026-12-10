@@ -1321,6 +1321,56 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - Local verification: swiftc -parse PARSE-OK on the changed Swift files (URLSession+Compat, JSCSourceRuntime, ExtRuntime, AlohaModule, SourceResolverTests); swift build complete; swift test 378 tests / 10 skipped / 0 failures; check-project.py all project checks passed. Strings still 403 keys each side. Versions agree: manifest 1.0.70, plist CFBundleShortVersionString + CFBundleVersion 1.0.70, module descriptor 1.0.70.
 - NOT claimed fixed — candidate fix, awaiting Jack's device test: QQ/NetEase songs start within 1–3 s, tapping several in a row never skips and gives up, cold sources do not drag the selection to timeout. NOT uploaded — parent handles upload, build-watch retarget + re-enable at 1-minute cadence, package verification, delivery.
 
+## 1.0.82
+
+### What changed
+
+- Version bumped to 1.0.82 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.81 remains in those places.
+- Compile fix for Build #341 (1.0.81, run 48459093393): `plugin-ios` went red on one error, `Sources/AlohaUI/PlayerViewModel.swift:399:49: error: variable 'self.log' used before being initialized`. The 1.0.81 `savedLyrics` wiring sat in `init` before `self.log = log`; a closure capturing `self` may not be created while any stored property is still unassigned. The wiring moved to after every stored-property assignment (now `PlayerViewModel.swift:407`, after `self.log = log` at `:396`). Full init audit: `log: (String) -> Void` (`:209`) is the ONLY stored property without a default value assigned after the closure — everything else has a default or is assigned earlier, and every other self-capturing closure in `init` already comes after all assignments. Linux cannot reproduce a definite-initialization error (the plugin layer does not compile on Linux); CI `plugin-ios` is the authority.
+- Core gains `Sources/YTPlaylistCore/DownloadStorageUsage.swift` (registered in `scripts/gen-xcodeproj.py` CORE_FILES; `project.pbxproj` regenerated): `DownloadStorageUsage` (`downloads: Int64`, `capacity: Int64?`, `available: Int64?`, `Equatable, Sendable`) with `other` (clamped at 0, 0 with no capacity), `fraction(of:)` (0 with no/zero capacity), and `measure(downloadsDirectory:)` — a recursive walk of the downloads directory (audio files, HLS folders incl. playlist + parts, lyric sidecars, `.part` files, index/collections/pending JSON bookkeeping) plus volume capacity/free via `URL.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey])`, both nil when unreadable. The shared `Artwork` folder lives inside the downloads directory, so the one walk counts it too. Also a static `directorySize(of:)`; `DownloadsStore`'s private `directorySize(of:)` now delegates to it.
+- `DownloadsStore` gains `storageUsage` (`@Published public private(set)` under Combine, plain otherwise, default `downloads: 0, capacity: nil, available: nil`), updated at the end of `refresh()` via `DownloadStorageUsage.measure(downloadsDirectory: directory)` — so the card follows every save/delete; the view's existing `.task { downloadsStore.refresh() }` on appear measures it (mirroring Yingxia's `.task { await library.measure() }`).
+- `MusicDownloadsView.swift` gains a private `StorageCard` struct (verbatim port of the Yingxia card; `Brand.accent` → `player.themeAccent`, `Brand.cyan` → `player.themeSettings.themeCyan` — both exist on `PluginSettings`, `ColorThemes.swift:368` extension; iOS thumb is 46 per `AlohaHomeView.swift:2410`, so padding 18, bar 10). Placed as the first `Section` in the `List`, above the header section, shown only when tracks or pending are non-empty (mirroring Yingxia's empty-library rule). Empty state gains the available label below `emptyState(...)` when `storageUsage.available != nil` (Yingxia `EmptyDownloads` `:1234-1238`).
+- Untouched: always-visible home link, row-menu "Remove from Cache"; no "download all" / auto-cache (Yingxia has none, Jack never decided it).
+
+### Yingxia references (baseline 36053c0, re-read from a fresh pull)
+
+- `DownloadsView.swift:1249-1373` — `StorageCard` itself. The brief's `DownloadsView.swift:433-461` is `DownloadStorageSection`, which renders the card at `:435-461`.
+- `DownloadsView.swift:408-428` — content order: the storage section first, then the queue, then the downloaded shows.
+- `DownloadsView.swift:320-324` — an empty library shows no card ("One message instead of an empty storage card above it: a 0 KB total says nothing new").
+- `DownloadsView.swift:1220-1244` — `EmptyDownloads`, with the available label at `:1234-1238` (`Label("%@ available on this device", size), systemImage: "internaldrive"`).
+- `DownloadsView.swift:1195-1199` — `DownloadFormat.size` (`ByteCountFormatter`, `.file`).
+- Card rendering (all from `StorageCard`, `:1249-1373`): `usage.downloads + songs` as the big number; `capacity = usage.capacity ?? 0`; `free = usage.available ?? 0`; `other = max(0, capacity - free - downloads)`; header row `internaldrive.fill` in `Brand.accent`, "Storage" headline, `"%@ free"` subheadline on the right only when `available != nil`; big line cache size `.system(.title, design: .rounded).weight(.bold)` monospacedDigit + "used by the cache" subheadline secondary; when `capacity > 0`, a segmented bar (`Brand.cyan` for cache, min width 4 when > 0; `Color.primary.opacity(0.28)` other; `Color.primary.opacity(0.08)` free; spacing 2, `Capsule` clip; height 10 when thumb ≤ 60, else 16) plus a legend row (Offline Cache / Other / Free, caption font; legend free swatch is `0.12` opacity while the bar's free segment is `0.08`); padding 18 (28 when thumb > 60), `.frame(maxWidth: .infinity, alignment: .leading)`, `.contentPanel(cornerRadius: 22)`, accessibility combine; tvOS-only note omitted (iOS only). Not tappable; no button, no cleanup entry.
+- One gap, stated in the code: Yingxia's `DownloadLibrary.Usage.measure()` internals were NOT re-read (a `DownloadLibrary.swift` path guess 404'd and a web search did not surface the struct) — the card's inputs are the ported contract; the measurement itself (the walk plus the volume keys) is Aloha's own, documented as such.
+
+### Tests
+
+- New tests, 9 in `Tests/YTPlaylistCoreTests/DownloadStorageUsageTests.swift` (483 total, was 474): `other` subtracts and clamps at zero and is zero with no capacity; `fraction` divides and is zero with no or zero capacity; `measure` sums a directory tree (100 audio + 50 playlist + 200 parts + 30 lyric sidecar + 40 Artwork + 10 index JSON = 430); a missing directory measures zero; the volume values are consistent (nil or capacity above zero with free no larger than capacity); a store `refresh()` updates `storageUsage`.
+- They pin the new contract (they call the new APIs, so old code does not compile); they are not old-code-fails/new-code-passes runtime regressions. One test-side fix during verification: the first run had 1 failure — `testStoreRefreshUpdatesStorageUsage` expected 123, got 146 — because the store's `refresh()` writes `downloads.json` (23 bytes: an empty `{"tracks": []}` index) during the refresh, and the walk counts bookkeeping files by design; the test now reads the index size from disk instead of hardcoding it. The measurement code was not touched.
+- The storage card itself is plugin-layer and has no Linux test (plugin target, SwiftPM cannot build it) — device verification required. The init fix is only verifiable by CI `plugin-ios`.
+
+### Local verification
+
+- Version 1.0.82 in manifest, both plist fields, `AlohaModule.swift:103`; no stray 1.0.81 in those places.
+- `swiftc -parse` PARSE-OK on the 5 changed Swift files: `DownloadStorageUsage.swift`, `DownloadsStore.swift`, `PlayerViewModel.swift`, `MusicDownloadsView.swift`, `DownloadStorageUsageTests.swift`.
+- `swift build` complete.
+- `swift test`: 483 tests / 10 skipped / 0 failures.
+- `python3 scripts/check-project.py`: all project checks passed.
+- Strings 426 → 433 keys in en, 433 in zh-Hans (7 new keys, `downloads.storage` / `downloads.free` / `downloads.usedByCache` / `downloads.offlineCache` / `downloads.other` / `downloads.freeLabel` / `downloads.availableOnDevice`, synced in both locales).
+- Hand-checked for the 1.0.66 lesson: no switch changed; no `@ViewBuilder` body touched except the new `StorageCard` (single-expression `if let` branches inside its `VStack`/`HStack` builders); the `PlayerViewModel` init audit is above.
+- Caveat: the plugin layer lives in `Sources/YTPlaylistPlugin` and is only syntax-checked locally — CI `plugin-ios` is the compile authority, and it is also the only place the 1.0.81 definite-initialization error can be reproduced.
+
+### Known limitations
+
+- The walk counts the bookkeeping JSON files and the shared `Artwork` folder by design (they live in the downloads directory); when the volume keys are unreadable the card shows only the cache size with no bar or legend, mirroring Yingxia's `capacity > 0` guard.
+- Yingxia's `DownloadLibrary.Usage.measure()` internals were not re-read (see above) — the measurement is Aloha's own; the card's inputs and rendering are the ported contract.
+- The storage card and the init fix need Jack's device check (card rendering is plugin-layer; the init fix is only proven by CI `plugin-ios` going green).
+
+### Device check for Jack
+
+- The cached page shows a storage card with the real cache size, the free space and the segmented bar; the bar and legend proportions match the device.
+- The card is hidden on the empty page, which instead shows the available-space line.
+- The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
+
 ## 1.0.81
 
 ### What changed
