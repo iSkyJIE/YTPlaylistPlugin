@@ -279,6 +279,29 @@ public final class PlayerViewModel {
     /// result instead of starting playback under a stopped or
     /// superseded track. Same pattern as `videoOpenGeneration`.
     private var playGeneration = 0
+    /// The per-item `status` KVO (1.0.86, Yingxia `setItem`,
+    /// `MusicPlaybackSession.swift:884-896`): held here, not in
+    /// `PlayerObservationTokens`, because it is replaced with every
+    /// new item — assigning a new observation invalidates the old
+    /// one, so a stale item can never fail a newer track. Nil in
+    /// `stop()` / `giveUpOnCurrentTrack()` and in `playCurrent`'s
+    /// prologue, before the next item is created.
+    @ObservationIgnored private var itemStatusObservation: NSKeyValueObservation?
+    /// The start watchdog task (1.0.86, Yingxia `startWatch`,
+    /// `MusicPlaybackSession.swift:148,174,911-916`): armed when an
+    /// item is set, cancelled on real playback, on pause, on stop,
+    /// and when a newer load supersedes this one.
+    @ObservationIgnored private var startWatch: Task<Void, Never>?
+    /// Which track the one-time stall retry was already spent on
+    /// (1.0.86): the `prefetchKey` of that track, or nil when the
+    /// retry is still available. A fresh load resets it (unless
+    /// the load IS the retry); real playback clears it too, so a
+    /// later start stall of the same track gets a retry again.
+    @ObservationIgnored private var stallRetryTrackKey: String?
+    /// AVError.mediaServicesWereReset (Yingxia
+    /// `MusicPlaybackSession.swift:920`): the system's media
+    /// services restarted and the player itself is dead.
+    private static let mediaServicesWereReset = -11819
     /// The run claimed by the synchronous staging of the current
     /// track (1.0.64, see `stageCurrentTrack`): `play()` stages
     /// in the tap's own transaction, and the async `playCurrent()`
@@ -463,6 +486,20 @@ public final class PlayerViewModel {
                 )
                 self.currentTime = reconciled.displayTime
                 self.duration = reconciled.displayDuration
+                // (1.0.86) Real playback cancels the start watchdog
+                // and restores the one-time stall retry: the player
+                // reporting `.playing` is the sound Yingxia's
+                // `statusChanged` waits for
+                // (`MusicPlaybackSession.swift:1414-1419`, phase
+                // `.loading` -> `.playing`, watch cancelled). This
+                // only cancels a task and clears a bookkeeping key —
+                // it does NOT set `isPlaying` (the 1.0.45 lesson:
+                // the tick must not touch the playing state, or
+                // NowPlayingView re-renders twice a second).
+                if self.player.timeControlStatus == .playing {
+                    self.cancelStartWatch()
+                    self.stallRetryTrackKey = nil
+                }
                 // (1.0.45) The tick does NOT set `isPlaying` any
                 // more. It used to assign
                 // `timeControlStatus == .playing` here on every
@@ -810,6 +847,10 @@ public final class PlayerViewModel {
     private func pause() {
         player.pause()
         isPlaying = false
+        // (1.0.86) A user pause inside the start window must not
+        // count as a failure: the watchdog is cancelled outright,
+        // and its fire condition also requires `isPlaying`.
+        cancelStartWatch()
         recordHistoryPosition()
         saveResumePoint(force: true)
         updateNowPlaying()
@@ -994,6 +1035,9 @@ public final class PlayerViewModel {
         // cannot leave it stuck on — or clear a newer load's.
         playGeneration += 1
         isResolving = false
+        cancelStartWatch()
+        itemStatusObservation = nil
+        stallRetryTrackKey = nil
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimerRemaining = nil
@@ -1033,6 +1077,8 @@ public final class PlayerViewModel {
     private func giveUpOnCurrentTrack() {
         recordHistoryPosition()
         saveResumePoint(force: true)
+        cancelStartWatch()
+        itemStatusObservation = nil
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimerRemaining = nil
@@ -1089,12 +1135,175 @@ public final class PlayerViewModel {
     /// item from auto-advancing: pausing does not move the
     /// generation, so without it a failure surfacing after a
     /// manual pause would still jump to the next track.
+    /// (1.0.86) Now delegates to `handleDeadItem`, so a failed
+    /// item first gets the one automatic re-resolve before the
+    /// error/advance path runs.
     private func handleItemFailed() async {
         guard isPlaying else { return }
-        let run = playGeneration
+        await handleDeadItem(run: playGeneration)
+    }
+
+    /// Cancel the start watchdog without firing it (1.0.86).
+    private func cancelStartWatch() {
+        startWatch?.cancel()
+        startWatch = nil
+    }
+
+    /// Arm the start watchdog for this run (1.0.86) — Yingxia
+    /// `MusicPlaybackSession.setItem`
+    /// (`MusicPlaybackSession.swift:911-916`, baseline 36053c0):
+    /// after the item is set, 10 seconds (`startWindow`, :174)
+    /// with no sound counts as a play failure ("no sound within
+    /// 10 s"). The decision itself is `PlaybackStartWatch`: the
+    /// player must still be waiting (not `.playing`, not
+    /// `.paused`) and the item clock must not have moved 1 s from
+    /// where it was armed. A user pause cancels the watch
+    /// outright (see `pause()`), so a pause inside the window
+    /// can never fire it; a `.waitingToPlayAtSpecifiedRate`
+    /// state keeps it alive, per Yingxia `statusChanged`
+    /// (:1414-1419, waiting sends the phase back to `.loading`).
+    private func armStartWatch(run: Int) {
+        cancelStartWatch()
+        let armedAt = Date()
+        let itemTime = player.currentItem?.currentTime().seconds ?? 0
+        let watch = PlaybackStartWatch(armedItemTime: itemTime)
+        startWatch = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(PlaybackStartWatch.defaultWindowSeconds))
+            guard let self, !Task.isCancelled else { return }
+            guard self.playGeneration == run, self.isPlaying else { return }
+            let state: PlaybackStartWatch.StartState
+            switch self.player.timeControlStatus {
+            case .playing: state = .playing
+            case .paused: state = .paused
+            case .waitingToPlayAtSpecifiedRate: state = .waiting
+            @unknown default: state = .waiting
+            }
+            let now = self.player.currentItem?.currentTime().seconds ?? 0
+            guard watch.isStalled(
+                state: state, itemTime: now,
+                elapsedSeconds: Date().timeIntervalSince(armedAt)
+            ) else { return }
+            self.log("Start watchdog: no sound within 10 s for \(self.currentTrack?.videoId ?? "?")")
+            await self.handleStartStall(run: run)
+        }
+    }
+
+    /// Watch this item's `status` (1.0.86) — Yingxia
+    /// `MusicPlaybackSession.setItem`
+    /// (`MusicPlaybackSession.swift:884-896`, baseline 36053c0):
+    /// `item.observe(\.status)` fails the track on `.failed`.
+    /// A stalled item (status `.unknown` or `.readyToPlay`, empty
+    /// buffer, `timeControlStatus` stuck waiting) never posts the
+    /// 1.0.85 end-time notification, so without this KVO it sat
+    /// on screen faking "playing" forever. The observation is
+    /// replaced with every new item (see `itemStatusObservation`),
+    /// and the handler checks the item is still the current one
+    /// and the run is still live, so a late failure from an old
+    /// item never touches a newer track.
+    private func observeItemStatus(_ item: AVPlayerItem, run: Int) {
+        itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            Task { @MainActor [weak self] in
+                guard let self,
+                      item == self.player.currentItem,
+                      self.playGeneration == run,
+                      self.isPlaying else { return }
+                let code = (item.error as NSError?)?.code
+                if code == Self.mediaServicesWereReset {
+                    // -11819: the system's media services restarted
+                    // and the player itself is dead — Yingxia
+                    // rebuilds the player (`replacePlayer`,
+                    // `MusicPlaybackSession.swift:926-945`) and
+                    // sets the song again. NOT ported here: Aloha's
+                    // player is a `let` made once in init, with the
+                    // time observer, remote commands and Now Playing
+                    // wiring bound to that one instance, so a
+                    // rebuild means re-wiring all of it. This
+                    // version does not retry on a dead player (a
+                    // fresh resolve would set another item on the
+                    // same dead player and fail the same way —
+                    // Yingxia :922-925 says every song fails at
+                    // once until the app is quit); the track fails
+                    // through the normal path instead — error shown,
+                    // and after two consecutive failures it is
+                    // given up on, per 1.0.32. A re-tap retries
+                    // once the minute Yingxia allows a new player
+                    // is up; a full player rebuild is a later
+                    // version's work, stated here, not silently
+                    // substituted.
+                    self.log("Item failed: media services were reset (-11819); not retrying on a dead player")
+                    self.errorKey = SourceError.noResource.localizationKey
+                    await self.notePlayFailure(run: run)
+                    return
+                }
+                self.log("Item failed: status .failed (\(code.map(String.init) ?? "-"))")
+                await self.handleDeadItem(run: run)
+            }
+        }
+    }
+
+    /// The start watchdog fired (1.0.86): the item never sounded
+    /// within 10 s. Same dead-item path as a failed status.
+    private func handleStartStall(run: Int) async {
+        await handleDeadItem(run: run)
+    }
+
+    /// A set item turned out dead — status `.failed` (the KVO
+    /// above), the start watchdog (no sound within 10 s), or the
+    /// existing FailedToPlayToEndTime observer (1.0.85). Jack
+    /// 2026-12-09 20:10 HST: tapping the same song again plays
+    /// it, so a fresh resolve usually wins a good address — the
+    /// first try is one automatic re-resolve of the SAME track
+    /// (a new `playCurrent` load: new run, fresh race, and the
+    /// failed upstream excluded when it maps to a provider id).
+    /// Exactly one retry per tap (`stallRetryTrackKey`); when the
+    /// budget is spent, or the retry fails too, the track falls
+    /// through to the existing failure path (`notePlayFailure`:
+    /// error shown, advance after 1 s, two in a row gives up).
+    /// The failed stream cannot come back through the retry: a
+    /// consumed prefetch is already nil, and `prefetchNext` only
+    /// ever targets the next track.
+    private func handleDeadItem(run: Int) async {
+        guard playGeneration == run, isPlaying, let track = currentTrack else { return }
+        if stallRetryTrackKey != prefetchKey(for: track) {
+            stallRetryTrackKey = prefetchKey(for: track)
+            let failedUpstream = resolvedChannelLabel
+            log("Dead item for \(track.videoId): retrying once with a fresh resolve (excluding \(failedUpstream ?? "unknown"))")
+            Task { await playCurrent(isStallRetry: true, excludingUpstream: failedUpstream) }
+            return
+        }
         errorKey = SourceError.noResource.localizationKey
-        log("Play failed: current item failed to play")
+        log("Play failed: dead item after one retry")
         await notePlayFailure(run: run)
+    }
+
+    /// Map a resolved stream's `upstream` label back to the
+    /// resolver's provider id, so a stall retry can exclude the
+    /// source that just answered a dead address (1.0.86).
+    /// Channel upstreams already are the provider id ("vkeys",
+    /// "gdstudio", "nianxin", "xinghai", "migu"), except HYW
+    /// which appends its source ("hyw:<source>") — the suffix is
+    /// stripped. LX and ext upstreams carry the source NAME
+    /// ("lx:<name>", "ext:<name>"; `LXMusicProvider.swift:70`,
+    /// `ExtProvider.swift:59`) while the route provider is the
+    /// source ID ("lx:<id>", "ext:<id>";
+    /// `LXMusicProvider.swift:21`, `ExtProvider.swift:43`) —
+    /// looked up by name. Returns nil when the upstream is
+    /// unknown or the name no longer matches a source; the retry
+    /// then runs as a plain fresh race.
+    private func providerID(forUpstream upstream: String?) -> String? {
+        guard let upstream else { return nil }
+        if upstream.hasPrefix("lx:") {
+            let name = String(upstream.dropFirst(3))
+            guard let source = lxSources?.sources.first(where: { $0.info.name == name }) else { return nil }
+            return "lx:\(source.id)"
+        }
+        if upstream.hasPrefix("ext:") {
+            let name = String(upstream.dropFirst(4))
+            guard let ext = extSources?.extensions.first(where: { $0.name == name }) else { return nil }
+            return "ext:\(ext.id)"
+        }
+        return upstream.split(separator: ":", maxSplits: 1).first.map(String.init)
     }
 
     public func clearError() {
@@ -1830,7 +2039,7 @@ public final class PlayerViewModel {
         return run
     }
 
-    private func playCurrent(resumePosition: Double? = nil) async {
+    private func playCurrent(resumePosition: Double? = nil, isStallRetry: Bool = false, excludingUpstream: String? = nil) async {
         // (1.0.64) The load's run comes from the synchronous
         // staging in the tap (`play()`), or is staged here when
         // this load was launched from anywhere else (Next /
@@ -1868,6 +2077,15 @@ public final class PlayerViewModel {
         isResolving = true
         hasSynthesizedEnd = false
         endStallSeconds = 0
+        // (1.0.86) A fresh load is a fresh tap: the one-time stall
+        // retry is available again, and any watchdog / status KVO
+        // from the outgoing item is dropped before the next item
+        // is created. The stall retry's own load passes
+        // `isStallRetry`, so it does NOT reset the budget —
+        // exactly one retry per tap.
+        if !isStallRetry { stallRetryTrackKey = nil }
+        cancelStartWatch()
+        itemStatusObservation = nil
         // The liked flag follows the track (see toggleLikeCurrentTrack).
         Task { await refreshLikedState() }
         // Video is per-track and explicit: a track change closes
@@ -1917,10 +2135,16 @@ public final class PlayerViewModel {
                 resolvedChannelLabel = nil
                 trustedDuration = media.trueDurationSeconds ?? track.durationSeconds
                 let item = AVPlayerItem(url: media.audio.url)
+                // (1.0.86) Watch this item's status and arm the
+                // start watchdog (see observeItemStatus /
+                // armStartWatch): a resolved-but-dead address must
+                // fail loudly instead of faking "playing".
+                observeItemStatus(item, run: run)
                 player.replaceCurrentItem(with: item)
                 currentTime = 0
                 duration = trustedDuration ?? 0
                 player.play()
+                armStartWatch(run: run)
                 isPlaying = true
                 resumeIfNeeded(for: track, at: resumePosition)
                 recordStartedPlaying()
@@ -1935,7 +2159,7 @@ public final class PlayerViewModel {
                     prefetchedStream = nil
                     resolvedChannelLabel = stream.upstream
                 } else {
-                    stream = try await resolveSourced(track)
+                    stream = try await resolveSourced(track, excludingUpstream: excludingUpstream)
                     // (1.0.58) Same guard as the YouTube branch above:
                     // stopped or superseded while resolving.
                     guard playGeneration == run else { return }
@@ -1953,10 +2177,16 @@ public final class PlayerViewModel {
                     asset = AVURLAsset(url: stream.url)
                 }
                 let item = AVPlayerItem(asset: asset)
+                // (1.0.86) Watch this item's status and arm the
+                // start watchdog (see observeItemStatus /
+                // armStartWatch): a resolved-but-dead address must
+                // fail loudly instead of faking "playing".
+                observeItemStatus(item, run: run)
                 player.replaceCurrentItem(with: item)
                 currentTime = 0
                 duration = trustedDuration ?? 0
                 player.play()
+                armStartWatch(run: run)
                 isPlaying = true
                 resumeIfNeeded(for: track, at: resumePosition)
                 recordStartedPlaying()
@@ -1994,9 +2224,13 @@ public final class PlayerViewModel {
     /// Throws the last channel's `SourceError` (or `.noChannels`
     /// when nothing could even be attempted). Either way the
     /// Channels sheet's rows are refreshed from the resolver.
-    private func resolveSourced(_ track: PlaylistTrack) async throws -> ResolvedSourceStream {
+    /// (1.0.86) `excludingUpstream` is the upstream label of a
+    /// stream that just proved dead: the stall retry asks the
+    /// resolver to skip that provider, so the fresh race cannot
+    /// hand back the same dead address.
+    private func resolveSourced(_ track: PlaylistTrack, excludingUpstream: String? = nil) async throws -> ResolvedSourceStream {
         do {
-            let stream = try await resolveSourcedTrack(track)
+            let stream = try await resolveSourcedTrack(track, excludingUpstream: excludingUpstream)
             resolvedChannelLabel = stream.upstream
             await refreshChannelAttempts()
             return stream
@@ -2030,17 +2264,25 @@ public final class PlayerViewModel {
     /// Resolve a sourced track without touching player state -
     /// prefetch (Phase 4) uses this so the next track's channel
     /// label is not shown before the track actually plays.
-    private func resolveSourcedTrack(_ track: PlaylistTrack) async throws -> ResolvedSourceStream {
+    /// (1.0.86) `excludingUpstream` adds the dead stream's
+    /// provider to the disabled set for this one resolve only
+    /// (see `providerID(forUpstream:)`); user-disabled channels
+    /// are untouched.
+    private func resolveSourcedTrack(_ track: PlaylistTrack, excludingUpstream: String? = nil) async throws -> ResolvedSourceStream {
         let settings = settingsStore?.settings ?? PluginSettings()
         guard let resolver = resolver(for: settings) else { throw SourceError.noChannels }
         let preferred = preferredProviderForNextResolve
         preferredProviderForNextResolve = nil
+        var disabled = settings.disabledChannels
+        if let excluded = providerID(forUpstream: excludingUpstream) {
+            disabled.insert(excluded)
+        }
         return try await resolver.select(
             trackIDs: track.allSongIDs,
             track: track,
             quality: settings.qualityTier,
             key: settings.key(for: "hyw"),
-            disabledProviders: settings.disabledChannels,
+            disabledProviders: disabled,
             requiresLossless: settings.requiresLossless,
             preferredProvider: preferred
         )
