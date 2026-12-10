@@ -511,8 +511,9 @@ struct MusicDownloadsView: View {
                         }
                         .contextMenu {
                             // Yingxia `MusicTrackRow`'s menu
-                            // (`MusicView.swift:526-545`): Favorite
-                            // first, then Go to Artist, then
+                            // (`App/MusicView.swift:652-670`): Favorite
+                            // first, then Go to Artist, then a
+                            // Divider and the download item, then
                             // Export. (Play Next / Add to Up Next
                             // are not ported yet.)
                             Button {
@@ -528,6 +529,10 @@ struct MusicDownloadsView: View {
                                 } label: {
                                     Label(L.string("artist.viewArtist"), systemImage: "person")
                                 }
+                            }
+                            Divider()
+                            MusicDownloadMenuItems {
+                                removeDownload(track)
                             }
                             Button {
                                 share(track)
@@ -724,6 +729,19 @@ struct MusicDownloadsView: View {
         player.playLocalTracks(tracks, at: index)
     }
 
+    /// Remove one saved song from the cache — Yingxia
+    /// `MusicDownloadLibrary.remove(_:)`
+    /// (`Sources/TVCore/MusicDownloads.swift:129-148`): stop its
+    /// transfer first, then delete the file; the collections
+    /// that kept it drop it, and a cover no saved song shows
+    /// anymore goes too. The same path the row's swipe-delete
+    /// already takes (`DownloadsStore.delete`, plus the queue
+    /// stop that `removeCollection` already does).
+    private func removeDownload(_ track: DownloadedTrack) {
+        player.downloadQueue?.remove([track.id])
+        try? downloadsStore.delete(track)
+    }
+
     /// Export a downloaded file (the share button): prepare a copy
     /// under the song's name first, then open the share sheet on
     /// the copy — Yingxia `CachedExportPresenter`
@@ -879,8 +897,13 @@ private struct MusicDownloadedCollectionView: View {
                                 }
                                 .contextMenu {
                                     // The downloads page's row menu
-                                    // (Like, View Artist, Export) —
-                                    // the export item is Yingxia's
+                                    // (Like, View Artist, Remove from
+                                    // Cache, Export) — the same order
+                                    // as Yingxia's `MusicTrackRow`
+                                    // menu (`App/MusicView.swift:652-670`):
+                                    // the download item sits after a
+                                    // Divider, before Export. The
+                                    // export item is Yingxia's
                                     // `exportAction` (`:288-300`).
                                     Button {
                                         Task { await viewModel.toggleLike(track: track) }
@@ -895,6 +918,10 @@ private struct MusicDownloadedCollectionView: View {
                                         } label: {
                                             Label(L.string("artist.viewArtist"), systemImage: "person")
                                         }
+                                    }
+                                    Divider()
+                                    MusicDownloadMenuItems {
+                                        removeDownload(track)
                                     }
                                     Button {
                                         share(track)
@@ -1037,6 +1064,19 @@ private struct MusicDownloadedCollectionView: View {
         PlaylistTrack(videoId: track.id, title: track.title, artist: track.artist, durationSeconds: track.duration, coverURLString: track.coverURLString, album: track.album)
     }
 
+    /// Remove one saved song from the cache — the same path as
+    /// the downloads page's row menu (`MusicDownloadsView`'s
+    /// `removeDownload`): stop its transfer, then delete the
+    /// file; the store prunes the collections and the covers.
+    /// The row here is a `PlaylistTrack`, so the saved record
+    /// is looked up by id first, as `share` does.
+    private func removeDownload(_ track: PlaylistTrack) {
+        player.downloadQueue?.remove([track.videoId])
+        if let saved = downloadsStore.tracks.first(where: { $0.id == track.videoId }) {
+            try? downloadsStore.delete(saved)
+        }
+    }
+
     /// Remove this album/playlist with its songs, except those
     /// another saved one also keeps — Yingxia
     /// `MusicDownloadLibrary.remove(collection:)`
@@ -1072,6 +1112,30 @@ private struct MusicDownloadedCollectionView: View {
                 isPreparingExport = false
                 showExportFailed = true
             }
+        }
+    }
+}
+
+/// "Remove from Cache" for a saved song's menu — Yingxia
+/// `MusicDownloadMenuItems` (`App/MusicDownloadsView.swift:493-512`,
+/// 36053c0): a saved song's menu shows the destructive remove item
+/// (trash) instead of Cache, and it removes at once — no
+/// confirmation, like the row's swipe-delete. It sits after a
+/// Divider and before Export, as in Yingxia's `MusicTrackRow` menu
+/// (`App/MusicView.swift:656-660`). Only the remove branch is
+/// ported: the rows on these two menus are saved songs, so the
+/// Cache branch (`:506-508`) and the source/local EmptyView branch
+/// (`:496-498`) never apply here — a song still on its way lives
+/// in `MusicPendingRow` with its own cancel, not in these lists.
+/// The caller supplies the removal, because the two menus hold
+/// different track types (`DownloadedTrack` on the main page,
+/// `PlaylistTrack` on the collection page).
+private struct MusicDownloadMenuItems: View {
+    let remove: () -> Void
+
+    var body: some View {
+        Button(role: .destructive, action: remove) {
+            Label(L.string("downloads.removeFromCache"), systemImage: "trash")
         }
     }
 }
