@@ -9,7 +9,7 @@ import Foundation
 //
 // Order (UI spec §1):
 //   resume → likedSongs → likedCollections → playlists → downloads
-//   → browse → history
+//   → own → browse → history
 // Empty state: when resume / liked / playlists / history are all
 // empty and browse has loaded nothing, the home shows only the
 // empty state (`.empty`: "search for a song").
@@ -49,6 +49,12 @@ public enum HomeSection: Equatable, Sendable {
     /// Downloads entry (1.0.83: always shown, so the empty
     /// cached-songs page stays reachable).
     case downloads
+    /// The listener's own servers and folders (1.0.93, Yingxia
+    /// `MusicOwnLinks`, `MusicOwnViews.swift:148-176` at 65b207d):
+    /// one row per server plus the local row, only once set up
+    /// in Settings — gated on servers existing or `showsLocal`
+    /// (`MusicView.swift:451`).
+    case own
     /// Browse shelves (charts / recommended playlists / new albums).
     case browse
     /// "Recently played" list.
@@ -69,7 +75,9 @@ public enum MusicHomeSections {
         likedCollectionCount: Int,
         playlistCount: Int,
         historyCount: Int,
-        browseLoaded: Bool
+        browseLoaded: Bool,
+        hasOwnServers: Bool = false,
+        showsLocal: Bool = false
     ) -> [HomeSection] {
         var sections: [HomeSection] = []
         if hasResume { sections.append(.resume) }
@@ -81,6 +89,11 @@ public enum MusicHomeSections {
         // `.downloads` is unconditional; it stays as a safety net
         // so the home never renders an empty section list.
         sections.append(.downloads)
+        // (1.0.93) The listener's own servers and folders, after
+        // downloads and before browse (Yingxia
+        // `MusicView.swift:451`, 65b207d) — nothing until one is
+        // set up in Settings.
+        if hasOwnServers || showsLocal { sections.append(.own) }
         if browseLoaded { sections.append(.browse) }
         if historyCount > 0 { sections.append(.history) }
         if sections.isEmpty { return [.empty] }

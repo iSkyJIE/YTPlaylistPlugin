@@ -749,7 +749,7 @@ public enum OnlineLyrics {
         case .qq: return try await qq(songID: songID, session: session)
         case .netease: return try await netease(songID: songID, session: session)
         case .kuwo: return try await kuwo(songID: songID, session: session)
-        case .migu, .ext: throw SourceError.noResource
+        case .migu, .ext, .server, .local: throw SourceError.noResource
         }
     }
 }

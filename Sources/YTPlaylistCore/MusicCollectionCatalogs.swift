@@ -53,6 +53,43 @@ extension QQMusicCatalog: MusicCollectionSource {
         }
     }
 
+    /// A playlist's details (`dirinfo`: title, cover, `songnum`)
+    /// and its first `limit` songs, a page at a time (Yingxia
+    /// `QQMusicCatalog.playlist`,
+    /// `MusicCollectionCatalogs.swift:63-95`, 65b207d; detail fields
+    /// as its reader uses them,
+    /// `MusicPlaylistReadersChina.swift:57-63`, c7e2eba:
+    /// `title`, `picurl`, `creator.nick` or `host_nick`,
+    /// `songnum`). Pages of 300; stops on an empty page or when
+    /// the count reaches the playlist's total.
+    public func playlist(id: String, limit: Int) async throws -> MusicCatalogPlaylist {
+        var tracks: [PlaylistTrack] = []
+        var detail: [String: Any]?
+        while tracks.count < limit {
+            try Task.checkCancellation()
+            let json = try await call(
+                module: "music.srfDissInfo.aiDissInfo", method: "uniform_get_Dissinfo",
+                param: ["disstid": Int(id) ?? 0, "userinfo": 1, "tag": 1,
+                        "is_pc": 1, "orderlist": 1, "song_begin": tracks.count,
+                        "song_num": min(300, limit - tracks.count), "onlysonglist": 0])
+            if detail == nil { detail = json.jsonDict("req")?.jsonDict("data")?.jsonDict("dirinfo") }
+            let page = Self.parsePlaylist(json)
+            tracks += page
+            let total = json.jsonDict("req")?.jsonDict("data")?.jsonInt("total_song_num")
+                ?? detail?.jsonInt("songnum") ?? 0
+            if page.isEmpty || tracks.count >= total { break }
+        }
+        let name = detail?.jsonString("title") ?? ""
+        guard !name.isEmpty else { throw SourceError.invalidResponse("QQ playlist: no detail") }
+        return MusicCatalogPlaylist(
+            platform: .qq, id: id, name: plainText(name),
+            coverURLString: detail?.jsonString("picurl"),
+            owner: detail?.jsonDict("creator")?.jsonString("nick").map(plainText)
+                ?? detail?.jsonString("host_nick").map(plainText),
+            total: detail?.jsonInt("songnum"),
+            tracks: Array(tracks.prefix(limit)))
+    }
+
     /// Parse a collection search response. Pure, covered by tests.
     static func parseCollections(_ root: [String: Any], kind: MusicCollection.Kind) -> [MusicCollection] {
         let body = root.jsonDict("req")?.jsonDict("data")?.jsonDict("body") ?? [:]

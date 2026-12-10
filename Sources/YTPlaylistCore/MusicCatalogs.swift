@@ -27,6 +27,31 @@ public protocol MusicCatalogSource: Sendable {
     func search(_ query: String, page: Int) async throws -> [PlaylistTrack]
 }
 
+/// One public playlist as a catalog lists it: the detail the
+/// import reader needs (name, cover, owner, total) plus its songs
+/// in the playlist's own order. The single result type all four
+/// catalog `playlist(id:limit:)` methods return (Wave 1): the
+/// import reader (Wave 4) reads a playlist through it and never
+/// touches a catalog's private detail shape. `total` is the
+/// playlist's own song count, which may exceed `tracks.count`
+/// when `limit` cut the list short.
+public struct MusicCatalogPlaylist: Sendable {
+    public let platform: MusicPlatform
+    public let id: String
+    public let name: String
+    public let coverURLString: String?
+    public let owner: String?
+    public let total: Int?
+    public let tracks: [PlaylistTrack]
+
+    public init(platform: MusicPlatform, id: String, name: String, coverURLString: String? = nil,
+                owner: String? = nil, total: Int? = nil, tracks: [PlaylistTrack]) {
+        self.platform = platform; self.id = id; self.name = name
+        self.coverURLString = coverURLString; self.owner = owner
+        self.total = total; self.tracks = tracks
+    }
+}
+
 // MARK: - QQ Music
 
 /// QQ Music's keyword search, as its mobile app asks it.
@@ -215,6 +240,55 @@ public struct NeteaseMusicCatalog: MusicCatalogSource {
             }
         }
         return tracks
+    }
+
+    /// A playlist's details (name, cover, `trackCount`) and its
+    /// first `limit` songs in order (Yingxia
+    /// `NeteaseMusicCatalog.playlist`,
+    /// `MusicNeteaseCollections.swift:45-79`, 65b207d; detail
+    /// fields as its reader uses them,
+    /// `MusicPlaylistReadersChina.swift:39-45`, c7e2eba: name,
+    /// `coverImgUrl` at `?param=600y600`, `creator.nickname`,
+    /// `trackCount`). Without an account NetEase lists ten songs
+    /// in full and the rest by ID, which song details fill in 200
+    /// at a time; the details come back in any order, so the
+    /// playlist's order is restored from `trackIds`.
+    public func playlist(id: String, limit: Int) async throws -> MusicCatalogPlaylist {
+        var components = URLComponents(string: "https://music.163.com/api/v6/playlist/detail")!
+        components.queryItems = [
+            URLQueryItem(name: "id", value: id),
+            URLQueryItem(name: "n", value: "1000"),
+        ]
+        let json = try await neteaseJSON(components.url!)
+        guard let playlist = json.jsonDict("playlist") else {
+            throw SourceError.invalidResponse("NetEase playlist: no detail")
+        }
+        var tracks = (playlist.jsonArray("tracks") ?? []).compactMap(Self.track)
+        let listed = Set(tracks.compactMap { $0.catalogIDs?[.netease] })
+        let missing = (playlist.jsonArray("trackIds") ?? [])
+            .compactMap { $0.jsonString("id") }.filter { !listed.contains($0) }
+        let wanted = Array(missing.prefix(max(0, limit - tracks.count)))
+        for start in stride(from: 0, to: wanted.count, by: 200) {
+            try Task.checkCancellation()
+            let ids = wanted[start..<min(wanted.count, start + 200)]
+            var detailComponents = URLComponents(url: Self.detailEndpoint, resolvingAgainstBaseURL: false)!
+            detailComponents.queryItems = [URLQueryItem(name: "ids", value: "[" + ids.joined(separator: ",") + "]")]
+            let detail = try await neteaseJSON(detailComponents.url!)
+            let byID = Dictionary(
+                (detail.jsonArray("songs") ?? []).compactMap(Self.track)
+                    .compactMap { track in track.catalogIDs?[.netease].map { ($0, track) } },
+                uniquingKeysWith: { first, _ in first })
+            tracks += ids.compactMap { byID[$0] }
+        }
+        let cover = playlist.jsonString("coverImgUrl").map {
+            $0.components(separatedBy: "?")[0] + "?param=600y600"
+        }
+        return MusicCatalogPlaylist(
+            platform: .netease, id: id, name: playlist.jsonString("name") ?? "",
+            coverURLString: cover,
+            owner: playlist.jsonDict("creator")?.jsonString("nickname"),
+            total: playlist.jsonInt("trackCount"),
+            tracks: Array(tracks.prefix(limit)))
     }
 
     /// Parse a NetEase cloudsearch response body. Pure, tested.

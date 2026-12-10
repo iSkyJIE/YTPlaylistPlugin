@@ -18,6 +18,14 @@ public enum MusicPlatform: String, Codable, Sendable, CaseIterable, Hashable {
     case kuwo
     /// Songs from music extensions the listener imported (Phase 4).
     case ext
+    /// Songs on the listener's own Subsonic-API servers (Wave 2;
+    /// Yingxia `MusicPlatform.server`, `MusicOwnLibraries.swift:44,81`,
+    /// 65b207d). Never a catalog: no search, no channel claims it.
+    case server
+    /// Audio files in folders on this device (Wave 3; Yingxia
+    /// `MusicPlatform.local`, `MusicOwnLibraries.swift:44,81`,
+    /// 65b207d). Never a catalog either.
+    case local
 
     /// English display name (core has no localization; the plugin UI
     /// localizes through `music.platform.<rawValue>` keys instead).
@@ -28,6 +36,8 @@ public enum MusicPlatform: String, Codable, Sendable, CaseIterable, Hashable {
         case .migu: return "Migu Music"
         case .kuwo: return "Kuwo Music"
         case .ext: return "Music Extensions"
+        case .server: return "Music Server"
+        case .local: return "Local Music"
         }
     }
 }

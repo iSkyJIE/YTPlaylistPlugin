@@ -111,6 +111,117 @@ public struct MiguMusicCatalog: MusicCatalogSource {
         )
     }
 
+    /// A playlist's details (title, cover, owner, total) and its
+    /// first `limit` songs (Yingxia `MusicPlaylistReader.readMigu`,
+    /// `MusicPlaylistReadersChina.swift:152-183`, c7e2eba): the
+    /// playlist's own info from
+    /// `app.c.nf.migu.cn/MIGUM3.0/resource/playlist/v2.0`, then
+    /// its songs 100 at a time from
+    /// `MIGUM2.0/v1.0/user/queryMusicListSongs.do`, up to 60
+    /// pages, with the iPhone Safari agent Yingxia's reader uses
+    /// (`MusicPlaylistImport.swift:167-168`, c7e2eba). Stops on an
+    /// empty page or when the count reaches `totalCount`; a
+    /// repeated page ends the list.
+    public func playlist(id: String, limit: Int) async throws -> MusicCatalogPlaylist {
+        let info = try await miguJSON(url: Self.playlistInfoURL(id: id))
+        guard info.jsonString("code") == "000000",
+              let data = info.jsonDict("data"),
+              let title = data.jsonString("title") else {
+            throw SourceError.invalidResponse("Migu playlist: not found")
+        }
+        var songs: [PlaylistTrack] = []
+        var seen = Set<String>()
+        for page in 1...60 where songs.count < limit {
+            try Task.checkCancellation()
+            let json = try await miguJSON(url: Self.playlistSongsURL(id: id, page: page))
+            let found = Self.playlistSongs(json).filter { seen.insert($0.videoId).inserted }
+            songs += found
+            if found.isEmpty || songs.count >= json.jsonInt("totalCount") ?? 0 { break }
+        }
+        let cover = (data.jsonDict("imgItem")?.jsonString("img") ?? data.jsonString("originalImgUrl"))
+        return MusicCatalogPlaylist(
+            platform: .migu, id: id, name: plainText(title),
+            coverURLString: cover,
+            owner: data.jsonString("ownerName"),
+            total: data.jsonInt("musicNum"),
+            tracks: Array(songs.prefix(limit)))
+    }
+
+    /// The iPhone Safari agent Yingxia's playlist reader sends
+    /// Migu (its own search uses the Android app agent instead).
+    static let phoneAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
+    static func playlistInfoURL(id: String) -> URL {
+        var components = URLComponents(string: "https://app.c.nf.migu.cn/MIGUM3.0/resource/playlist/v2.0")!
+        components.queryItems = [URLQueryItem(name: "playlistId", value: id)]
+        return components.url!
+    }
+
+    static func playlistSongsURL(id: String, page: Int) -> URL {
+        var components = URLComponents(string: "https://app.c.nf.migu.cn/MIGUM2.0/v1.0/user/queryMusicListSongs.do")!
+        components.queryItems = [
+            URLQueryItem(name: "musicListId", value: id),
+            URLQueryItem(name: "pageNo", value: String(page)),
+            URLQueryItem(name: "pageSize", value: "100"),
+        ]
+        return components.url!
+    }
+
+    /// One Migu playlist request with the phone agent. Pure
+    /// transport; the caller checks the body's `code`.
+    func miguJSON(url: URL) async throws -> [String: Any] {
+        var request = URLRequest(url: url, timeoutInterval: Self.timeout)
+        request.setValue(Self.phoneAgent, forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await session.fetchData(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw SourceError.invalidResponse("Migu playlist HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)")
+        }
+        return root
+    }
+
+    /// The songs on one Migu playlist page. Pure, tested.
+    /// (Yingxia `miguSongs`,
+    /// `MusicPlaylistReadersChina.swift:186-210`, c7e2eba: song
+    /// ID `contentId_copyrightId`, artists from `artists` or the
+    /// `singer` string, cover the last `albumImgs` entry,
+    /// duration from the `length` "m:ss" string.)
+    static func playlistSongs(_ root: [String: Any]) -> [PlaylistTrack] {
+        (root.jsonArray("list") ?? []).compactMap { song in
+            guard let content = song.jsonString("contentId"), !content.isEmpty,
+                  let copyright = song.jsonString("copyrightId"), !copyright.isEmpty,
+                  let rawTitle = song.jsonString("songName"),
+                  !plainText(rawTitle).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            var artists = (song.jsonArray("artists") ?? []).compactMap { $0.jsonString("name") }
+            if artists.isEmpty {
+                // Yingxia splits the singer string with
+                // `MusicPlaylistText.split` (Wave 4); until then,
+                // the "&" / "，" split is the same first cut.
+                artists = (song.jsonString("singer") ?? "")
+                    .components(separatedBy: CharacterSet(charactersIn: "&，,"))
+                    .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            }
+            let cover = (song.jsonArray("albumImgs") ?? []).compactMap { $0.jsonString("img") }.last
+            let id = content + "_" + copyright
+            return PlaylistTrack(
+                videoId: id, title: plainText(rawTitle).trimmingCharacters(in: .whitespacesAndNewlines), artist: artists.first,
+                durationSeconds: seconds(song.jsonString("length")),
+                coverURLString: cover, source: .migu, catalogIDs: [.migu: id],
+                album: song.jsonString("album"))
+        }
+    }
+
+    /// "3:52" / "1:02:03" in seconds (Yingxia
+    /// `MusicPlaylistReader.seconds`,
+    /// `MusicPlaylistImport.swift:363-375`, c7e2eba).
+    static func seconds(_ text: String?) -> Double? {
+        guard let text, !text.isEmpty else { return nil }
+        let parts = text.trimmingCharacters(in: .whitespaces).split(separator: ":").map { Double($0) }
+        guard (2...3).contains(parts.count), parts.allSatisfy({ $0 != nil }) else { return nil }
+        let value = parts.compactMap { $0 }.reduce(0) { $0 * 60 + $1 }
+        return value > 0 ? value : nil
+    }
+
     /// The two IDs in a Migu song ID.
     public static func ids(_ songID: String) -> (content: String, copyright: String)? {
         let parts = songID.split(separator: "_", maxSplits: 1).map(String.init)
@@ -163,6 +274,87 @@ public struct KuwoMusicCatalog: MusicCatalogSource {
             throw SourceError.invalidResponse("Kuwo search: no list")
         }
         return songs.compactMap(track)
+    }
+
+    /// A playlist's details (title, cover, owner, total) and its
+    /// first `limit` songs (Yingxia `MusicPlaylistReader.readKuwo`,
+    /// `MusicPlaylistReadersChina.swift:71-109`, c7e2eba):
+    /// `nplserver.kuwo.cn/pl.svc?op=getlistinfo`, pages 0..<50,
+    /// 300 per page, deduped by song ID. A page the server sends
+    /// again (it ignores the page number) ends the list, as do an
+    /// empty page and reaching `total`. `result` must be "ok" with
+    /// a title, else the playlist is not found.
+    public func playlist(id: String, limit: Int) async throws -> MusicCatalogPlaylist {
+        var songs: [PlaylistTrack] = []
+        var seen = Set<String>()
+        var info: [String: Any]?
+        for page in 0..<50 where songs.count < limit {
+            try Task.checkCancellation()
+            var components = URLComponents(string: "https://nplserver.kuwo.cn/pl.svc")!
+            components.queryItems = [
+                URLQueryItem(name: "op", value: "getlistinfo"),
+                URLQueryItem(name: "pid", value: id),
+                URLQueryItem(name: "pn", value: String(page)),
+                URLQueryItem(name: "rn", value: "300"),
+                URLQueryItem(name: "encode", value: "utf8"),
+                URLQueryItem(name: "keyset", value: "pl2012"),
+                URLQueryItem(name: "identity", value: "kuwo"),
+                URLQueryItem(name: "pcmp4", value: "1"),
+                URLQueryItem(name: "vipver", value: "MUSIC_9.0.5.0_W1"),
+                URLQueryItem(name: "newver", value: "1"),
+            ]
+            let request = URLRequest(url: components.url!, timeoutInterval: Self.timeout)
+            let (data, response) = try await session.fetchData(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  root.jsonString("result") == "ok", root.jsonString("title") != nil else {
+                throw SourceError.invalidResponse("Kuwo playlist: not found")
+            }
+            if info == nil { info = root }
+            let found = Self.playlistSongs(root).filter { seen.insert($0.videoId).inserted }
+            songs += found
+            if found.isEmpty || songs.count >= root.jsonInt("total") ?? 0 { break }
+        }
+        guard let info else { throw SourceError.invalidResponse("Kuwo playlist: not found") }
+        return MusicCatalogPlaylist(
+            platform: .kuwo, id: id, name: info.jsonString("title") ?? "",
+            coverURLString: Self.kuwoCover(info.jsonString("pic")),
+            owner: info.jsonString("uname"),
+            total: info.jsonInt("total"),
+            tracks: Array(songs.prefix(limit)))
+    }
+
+    /// The songs on one Kuwo playlist page. Pure, tested.
+    /// (Yingxia `kuwoSongs`,
+    /// `MusicPlaylistReadersChina.swift:112-129`, c7e2eba.)
+    static func playlistSongs(_ root: [String: Any]) -> [PlaylistTrack] {
+        (root.jsonArray("musiclist") ?? []).compactMap { song in
+            guard let id = song.jsonString("id"), !id.isEmpty,
+                  let rawTitle = song.jsonString("name"),
+                  !plainText(rawTitle).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            let artists = (song.jsonString("artist") ?? "")
+                .components(separatedBy: "&")
+                .map { plainText($0).trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            return PlaylistTrack(
+                videoId: id, title: plainText(rawTitle).trimmingCharacters(in: .whitespacesAndNewlines), artist: artists.first,
+                durationSeconds: song.jsonDouble("duration"),
+                coverURLString: Self.kuwoCover(song.jsonString("albumpic")),
+                source: .kuwo, catalogIDs: [.kuwo: id],
+                album: song.jsonString("album").map(plainText))
+        }
+    }
+
+    /// Kuwo's covers come 120 or 150 pixels on a side; the same
+    /// path serves 500 (Yingxia `kuwoCover`,
+    /// `MusicPlaylistReadersChina.swift:132-146`, c7e2eba).
+    static func kuwoCover(_ text: String?) -> String? {
+        guard var text, !text.isEmpty else { return nil }
+        text = text.replacingOccurrences(of: "http://", with: "https://", options: .anchored)
+        text = text.replacingOccurrences(of: "albumcover/120/", with: "albumcover/500/")
+            .replacingOccurrences(of: "albumcover/150/", with: "albumcover/500/")
+            .replacingOccurrences(of: "_150.jpg", with: "_700.jpg")
+        return text
     }
 
     /// One song as Kuwo lists it in search results.
