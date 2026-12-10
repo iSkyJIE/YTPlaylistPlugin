@@ -1371,6 +1371,43 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.84
+
+### What changed
+
+- Version bumped to 1.0.84 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.83 remains in those places.
+- Both row menus on the cached-songs page gain "Remove from Cache": the main cached-songs list and the collection page. Each menu now reads Like, View Artist, Remove from Cache, Export — the Divider + download item inserted between View Artist and Export, as in Yingxia's row menu. The item is a destructive button with the trash icon, reusing the `downloads.removeFromCache` string from 1.0.78 (no new strings). It removes at once with no confirmation, exactly like the swipe-delete it mirrors.
+- New shared `MusicDownloadMenuItems` view in `Sources/YTPlaylistPlugin/MusicDownloadsView.swift` (the remove branch of Yingxia's struct only; it takes the removal as a closure because the two menus hold different track types). New `removeDownload(_:)` helper in each scope: the main page's takes a `DownloadedTrack`, the collection page's takes a `PlaylistTrack` and looks the saved record up by id first, as `share` does. Each helper stops the transfer via `player.downloadQueue?.remove([id])` and then calls `downloadsStore.delete(track)` — the same composition `removeCollection` already uses — so the file/folder, index entry, collection records and unused covers are all handled by the existing paths, and no Core API changed.
+- Correction to the 1.0.78 record: 1.0.78 added remove-from-cache only to the collection page's toolbar (with Yingxia's confirmation dialog); the two row menus never had it. This version adds it to both.
+
+### Yingxia sources (36053c0, re-read from a fresh pull)
+
+- The downloads page's completed rows are `MusicTrackRow` with `export: exportAction(track)` (`App/MusicDownloadsView.swift:96`); the collection page's rows are `MusicTrackRow` too (`:225`) — so both carry the full row menu.
+- Row menu order (`App/MusicView.swift:652-670`): Favorite, Play Next, Add to Up Next, playlist / artist / album / video, Divider, download item (`:658`), Export (`:659-661`), Remove from History, Remove from Playlist.
+- `MusicDownloadMenuItems` (`App/MusicDownloadsView.swift:493-512`): a track with a source or a local id shows nothing (`:496-498`); when every track is saved it shows the destructive remove button (`:499-505`) — "Remove from Cache" when all are completed, "Cancel Caching" otherwise, trash icon, `library.remove(saved.map(\.id))` with no confirmation dialog; otherwise it shows Cache (`:506-508`).
+- `MusicDownloadLibrary.remove(_:)` (`Sources/TVCore/MusicDownloads.swift:129-148`): stops the transfer first (`stop(id)`), deletes the folder, removes the items, prunes covers no remaining saved song shows (`:129-138`), and drops the removed ids from every collection, deleting collections left empty (`:141-148`).
+- The collection page's toolbar remove asks first (`App/MusicDownloadsView.swift:238-243`, confirmation dialog with the collection title) — that is the 1.0.78 toolbar item, untouched here; the row menu item has no confirmation, as in Yingxia.
+
+### Tests and verification
+
+- No new tests: the menu item is plugin-layer SwiftUI (SwiftPM cannot build it), and the removal it wires is the composition of two already-tested paths — `testDeleteRemovesFileAndEntry`, `testDeletePrunesCollections`, `testDeleteRemovesHLSFolder`, `testDeletePrunesOrphanCover` (`DownloadsStoreTests`) and `testRemoveCancelsRunningItemAndDeletesPartFile`, `testRemoveDeletesHLSFolder` (`DownloadQueueTests`). The wired path is identical to the swipe-delete (`DownloadsStore.delete`) plus the queue stop `removeCollection` already does; there is no new Core behaviour to pin, so there is nothing a Linux test could newly assert.
+- No new strings: 433 keys each locale, unchanged (`downloads.removeFromCache` reused from 1.0.78).
+- Local verification: `swiftc -parse` on the changed Swift file, `swift build`, `swift test`, `python3 scripts/check-project.py` (results below in the run record).
+
+### Known limitations
+
+- Only the remove branch of Yingxia's `MusicDownloadMenuItems` is ported. The Cache branch and the source/local EmptyView branch never apply on these two menus (their rows are saved songs only); a song still on its way lives in the in-progress area (`MusicPendingRow`) with its own cancel button.
+- Removing the currently playing song behaves like swipe-delete: playback is not explicitly stopped; the next track follows `forgetMissing` and plays from the network, as `deleteAll` already documents.
+- The browse collection/album page's row menu (`MusicCollectionView`) still shows a plain Download item that never flips to Remove once the song is cached — a different page from the downloads page, stated gap, left for a later round rather than widening this version.
+- The menu item is plugin-layer SwiftUI: Linux only parses it, so the device check below is the real proof; CI `plugin-ios` is the compile authority.
+
+### Device check for Jack
+
+- Each cached-song row menu (main list and collection page) shows "Remove from Cache" between View Artist and Export.
+- Tapping it deletes the song at once with no confirmation; the song leaves the list and the shelf counts update.
+- A song shared by another playlist/album survives when only one of them is removed; removing the last holder deletes the file.
+- Removing a song that is still downloading is not offered on these menus (those rows have their own cancel); the collection toolbar remove still asks first, unchanged.
+
 ## 1.0.83
 
 ### What changed
