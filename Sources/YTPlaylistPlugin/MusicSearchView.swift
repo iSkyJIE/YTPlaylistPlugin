@@ -1630,7 +1630,7 @@ struct MusicTrackRow: View {
     }
 
     /// Version pills (Yingxia `MusicTrackRow`,
-    /// `MusicView.swift:590`): every tag, sorted — no cap. The
+    /// `MusicView.swift:500`): every tag, sorted — no cap. The
     /// pill shows the version kind's localized name ("翻唱",
     /// "其他版本"), never the matched word: a bracketed "男声版"
     /// is a cover, a bracketed "粤语男声" is an unnamed version,
@@ -1643,7 +1643,15 @@ struct MusicTrackRow: View {
     /// anywhere — the scanner took the whole title as a version
     /// part whenever there was no dash in it.
     private var versionTags: [String] {
-        MusicVersionTag.displayKinds(in: track.title).map { Self.displayVersionTag($0) }
+        Self.versionTagLabels(for: track.title)
+    }
+
+    /// The version pills for a title, shared with the downloads
+    /// page's hand-written rows (Yingxia `MusicTrackRow`,
+    /// `MusicView.swift:500`): the same sorted kinds, as
+    /// localized names.
+    internal static func versionTagLabels(for title: String) -> [String] {
+        MusicVersionTag.displayKinds(in: title).map { displayVersionTag($0) }
     }
 
     /// A version kind's localized name (Yingxia

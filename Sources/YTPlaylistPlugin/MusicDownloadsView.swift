@@ -12,9 +12,9 @@ import UIKit
 // song from its file, Yingxia `loadCurrent`,
 // `MusicPlaybackSession.swift:784-790`, so Play no longer streams
 // the songs). The "Caching" section is here (1.0.76): Yingxia
-// `MusicDownloadsView.list` (`MusicDownloadsView.swift:116-156`),
-// `MusicPendingActions` (`:666-727`) and `MusicPendingRow`
-// (`:730-855`) — one row per song on its way, with progress,
+// `MusicDownloadsView.list` (`MusicDownloadsView.swift:52-96`),
+// `MusicPendingActions` (`:343-373`) and `MusicPendingRow`
+// (`:377-439`) — one row per song on its way, with progress,
 // pause, resume, retry and cancel, two at a time. A finished
 // song leaves the queue for the list below. Above the songs,
 // the downloaded albums and playlists shelf as 132pt tiles
@@ -22,7 +22,7 @@ import UIKit
 // (`MusicDownloadsView.swift:82-83`), each tile opening its
 // saved songs on their own page
 // (`MusicDownloadedCollectionView`, `:182-300`). Each row is Yingxia's
-// `MusicTrackRow` (`MusicView.swift:473`): 48pt placeholder art,
+// `MusicTrackRow` (`MusicView.swift:468`): 48pt placeholder art,
 // title, artist, activity mark, liked heart, duration; export
 // lives in the row's menu, with Like and View Artist ahead of it,
 // as in Yingxia's row menu. Swipe to delete. Tapping a row plays
@@ -30,7 +30,8 @@ import UIKit
 // `player.playLocalTracks` — the queue, not a single file.
 
 /// Space used by downloads against the rest of the device, as one
-/// bar — Yingxia `StorageCard` (`App/DownloadsView.swift:1249-1373`,
+/// bar — Yingxia `StorageCard`, on the episode page's
+/// `DownloadStorageSection` (`App/DownloadsView.swift:226-239`,
 /// 36053c0): the drive icon in `Brand.accent` beside "Storage",
 /// "%@ free" on the right, the cache size big and bold with "used
 /// by the cache", then — when the device capacity is known — a
@@ -38,10 +39,10 @@ import UIKit
 /// tappable; Yingxia gives it no button and no cleanup entry.
 /// Aloha's music page IS the downloads page, so the card sits at
 /// the top of this view — Yingxia's own `DownloadsView.content`
-/// puts its `DownloadStorageSection` first (`:408-428`), above the
-/// queue. `DownloadMetrics.thumb` is 46 on iOS (see
-/// `AlohaHomeView.swift:2410`), so the padding is 18 and the bar
-/// 10 (`:1315`, `:1341`).
+/// puts its `DownloadStorageSection` above the queue (`:216`).
+/// `DownloadMetrics.thumb` is 46 on iOS
+/// (`App/DownloadsView.swift:548`), so the padding is 18 and the
+/// bar 10.
 private struct StorageCard: View {
     let usage: DownloadStorageUsage
     /// Yingxia `Brand.accent` — the theme accent here.
@@ -161,9 +162,9 @@ struct MusicDownloadsView: View {
 
     /// The "Caching" title with Pause/Resume All, Retry All and
     /// Cancel All — Yingxia `MusicPendingActions`
-    /// (`App/MusicDownloadsView.swift:666-727`): the buttons go
+    /// (`App/MusicDownloadsView.swift:343-373`): the buttons go
     /// under the title when a phone has no room beside it
-    /// (`ViewThatFits`, `MusicDownloadsView.swift:126-146`). The
+    /// (`ViewThatFits`, `MusicDownloadsView.swift:65-75`). The
     /// title is Aloha's own section-title style (`.title2.bold()`,
     /// as the home page's `recentSectionHeader`) — Yingxia's
     /// `SectionHeader` has no separate size to port here.
@@ -186,7 +187,7 @@ struct MusicDownloadsView: View {
 
     /// Pause All (Resume All once paused), Retry All when more
     /// than one song failed, Cancel All — Yingxia
-    /// `MusicPendingActions` (`App/MusicDownloadsView.swift:668-725`).
+    /// `MusicPendingActions` (`App/MusicDownloadsView.swift:343-373`).
     private func pendingActions(queue: DownloadQueue) -> some View {
         let pending = queue.pending
         let paused = queue.isPaused
@@ -261,27 +262,29 @@ struct MusicDownloadsView: View {
     }
 
     var body: some View {
-        List {
-            // The storage card (1.0.82) — Yingxia
-            // `DownloadStorageSection`
-            // (`App/DownloadsView.swift:435-461`): first on the
-            // page, above the queue. It shows only when something
-            // is cached or on its way: with an empty library
-            // Yingxia shows one message instead of a card above
-            // it — a 0 KB total says nothing new
-            // (`DownloadsView.swift:320-324`); the free-space
-            // figure lives on the empty state below instead
-            // (`EmptyDownloads`, `:1234-1238`).
-            if !downloadsStore.tracks.isEmpty || !(player.downloadQueue?.pending.isEmpty ?? true) {
-                Section {
+        // (1.0.90) Yingxia's music page is a ScrollView +
+        // LazyVStack (`App/MusicDownloadsView.swift:52-54`),
+        // not a List: no separators, no swipe-to-delete, rows
+        // at `MusicLayout.rowSpacing` (2pt,
+        // `MusicView.swift:343`) inside `.pageContainer()`
+        // (16pt margins, 1240pt wide,
+        // `GlassKit.swift:735-742`) — the same shape the
+        // collection page took in 1.0.52.
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                // The storage card (1.0.82) — B5: KEPT, unchanged,
+                // by Jack's order (2026-12-10 02:29 HST), even
+                // though Yingxia's music page has none (the card
+                // lives only on the episode page,
+                // `DownloadStorageSection`,
+                // `App/DownloadsView.swift:226-239`). Its number
+                // is the whole Downloads directory (`.part` files,
+                // index JSON, sidecars, Artwork), while the title
+                // line below is the completed tracks' size sum.
+                if !downloadsStore.tracks.isEmpty || !(player.downloadQueue?.pending.isEmpty ?? true) {
                     StorageCard(usage: downloadsStore.storageUsage, accent: player.themeAccent,
                                 cyan: player.themeSettings.themeCyan)
-                        .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
                 }
-            }
-            Section {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(downloadsSubtitle)
                         .font(.subheadline.monospacedDigit())
@@ -320,113 +323,80 @@ struct MusicDownloadsView: View {
                     .fixedSize()
                 }
                 .padding(.bottom, 20)
-                // (1.0.47) The header row's own insets are 0
-                // vertical (they must not add to the 20) and 16
-                // horizontal, so it lines up with the 16-inset
-                // track rows below it.
-                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
-            // The "Caching" section (1.0.76) — Yingxia
-            // `MusicDownloadsView.list` (`App/MusicDownloadsView.swift:116-156`):
-            // its own stack above the saved songs, so a finished
-            // song moving to the list below leaves this section
-            // instead of lingering in it (in one lazy stack its
-            // old row stayed on screen). Songs on their way show
-            // here with progress, pause, resume, retry and cancel;
-            // a failed song stays visible with its reason and a
-            // retry — it is not hidden in the Now Playing error bar.
-            if let queue = player.downloadQueue, !queue.pending.isEmpty {
-                Section {
-                    pendingHeader(queue: queue)
-                        .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                    ForEach(queue.pending) { item in
-                        MusicPendingRow(item: item, queue: queue, player: player)
+                // The "Caching" section (1.0.76) — Yingxia
+                // `MusicDownloadsView.list`
+                // (`App/MusicDownloadsView.swift:52-96`): its own
+                // stack above the saved songs, so a finished song
+                // moving to the list below leaves this section
+                // instead of lingering in it (in one lazy stack
+                // its old row stayed on screen). Songs on their
+                // way show here with progress, pause, resume,
+                // retry and cancel; a failed song stays visible
+                // with its reason and a retry — it is not hidden
+                // in the Now Playing error bar.
+                if let queue = player.downloadQueue, !queue.pending.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        pendingHeader(queue: queue)
+                        ForEach(queue.pending) { item in
+                            MusicPendingRow(item: item, queue: queue, player: player)
+                        }
                     }
-                    .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
                 }
-            }
-            // The downloaded albums and playlists (1.0.78) —
-            // Yingxia `MusicDownloadsView.list`
-            // (`App/MusicDownloadsView.swift:82-83`): a Playlists
-            // shelf and an Albums shelf above the songs, each a
-            // 132pt tile row (`:105`, `:106-128`). Each tile opens
-            // its saved songs.
-            if !downloadsStore.collections.isEmpty {
-                Section {
+                // The downloaded albums and playlists (1.0.78) —
+                // Yingxia `MusicDownloadsView.list`
+                // (`App/MusicDownloadsView.swift:82-83`): a
+                // Playlists shelf and an Albums shelf above the
+                // songs, each a 132pt tile row (`:105`, `:106-128`).
+                // Each tile opens its saved songs.
+                if !downloadsStore.collections.isEmpty {
                     if !downloadedPlaylists.isEmpty {
                         shelf(title: L.string("downloads.playlists"), collections: downloadedPlaylists)
-                            .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
                     }
                     if !downloadedAlbums.isEmpty {
                         shelf(title: L.string("downloads.albums"), collections: downloadedAlbums)
-                            .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
                     }
                 }
-            }
-            // The empty state shows only when there is nothing
-            // saved AND nothing on its way — Yingxia's
-            // `EmptyResults` guards on the whole library
-            // (`MusicDownloadsView.swift:56-58`), pending included.
-            if downloadsStore.tracks.isEmpty && (player.downloadQueue?.pending.isEmpty ?? true) {
-                Section {
+                // The empty state shows only when there is nothing
+                // saved AND nothing on its way — Yingxia's
+                // `EmptyResults` guards on the whole library
+                // (`MusicDownloadsView.swift:56-58`), pending included.
+                if downloadsStore.tracks.isEmpty && (player.downloadQueue?.pending.isEmpty ?? true) {
                     // Yingxia's empty state
                     // (`MusicDownloadsView.swift:56-58`): an
                     // `EmptyResults` — the `arrow.down.circle`
                     // symbol, "No Cached Songs", and the message
-                    // line — on the theme canvas.
+                    // line — on the theme canvas. (1.0.90) No
+                    // available-space line under it: that line
+                    // belongs to the episode page's `EmptyDownloads`
+                    // (`App/DownloadsView.swift:627-639`), not here.
                     emptyState(symbol: "arrow.down.circle", title: L.string("downloads.empty"),
                                message: L.string("downloads.emptyMessage"), settings: player.themeSettings)
-                    // Yingxia `EmptyDownloads`
-                    // (`DownloadsView.swift:1234-1238`): with
-                    // nothing cached the page says how much room
-                    // the device has, instead of the card above.
-                    if let available = downloadsStore.storageUsage.available {
-                        Label(String(format: L.string("downloads.availableOnDevice"),
-                                     Self.sizeFormatter.string(fromByteCount: available)),
-                              systemImage: "internaldrive")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                    }
-                }
-            } else {
-                Section {
+                } else {
                     // The saved songs are headed "Songs" once
                     // collections exist, "Cached" when songs are
                     // only on their way — Yingxia
                     // `MusicDownloadsView.list`
                     // (`App/MusicDownloadsView.swift:88-90`); no
-                    // header when there is neither.
-                    if !downloadsStore.collections.isEmpty || !(player.downloadQueue?.pending.isEmpty ?? true) {
+                    // header when there is neither. (1.0.90) The
+                    // guard is `!saved.isEmpty`: with zero saved
+                    // songs the title never shows, even when
+                    // shelves or pending songs are on the page
+                    // (`:84-87`).
+                    if !downloadsStore.tracks.isEmpty {
                         Text(L.string(downloadsStore.collections.isEmpty ? "downloads.cached" : "downloads.songs"))
                             .font(.title2.bold())
                             .padding(.top, 24)
                             .padding(.bottom, 8)
-                            .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
                     }
                     ForEach(downloadsStore.tracks) { track in
-                        // Yingxia `MusicTrackRow` (`MusicView.swift:473`): HStack gap 14, 48pt art, VStack
+                        // Yingxia `MusicTrackRow` (`MusicView.swift:468`): HStack gap 14, 48pt art, VStack
                         // spacing 3, title `.headline` (theme accent when current), subtitle `.subheadline`
-                        // secondary, activity mark, heart when liked, duration `.subheadline` monospaced
-                        // with a hidden "00:00", row `.padding(.vertical, 6)`; export lives in the row's
-                        // menu, as in Yingxia. (1.0.75: the art is the saved cover and the subtitle is
-                        // artist · album, per Yingxia — the 1.0.40 note that "the downloaded file has no
-                        // album" is gone with the model gap.)
+                        // secondary, version pills after the spacer, activity mark, download-state slot,
+                        // heart when liked, duration `.subheadline` monospaced with a hidden "00:00",
+                        // row `.padding(.vertical, 6)`; export lives in the row's menu, as in Yingxia.
+                        // (1.0.75: the art is the saved cover and the subtitle is artist · album, per
+                        // Yingxia — the 1.0.40 note that "the downloaded file has no album" is gone with
+                        // the model gap.)
                         let playlistTrack = playlistTrack(for: track)
                         let isCurrent = player.currentTrack?.videoId == track.id
                         HStack(spacing: 14) {
@@ -469,6 +439,18 @@ struct MusicDownloadsView: View {
                                     .lineLimit(1)
                             }
                             Spacer(minLength: 8)
+                            // Version pills — Yingxia `MusicTrackRow`
+                            // (`App/MusicView.swift:500`): every tag,
+                            // sorted, after the spacer; the same
+                            // labels `MusicTrackRow` draws.
+                            ForEach(MusicTrackRow.versionTagLabels(for: track.title), id: \.self) { tag in
+                                Text(tag)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .glassSurface(.regular.tint(.secondary.opacity(0.15)), in: Capsule())
+                            }
                             if isCurrent {
                                 Group {
                                     if player.isResolving {
@@ -483,14 +465,26 @@ struct MusicDownloadsView: View {
                                 }
                                 .frame(width: 24, height: 24)
                             }
+                            // The download-state slot — Yingxia
+                            // `MusicTrackRow`
+                            // (`App/MusicView.swift:503-508`): a
+                            // slot `DownloadState.size × 1.2` wide
+                            // on every row with a library record.
+                            // Every row here is saved, so the slot
+                            // is the completed mark: a solid
+                            // down-arrow in the theme accent
+                            // (`App/DownloadsView.swift:1478-1479`).
+                            DownloadState(status: .completed, fraction: 1, accent: player.themeAccent)
+                                .frame(width: DownloadState.size * 1.2)
                             if viewModel.isLikedSync(track: playlistTrack) {
                                 Image(systemName: "heart.fill")
-                                    // (1.0.47) Yingxia's row heart is
-                                    // 17pt on iOS (`MusicRowHeart`,
-                                    // `MusicView.swift:650-652`) — this
-                                    // row drew it at 24pt, visibly
-                                    // bigger than every other song row.
-                                    .font(.system(size: 17, weight: .medium))
+                                    // Yingxia's row heart is 13pt
+                                    // semibold (`MusicTrackRow`,
+                                    // `App/MusicView.swift:509-513`;
+                                    // `DownloadState.size`, iOS thumb
+                                    // 46 → 13,
+                                    // `App/DownloadsView.swift:1473,548`).
+                                    .font(.system(size: 13, weight: .semibold))
                                     // Yingxia `Brand.rose` (App/GlassKit.swift:613), fixed across themes.
                                     .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42))
                                     .accessibilityHidden(true)
@@ -511,7 +505,7 @@ struct MusicDownloadsView: View {
                         }
                         .contextMenu {
                             // Yingxia `MusicTrackRow`'s menu
-                            // (`App/MusicView.swift:652-670`): Favorite
+                            // (`App/MusicView.swift:527-545`): Favorite
                             // first, then Go to Artist, then a
                             // Divider and the download item, then
                             // Export. (Play Next / Add to Up Next
@@ -541,60 +535,20 @@ struct MusicDownloadsView: View {
                             }
                         }
                     }
-                    .onDelete { offsets in
-                        let doomed = offsets.map { downloadsStore.tracks[$0] }
-                        for track in doomed {
-                            try? downloadsStore.delete(track)
-                        }
-                        downloadsStore.refresh()
-                    }
-                    // (1.0.40) Rows sit on the theme canvas: the
-                    // background/separator modifiers live ON the
-                    // ForEach, never on the Section or the List —
-                    // the 1.0.39 round put them on the Section
-                    // and CI plugin-ios rejected them (Build
-                    // #255). Yingxia's downloads page is a
-                    // ScrollView + LazyVStack on the canvas
-                    // (`MusicDownloadsView`,
-                    // MusicDownloadsView.swift:20 `.screenBackdrop()`,
-                    // list at :54), rows with no separators.
-                    // (1.0.47) Yingxia's row rhythm
-                    // (`MusicView.swift:387,521`): 2pt between rows,
-                    // 6pt above and below an unnumbered row, so
-                    // cover to cover is 6 + 2 + 6 = 14pt. A List
-                    // stacks its rows at 0, so each row takes 1pt
-                    // of inset top and bottom (6 + 1 + 1 + 6 = 14pt).
-                    // Leading/trailing 16 is `Layout.gutter`.
-                    .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
                 }
             }
+            // Yingxia `pageContainer` (`GlassKit.swift:735-742`):
+            // 16pt on all sides, content capped at 1240pt wide.
+            .padding(16)
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity)
         }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
-        // a plain List, so its rows stay transparent and the
-        // canvas shows — the default grouped List drew opaque
-        // section cards over it, and this page showed no theme
-        // on device (Jack 2026-12-08 15:17 HST). The frame is
-        // Yingxia's `screenBackdrop` itself, which sizes the
-        // canvas to the whole page. (1.0.39) The 1.0.37 round
-        // put `.listRowBackground(Color.clear)` on the List
-        // itself; that never reaches the rows — the modifier
-        // belongs on the row — so on device the rows still
-        // rendered as a white box with hairline separators
-        // (Jack 2026-12-08 15:39 HST). (1.0.40) The 1.0.39 fix
-        // put the modifiers on the Section instead; CI
-        // plugin-ios rejected that (Build #255), so they now
-        // sit on each row / ForEach.
-        .listStyle(.plain)
-        // (1.0.47) Yingxia's sections sit 2pt apart
-        // (`MusicLayout.rowSpacing`, `MusicView.swift:387`).
-        // With the header's 20pt bottom padding, the 2pt section
-        // spacing and the first row's 1pt top inset, header to
-        // first row is 20 + 2 + 1 + 6 = 29pt
-        // (Yingxia: 20 + 2 + 6 = 28pt).
-        .listSectionSpacing(2)
-        .scrollContentBackground(.hidden)
+        // the canvas shows through the ScrollView — the old List
+        // drew opaque section cards over it, and this page showed
+        // no theme on device (Jack 2026-12-08 15:17 HST). The
+        // frame is Yingxia's `screenBackdrop` itself, which sizes
+        // the canvas to the whole page.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: player.themeSettings) }
         .navigationTitle(L.string("downloads.title"))
@@ -734,9 +688,9 @@ struct MusicDownloadsView: View {
     /// (`Sources/TVCore/MusicDownloads.swift:129-148`): stop its
     /// transfer first, then delete the file; the collections
     /// that kept it drop it, and a cover no saved song shows
-    /// anymore goes too. The same path the row's swipe-delete
-    /// already takes (`DownloadsStore.delete`, plus the queue
-    /// stop that `removeCollection` already does).
+    /// anymore goes too. The same path the row menu and the
+    /// collection page's row menu take (`DownloadsStore.delete`,
+    /// plus the queue stop that `removeCollection` already does).
     private func removeDownload(_ track: DownloadedTrack) {
         player.downloadQueue?.remove([track.id])
         try? downloadsStore.delete(track)
@@ -746,7 +700,7 @@ struct MusicDownloadsView: View {
     /// under the song's name first, then open the share sheet on
     /// the copy — Yingxia `CachedExportPresenter`
     /// (`DownloadsView.swift:27-71`) + `exportAction`
-    /// (`MusicDownloadsView.swift:166-178`). The old code handed
+    /// (`MusicDownloadsView.swift:166-180`). The old code handed
     /// the cache file itself to the sheet, and every cached file
     /// was `<id>.tmp`, so the sheet could not tell its type and
     /// opened blank (Jack 2026-12-09 09:32 HST). Only a finished
@@ -804,6 +758,9 @@ private struct MusicDownloadedTile: View {
                 }
                 .frame(width: 132, height: 132)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
+                // Yingxia `MusicDownloadedTile`
+                // (`App/MusicDownloadsView.swift:322`).
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             } else {
                 Image(systemName: collection.kind == .album ? "square.stack" : "music.note.list")
                     .font(.largeTitle)
@@ -811,6 +768,7 @@ private struct MusicDownloadedTile: View {
                     .frame(width: 132, height: 132)
                     .background(Color.secondary.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(collection.title)
@@ -900,7 +858,7 @@ private struct MusicDownloadedCollectionView: View {
                                     // (Like, View Artist, Remove from
                                     // Cache, Export) — the same order
                                     // as Yingxia's `MusicTrackRow`
-                                    // menu (`App/MusicView.swift:652-670`):
+                                    // menu (`App/MusicView.swift:527-545`):
                                     // the download item sits after a
                                     // Divider, before Export. The
                                     // export item is Yingxia's
@@ -1117,16 +1075,16 @@ private struct MusicDownloadedCollectionView: View {
 }
 
 /// "Remove from Cache" for a saved song's menu — Yingxia
-/// `MusicDownloadMenuItems` (`App/MusicDownloadsView.swift:493-512`,
+/// `MusicDownloadMenuItems` (`App/MusicDownloadsView.swift:485-503`,
 /// 36053c0): a saved song's menu shows the destructive remove item
 /// (trash) instead of Cache, and it removes at once — no
-/// confirmation, like the row's swipe-delete. It sits after a
-/// Divider and before Export, as in Yingxia's `MusicTrackRow` menu
-/// (`App/MusicView.swift:656-660`). Only the remove branch is
-/// ported: the rows on these two menus are saved songs, so the
-/// Cache branch (`:506-508`) and the source/local EmptyView branch
-/// (`:496-498`) never apply here — a song still on its way lives
-/// in `MusicPendingRow` with its own cancel, not in these lists.
+/// confirmation. It sits after a Divider and before Export, as in
+/// Yingxia's `MusicTrackRow` menu (`App/MusicView.swift:527-545`).
+/// Only the remove branch is ported: the rows on these two menus
+/// are saved songs, so the Cache branch (`:498-500`) and the
+/// source/local EmptyView branch (`:491-493`) never apply here —
+/// a song still on its way lives in `MusicPendingRow` with its own
+/// cancel, not in these lists.
 /// The caller supplies the removal, because the two menus hold
 /// different track types (`DownloadedTrack` on the main page,
 /// `PlaylistTrack` on the collection page).
@@ -1142,7 +1100,7 @@ private struct MusicDownloadMenuItems: View {
 
 /// A song on its way: how far it got, or why it stopped, with
 /// Retry and Cancel — Yingxia `MusicPendingRow`
-/// (`App/MusicDownloadsView.swift:730-855`).
+/// (`App/MusicDownloadsView.swift:377-439`).
 private struct MusicPendingRow: View {
     let item: PendingDownload
     let queue: DownloadQueue
@@ -1151,7 +1109,7 @@ private struct MusicPendingRow: View {
     var body: some View {
         HStack(spacing: 14) {
             // The same 48pt art as the saved rows (Yingxia
-            // `MusicPendingRow`, `MusicDownloadsView.swift:770`:
+            // `MusicPendingRow`, `MusicDownloadsView.swift:396`:
             // `MusicArtwork(url: item.track.artwork, size:
             // MusicLayout.art)`).
             if let cover = item.track.coverURL {
@@ -1191,7 +1149,7 @@ private struct MusicPendingRow: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel(L.string("player.retry"))
             } else {
-                DownloadState(status: item.status, fraction: item.fraction, accent: player.themeAccent)
+                DownloadState(status: DownloadState.Status(item.status), fraction: item.fraction, accent: player.themeAccent)
             }
             Button { queue.remove([item.id]) } label: {
                 Image(systemName: "xmark")
@@ -1207,7 +1165,7 @@ private struct MusicPendingRow: View {
     }
 
     /// Yingxia `MusicPendingRow.status`
-    /// (`App/MusicDownloadsView.swift:825-853`).
+    /// (`App/MusicDownloadsView.swift:424`).
     private var statusText: String {
         switch item.status {
         case .queued: L.string("downloads.waiting")
@@ -1226,19 +1184,43 @@ private struct MusicPendingRow: View {
     }
 }
 
-/// A download's state beside a song name: progress, waiting or
-/// failed — Yingxia `DownloadState`
-/// (`App/DownloadsView.swift:2856-2914`). The ring is 13pt on iOS:
+/// A download's state beside a song name: progress, waiting,
+/// failed, or cached — Yingxia `DownloadState`
+/// (`App/DownloadsView.swift:1468-1496`), over
+/// `DownloadItem.Status` (completed / failed / downloading /
+/// finishing / queued / paused). The ring is 13pt on iOS:
 /// `DownloadState.size` is `DownloadMetrics.thumb > 60 ? 24 : 13`
-/// (`:2866`) and the iOS thumb is 46 (`:1066`).
+/// (`:1473`) and the iOS thumb is 46 (`:548`). The pending rows
+/// map from `PendingDownload.Status`; the saved rows are
+/// completed.
 private struct DownloadState: View {
-    let status: PendingDownload.Status
+    enum Status: Equatable {
+        case completed, downloading, finishing, queued, paused, failed
+
+        init(_ pending: PendingDownload.Status) {
+            switch pending {
+            case .queued: self = .queued
+            case .paused: self = .paused
+            case .downloading: self = .downloading
+            case .finishing: self = .finishing
+            case .failed: self = .failed
+            }
+        }
+    }
+
+    static var size: CGFloat { 13 }
+
+    let status: Status
     let fraction: Double
     let accent: Color
 
     var body: some View {
         Group {
             switch status {
+            case .completed:
+                Image(systemName: "arrow.down.circle.fill")
+                    .foregroundStyle(accent)
+                    .accessibilityLabel(L.string("downloads.cached"))
             case .failed:
                 Image(systemName: "exclamationmark.circle")
                     .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42)) // Yingxia `Brand.rose`

@@ -1366,13 +1366,17 @@ struct AlohaHomeView: View {
     private static let favoritesRose = Color(red: 0.95, green: 0.38, blue: 0.42)
 
     /// The downloads subtitle (Yingxia `MusicDownloadsLink.
-    /// details`, App/MusicDownloadsView.swift): "%lld songs",
-    /// plus the total size when there is one, joined with
-    /// " · ". Yingxia also appends "%lld caching" while
-    /// downloads are running; this plugin's store holds
-    /// finished files only, so there is no caching part.
+    /// details`, `App/MusicDownloadsView.swift:474-483`): "%lld
+    /// songs", plus the in-progress non-failed count ("%lld
+    /// caching") while downloads are running, plus the total
+    /// size when there is one, joined with " · ". The caching
+    /// count reads the player's queue — the store holds
+    /// finished files only, so the queue is where the songs
+    /// on their way live.
     private var downloadsSubtitle: String {
         var parts = [String(format: L.string("home.tracksCount"), downloadsStore.tracks.count)]
+        let running = viewModel.player.downloadQueue?.pending.filter { $0.status != .failed }.count ?? 0
+        if running > 0 { parts.append(String(format: L.string("downloads.cachingCount"), running)) }
         let totalSize = downloadsStore.tracks.reduce(Int64(0)) { $0 + $1.size }
         if totalSize > 0 { parts.append(Self.sizeFormatter.string(fromByteCount: totalSize)) }
         return parts.joined(separator: " · ")

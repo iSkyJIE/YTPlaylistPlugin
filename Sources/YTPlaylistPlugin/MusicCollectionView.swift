@@ -38,6 +38,12 @@ struct MusicCollectionView: View {
     /// `MusicTrackRow`).
     @ObservedObject private var downloadsStore: DownloadsStore
     private let player: PlayerViewModel
+    /// The prepared export copy the share sheet reads (B2 — the
+    /// row menu's Export item, modeled on
+    /// `MusicDownloadedCollectionView`).
+    @State private var preparedExport: PreparedExport?
+    @State private var isPreparingExport = false
+    @State private var showExportFailed = false
 
     init(collection: MusicCollection, viewModel: AlohaViewModel) {
         self.collection = collection
@@ -249,10 +255,11 @@ struct MusicCollectionView: View {
                             }
                             .contextMenu {
                                 // Yingxia `MusicTrackRow`'s menu
-                                // (`MusicView.swift:526-545`): Like,
+                                // (`App/MusicView.swift:527-545`): Like,
                                 // Play Next, Add to Up Next, Add to
                                 // Playlist, Go to Artist, Go to
-                                // Album, Play MV, then Download.
+                                // Album, Play MV, then the download
+                                // item, then Export.
                                 Button {
                                     Task { await viewModel.toggleLike(track: track) }
                                 } label: {
@@ -268,7 +275,7 @@ struct MusicCollectionView: View {
                                 Button {
                                     viewModel.player.enqueue(track: track)
                                 } label: {
-                                    Label(L.string("search.enqueue"), systemImage: "text.append")
+                                    Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
                                 }
                                 Button {
                                     viewModel.addToPlaylistTrack = track
@@ -295,10 +302,55 @@ struct MusicCollectionView: View {
                                     Label(L.string("search.playMV"), systemImage: "play.rectangle")
                                 }
                                 Divider()
-                                Button {
-                                    Task { await viewModel.player.download(track: track) }
-                                } label: {
-                                    Label(L.string("search.download"), systemImage: "arrow.down.to.line")
+                                // (1.0.90, B1) The download item is
+                                // dynamic — Yingxia
+                                // `MusicDownloadMenuItems`
+                                // (`App/MusicDownloadsView.swift:485-503`):
+                                // a saved song with no download
+                                // running shows the destructive
+                                // "Remove from Cache"; a song with
+                                // a record that is not finished —
+                                // including a failed or paused
+                                // re-download — or any download
+                                // running shows "Cancel Caching";
+                                // anything else shows "Cache". The
+                                // check is the saved record plus
+                                // the queue, not `localFileURL`:
+                                // a legacy entry with no recorded
+                                // probe still shows Remove, and
+                                // tapping Cache on a saved song never
+                                // re-enqueues it.
+                                let isSaved = downloadsStore.tracks.contains(where: { $0.id == track.videoId })
+                                let pendingItem = player.downloadQueue?.item(id: track.videoId)
+                                if isSaved && pendingItem == nil {
+                                    Button(role: .destructive) {
+                                        removeDownload(track)
+                                    } label: {
+                                        Label(L.string("downloads.removeFromCache"), systemImage: "trash")
+                                    }
+                                } else if isSaved || pendingItem != nil {
+                                    Button(role: .destructive) {
+                                        removeDownload(track)
+                                    } label: {
+                                        Label(L.string("downloads.cancelCaching"), systemImage: "trash")
+                                    }
+                                } else {
+                                    Button {
+                                        Task { await viewModel.player.download(track: track) }
+                                    } label: {
+                                        Label(L.string("search.download"), systemImage: "arrow.down.to.line")
+                                    }
+                                }
+                                // (1.0.90, B2) Export — Yingxia
+                                // `exportAction`
+                                // (`App/MusicDownloadsView.swift:288-300`):
+                                // only a finished (saved) file exports.
+                                if downloadsStore.tracks.contains(where: { $0.id == track.videoId }) {
+                                    Button {
+                                        share(track)
+                                    } label: {
+                                        Label(L.string("downloads.export"), systemImage: "square.and.arrow.up")
+                                    }
                                 }
                             }
                     }
@@ -361,6 +413,34 @@ struct MusicCollectionView: View {
         .task {
             await loadTracks()
             await loadAppleEnrichment()
+        }
+        .sheet(item: $preparedExport) { export in
+            ShareSheet(url: export.url)
+                .onDisappear {
+                    export.cleanup()
+                    preparedExport = nil
+                }
+        }
+        .alert(L.string("download.exportFailed"), isPresented: $showExportFailed) {
+            Button(L.string("home.renameCancel"), role: .cancel) {}
+        }
+        // Yingxia's "Preparing to export…" card
+        // (`DownloadsView.swift:116-128`): the downloads
+        // page's overlay, same shape.
+        .overlay {
+            if isPreparingExport {
+                ZStack {
+                    Color.black.opacity(0.18).ignoresSafeArea()
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text(L.string("downloads.exportPreparing")).font(.callout)
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, 14)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .shadow(radius: 12)
+                }
+                .accessibilityElement(children: .combine)
+            }
         }
     }
 
@@ -501,6 +581,39 @@ struct MusicCollectionView: View {
             for track in tracks {
                 guard downloadsStore.localFileURL(for: track) == nil else { continue }
                 await viewModel.player.download(track: track)
+            }
+        }
+    }
+
+    /// Remove one saved song from the cache, or cancel one on
+    /// its way — the same path as the downloads page's row menu
+    /// (`MusicDownloadsView`'s `removeDownload`): stop its
+    /// transfer, then delete the file; the store prunes the
+    /// collections and the covers.
+    private func removeDownload(_ track: PlaylistTrack) {
+        player.downloadQueue?.remove([track.videoId])
+        if let saved = downloadsStore.tracks.first(where: { $0.id == track.videoId }) {
+            try? downloadsStore.delete(saved)
+        }
+    }
+
+    /// Export a downloaded file (Yingxia `exportAction`,
+    /// `App/MusicDownloadsView.swift:288-300`): only a finished
+    /// file exports; the share sheet gets a prepared copy, never
+    /// the cache file itself.
+    private func share(_ track: PlaylistTrack) {
+        guard !isPreparingExport,
+              let saved = downloadsStore.tracks.first(where: { $0.id == track.videoId }) else { return }
+        isPreparingExport = true
+        Task {
+            do {
+                let prepared = try downloadsStore.prepareExport(
+                    for: saved, untitled: L.string("downloads.exportUntitled"))
+                isPreparingExport = false
+                preparedExport = prepared
+            } catch {
+                isPreparingExport = false
+                showExportFailed = true
             }
         }
     }

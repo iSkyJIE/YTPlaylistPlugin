@@ -679,14 +679,35 @@ public final class PlayerViewModel {
                     // (1.0.79) An HLS result is a folder, adopted in
                     // place — the store only records it. A file
                     // result is a temp file, adopted by copy.
+                    // (1.0.90) The probe is recorded HERE, at
+                    // download time — Yingxia `resolve`
+                    // (`MusicDownloads.swift:247`): the finished
+                    // file's own head is sniffed once, and the
+                    // extension is named from it
+                    // (`Transfer.fileExtension`,
+                    // `DownloadTransfer.swift:468-496`) — the same
+                    // head `prepare` (`:161`) reads before the
+                    // transfer, only later: the bytes are the
+                    // stream's first bytes either way. The
+                    // candidate is the one the resolve won (on
+                    // the queue item since `downloadTransfer`).
+                    // No extra request is made for either.
+                    let candidate = self.downloadQueue?.item(id: item.track.videoId)?.candidate
                     let saved: DownloadedTrack
                     if let media = result.media {
-                        saved = try store.saveHLS(track: item.track, folder: result.fileURL, media: media)
+                        let probe = DownloadProbe(container: nil, isHLS: true, byteLength: nil)
+                        saved = try store.saveHLS(track: item.track, folder: result.fileURL, media: media, candidate: candidate, probe: probe)
                     } else {
+                        let head = Self.transferHead(of: result.fileURL)
+                        let ext = DownloadsStore.fileExtension(url: result.fileURL, mimeType: result.mimeType, head: head)
+                        let byteLength = (try? FileManager.default.attributesOfItem(atPath: result.fileURL.path))?[.size] as? NSNumber
+                        let probe = DownloadProbe(container: MusicProber.sniff([UInt8](head)), isHLS: false, byteLength: byteLength?.int64Value)
                         saved = try await store.save(
                             track: item.track,
                             from: result.fileURL,
-                            fileExtension: DownloadsStore.fileExtension(forMimeType: result.mimeType)
+                            fileExtension: ext,
+                            candidate: candidate,
+                            probe: probe
                         )
                     }
                     // (1.0.81) The lyric and the cover are saved
@@ -1393,8 +1414,9 @@ public final class PlayerViewModel {
         while true {
             if source == nil {
                 let fresh = try await downloadSource(for: track)
-                downloadQueue?.setSource(fresh.ref, for: track.videoId)
-                source = fresh
+                downloadQueue?.setSource(fresh.source.ref, for: track.videoId)
+                downloadQueue?.setCandidate(fresh.candidate, for: track.videoId)
+                source = fresh.source
             }
             do {
                 switch source! {
@@ -1743,22 +1765,34 @@ public final class PlayerViewModel {
     /// headers its channel needs (Migu's referer, Nianxin's user
     /// agent). A progressive file is a file; an HLS-only
     /// resolution is a playlist, downloaded as a folder (1.0.79).
-    private func downloadSource(for track: PlaylistTrack) async throws -> DownloadSource {
+    /// Resolve a track to its download address AND the winning
+    /// candidate — Yingxia `resolve`
+    /// (`Sources/TVCore/MusicDownloads.swift:242-250`): the
+    /// selection's candidate is recorded with the download
+    /// (`:247`). The candidate travels on the queue item (see
+    /// `downloadTransfer`) to the finisher, which stores it
+    /// with the song. A YouTube/Spotify direct download records
+    /// a candidate with no platform (`MusicPlatform` has no
+    /// youtube case) and provider `"youtube"`.
+    private func downloadSource(for track: PlaylistTrack) async throws -> (source: DownloadSource, candidate: DownloadCandidate) {
         switch track.effectiveSource {
         case .youtube, .spotify:
             let videoId = try await youTubeVideoID(for: track)
             let media = try await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality)
+            let candidate = DownloadCandidate(platform: nil, songID: videoId, provider: "youtube")
             // The progressive file first; otherwise the HLS audio
             // playlist itself — the default audio rendition of the
             // master, not the master: following the master would
             // pick the best *video* variant.
-            if let progressive = media.progressiveAudioURL { return .file(url: progressive, headers: [:]) }
-            if case .progressive(let url, _) = media.audio { return .file(url: url, headers: [:]) }
-            if case .hls(let url) = media.audio { return .hls(url: url, headers: [:]) }
+            if let progressive = media.progressiveAudioURL { return (.file(url: progressive, headers: [:]), candidate) }
+            if case .progressive(let url, _) = media.audio { return (.file(url: url, headers: [:]), candidate) }
+            if case .hls(let url) = media.audio { return (.hls(url: url, headers: [:]), candidate) }
             throw PlaylistError.noAudioFormat
         case .qq, .netease, .kuwo, .migu, .ext:
-            let stream = try await resolveSourcedTrack(track)
-            return try await sniffDownloadSource(url: stream.url, headers: stream.headers)
+            let resolved = try await resolveSourcedTrack(track)
+            let stream = resolved.stream
+            let source = try await sniffDownloadSource(url: stream.url, headers: stream.headers)
+            return (source, resolved.candidate)
         }
     }
 
@@ -1808,6 +1842,18 @@ public final class PlayerViewModel {
         case .hls: return .hls(url: url, headers: headers)
         case .notMedia: throw DownloadFailure.hlsNotMedia
         }
+    }
+
+    /// The first bytes of a finished transfer file, for the
+    /// download-time sniff in `onFinished` — Yingxia `prepare`
+    /// reads the head the same way (`DownloadTransfer.swift:161`,
+    /// 64 KB cap). Empty when the file cannot be read; the
+    /// finisher then records an unplaced probe, and the song
+    /// plays from the network until it is downloaded again.
+    private static func transferHead(of url: URL) -> Data {
+        guard let handle = FileHandle(forReadingAtPath: url.path) else { return Data() }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: 65536)) ?? Data()
     }
 
     /// Starts the background task that keeps downloads going after
@@ -1987,7 +2033,7 @@ public final class PlayerViewModel {
     /// retry) instead of faking "playing" forever. Only this
     /// local tail changes — the two network tails are left
     /// byte-identical (no shared mount helper: the reverted
-    /// 1.0.88 routed all three tails through one `mountItem`
+    /// 1.0.88 routed all three tails through one shared helper
     /// and is a prime suspect for its breakage).
     private func startLocalFile(url: URL, track: PlaylistTrack, resumePosition: Double? = nil, run: Int) {
         detachedTrack = nil
@@ -2181,10 +2227,11 @@ public final class PlayerViewModel {
             startLocalFile(url: url, track: track, resumePosition: resumePosition, run: run)
             return
         }
-        // (1.0.89) No local file — the song may still be cached
-        // as a dead file: `localFileURL` refuses playlist text
-        // / error pages / empty files, so the tap falls through
-        // to the network below and plays instead of fake-playing.
+        // (1.0.90) No local file — the song may still be cached
+        // as a dead file, or as an entry saved before 1.0.90
+        // with no recorded candidate+probe: `localFileURL`
+        // refuses both, so the tap falls through to the network
+        // below and plays instead of fake-playing.
         // The dead file is deliberately NOT deleted here:
         // Yingxia has no such mechanism — `localSelection`
         // (`MusicDownloads.swift:299-306`) only refuses to
@@ -2192,8 +2239,8 @@ public final class PlayerViewModel {
         // `forgetMissing` (`:157-162`) only forgets entries
         // whose file is GONE. The entry stays on the cache page
         // until the user deletes it or re-downloads over it
-        // (the probe makes `localFileURL` return nil, so the
-        // re-download is no longer skipped as "already
+        // (the missing probe makes `localFileURL` return nil, so
+        // the re-download is no longer skipped as "already
         // cached"). A lazy tap-time delete was in the first
         // 1.0.89 draft and was removed: it was invented, with
         // no Yingxia source.
@@ -2317,7 +2364,7 @@ public final class PlayerViewModel {
     /// hand back the same dead address.
     private func resolveSourced(_ track: PlaylistTrack, excludingUpstream: String? = nil) async throws -> ResolvedSourceStream {
         do {
-            let stream = try await resolveSourcedTrack(track, excludingUpstream: excludingUpstream)
+            let stream = try await resolveSourcedTrack(track, excludingUpstream: excludingUpstream).stream
             resolvedChannelLabel = stream.upstream
             await refreshChannelAttempts()
             return stream
@@ -2355,7 +2402,7 @@ public final class PlayerViewModel {
     /// provider to the disabled set for this one resolve only
     /// (see `providerID(forUpstream:)`); user-disabled channels
     /// are untouched.
-    private func resolveSourcedTrack(_ track: PlaylistTrack, excludingUpstream: String? = nil) async throws -> ResolvedSourceStream {
+    private func resolveSourcedTrack(_ track: PlaylistTrack, excludingUpstream: String? = nil) async throws -> ResolvedSource {
         let settings = settingsStore?.settings ?? PluginSettings()
         guard let resolver = resolver(for: settings) else { throw SourceError.noChannels }
         let preferred = preferredProviderForNextResolve
@@ -2503,7 +2550,7 @@ public final class PlayerViewModel {
                       !Task.isCancelled else { return }
                 prefetchedMedia = (prefetchKey(for: next), media)
             case .qq, .netease, .kuwo, .migu, .ext:
-                guard let stream = try? await resolveSourcedTrack(next),
+                guard let stream = try? await resolveSourcedTrack(next).stream,
                       !Task.isCancelled else { return }
                 prefetchedStream = (prefetchKey(for: next), stream)
             }
