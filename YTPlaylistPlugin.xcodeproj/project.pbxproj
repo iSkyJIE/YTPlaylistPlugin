@@ -43,9 +43,10 @@
 		200000000000000000000078 /* DownloadsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000078 /* DownloadsStore.swift */; };
 		200000000000000000000079 /* DownloadQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000079 /* DownloadQueue.swift */; };
 		20000000000000000000007A /* DownloadResume.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000007A /* DownloadResume.swift */; };
-		20000000000000000000007B /* HLSPlaylist.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000007B /* HLSPlaylist.swift */; };
-		20000000000000000000007C /* ZipArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000007C /* ZipArchive.swift */; };
-		20000000000000000000007D /* MusicHomeSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000007D /* MusicHomeSections.swift */; };
+		20000000000000000000007B /* DownloadStorageUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000007B /* DownloadStorageUsage.swift */; };
+		20000000000000000000007C /* HLSPlaylist.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000007C /* HLSPlaylist.swift */; };
+		20000000000000000000007D /* ZipArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000007D /* ZipArchive.swift */; };
+		20000000000000000000007E /* MusicHomeSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000007E /* MusicHomeSections.swift */; };
 		20000000000000000000000B /* AlohaPluginEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000B /* AlohaPluginEntry.swift */; };
 		20000000000000000000000C /* AlohaModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000C /* AlohaModule.swift */; };
 		20000000000000000000000D /* AlohaHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000D /* AlohaHomeView.swift */; };
@@ -129,9 +130,10 @@
 		300000000000000000000078 /* DownloadsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsStore.swift; sourceTree = "<group>"; };
 		300000000000000000000079 /* DownloadQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadQueue.swift; sourceTree = "<group>"; };
 		30000000000000000000007A /* DownloadResume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadResume.swift; sourceTree = "<group>"; };
-		30000000000000000000007B /* HLSPlaylist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HLSPlaylist.swift; sourceTree = "<group>"; };
-		30000000000000000000007C /* ZipArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZipArchive.swift; sourceTree = "<group>"; };
-		30000000000000000000007D /* MusicHomeSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicHomeSections.swift; sourceTree = "<group>"; };
+		30000000000000000000007B /* DownloadStorageUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadStorageUsage.swift; sourceTree = "<group>"; };
+		30000000000000000000007C /* HLSPlaylist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HLSPlaylist.swift; sourceTree = "<group>"; };
+		30000000000000000000007D /* ZipArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZipArchive.swift; sourceTree = "<group>"; };
+		30000000000000000000007E /* MusicHomeSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicHomeSections.swift; sourceTree = "<group>"; };
 		30000000000000000000000B /* AlohaPluginEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginEntry.swift; sourceTree = "<group>"; };
 		30000000000000000000000C /* AlohaModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaModule.swift; sourceTree = "<group>"; };
 		30000000000000000000000D /* AlohaHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaHomeView.swift; sourceTree = "<group>"; };
@@ -250,9 +252,10 @@
 				300000000000000000000078 /* DownloadsStore.swift */,
 				300000000000000000000079 /* DownloadQueue.swift */,
 				30000000000000000000007A /* DownloadResume.swift */,
-				30000000000000000000007B /* HLSPlaylist.swift */,
-				30000000000000000000007C /* ZipArchive.swift */,
-				30000000000000000000007D /* MusicHomeSections.swift */
+				30000000000000000000007B /* DownloadStorageUsage.swift */,
+				30000000000000000000007C /* HLSPlaylist.swift */,
+				30000000000000000000007D /* ZipArchive.swift */,
+				30000000000000000000007E /* MusicHomeSections.swift */
 			);
 			path = YTPlaylistCore;
 			sourceTree = "<group>";
@@ -440,9 +443,10 @@
 				200000000000000000000078 /* DownloadsStore.swift in Sources */,
 				200000000000000000000079 /* DownloadQueue.swift in Sources */,
 				20000000000000000000007A /* DownloadResume.swift in Sources */,
-				20000000000000000000007B /* HLSPlaylist.swift in Sources */,
-				20000000000000000000007C /* ZipArchive.swift in Sources */,
-				20000000000000000000007D /* MusicHomeSections.swift in Sources */,
+				20000000000000000000007B /* DownloadStorageUsage.swift in Sources */,
+				20000000000000000000007C /* HLSPlaylist.swift in Sources */,
+				20000000000000000000007D /* ZipArchive.swift in Sources */,
+				20000000000000000000007E /* MusicHomeSections.swift in Sources */,
 				20000000000000000000000B /* AlohaPluginEntry.swift in Sources */,
 				20000000000000000000000C /* AlohaModule.swift in Sources */,
 				20000000000000000000000D /* AlohaHomeView.swift in Sources */,
