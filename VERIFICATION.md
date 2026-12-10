@@ -1371,6 +1371,39 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.83
+
+### What changed
+
+- Version bumped to 1.0.83 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.82 remains in those places.
+- The home downloads link always shows. `MusicHomeSections.sections` drops the `hasDownloads` parameter and always appends `.downloads`; `AlohaHomeView.homeSections` drops the `hasDownloads` local and argument; the home's `sectionView` `.downloads` case renders its `NavigationLink` unconditionally (the `if downloadsStore.hasDownloads` guard is gone). The subtitle is unchanged: with zero cached songs it reads "0 songs" / "0 首" (`home.tracksCount` is `"%lld songs"` / `"%lld 首"`), with the total size appended only when non-zero.
+- `DownloadsStore.hasDownloads` stays as public API (still covered by `DownloadsStoreTests`); only the home gating is removed.
+
+### Yingxia sources (36053c0, re-read from a fresh pull)
+
+- Link component, no internal gating: `App/MusicDownloadsView.swift:442-483` (`MusicDownloadsLink`, `card` variant for the Downloads page at `:444`).
+- Empty subtitle: `details` at `:474-481` — always starts with `"%lld songs"` (`:475`), appends `"%lld caching"` while downloads run (`:476-477`), appends the size only when `> 0` (`:478`).
+- Correction to the audit premise (stated, not glossed over): Yingxia's own Music page does NOT always show the link — `App/MusicView.swift:356` (`let downloads = !MusicDownloadLibrary.shared.items.isEmpty`) and `:381` (`if downloads { MusicDownloadsLink()... }`). Yingxia's always-visible route is its app-level Downloads tab (`App/MoreView.swift:35` — `.downloads` in the `more` list; `:37` — `.downloads` in `sidebarStandard`), whose Music kind embeds the cached-songs page (`App/DownloadsView.swift:161-162`) or shows the empty-downloads message when the library is empty (`:167-170`). Aloha is a plugin with no app-level tab, so the home link is its only entry; per Jack's audit decision (2026-12-09 09:46 HST: do all of it per upstream, one version per item) the home link always shows.
+- Empty cached-songs page (already done in 1.0.82): no storage card on an empty library (`App/DownloadsView.swift:320-324`); the free-space line on the empty state (`EmptyDownloads`, `:1234-1238`).
+
+### Tests and verification
+
+- `Tests/YTPlaylistCoreTests/HomeSectionsTests.swift`: helper drops `hasDownloads`; new `testDownloadsAlwaysPresent` asserts `sections()` is `[.downloads]` and `sections(hasResume: true)` is `[.resume, .downloads]` — a true regression test (fails on the old code, which returned `[.empty]`); the other five tests updated to the always-present `.downloads` (order unchanged: resume → likedSongs → likedCollections → playlists → downloads → browse → history).
+- No new strings: 433 keys each locale, unchanged.
+- Local verification: `swiftc -parse` on the changed Swift files, `swift build`, `swift test`, `python3 scripts/check-project.py` (results below in the run record).
+
+### Known limitations
+
+- The home subtitle still lacks the `"%lld caching"` running-count part of Yingxia `details` (`App/MusicDownloadsView.swift:476-477`): the 1.0.76 download queue exists, but the subtitle does not read it. Stated gap, not invented; left for a later version rather than widening this one.
+- The `.empty` fallback in `sections()` is unreachable while `.downloads` is unconditional; kept as a safety net so the home never renders an empty section list.
+- The home change is plugin-layer SwiftUI (`AlohaHomeView`): Linux only parses it, so the device check below is the real proof; CI `plugin-ios` is the compile authority.
+
+### Device check for Jack
+
+- The home shows the downloads row ("已缓存的歌曲", "0 首") when nothing is cached.
+- Tapping it opens the cached-songs page with the free-space line and disabled Play/Shuffle.
+- Once songs are cached, the row shows the right count and size, and the page behaves as before.
+
 ## 1.0.81
 
 ### What changed
