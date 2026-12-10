@@ -319,6 +319,55 @@ for name in os.listdir(os.path.join(ROOT, "Sources/YTPlaylistPlugin")):
 home = open(os.path.join(ROOT, "Sources/YTPlaylistPlugin/AlohaHomeView.swift")).read()
 check("import GnoixPluginKit" in home, "AlohaHomeView imports GnoixPluginKit (GnoixModuleContext)")
 
+# 7. local playback mounts with start detection (1.0.89) — a
+# STRUCTURAL pin, not a runtime test: the plugin target and
+# AVFoundation cannot run on Linux, so these checks only prove
+# the wiring is present in the source. The local tails arm the
+# same status KVO + 10 s start watchdog the network tails have
+# (1.0.86); the old code mounted local items bare, so a dead
+# cached file faked "playing" forever. The download source is
+# sniffed by content, never by the URL string. Two 1.0.88
+# approaches are explicitly forbidden here: the shared
+# `mountItem` across all three tails (it touched every
+# playback path and is a prime suspect for the reverted
+# version's breakage), the startup `pruneDeadFiles` sweep
+# (it deleted files from `DownloadsStore.init`), and ANY
+# dead-file deletion at all — the first 1.0.89 draft's lazy
+# tap-time `removeDeadSavedFile` was invented, with no
+# Yingxia source, and is gone. Yingxia never deletes a
+# present-but-dead file: `localSelection` only refuses to
+# select it, and `forgetMissing` only forgets entries whose
+# file is gone. A dead file stays listed; the tap just plays
+# it over the network instead.
+pvm = open(os.path.join(ROOT, "Sources/YTPlaylistPlugin/PlayerViewModel.swift")).read()
+check("func startLocalFile(url: URL, track: PlaylistTrack, resumePosition: Double? = nil, run: Int)" in pvm,
+      "startLocalFile takes the run")
+check(pvm.count("observeItemStatus(item, run: run)") >= 3,
+      "observeItemStatus armed in startLocalFile + both network tails")
+check(pvm.count("armStartWatch(run: run)") >= 3,
+      "start watchdog armed in startLocalFile + both network tails")
+check("observeItemStatus(item, run: playGeneration)" in pvm,
+      "observeItemStatus armed in playLocalFile")
+check("armStartWatch(run: playGeneration)" in pvm,
+      "start watchdog armed in playLocalFile")
+check("sniffDownloadSource(url: stream.url, headers: stream.headers)" in pvm,
+      "downloadSource sniffs non-YouTube addresses by content")
+check("stream.url.pathExtension.lowercased() == \"m3u8\"" not in pvm,
+      "URL-string .m3u8 classification is gone from downloadSource")
+check("stream.url.absoluteString.contains(\".m3u8\")" not in pvm,
+      "URL-string .m3u8 substring check is gone from downloadSource")
+check("mountItem(" not in pvm,
+      "no shared mountItem across playback tails")
+check("pruneDeadFiles" not in pvm,
+      "no startup dead-file sweep in the player")
+store = open(os.path.join(ROOT, "Sources/YTPlaylistCore/DownloadsStore.swift")).read()
+check("removeDeadSavedFile" not in store,
+      "no invented tap-time dead-file deletion in DownloadsStore")
+check("pruneDeadFiles" not in store,
+      "no startup dead-file sweep in DownloadsStore")
+check("removeDeadSavedFile" not in pvm,
+      "no invented tap-time dead-file deletion in the player")
+
 print()
 if failures:
     print(f"{len(failures)} FAILURES")
