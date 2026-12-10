@@ -8,10 +8,13 @@ import XCTest
 // The browse session model (1.0.74): shelves live in the shared
 // `MusicBrowseModel`, not in a view's @State — a second load while
 // fresh must be a no-op, a failed catalog is retried alone, and a
-// refresh or an expired lifetime refetches everything. Fake sources
-// never touch the network; the old view-state implementation lived
-// in SwiftUI and cannot run on Linux, so these tests pin the new
-// contract rather than failing on the old code.
+// refresh or an expired lifetime refetches everything. (1.0.87: a
+// failed catalog is left alone for five minutes before it is
+// asked again — the backoff is an Aloha adaptation, not Yingxia —
+// and an explicit retry asks at once.) Fake sources never touch
+// the network; the old view-state implementation lived in SwiftUI
+// and cannot run on Linux, so these tests pin the new contract
+// rather than failing on the old code.
 @MainActor
 final class MusicBrowseModelTests: XCTestCase {
 
@@ -65,39 +68,102 @@ final class MusicBrowseModelTests: XCTestCase {
         XCTAssertEqual(model.sections.map(\.id), ["charts", "playlists"])
     }
 
-    /// A failed catalog is retried alone: the good catalog is not
-    /// asked again, and its shelves stay on screen throughout.
+    /// A failed catalog is retried alone — but not at once
+    /// (1.0.87): it is left alone for five minutes first, so a
+    /// dead catalog is not re-fetched on every page appearance.
+    /// The good catalog is not asked again, and its shelves stay
+    /// on screen throughout; the failed one stays failed until
+    /// the backoff passes.
     func testFailedSourceRetriedAlone() async {
         let qq = FakeBrowseSource(platform: .qq, result: .failure(FakeBrowseError()))
         let wy = FakeBrowseSource(platform: .netease, result: .success([shelf("playlists", platform: .netease, titles: ["b"])]))
         let model = MusicBrowseModel(sources: [qq, wy])
-        await model.load()
+        let start = Date()
+        await model.load(now: start)
         XCTAssertEqual(model.sections.map(\.id), ["playlists"])
         XCTAssertTrue(model.incomplete)
         XCTAssertEqual(model.failedPlatforms, [.qq])
-        // The failed catalog answers next time; the good one is not re-asked.
+        // Inside the backoff the failed catalog is not asked
+        // again, and it stays failed.
+        await model.load(now: start)
+        let qqCallsAfterBackoff = await qq.calls
+        let wyCallsAfterBackoff = await wy.calls
+        XCTAssertEqual(qqCallsAfterBackoff, 1)
+        XCTAssertEqual(wyCallsAfterBackoff, 1)
+        XCTAssertTrue(model.incomplete)
+        XCTAssertEqual(model.failedPlatforms, [.qq])
+        // Past the backoff the failed catalog answers; the good
+        // one is still not re-asked.
         await qq.setResult(.success([shelf("charts", platform: .qq, titles: ["a"])]))
-        await model.load()
-        let qqCalls = await qq.calls
-        XCTAssertEqual(qqCalls, 2)
-        let wyCalls = await wy.calls
-        XCTAssertEqual(wyCalls, 1)
+        await model.load(now: start.addingTimeInterval(MusicBrowseModel.failureBackoff + 1))
+        let qqCallsAfterRetry = await qq.calls
+        let wyCallsAfterRetry = await wy.calls
+        XCTAssertEqual(qqCallsAfterRetry, 2)
+        XCTAssertEqual(wyCallsAfterRetry, 1)
         XCTAssertEqual(model.sections.map(\.id), ["charts", "playlists"])
         XCTAssertFalse(model.incomplete)
         XCTAssertTrue(model.failedPlatforms.isEmpty)
     }
 
+    /// An explicit retry asks at once, backoff or not: the
+    /// shelves' retry button and `reload(_:)` both use it.
+    func testExplicitRetryBypassesBackoff() async {
+        let qq = FakeBrowseSource(platform: .qq, result: .failure(FakeBrowseError()))
+        let wy = FakeBrowseSource(platform: .netease, result: .success([shelf("playlists", platform: .netease, titles: ["b"])]))
+        let model = MusicBrowseModel(sources: [qq, wy])
+        let start = Date()
+        await model.load(now: start)
+        let qqCallsAfterFailure = await qq.calls
+        XCTAssertEqual(qqCallsAfterFailure, 1)
+        await qq.setResult(.success([shelf("charts", platform: .qq, titles: ["a"])]))
+        await model.load(bypassBackoff: true, now: start)
+        let qqCallsAfterBypass = await qq.calls
+        let wyCallsAfterBypass = await wy.calls
+        XCTAssertEqual(qqCallsAfterBypass, 2)
+        XCTAssertEqual(wyCallsAfterBypass, 1)
+        XCTAssertEqual(model.sections.map(\.id), ["charts", "playlists"])
+        XCTAssertFalse(model.incomplete)
+    }
+
+    /// A catalog that answers again after failing clears its
+    /// backoff: the next failure starts a fresh five minutes.
+    func testSuccessClearsBackoff() async {
+        let qq = FakeBrowseSource(platform: .qq, result: .failure(FakeBrowseError()))
+        let wy = FakeBrowseSource(platform: .netease, result: .success([shelf("playlists", platform: .netease, titles: ["b"])]))
+        let model = MusicBrowseModel(sources: [qq, wy])
+        let start = Date()
+        await model.load(now: start)
+        await qq.setResult(.success([shelf("charts", platform: .qq, titles: ["a"])]))
+        await model.load(bypassBackoff: true, now: start)
+        XCTAssertFalse(model.incomplete)
+        // Failing again starts a new backoff from this load.
+        await qq.setResult(.failure(FakeBrowseError()))
+        await model.reload(.qq)
+        let qqCallsAfterSecondFailure = await qq.calls
+        XCTAssertEqual(qqCallsAfterSecondFailure, 3)
+        XCTAssertTrue(model.incomplete)
+        XCTAssertEqual(model.failedPlatforms, [.qq])
+        await model.load(now: start.addingTimeInterval(60))
+        let qqCallsInsideBackoff = await qq.calls
+        XCTAssertEqual(qqCallsInsideBackoff, 3)
+        await model.load(now: start.addingTimeInterval(MusicBrowseModel.failureBackoff + 61))
+        let qqCallsAfterBackoff = await qq.calls
+        XCTAssertEqual(qqCallsAfterBackoff, 4)
+    }
+
     /// An empty answer is a failure (unless the source may be
-    /// empty), not a success — the page retries it next time.
+    /// empty), not a success — the page retries it next time,
+    /// once the backoff (1.0.87) has passed.
     func testEmptyAnswerCountsAsFailure() async {
         let qq = FakeBrowseSource(platform: .qq, result: .success([]))
         let wy = FakeBrowseSource(platform: .netease, result: .success([shelf("playlists", platform: .netease, titles: ["b"])]))
         let model = MusicBrowseModel(sources: [qq, wy])
-        await model.load()
+        let start = Date()
+        await model.load(now: start)
         XCTAssertTrue(model.incomplete)
         XCTAssertEqual(model.failedPlatforms, [.qq])
         await qq.setResult(.success([shelf("charts", platform: .qq, titles: ["a"])]))
-        await model.load()
+        await model.load(now: start.addingTimeInterval(MusicBrowseModel.failureBackoff + 1))
         XCTAssertEqual(model.sections.map(\.id), ["charts", "playlists"])
         XCTAssertFalse(model.incomplete)
     }
@@ -150,7 +216,12 @@ final class MusicBrowseModelTests: XCTestCase {
         XCTAssertTrue(model.failedPlatforms.isEmpty)
         XCTAssertFalse(model.loading)
         // The next visit finishes the load: the slow catalog answers.
+        // (1.0.87: the cancelled attempt leaves no backoff behind,
+        // so the next visit asks it at once instead of waiting
+        // five minutes.)
         await model.load()
+        let slowCallsAfterRetry = await slow.calls
+        XCTAssertEqual(slowCallsAfterRetry, 2)
         XCTAssertEqual(model.sections.map(\.id), ["charts", "playlists"])
     }
 }

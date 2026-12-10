@@ -82,8 +82,9 @@ public enum MusicBrowse {
 }
 
 /// The shelves, fetched when the Music page first shows with nothing searched and kept for the session.
-/// A catalog that failed is asked again the next time the page shows; all of them after a few hours,
-/// since charts change daily. Each catalog's shelves show as soon as it answers.
+/// A catalog that failed is asked again the next time the page shows, once its five-minute backoff
+/// (1.0.87, Aloha adaptation) has passed; all of them after a few hours, since charts change daily.
+/// Each catalog's shelves show as soon as it answers.
 ///
 /// Yingxia `MusicBrowseModel` (`Sources/TVCore/MusicBrowse.swift:72-125`), ported: per-catalog
 /// `answers` survive a view rebuild, `load()` only fetches what is `wanted` (missing or stale),
@@ -100,7 +101,20 @@ public enum MusicBrowse {
     private let sources: [any MusicBrowseSource]
     private var answers: [Int: [MusicBrowseSection]] = [:]
     private var loadedAt: Date?
+    /// When each catalog last failed, for the retry backoff
+    /// (1.0.87, Aloha adaptation — see `load`): a failed catalog
+    /// is not re-asked for five minutes, so a dead catalog is not
+    /// re-fetched on every page appearance.
+    private var failedAt: [Int: Date] = [:]
     static let lifetime: TimeInterval = 6 * 60 * 60
+    /// How long a failed catalog is left alone before it is asked
+    /// again (1.0.87, Aloha adaptation — Yingxia re-asks a failed
+    /// catalog on the next page entry, with no backoff at all
+    /// (`Sources/TVCore/MusicBrowse.swift:130-133`); the backoff
+    /// is this plugin's own answer to a catalog that answers
+    /// every failure with another failure, e.g. QQ's
+    /// anonymous-caller refusal, code 2001).
+    static let failureBackoff: TimeInterval = 5 * 60
 
     public init(sources: [any MusicBrowseSource]? = nil) {
         self.sources = sources ?? Self.defaultSources()
@@ -112,14 +126,22 @@ public enum MusicBrowse {
 
     /// Fetches what is missing or stale; `refresh` fetches everything again. Shelves already shown stay
     /// until their catalog answers anew.
-    public func load(refresh: Bool = false, now: Date = Date()) async {
+    ///
+    /// (1.0.87) A catalog that failed is not re-asked for five minutes (`failureBackoff`): before this,
+    /// every `load()` re-asked it, so a dead catalog was re-fetched on every page appearance — tab switch,
+    /// scroll-away, search-and-clear — each one three QQ calls and three NetEase calls that all fail again.
+    /// An explicit retry (`bypassBackoff`) asks at once. This backoff is an Aloha adaptation, not Yingxia:
+    /// Yingxia re-asks a failed catalog on the next page entry with no backoff
+    /// (`Sources/TVCore/MusicBrowse.swift:130-133`).
+    public func load(refresh: Bool = false, bypassBackoff: Bool = false, now: Date = Date()) async {
         guard !loading else { return }
         let stale = refresh || loadedAt.map { now.timeIntervalSince($0) > Self.lifetime } == true
         let wanted = sources.indices.filter { stale || answers[$0] == nil }
+            .filter { bypassBackoff || !isBackedOff($0, now: now) }
         guard !wanted.isEmpty else { return }
         loading = true
         defer { loading = false }
-        var failed: [MusicPlatform] = []
+        var failed: [Int] = []
         await withTaskGroup(of: (Int, [MusicBrowseSection]?).self) { group in
             for index in wanted {
                 let source = sources[index]
@@ -127,25 +149,39 @@ public enum MusicBrowse {
             }
             for await (index, answer) in group {
                 guard let answer, !answer.isEmpty || sources[index].mayBeEmpty else {
-                    failed.append(sources[index].platform)
+                    failed.append(index)
                     continue
                 }
                 answers[index] = answer
+                failedAt[index] = nil
                 sections = MusicBrowse.merge(sources.indices.compactMap { answers[$0] })
             }
         }
         // Leaving the page cancels the fetch; that is not a failure, and the next visit finishes it.
+        // (A cancelled fetch also leaves no backoff behind: nothing was answered either way.)
         guard !Task.isCancelled else { return }
-        failedPlatforms = failed
-        incomplete = !failed.isEmpty
+        for index in failed { failedAt[index] = now }
+        // A catalog still inside its backoff has no shelves either:
+        // it stays failed until it is asked again.
+        let stillBackedOff = sources.indices.filter { answers[$0] == nil && isBackedOff($0, now: now) }
+        failedPlatforms = Array(Set(failed).union(stillBackedOff)).sorted().map { sources[$0].platform }
+        incomplete = !failedPlatforms.isEmpty
         // The clock runs from the last time every catalog was asked, not from a retry of one.
         if wanted.count == sources.count { loadedAt = now }
+    }
+
+    /// Whether `index` failed too recently to be asked again.
+    private func isBackedOff(_ index: Int, now: Date) -> Bool {
+        guard let at = failedAt[index] else { return false }
+        return now.timeIntervalSince(at) < Self.failureBackoff
     }
 
     /// Fetches `platform`'s shelves again, the others staying: after music extensions were added or turned off.
     public func reload(_ platform: MusicPlatform) async {
         for index in sources.indices where sources[index].platform == platform { answers[index] = nil }
         sections = MusicBrowse.merge(sources.indices.compactMap { answers[$0] })
-        await load()
+        // An explicit reload asks at once, backoff or not — the
+        // same explicit-retry rule as the shelves' retry button.
+        await load(bypassBackoff: true)
     }
 }

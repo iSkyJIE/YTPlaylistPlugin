@@ -64,6 +64,7 @@ CORE_FILES = [
     "ZipArchive.swift",
     "MusicHomeSections.swift",
     "PlaybackStartWatch.swift",
+    "CoverImageCache.swift",
 ]
 PLUGIN_FILES = [
     "AlohaPluginEntry.swift",
@@ -101,6 +102,7 @@ PLUGIN_FILES = [
     "LiveScene.swift",
     "TurntableStage.swift",
     "ColorThemes.swift",
+    "CachedCoverImage.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
@@ -137,8 +139,13 @@ PLIST_REF = "300000000000000000000024"
 # turntable's Figma layers and the 3D stage model. They were
 # hand-added to the pbxproj in 1.0.27 and the generator never knew
 # them — regenerating silently dropped them from the framework, so
-# the turntable stage rendered nothing. They live here now with
-# their original ids 080..085.
+# the turntable stage rendered nothing. They live here now.
+# (1.0.87) Their ids moved from 080..085 to 0C0..0C5: the core
+# extended range (60..) reached 0x80 with the 42nd core file and
+# collided with them. Note the plugin extended range (40..) now
+# ends at 0x5C with 36 plugin files — four more plugin files and
+# it meets the core range at 0x60; that collision needs a scheme
+# change, not another range move.
 RESOURCE_FILES = [
     ("VinylBase.png", "image.png"),
     ("VinylArm.png", "image.png"),
@@ -147,8 +154,8 @@ RESOURCE_FILES = [
     ("VinylNoise.png", "image.png"),
     ("turntable.glb", "file"),
 ]
-RESOURCE_IDS = ["3000000000000000000000%02X" % (0x80 + i) for i in range(len(RESOURCE_FILES))]
-RESOURCE_BUILDS = ["2000000000000000000000%02X" % (0x80 + i) for i in range(len(RESOURCE_FILES))]
+RESOURCE_IDS = ["3000000000000000000000%02X" % (0xC0 + i) for i in range(len(RESOURCE_FILES))]
+RESOURCE_BUILDS = ["2000000000000000000000%02X" % (0xC0 + i) for i in range(len(RESOURCE_FILES))]
 
 # Every generated id must be unique and exactly 24 hex chars: a
 # duplicate makes Xcode silently drop a file from the build (see the
