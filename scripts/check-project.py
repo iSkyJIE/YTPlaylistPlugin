@@ -319,6 +319,21 @@ for name in os.listdir(os.path.join(ROOT, "Sources/YTPlaylistPlugin")):
 home = open(os.path.join(ROOT, "Sources/YTPlaylistPlugin/AlohaHomeView.swift")).read()
 check("import GnoixPluginKit" in home, "AlohaHomeView imports GnoixPluginKit (GnoixModuleContext)")
 
+# 7. local playback mounts with start detection (1.0.88): every
+# audio success tail mounts through `mountItem` (status KVO +
+# start watchdog), never a bare `replaceCurrentItem`. The old
+# code had no `mountItem` at all and the local branch mounted
+# bare, so a dead cached file faked "playing" forever. (The
+# video open/close paths keep their own mounts — video items
+# are out of scope, as in 1.0.86.)
+pvm = open(os.path.join(ROOT, "Sources/YTPlaylistPlugin/PlayerViewModel.swift")).read()
+check(pvm.count("mountItem(item, run: run)") >= 3,
+      "mountItem used by startLocalFile + both playCurrent branches")
+check("mountItem(item, run: playGeneration)" in pvm,
+      "mountItem used by playLocalFile")
+check("func startLocalFile(url: URL, track: PlaylistTrack, resumePosition: Double? = nil, run: Int)" in pvm,
+      "startLocalFile takes the run")
+
 print()
 if failures:
     print(f"{len(failures)} FAILURES")
