@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PhotosUI
 import Combine
 import GnoixPluginKit
 
@@ -375,26 +376,66 @@ final class AlohaViewModel: ObservableObject {
         player.play(playlist: playlist, at: index)
     }
 
-    /// Create an empty playlist (Yingxia `MusicPlaylistsView`
-    /// "New Playlist", App/MusicPlaylistViews.swift:108-112):
-    /// a local list with no upstream, so it never syncs — its id
-    /// carries the `local-` prefix, which the sync guards below
-    /// recognise. A blank name takes the "Untitled Playlist"
-    /// fallback, as Yingxia's create does.
-    func createPlaylist(name: String) async {
-        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Create a playlist from songs (G5, G12, Yingxia
+    /// `MusicPlaylists.create`, `Sources/TVCore/MusicPlaylists.swift:92-100`,
+    /// HEAD 1e1ac37): the songs are deduplicated by their identity, a
+    /// blank name takes the fallback, and a taken fallback is numbered
+    /// ("Untitled Playlist 2", "Untitled Playlist 3", …). A local list
+    /// with no upstream, so it never syncs — its id carries the `local-`
+    /// prefix, which the sync guards below recognise. Returns the list
+    /// created, or nil when saving it failed. The name is asked for by
+    /// the root prompt (`MusicPlaylistPrompt`), so this method never
+    /// invents one: it only falls back when the prompt leaves it blank.
+    /// Replaces the old one-song `createPlaylist(name:)` and the
+    /// `saveSourcedPlaylist(title:tracks:)` that made a list at once
+    /// without asking; both callers now go through the prompt.
+    @discardableResult
+    func createPlaylist(name: String, fallback: String, tracks: [PlaylistTrack]) async -> SavedPlaylist? {
+        var title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if title.isEmpty { title = unusedName(fallback) }
+        let unique = dedupTracks(tracks)
         let playlist = SavedPlaylist(
             playlistId: "local-\(UUID().uuidString)",
-            title: title.isEmpty ? L.string("playlist.untitled") : title,
+            title: title,
             sourceInput: "",
             isComplete: true,
-            tracks: [],
-            source: nil
+            tracks: unique,
+            source: unique.first?.source
         )
         do {
             playlists = try await store.add(playlist)
+            return playlist
         } catch {
             context.logger.log("Create playlist failed: \(error.localizedDescription)", level: .warn, tag: "AlohaPlugin")
+            return nil
+        }
+    }
+
+    /// The first free name for a list (Yingxia `MusicPlaylists.unused`,
+    /// `Sources/TVCore/MusicPlaylists.swift:76-90`, HEAD 1e1ac37): the
+    /// fallback itself when it is free, else the fallback numbered from 2.
+    /// Shared with the import save, which names its list the same way
+    /// Yingxia's save does (through `create`).
+    func unusedName(_ fallback: String) -> String {
+        var name = fallback
+        var number = 2
+        while playlists.contains(where: { $0.displayTitle == name }) {
+            name = "\(fallback) \(number)"
+            number += 1
+        }
+        return name
+    }
+
+    /// Songs with no duplicates (Yingxia `MusicPlaylists.create`,
+    /// `MusicPlaylists.swift:92-100`): the same song added twice
+    /// appears once, in the order it first appeared. Shared with
+    /// the import save, which deduplicates the same way Yingxia's
+    /// save does (through `create`).
+    func dedupTracks(_ tracks: [PlaylistTrack]) -> [PlaylistTrack] {
+        var seen: Set<String> = []
+        return tracks.filter { track in
+            let key = "\(track.videoId)#\(track.effectiveSource?.rawValue ?? "")"
+            return seen.insert(key).inserted
         }
     }
 
@@ -579,6 +620,9 @@ final class AlohaViewModel: ObservableObject {
 
     /// Delete one playlist (the shelf card's context menu).
     func delete(_ playlist: SavedPlaylist) {
+        // Yingxia `MusicPlaylists.delete` (`MusicPlaylists.swift:142-145`, HEAD 1e1ac37): deleting
+        // a playlist also removes its own photo (G1).
+        MusicPlaylistArtwork.remove(id: playlist.playlistId, directory: context.storage.dataDirectory)
         Task {
             playlists = try await store.remove(playlistId: playlist.playlistId)
         }
@@ -596,32 +640,12 @@ final class AlohaViewModel: ObservableObject {
         }
     }
 
-    /// Save search results as a sourced playlist in the 收藏歌单
-    /// shelf. The source is the first track's platform (mixed
-    /// results keep the first one as the list badge; each track
-    /// still carries its own platform). Returns false when the
-    /// save failed, so the search view can say so.
-    @discardableResult
-    func saveSourcedPlaylist(title: String, tracks: [PlaylistTrack]) async -> Bool {
-        let playlist = SavedPlaylist(
-            playlistId: "sourced-\(UUID().uuidString)",
-            title: title,
-            sourceInput: "",
-            isComplete: true,
-            tracks: tracks,
-            source: tracks.first?.source
-        )
-        do {
-            playlists = try await store.add(playlist)
-            context.logger.log(
-                "Saved sourced playlist \(playlist.playlistId): \(tracks.count) tracks",
-                level: .info, tag: "AlohaPlugin")
-            return true
-        } catch {
-            context.logger.log("Save sourced playlist failed: \(error.localizedDescription)", level: .warn, tag: "AlohaPlugin")
-            return false
-        }
-    }
+    /// The prompt state (G5, Yingxia `MusicPlaylistPromptHost`,
+    /// `MusicPlaylistViews.swift:90-142`): the name prompt is kept
+    /// in the view model so it can be asked from any page — the
+    /// "Add to Playlist" menu, the sheet, the My Playlists button
+    /// — and shown once, at the root of the window.
+    @Published var playlistPrompt: MusicPlaylistPrompt?
 }
 
 // MARK: - Module root view
@@ -687,6 +711,12 @@ struct AlohaRootView: View {
             // the system.
             .tint(viewModel.settingsStore.settings.themeAccent)
             .preferredColorScheme(viewModel.settingsStore.settings.customScheme)
+            // (1.0.99) The playlist name prompt (G5, Yingxia
+            // `MusicPlaylistPromptHost`, `MusicPlaylistViews.swift:90-142`):
+            // asked once here, at the root of the window, whenever a
+            // page sets `viewModel.playlistPrompt` — the menu, the
+            // sheet, the My Playlists button.
+            .musicPlaylistPrompts(viewModel: viewModel)
             .sheet(item: $viewModel.addToPlaylistTrack) { track in
                 AddToPlaylistSheet(track: track, viewModel: viewModel)
             }
@@ -802,9 +832,6 @@ struct AlohaHomeView: View {
     /// republication every 5 s of playback.
     @State private var showSettings = false
     @State private var showImport = false
-    /// The list being renamed (1.0.13): the alert edits its name.
-    @State private var renamingPlaylist: SavedPlaylist?
-    @State private var renameText = ""
 
     init(viewModel: AlohaViewModel) {
         self.viewModel = viewModel
@@ -1371,13 +1398,15 @@ struct AlohaHomeView: View {
                         NavigationLink {
                             TrackListView(playlist: playlist, viewModel: viewModel)
                         } label: {
-                            PlaylistShelfCard(playlist: playlist)
+                            PlaylistShelfCard(playlist: playlist, directory: viewModel.context.storage.dataDirectory)
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
                             Button {
-                                renamingPlaylist = playlist
-                                renameText = playlist.displayTitle
+                                // (1.0.99, G5) The new name is asked
+                                // for at the root (`MusicPlaylistPrompt`),
+                                // not by an alert on this page.
+                                viewModel.playlistPrompt = MusicPlaylistPrompt(.rename(playlist.playlistId))
                             } label: {
                                 Label(L.string("home.rename"), systemImage: "pencil")
                             }
@@ -1396,24 +1425,6 @@ struct AlohaHomeView: View {
                 }
                 .padding(.horizontal, 2)
                 .padding(.vertical, 2)
-            }
-        }
-        .alert(
-            L.string("home.renameTitle"),
-            isPresented: Binding(
-                get: { renamingPlaylist != nil },
-                set: { if !$0 { renamingPlaylist = nil } }
-            )
-        ) {
-            TextField(L.string("home.rename"), text: $renameText)
-            Button(L.string("home.renameSave")) {
-                if let playlist = renamingPlaylist {
-                    viewModel.rename(playlist, to: renameText)
-                }
-                renamingPlaylist = nil
-            }
-            Button(L.string("home.renameCancel"), role: .cancel) {
-                renamingPlaylist = nil
             }
         }
     }
@@ -1636,7 +1647,7 @@ struct AlohaHomeView: View {
             NavigationLink {
                 TrackListView(playlist: playlist, viewModel: viewModel)
             } label: {
-                HistorySavedPlaylistRow(playlist: playlist)
+                HistorySavedPlaylistRow(playlist: playlist, directory: viewModel.context.storage.dataDirectory)
             }
             .buttonStyle(.plain)
             .contextMenu {
@@ -1673,8 +1684,8 @@ struct AlohaHomeView: View {
                     viewModel.playHistoryEntry(entry)
                 } label: {
                     MusicTrackRow(track: track, viewModel: viewModel,
-                                  downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
-                                  showsFavoriteMark: false)
+                                  showsFavoriteMark: false,
+                                  downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId })
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1806,42 +1817,47 @@ private struct WhileSearching<Content: View>: View {
 /// "N 首歌曲". Same 148pt metrics as the browse shelf cards.
 private struct PlaylistShelfCard: View {
     let playlist: SavedPlaylist
+    let directory: URL
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            if let cover = playlist.tracks.first?.coverURL {
-                // (1.0.87) The cover goes through the shared cache
-                // (Yingxia `PosterImage`, `App/GlassKit.swift:2862`),
-                // not a bare `AsyncImage`: a rebuilt row draws the
-                // cached cover at once instead of re-downloading it
-                // while the card shows the grey block.
-                CachedCoverImage(url: cover) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Color.secondary.opacity(0.2)
-                }
-                .frame(width: 148, height: 148)
-                .clipped()
-                // Yingxia `MusicArtwork` (App/MusicMiniPlayer.swift:6-40):
-                // a cover's corner radius is `max(4, size * 0.12)` —
-                // 17.76 here. (The spec §1 "圆角 12" is the tile's
-                // hover overlay, App/MusicMacBrowse.swift:116, not
-                // the cover's own clip.)
-                .clipShape(RoundedRectangle(cornerRadius: 148 * 0.12, style: .continuous))
-                // The cover lifts off the canvas, as Yingxia's
-                // shelf tile does (`MusicCollectionTile`,
-                // App/MusicMacBrowse.swift: `.shadow(color:
-                // .black.opacity(0.12), radius: 6, y: 3)`).
-                .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
-            } else {
-                Image(systemName: "music.note.list")
-                    .font(.title)
-                    .foregroundStyle(.secondary)
+            // (1.0.99) Yingxia `PlaylistArtwork` (G1): the photo the list was given,
+            // else the first song's cover, as before. The shadow stays on the artwork
+            // itself, so a custom photo lifts off the canvas like a cover does.
+            PlaylistArtwork(playlistId: playlist.playlistId, directory: directory, size: 148) {
+                if let cover = playlist.tracks.first?.coverURL {
+                    // (1.0.87) The cover goes through the shared cache
+                    // (Yingxia `PosterImage`, `App/GlassKit.swift:2862`),
+                    // not a bare `AsyncImage`: a rebuilt row draws the
+                    // cached cover at once instead of re-downloading it
+                    // while the card shows the grey block.
+                    CachedCoverImage(url: cover) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.secondary.opacity(0.2)
+                    }
                     .frame(width: 148, height: 148)
-                    .background(Color.secondary.opacity(0.2))
+                    .clipped()
+                    // Yingxia `MusicArtwork` (App/MusicMiniPlayer.swift:6-40):
+                    // a cover's corner radius is `max(4, size * 0.12)` —
+                    // 17.76 here. (The spec §1 "圆角 12" is the tile's
+                    // hover overlay, App/MusicMacBrowse.swift:116, not
+                    // the cover's own clip.)
                     .clipShape(RoundedRectangle(cornerRadius: 148 * 0.12, style: .continuous))
-                    .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
+                } else {
+                    Image(systemName: "music.note.list")
+                        .font(.title)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 148, height: 148)
+                        .background(Color.secondary.opacity(0.2))
+                        .clipShape(RoundedRectangle(cornerRadius: 148 * 0.12, style: .continuous))
+                }
             }
+            // The cover lifts off the canvas, as Yingxia's
+            // shelf tile does (`MusicCollectionTile`,
+            // App/MusicMacBrowse.swift: `.shadow(color:
+            // .black.opacity(0.12), radius: 6, y: 3)`).
+            .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             VStack(alignment: .leading, spacing: 2) {
                 Text(playlist.displayTitle)
                     .font(.subheadline.weight(.medium))
@@ -1865,8 +1881,6 @@ private struct PlaylistShelfCard: View {
 /// TrackListView the shelf cards open.
 struct MyPlaylistsView: View {
     @ObservedObject var viewModel: AlohaViewModel
-    /// The list being renamed (1.0.13): the alert edits its name.
-    @State private var renamingPlaylist: SavedPlaylist?
     /// The playlist whose track list is open (1.0.47): a Button +
     /// `.navigationDestination`, NOT a NavigationLink — a List draws
     /// its own disclosure chevron beside every NavigationLink row,
@@ -1874,11 +1888,6 @@ struct MyPlaylistsView: View {
     /// (`MusicPlaylistViews.swift:189`) as a double `>>` on device
     /// (Jack 2026-12-08). Same pattern as `LikedCollectionsView`.
     @State private var selectedPlaylist: SavedPlaylist?
-    @State private var renameText = ""
-    /// The list being created ("New Playlist" below): the alert
-    /// asks for its name.
-    @State private var creatingPlaylist = false
-    @State private var createName = ""
 
     var body: some View {
         List {
@@ -1897,8 +1906,12 @@ struct MyPlaylistsView: View {
                 // screenshot caught it — they belong in one row.
                 HStack(spacing: 12) {
                     Button {
-                        createName = ""
-                        creatingPlaylist = true
+                        // (1.0.99, G5) The name is asked for at the
+                        // root (`MusicPlaylistPrompt`), not by an
+                        // alert on this page: Yingxia asks for names
+                        // on these pages only, at the root of the
+                        // window (`MusicPlaylistViews.swift:78-80`).
+                        viewModel.playlistPrompt = MusicPlaylistPrompt(.create([], moveFrom: nil))
                     } label: {
                         Label(L.string("search.newPlaylist"), systemImage: "plus")
                     }
@@ -1958,19 +1971,23 @@ struct MyPlaylistsView: View {
                         // row is a Button, not a NavigationLink, so
                         // the List draws no second chevron (1.0.47).
                         HStack(spacing: 14) {
-                            if let cover = playlist.tracks.first?.coverURL {
-                                AsyncImage(url: cover) { image in
-                                    image.resizable().scaledToFill()
-                                } placeholder: {
-                                    Color.secondary.opacity(0.2)
-                                }
-                                .frame(width: 48, height: 48)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                            } else {
-                                Image(systemName: "music.note")
+                            // (1.0.99) Yingxia `PlaylistArtwork` (G1): the photo the list was given,
+                            // else the first song's cover, as before.
+                            PlaylistArtwork(playlistId: playlist.playlistId, directory: viewModel.context.storage.dataDirectory, size: 48) {
+                                if let cover = playlist.tracks.first?.coverURL {
+                                    AsyncImage(url: cover) { image in
+                                        image.resizable().scaledToFill()
+                                    } placeholder: {
+                                        Color.secondary.opacity(0.2)
+                                    }
                                     .frame(width: 48, height: 48)
-                                    .background(Color.secondary.opacity(0.2))
                                     .clipShape(RoundedRectangle(cornerRadius: 6))
+                                } else {
+                                    Image(systemName: "music.note")
+                                        .frame(width: 48, height: 48)
+                                        .background(Color.secondary.opacity(0.2))
+                                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                                }
                             }
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(playlist.displayTitle)
@@ -2001,8 +2018,10 @@ struct MyPlaylistsView: View {
                         }
                         .disabled(playlist.tracks.isEmpty)
                         Button {
-                            renamingPlaylist = playlist
-                            renameText = playlist.displayTitle
+                            // (1.0.99, G5) The new name is asked for
+                            // at the root (`MusicPlaylistPrompt`),
+                            // not by an alert on this page.
+                            viewModel.playlistPrompt = MusicPlaylistPrompt(.rename(playlist.playlistId))
                         } label: {
                             Label(L.string("home.rename"), systemImage: "pencil")
                         }
@@ -2070,37 +2089,6 @@ struct MyPlaylistsView: View {
         )) {
             if let playlist = selectedPlaylist {
                 TrackListView(playlist: playlist, viewModel: viewModel)
-            }
-        }
-        .alert(
-            L.string("search.newPlaylist"),
-            isPresented: $creatingPlaylist
-        ) {
-            TextField(L.string("search.newPlaylist"), text: $createName)
-            Button(L.string("playlist.create")) {
-                Task { await viewModel.createPlaylist(name: createName) }
-                creatingPlaylist = false
-            }
-            Button(L.string("home.renameCancel"), role: .cancel) {
-                creatingPlaylist = false
-            }
-        }
-        .alert(
-            L.string("home.renameTitle"),
-            isPresented: Binding(
-                get: { renamingPlaylist != nil },
-                set: { if !$0 { renamingPlaylist = nil } }
-            )
-        ) {
-            TextField(L.string("home.rename"), text: $renameText)
-            Button(L.string("home.renameSave")) {
-                if let playlist = renamingPlaylist {
-                    viewModel.rename(playlist, to: renameText)
-                }
-                renamingPlaylist = nil
-            }
-            Button(L.string("home.renameCancel"), role: .cancel) {
-                renamingPlaylist = nil
             }
         }
     }
@@ -2189,22 +2177,27 @@ private struct HistoryCollectionRow: View {
 /// never the catalog collection page.
 private struct HistorySavedPlaylistRow: View {
     let playlist: SavedPlaylist
+    let directory: URL
 
     var body: some View {
         HStack(spacing: 14) {
-            if let cover = playlist.tracks.first?.coverURL {
-                AsyncImage(url: cover) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Color.secondary.opacity(0.2)
-                }
-                .frame(width: 48, height: 48)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-            } else {
-                Image(systemName: "music.note.list")
+            // (1.0.99) Yingxia `PlaylistArtwork` (G1): the photo the list was given,
+            // else the first song's cover, as before.
+            PlaylistArtwork(playlistId: playlist.playlistId, directory: directory, size: 48) {
+                if let cover = playlist.tracks.first?.coverURL {
+                    AsyncImage(url: cover) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.secondary.opacity(0.2)
+                    }
                     .frame(width: 48, height: 48)
-                    .background(Color.secondary.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
+                } else {
+                    Image(systemName: "music.note.list")
+                        .frame(width: 48, height: 48)
+                        .background(Color.secondary.opacity(0.2))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(playlist.displayTitle)
@@ -2323,7 +2316,7 @@ struct HistoryAllView: View {
                     NavigationLink {
                         TrackListView(playlist: playlist, viewModel: viewModel)
                     } label: {
-                        HistorySavedPlaylistRow(playlist: playlist)
+                        HistorySavedPlaylistRow(playlist: playlist, directory: viewModel.context.storage.dataDirectory)
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
@@ -2358,8 +2351,8 @@ struct HistoryAllView: View {
                         viewModel.playHistoryEntry(entry)
                     } label: {
                         MusicTrackRow(track: track, viewModel: viewModel,
-                                      downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
-                                      showsFavoriteMark: false)
+                                      showsFavoriteMark: false,
+                                      downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId })
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -2625,9 +2618,18 @@ struct TrackListView: View {
     /// The downloads store is observed directly so a downloaded
     /// track's mark appears as soon as the download lands.
     @ObservedObject private var downloadsStore: DownloadsStore
-    /// The list being renamed (from the header's More menu).
-    @State private var renamingPlaylist: SavedPlaylist?
-    @State private var renameText = ""
+    /// Several songs at once (G3, Yingxia `MusicPlaylistView.picker`,
+    /// `MusicPlaylistViews.swift:224-231`, HEAD 1e1ac37): the shared
+    /// `MusicSongPicker` in the `.playlist` context, so picked songs
+    /// can be added, moved, queued, liked or removed together.
+    @State private var picker: MusicSongPicker
+    /// Delete confirmation (G4, Yingxia `MusicPlaylistView`, `:296-304`).
+    @State private var deleting = false
+    /// The playlist's own photo (G1, Yingxia #3552): asked for here,
+    /// redrawn by bumping `artworkRevision`.
+    @State private var choosingPhoto = false
+    @State private var artworkRevision = 0
+    @State private var pickedPhoto: PhotosPickerItem?
     @Environment(\.dismiss) private var dismiss
 
     init(playlist: SavedPlaylist, viewModel: AlohaViewModel) {
@@ -2635,6 +2637,7 @@ struct TrackListView: View {
         self.viewModel = viewModel
         self.player = viewModel.player
         _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
+        _picker = State(initialValue: MusicSongPicker(.playlist(playlist.playlistId)))
     }
 
     /// The list as saved right now: after a background sync the
@@ -2649,6 +2652,7 @@ struct TrackListView: View {
         // one giant List expression is the shape that made the
         // compiler give up type-checking `homeSections`).
         List {
+            artworkSection
             playlistHeaderSection
             noteSections
             emptyStateSection
@@ -2685,6 +2689,9 @@ struct TrackListView: View {
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)
+        // (1.0.99) The picker bar (G3, Yingxia `.musicPickerBar`, `MusicSongPicker.swift:234-268`):
+        // pinned to the bottom while the list is in edit mode, above the mini player strip.
+        .musicPickerBar(picker, tracks: currentPlaylist.tracks, viewModel: viewModel, player: player)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -2699,26 +2706,73 @@ struct TrackListView: View {
         .onAppear {
             Task { await viewModel.autoSyncIfNeeded(playlist) }
         }
-        // Rename, from the header's More menu (the same alert as
-        // the shelf and the My Playlists page).
-        .alert(
-            L.string("home.renameTitle"),
-            isPresented: Binding(
-                get: { renamingPlaylist != nil },
-                set: { if !$0 { renamingPlaylist = nil } }
-            )
+        // Delete, from the header's More menu (G4, Yingxia
+        // `MusicPlaylistView`, `MusicPlaylistViews.swift:296-304`,
+        // HEAD 1e1ac37): asked again, then deleted and dismissed.
+        .confirmationDialog(
+            String(format: L.string("tracklist.deleteConfirm"), currentPlaylist.displayTitle),
+            isPresented: $deleting,
+            titleVisibility: .visible
         ) {
-            TextField(L.string("home.rename"), text: $renameText)
-            Button(L.string("home.renameSave")) {
-                if let playlist = renamingPlaylist {
-                    viewModel.rename(playlist, to: renameText)
-                }
-                renamingPlaylist = nil
+            Button(L.string("tracklist.deletePlaylist"), role: .destructive) {
+                viewModel.delete(currentPlaylist)
+                dismiss()
             }
-            Button(L.string("home.renameCancel"), role: .cancel) {
-                renamingPlaylist = nil
+            Button(L.string("home.renameCancel"), role: .cancel) {}
+        }
+        // The playlist's own photo (G1, Yingxia `MusicPlaylistView`,
+        // `MusicPlaylistViews.swift:312-328`): the photo picker asks
+        // for an image; `prepare` makes it a ≤512px JPEG, then it is
+        // saved as the list's photo and the page redraws.
+        .photosPicker(isPresented: $choosingPhoto, selection: $pickedPhoto, matching: .images)
+        .onChange(of: pickedPhoto) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let jpeg = MusicPlaylistArtwork.prepare(data) {
+                    try? MusicPlaylistArtwork.save(jpeg, id: currentPlaylist.playlistId, directory: viewModel.context.storage.dataDirectory)
+                    artworkRevision += 1
+                }
+                pickedPhoto = nil
             }
         }
+    }
+
+    /// The playlist's own photo (G1, Yingxia `MusicPlaylistView`,
+    /// `MusicPlaylistViews.swift:239-241`, HEAD 1e1ac37): a photo
+    /// the listener gave the list leads the page; without one the
+    /// page stays as it was.
+    @ViewBuilder private var artworkSection: some View {
+        if MusicPlaylistArtwork.exists(id: currentPlaylist.playlistId, directory: viewModel.context.storage.dataDirectory) {
+            Section {
+                PlaylistArtwork(playlistId: currentPlaylist.playlistId, directory: viewModel.context.storage.dataDirectory, size: 72, revision: artworkRevision) {
+                    if let cover = currentPlaylist.tracks.first?.coverURL {
+                        CachedCoverImage(url: cover) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Color.secondary.opacity(0.2)
+                        }
+                        .frame(width: 72, height: 72)
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                    } else {
+                        Image(systemName: "music.note.list")
+                            .frame(width: 72, height: 72)
+                            .background(Color.secondary.opacity(0.2))
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+        }
+    }
+
+    /// Whether the list has its own photo (G1): the More menu's
+    /// photo item reads "Change Image…" when it does, "Choose
+    /// Image…" when it does not, and offers Remove only then.
+    private var hasCustomPhoto: Bool {
+        MusicPlaylistArtwork.exists(id: currentPlaylist.playlistId, directory: viewModel.context.storage.dataDirectory)
     }
 
     /// Yingxia `MusicPlaylistView.header`
@@ -2734,24 +2788,35 @@ struct TrackListView: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                 HStack(spacing: 10) {
-                    Button {
-                        player.play(playlist: currentPlaylist, at: 0, savedPlaylist: currentPlaylist)
-                    } label: {
-                        ControlButtonLabel(title: L.string("collection.play"), systemImage: "play.fill")
+                    // (1.0.99, G4) Yingxia `MusicPlaylistView.header`
+                    // (`MusicPlaylistViews.swift:280-283`, HEAD 1e1ac37):
+                    // only Play and Shuffle are disabled while the
+                    // list is empty — the More menu (Rename, photo,
+                    // Delete) stays usable on an empty list. The old
+                    // `.disabled` sat on the whole HStack, so an empty
+                    // list could not be renamed or deleted from its
+                    // own page.
+                    Group {
+                        Button {
+                            player.play(playlist: currentPlaylist, at: 0, savedPlaylist: currentPlaylist)
+                        } label: {
+                            ControlButtonLabel(title: L.string("collection.play"), systemImage: "play.fill")
+                        }
+                        // (1.0.52) Yingxia `.controlButton(prominent:)`
+                        // fills with `Brand.accent` (`GlassKit.swift:2181-2182`):
+                        // the untinted default here is the system accent, so
+                        // under a colour theme this Play button filled blue
+                        // while the same button on the collection page filled
+                        // the theme colour (`MusicCollectionView.swift:133`).
+                        .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
+                        Button {
+                            player.playShuffled(playlist: currentPlaylist, savedPlaylist: currentPlaylist)
+                        } label: {
+                            ControlButtonLabel(title: L.string("collection.shuffle"), systemImage: "shuffle")
+                        }
+                        .buttonStyle(GlassButtonStyle())
                     }
-                    // (1.0.52) Yingxia `.controlButton(prominent:)`
-                    // fills with `Brand.accent` (`GlassKit.swift:2181-2182`):
-                    // the untinted default here is the system accent, so
-                    // under a colour theme this Play button filled blue
-                    // while the same button on the collection page filled
-                    // the theme colour (`MusicCollectionView.swift:133`).
-                    .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
-                    Button {
-                        player.playShuffled(playlist: currentPlaylist, savedPlaylist: currentPlaylist)
-                    } label: {
-                        ControlButtonLabel(title: L.string("collection.shuffle"), systemImage: "shuffle")
-                    }
-                    .buttonStyle(GlassButtonStyle())
+                    .disabled(currentPlaylist.tracks.isEmpty)
                     Menu {
                         Button {
                             player.enqueue(tracks: currentPlaylist.tracks)
@@ -2760,16 +2825,30 @@ struct TrackListView: View {
                         }
                         .disabled(currentPlaylist.tracks.isEmpty)
                         Button {
-                            renamingPlaylist = currentPlaylist
-                            renameText = currentPlaylist.displayTitle
+                            // (1.0.99, G5) The new name is asked for
+                            // at the root (`MusicPlaylistPrompt`),
+                            // not by an alert on this page.
+                            viewModel.playlistPrompt = MusicPlaylistPrompt(.rename(currentPlaylist.playlistId))
                         } label: {
                             Label(L.string("home.rename"), systemImage: "pencil")
                         }
+                        // (1.0.99) The playlist's own photo (G1, Yingxia #3552,
+                        // `MusicPlaylistViews.swift:289-299`): asked for as the reader
+                        // asks for its background.
                         Divider()
-                        Button(role: .destructive) {
-                            viewModel.delete(currentPlaylist)
-                            dismiss()
-                        } label: {
+                        Button { choosingPhoto = true } label: {
+                            Label(L.string(hasCustomPhoto ? "playlist.changeImage" : "playlist.chooseImage"), systemImage: "photo")
+                        }
+                        if hasCustomPhoto {
+                            Button(role: .destructive) {
+                                MusicPlaylistArtwork.remove(id: currentPlaylist.playlistId, directory: viewModel.context.storage.dataDirectory)
+                                artworkRevision += 1
+                            } label: {
+                                Label(L.string("playlist.removeImage"), systemImage: "trash")
+                            }
+                        }
+                        Divider()
+                        Button(role: .destructive) { deleting = true } label: {
                             Label(L.string("tracklist.deletePlaylist"), systemImage: "trash")
                         }
                     } label: {
@@ -2777,6 +2856,14 @@ struct TrackListView: View {
                             .labelStyle(.iconOnly)
                     }
                     .buttonStyle(GlassButtonStyle())
+                    // (1.0.99) Select (G3, Yingxia `MusicPlaylistView.header`,
+                    // `MusicPlaylistViews.swift:296-304`): only while the list has
+                    // songs and the picker is not already open.
+                    if !currentPlaylist.tracks.isEmpty, !picker.active {
+                        MusicSelectButton(picker: picker)
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(GlassButtonStyle())
+                    }
                 }
                 // NO `.fixedSize()` here (1.0.44): Yingxia's header
                 // (`MusicPlaylistView.header`,
@@ -2789,7 +2876,6 @@ struct TrackListView: View {
                 // one character per line and vanished, leaving tall
                 // icon-only ovals). Without it the HStack takes its
                 // ideal width from the row's finite proposal.
-                .disabled(currentPlaylist.tracks.isEmpty)
             }
             .padding(.bottom, 20)
             // (1.0.47) The header row's own insets are 0 vertical
@@ -2874,11 +2960,17 @@ struct TrackListView: View {
     private var tracksSection: some View {
         Section {
             ForEach(Array(currentPlaylist.tracks.enumerated()), id: \.element.id) { index, track in
-                trackRow(track, index: index)
+                // (1.0.99) The shared row (G3, Yingxia `MusicPlaylistView`,
+                // `MusicPlaylistViews.swift:287-289`, HEAD 1e1ac37): the row itself is the
+                // Button — a tap picks while the edit mode is on, and plays otherwise —
+                // with the download slot, activity mark and tappable heart, as on every
+                // other list. The hand-rolled row copy is deleted.
+                MusicTrackRow(track: track, viewModel: viewModel,
+                              downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
+                              picker: picker, pickable: currentPlaylist.tracks) {
+                    player.play(playlist: currentPlaylist, at: index, savedPlaylist: currentPlaylist)
+                }
                     .contentShape(Rectangle())
-                    .onTapGesture {
-                        player.play(playlist: currentPlaylist, at: index, savedPlaylist: currentPlaylist)
-                    }
                     .contextMenu {
                         TrackRowMenu(
                             viewModel: viewModel,
@@ -2901,68 +2993,6 @@ struct TrackListView: View {
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         }
-    }
-
-    /// Yingxia `MusicTrackRow` (`MusicView.swift:473`), same as the home history rows: 48pt art, HStack
-    /// gap 14, VStack spacing 3, title `.headline` (theme accent when current), subtitle artist + album
-    /// `.subheadline` secondary, download slot, activity mark, heart 13pt when liked, duration `.subheadline`
-    /// monospaced with a hidden "00:00" for a steady column, row `.padding(.vertical, 6)`. (1.0.40: the 56×42 cover,
-    /// `.subheadline` title and `.footnote` subtitle/duration were invented.)
-    private func trackRow(_ track: PlaylistTrack, index: Int) -> some View {
-        let isCurrent = player.currentTrack?.videoId == track.videoId
-        return HStack(spacing: 14) {
-            if let cover = track.coverURL {
-                AsyncImage(url: cover) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Color.secondary.opacity(0.2)
-                }
-                .frame(width: 48, height: 48)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-            } else {
-                Image(systemName: "music.note")
-                    .frame(width: 48, height: 48)
-                    .background(Color.secondary.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(track.title)
-                    .font(.headline)
-                    .foregroundStyle(isCurrent ? viewModel.settingsStore.settings.themeAccent : .primary)
-                    .lineLimit(1)
-                Text([track.displayArtist, track.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            RowDownloadMark(
-                downloaded: downloadsStore.tracks.contains { $0.id == track.videoId },
-                accent: viewModel.settingsStore.settings.themeAccent
-            )
-            if isCurrent {
-                RowActivityMark(
-                    player: player,
-                    accent: viewModel.settingsStore.settings.themeAccent
-                )
-            }
-            if viewModel.isLikedSync(track: track) {
-                Image(systemName: "heart.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    // Yingxia `Brand.rose` (App/GlassKit.swift:613), fixed across themes.
-                    .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42))
-                    .accessibilityHidden(true)
-            }
-            if let duration = track.durationSeconds {
-                ZStack(alignment: .trailing) {
-                    Text("00:00").hidden()
-                    Text(formatTrackDuration(duration))
-                }
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 6)
     }
 }
 

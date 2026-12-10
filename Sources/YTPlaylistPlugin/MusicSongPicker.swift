@@ -86,10 +86,9 @@ struct MusicPickMark: View {
 /// `player` are passed in — Yingxia reads its `Store` from the environment; this plugin
 /// passes its objects explicitly, as every view here does. `downloadsStore` is only needed
 /// for the `.downloads` context (the cached page passes it; other pages leave it nil).
-/// GAP: the "Move to Playlist" menu (Yingxia `:80-86`, `MusicPlaylistMenu(moving:)`) is not
-/// ported — Aloha's `MusicPlaylistMenu` has no `moving:` form (area 4 G6, 1.0.99) — so a
-/// playlist page's bar offers Add to Playlist but no Move yet. The Add menu already takes
-/// the `excluding:` form, so the source list is excluded, as Yingxia's is.
+/// In a playlist the bar has both menus (Yingxia `:80-86`): Add to Playlist, with the
+/// list on screen left out, and Move to Playlist, which takes the picked songs out of
+/// it for the list chosen.
 struct MusicPickerActions: View {
     let picker: MusicSongPicker
     /// The list's songs in its order.
@@ -105,6 +104,10 @@ struct MusicPickerActions: View {
         Group {
             MusicPlaylistMenu(tracks: picked, viewModel: viewModel, excluding: playlist, done: { picker.end() })
                 .disabled(none)
+            if let playlist {
+                MusicPlaylistMenu(tracks: picked, viewModel: viewModel, moving: playlist, done: { picker.end() })
+                    .disabled(none)
+            }
             Button { player.enqueue(tracks: picked); picker.end() } label: {
                 Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
             }

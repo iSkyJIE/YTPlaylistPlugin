@@ -161,6 +161,23 @@ final class CollectionParsingTests: XCTestCase {
         XCTAssertEqual(artistFirst.map(\.collectionID), ["3", "1"])
     }
 
+    func testCollectionRankTitleAndOwnerBeatsExactTitle() {
+        // (1.0.99, G13) Yingxia `MusicCollections.rank` (`MusicCollections.swift:62-84`): a title
+        // AND owner match (110) beats an exact title alone (100).
+        let exact = MusicCollection(kind: .album, platform: .netease, collectionID: "1", title: "晴天")
+        let both = MusicCollection(kind: .album, platform: .netease, collectionID: "2", title: "晴天", subtitle: "周杰伦")
+        let ranked = MusicCollections.rank([exact, both], query: "晴天 周杰伦")
+        XCTAssertEqual(ranked.map(\.collectionID), ["2", "1"])
+    }
+
+    func testCollectionRankPinyinWholeArtist() {
+        // (1.0.99, G13) An artist who is the whole query, typed in pinyin (70): "zhoujielun" is 周杰伦.
+        let other = MusicCollection(kind: .album, platform: .netease, collectionID: "1", title: "其他")
+        let artist = MusicCollection(kind: .album, platform: .netease, collectionID: "2", title: "其他", subtitle: "周杰伦")
+        let ranked = MusicCollections.rank([other, artist], query: "zhoujielun")
+        XCTAssertEqual(ranked.map(\.collectionID), ["2", "1"])
+    }
+
     func testAlbumLookupKnown() {
         let track = PlaylistTrack(
             videoId: "001", title: "Song", artist: "周杰伦",
@@ -174,6 +191,21 @@ final class CollectionParsingTests: XCTestCase {
         let yt = PlaylistTrack(videoId: "abc", title: "Song", album: "叶惠美", albumIDs: [.qq: "ALB1"])
         XCTAssertFalse(MusicAlbumLookup.canLook(yt))
         XCTAssertNil(MusicAlbumLookup.known(yt))
+    }
+
+    func testAlbumLookupKnownOwnLibrary() {
+        // (1.0.99, G14) Yingxia `MusicAlbumLookup.known` (`MusicCollections.swift:93-100`): a song
+        // of the listener's own folder opens its album there, never a catalog's. An own song
+        // carries no `source` at all — it is identified by its local catalog ID — so the branch
+        // must fire without one.
+        let track = PlaylistTrack(
+            videoId: "folder/song.mp3", title: "Song", artist: "Artist",
+            catalogIDs: [.local: "folder/song.mp3"],
+            album: "My Album", albumIDs: [.local: "ALB-LOCAL"])
+        let known = MusicAlbumLookup.known(track)
+        XCTAssertEqual(known?.collectionID, "ALB-LOCAL")
+        XCTAssertEqual(known?.title, "My Album")
+        XCTAssertEqual(known?.platform, .local)
     }
 
     func testAlbumLookupBestMatchesArtist() {

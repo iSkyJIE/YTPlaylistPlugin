@@ -1371,6 +1371,31 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.99
+
+### What changed
+
+- Version bumped to 1.0.99 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.98 remains in those places.
+- Part 1 — Build #377 fix: two `MusicTrackRow` call sites in `AlohaHomeView.swift` (`:1675-1677`, `:2360-2362`) passed `downloadedMark:` before `showsFavoriteMark:`; swapped to declaration order. The other two `downloadedMark:` sites (`MusicDownloadsView.swift:449`, `:819`) pass only `downloadedMark:` and are legal as-is.
+- Area 4 of the full-project audit (Playlists + Import + Collections), 13 of 14 gaps; G9 (Apple Music Worker path) deferred — the 100-song web cap stays. All Yingxia citations are HEAD 1e1ac37 unless noted.
+- G1 — playlist photo: NEW `Sources/YTPlaylistPlugin/MusicPlaylistArtwork.swift` (`MusicPlaylistArtwork` + `PlaylistArtwork` view); wired into My Playlists rows (48pt), shelf cards (148pt), history rows (48pt), and the playlist page (72pt section + header menu Choose/Change Image… + Remove); `AlohaViewModel.delete` removes the artwork file.
+- G2 — import save downloads the source cover (10 s, UA `Mozilla/5.0`, status < 400, < 8 MB) and stores it as the list's photo; saved state shows `PlaylistArtwork` (96pt).
+- G3 — playlist page multi-select: `MusicSongPicker(.playlist(id))`, Select button, `.musicPickerBar`, shared `MusicTrackRow` rows; hand-rolled `trackRow` deleted.
+- G4 — delete confirmation dialog ("Delete the playlist “%@”?"); Play/Shuffle-only disable on an empty playlist.
+- G5 — name prompt: NEW `Sources/YTPlaylistPlugin/MusicPlaylistPrompt.swift`, mounted on `AlohaRootView`; menu, sheet, and My Playlists button ask for the name; rename goes through the same prompt; the four local create/rename alerts are deleted. No second host on Now Playing (stated gap: `NowPlayingView` never receives the view model).
+- G6 — "Move to Playlist": `MusicPlaylistMenu(moving:)` + both menus in the picker bar when in a playlist context.
+- G7 — choice-view version pills via `PlaylistTrack.tags` + `versionTagLabels(for:)`.
+- G8 — Spotify first-100 notice judged by the raw list count.
+- G10 — My Playlists empty message is Yingxia's full text.
+- G11 — import-row platform label order `[.qq, .netease, .migu, .kuwo]`.
+- G12 — create dedups by identity and numbers taken fallback names; the import save dedups and numbers the same way.
+- G13 — collection ranking rewritten to Yingxia's exact scoring (100 / 110 / 70 / 60 / 40) with `names`/`mentions`/`latinQuery` ported.
+- G14 — `MusicAlbumLookup.known` own-library branch fires without the `canLook` guard (Aloha's `canLook` is the opposite test from Yingxia's and made the branch dead); `find()` gained the `!track.isOwn` guard.
+- Deliberately NOT done: Yingxia's 5-case `MusicSearchKind` (Aloha's iOS search has no `.top` mode; the private 4-case `SearchKind` already is Yingxia's `filters`).
+- New files registered: `MusicPlaylistArtwork.swift`, `MusicPlaylistPrompt.swift` in `scripts/gen-xcodeproj.py` `PLUGIN_FILES`; `project.pbxproj` regenerated.
+- Strings 532/532 per locale (+6 keys, both locales: `playlist.chooseImage`, `playlist.changeImage`, `playlist.removeImage`, `playlist.moveTo`, `playlist.newPlaylistTitle`, `tracklist.deleteConfirm`; `search.newPlaylist` value now carries "…" and `myplaylists.noPlaylistsMessage` is Yingxia's full text).
+- Verification: swiftc -parse PARSE-OK on all changed Swift files; swift build complete; swift test 660 / 12 skipped / 0 failures (was 655; +5 new tests: `testTrackTags`, `testCollectionRankTitleAndOwnerBeatsExactTitle`, `testCollectionRankPinyinWholeArtist`, `testAlbumLookupKnownOwnLibrary`, `testSpotifyEmbedTotalJudgedByRawList`); check-project.py all checks passed. Plugin-target SwiftUI cannot be type-checked on Linux — CI plugin-ios is the compile authority for these fixes.
+
 ## 1.0.98
 
 ### What changed

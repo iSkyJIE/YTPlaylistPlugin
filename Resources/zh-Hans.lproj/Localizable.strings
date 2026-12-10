@@ -9,7 +9,7 @@
 "home.hint" = "支持任意公开播放列表：YouTube（youtube.com / music.youtube.com 的 playlist 链接、带 list 参数的 watch 链接，或直接粘贴歌单 ID）与 Spotify（open.spotify.com 的 playlist 链接、spotify:playlist: 链接，或直接粘贴歌单 ID）。只读公开列表；YouTube 直接播，Spotify 曲目通过 YouTube 匹配播放，不匹配其他音源。";
 "home.myPlaylists" = "我的歌单";
 "myplaylists.noPlaylists" = "还没有歌单";
-"myplaylists.noPlaylistsMessage" = "在这里新建歌单，或在歌曲的菜单里选“添加到歌单”。";
+"myplaylists.noPlaylistsMessage" = "在这里新建歌单，或在歌曲的菜单里选“添加到歌单”，或从其他音乐软件导入歌单。";
 "home.collectedPlaylists" = "收藏歌单";
 "home.delete" = "删除";
 "home.tracksCount" = "%lld 首";
@@ -24,6 +24,7 @@
 "tracklist.header" = "%lld 首";
 "tracklist.removeFromPlaylist" = "从歌单中移除";
 "tracklist.deletePlaylist" = "删除歌单";
+"tracklist.deleteConfirm" = "删除歌单“%@”吗？";
 "tracklist.noSongs" = "还没有歌曲";
 "tracklist.noSongsMessage" = "在歌曲的菜单里选“添加到歌单”来添加歌曲。";
 "tracklist.incompleteNote" = "这个歌单没有读完（页数上限或某页读取失败），显示的是已读到的部分。";
@@ -287,9 +288,14 @@
 "search.platformNoResponse" = "%@ 没有响应，以下结果来自另一个曲库。";
 "search.addToPlaylist" = "添加到歌单";
 "search.choosePlaylist" = "选择歌单";
-"search.newPlaylist" = "新建歌单";
+"search.newPlaylist" = "新建歌单…";
 "playlist.untitled" = "未命名歌单";
 "playlist.create" = "创建";
+"playlist.newPlaylistTitle" = "新建歌单";
+"playlist.chooseImage" = "选择图片…";
+"playlist.changeImage" = "更换图片…";
+"playlist.removeImage" = "移除";
+"playlist.moveTo" = "移到歌单";
 "search.addedToPlaylist" = "加入了歌单";
 "search.playMV" = "播放 MV";
 "search.download" = "缓存";

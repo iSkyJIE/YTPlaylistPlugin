@@ -119,6 +119,8 @@ PLUGIN_FILES = [
     "MusicOwnViews.swift",
     "MusicOwnSettings.swift",
     "MusicSongPicker.swift",
+    "MusicPlaylistArtwork.swift",
+    "MusicPlaylistPrompt.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).

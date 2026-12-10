@@ -1906,7 +1906,14 @@ struct MusicTrackRow: View {
     /// `MusicView.swift:500`): the same sorted kinds, as
     /// localized names.
     internal static func versionTagLabels(for title: String) -> [String] {
-        MusicVersionTag.displayKinds(in: title).map { displayVersionTag($0) }
+        versionTagLabels(for: MusicVersionTag.displayKinds(in: title))
+    }
+
+    /// The version pills for a track's tags (G7, Yingxia
+    /// `MusicImportChoiceView.choice`, `MusicPlaylistImportView.swift:535`):
+    /// the same kinds, as localized names.
+    internal static func versionTagLabels(for tags: [MusicVersionTagKind]) -> [String] {
+        tags.map { displayVersionTag($0) }
     }
 
     /// A version kind's localized name (Yingxia
@@ -2121,7 +2128,9 @@ struct MusicRowHeart: View {
 
 /// Pick a saved playlist to append a track to (or make a new
 /// one-track playlist from it). Dismisses on success; a failed
-/// save stays open with a message.
+/// save stays open with a message. A new list asks for its name
+/// at the root (`MusicPlaylistPrompt`, G5) — the sheet closes
+/// first, so the root's prompt is not hidden behind it.
 struct AddToPlaylistSheet: View {
     let track: PlaylistTrack
     @ObservedObject var viewModel: AlohaViewModel
@@ -2132,13 +2141,12 @@ struct AddToPlaylistSheet: View {
         NavigationStack {
             List {
                 Button {
-                    Task {
-                        if await viewModel.saveSourcedPlaylist(title: track.title, tracks: [track]) {
-                            dismiss()
-                        } else {
-                            messageKey = "search.saveFailed"
-                        }
-                    }
+                    // (1.0.99, G5) The name is asked for at the root
+                    // (`MusicPlaylistPrompt`), not made up here: the
+                    // sheet closes first, so the root's prompt is not
+                    // hidden behind it.
+                    viewModel.playlistPrompt = MusicPlaylistPrompt(.create([track], moveFrom: nil))
+                    dismiss()
                 } label: {
                     Label(L.string("search.newPlaylist"), systemImage: "plus")
                 }

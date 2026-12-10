@@ -356,6 +356,41 @@ public enum MusicMatching {
         return false
     }
 
+    /// A query typed without Han characters ("xufei", "xu fei"), normalized; it can name an artist by pinyin
+    /// (Yingxia `MusicMatching.latinQuery`, `MusicMatching.swift:38-40`, HEAD 1e1ac37).
+    private static func latinQuery(_ normalizedQuery: String) -> Bool {
+        !normalizedQuery.isEmpty && normalizedQuery.unicodeScalars.allSatisfy(\.isASCII)
+    }
+
+    /// Whether `query` (normalized) names `artist`: the whole name, or its pinyin when the query is in Latin
+    /// letters (Yingxia `MusicMatching.names`, `MusicMatching.swift:43-50`, HEAD 1e1ac37). Used by
+    /// `MusicCollections.rank` for the whole-artist-name case (70). The fold here is
+    /// `foldedAlphanumerics` — Yingxia's `normalize`, which keeps version words; Aloha's
+    /// `normalize` strips them, which would drop bracketed name parts.
+    public static func names(_ query: String, artist: String, whole: Bool) -> Bool {
+        let name = foldedAlphanumerics(artist)
+        guard !name.isEmpty else { return false }
+        func fits(_ candidate: String) -> Bool { whole ? candidate == query : candidate.contains(query) }
+        if fits(name) { return true }
+        guard latinQuery(query) else { return false }
+        let spelled = pinyin(artist)
+        guard !spelled.isEmpty else { return false }
+        return fits(spelled)
+    }
+
+    /// Whether `query` (normalized) holds the artist's name, or its pinyin when typed in Latin letters
+    /// (Yingxia `MusicMatching.mentions`, `MusicMatching.swift:53-61`, HEAD 1e1ac37). Used by
+    /// `MusicCollections.rank` for the owner-mentioned case (40). Same fold note as `names`.
+    public static func mentions(_ query: String, artist: String) -> Bool {
+        let name = foldedAlphanumerics(artist)
+        guard !name.isEmpty else { return false }
+        if query.contains(name) { return true }
+        guard latinQuery(query) else { return false }
+        let spelled = pinyin(artist)
+        guard spelled.count > 1 else { return false }
+        return query.contains(spelled)
+    }
+
     /// The tolerance for two durations of one recording: `max(3 s,
     /// 2%)` (Yingxia `MusicMatching.durationTolerance`,
     /// `MusicMatching.swift:168-170`, c7e2eba). Call with the
@@ -383,9 +418,12 @@ public enum MusicMatching {
     }
 
     /// Width-folded, lowercased letters and digits only — Yingxia's
-    /// `normalize` (`MusicMatching.swift:36-42`, c7e2eba), without
-    /// Aloha's version stripping. Used only by `baseTitle`.
-    private static func foldedAlphanumerics(_ text: String) -> String {
+    /// `normalize` (`MusicMatching.swift:20-23`, HEAD 1e1ac37), without
+    /// Aloha's version stripping. Used by `baseTitle`, `coreQuery`,
+    /// `names`/`mentions` and `MusicCollections.rank`, all of which
+    /// follow Yingxia's fold exactly. Internal (not `private`) so
+    /// `MusicCollections` can use the same fold.
+    static func foldedAlphanumerics(_ text: String) -> String {
         let folded = text.precomposedStringWithCompatibilityMapping.lowercased()
         return String(String.UnicodeScalarView(folded.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }))
     }
