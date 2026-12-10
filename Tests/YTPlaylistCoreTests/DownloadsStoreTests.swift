@@ -360,4 +360,157 @@ final class DownloadsStoreTests: XCTestCase {
         XCTAssertEqual(store.collection(id: playlist("pl-1", title: "One").id)?.trackIDs,
                        ["never-saved"])
     }
+
+    // MARK: - 1.0.79 HLS caching
+
+    // An HLS song is a folder (`index.m3u8` + `parts/…`); the store
+    // records the folder with `media` pointing at the playlist
+    // (Yingxia `MusicDownload.media`). These pin the new contract
+    // (they call the new methods, so old code does not compile);
+    // they are not old-code-fails / new-code-passes runtime
+    // regressions.
+
+    /// Builds an HLS song folder under the store directory, as the
+    /// transfer leaves it: the folder name is the track id's safe
+    /// stem, matching `DownloadQueue.folderURL`.
+    private func writeHLSFolder(_ id: String, in directory: URL, segmentBytes: [UInt8] = [0x47, 1, 2]) throws -> URL {
+        let folder = DownloadQueue.folderURL(for: id, in: directory)
+        let parts = folder.appendingPathComponent("parts", isDirectory: true)
+        try FileManager.default.createDirectory(at: parts, withIntermediateDirectories: true)
+        try Data("#EXTM3U\nparts/00000.ts\n#EXT-X-ENDLIST\n".utf8)
+            .write(to: folder.appendingPathComponent("index.m3u8"))
+        try Data(segmentBytes).write(to: parts.appendingPathComponent("00000.ts"))
+        return folder
+    }
+
+    func testSaveHLSRecordsFolderAndLocalFileURL() throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist",
+                                  durationSeconds: 180, source: .qq)
+        let folder = try writeHLSFolder("song-1", in: directory)
+        let saved = try store.saveHLS(track: track, folder: folder, media: "index.m3u8")
+        XCTAssertEqual(saved.media, "index.m3u8")
+        XCTAssertEqual(saved.fileName, "song-1")
+        // The size is the whole folder, playlist + parts.
+        XCTAssertEqual(saved.size, 38 + 3)
+        // Local play reads the playlist inside the folder.
+        XCTAssertEqual(store.localFileURL(for: track),
+                       folder.appendingPathComponent("index.m3u8"))
+        // A fresh store on the same directory reads it back.
+        let reopened = DownloadsStore(directory: directory)
+        XCTAssertEqual(reopened.tracks.count, 1)
+        XCTAssertEqual(reopened.tracks.first?.media, "index.m3u8")
+        XCTAssertEqual(reopened.localFileURL(for: track),
+                       folder.appendingPathComponent("index.m3u8"))
+    }
+
+    func testRefreshDropsEntryWhenPlaylistGone() throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
+        let folder = try writeHLSFolder("song-1", in: directory)
+        let saved = try store.saveHLS(track: track, folder: folder, media: "index.m3u8")
+        XCTAssertEqual(store.tracks.count, 1)
+        // The folder is still there, but the playlist is gone: the
+        // song is gone (Yingxia `hasMedia` checks the media file).
+        try FileManager.default.removeItem(at: store.fileURL(for: saved))
+        store.refresh()
+        XCTAssertTrue(store.tracks.isEmpty)
+        XCTAssertEqual(DownloadsStore(directory: directory).tracks.count, 0)
+    }
+
+    func testRefreshKeepsHLSEntryAndSizesFolder() throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
+        _ = try store.saveHLS(track: track,
+                              folder: try writeHLSFolder("song-1", in: directory),
+                              media: "index.m3u8")
+        store.refresh()
+        XCTAssertEqual(store.tracks.count, 1)
+        XCTAssertEqual(store.tracks.first?.size, 38 + 3)
+        XCTAssertEqual(store.localFileURL(for: track)?.lastPathComponent, "index.m3u8")
+    }
+
+    func testDeleteRemovesHLSFolder() throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
+        let folder = try writeHLSFolder("song-1", in: directory)
+        let saved = try store.saveHLS(track: track, folder: folder, media: "index.m3u8")
+        try store.delete(saved)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        XCTAssertTrue(store.tracks.isEmpty)
+        XCTAssertEqual(DownloadsStore(directory: directory).tracks.count, 0)
+    }
+
+    func testExportFileNameForHLSIsZip() {
+        let track = DownloadedTrack(id: "song-1", title: "Song One", artist: "Artist",
+                                    fileName: "song-1", size: 10, date: Date(), media: "index.m3u8")
+        let store = DownloadsStore(directory: tempDirectory())
+        XCTAssertEqual(store.exportFileName(for: track), "Song One.zip")
+    }
+
+    func testExportHLSProducesValidZip() throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist")
+        let folder = try writeHLSFolder("song-1", in: directory)
+        let saved = try store.saveHLS(track: track, folder: folder, media: "index.m3u8")
+        let prepared = try store.prepareExport(for: saved)
+        defer { prepared.cleanup() }
+        XCTAssertEqual(prepared.url.lastPathComponent, "Song One.zip")
+        // The archive holds the playlist and its segment, with
+        // their bytes intact — parsed back here, not just trusted.
+        let bytes = [UInt8](try Data(contentsOf: prepared.url))
+        func u16(_ at: Int) -> UInt16 { UInt16(bytes[at]) | UInt16(bytes[at + 1]) << 8 }
+        func u32(_ at: Int) -> UInt32 {
+            UInt32(bytes[at]) | UInt32(bytes[at + 1]) << 8 | UInt32(bytes[at + 2]) << 16 | UInt32(bytes[at + 3]) << 24
+        }
+        var names: [String] = []
+        var offset = 0
+        while offset + 30 <= bytes.count, u32(offset) == 0x0403_4b50 {
+            let nameLength = Int(u16(offset + 26))
+            let extraLength = Int(u16(offset + 28))
+            let size = Int(u32(offset + 18))
+            let nameStart = offset + 30
+            let dataStart = nameStart + nameLength + extraLength
+            names.append(String(bytes: bytes[nameStart..<(nameStart + nameLength)], encoding: .utf8) ?? "")
+            // Entry names are relative to the song folder.
+            XCTAssertEqual(Data(bytes[dataStart..<(dataStart + size)]),
+                           try Data(contentsOf: folder.appendingPathComponent(names.last!)))
+            offset = dataStart + size
+        }
+        XCTAssertEqual(names.sorted(), ["index.m3u8", "parts/00000.ts"])
+        let end = bytes.count - 22
+        XCTAssertEqual(u32(end), 0x0605_4b50)
+        XCTAssertEqual(Int(u16(end + 10)), 2)
+    }
+
+    func testOldIndexWithoutMediaDecodes() throws {
+        // An index written before 1.0.79 has no `media` key: the
+        // entry still decodes, as a single-file download.
+        let directory = tempDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data([1, 2]).write(to: directory.appendingPathComponent("song-1.m4a"))
+        let index = """
+        {"tracks":[{"id":"song-1","title":"Song One","artist":"Artist","fileName":"song-1.m4a","size":2,"date":"2026-12-09T00:00:00Z"}]}
+        """
+        try Data(index.utf8).write(to: directory.appendingPathComponent("downloads.json"))
+        let store = DownloadsStore(directory: directory)
+        XCTAssertEqual(store.tracks.count, 1)
+        XCTAssertNil(store.tracks.first?.media)
+        XCTAssertEqual(store.fileURL(for: store.tracks[0]),
+                       directory.appendingPathComponent("song-1.m4a"))
+    }
+
+    func testRefreshNeverListsSongFolderAsOrphan() throws {
+        // A folder whose name ends in an audio extension (a track
+        // id like `song.mp3`) must not be listed as an orphan file.
+        let directory = tempDirectory()
+        _ = try writeHLSFolder("song.mp3", in: directory)
+        let store = DownloadsStore(directory: directory)
+        XCTAssertTrue(store.tracks.isEmpty)
+    }
 }
