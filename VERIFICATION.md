@@ -1371,6 +1371,19 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.94
+
+### What changed
+
+- Version bumped to 1.0.94 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.93 remains in those places.
+- Build #367 (run 48609813439, merge 3584efb) failed on plugin-ios with exactly 4 Swift errors, all in two NEW 1.0.93 files. Compile-only fix, no behavior change:
+  - `MusicPlaylistImportView.swift:691`: `.foregroundStyle(item.included ? accent : .tertiary)` — `accent` is a `Color`, `Color` has no `.tertiary`; fixed with `.secondary` (the 1.0.55 precedent for exactly this ternary-with-Color case).
+  - `MusicPlaylistImportView.swift:864`: `.foregroundStyle(.accent)` in `MusicImportChoiceView.choice(...)` — `ShapeStyle` has no member `accent`. `MusicImportChoiceView` now takes `let accent: Color` (like `MusicImportRow`), the call site at `:682` passes the row's `accent`, and the checkmark reads `.foregroundStyle(accent)`.
+  - `MusicLocalViews.swift:211`: `tracks?.count ?? 0` — the later `let tracks = tracks ?? []` (`:215`) in the same scope shadows the optional `@State` for the whole scope, so `tracks` at `:211` is the non-optional local; fixed to `tracks.count` (same value). Root cause confirmed with a minimal local compile test reproducing the exact diagnostic.
+- Audit across all plugin-target files: no other `foregroundStyle` ternary mixes a Color with `.tertiary`; no other `.foregroundStyle(.accent)`; the only other `?.count`/`?.isEmpty` sites (`MusicServerViews.swift:214`, `:324`) are genuinely optional (`[MusicCollection]?`), unchanged.
+- Strings unchanged, 524/524 per locale, no new strings.
+- Verification: swiftc -parse PARSE-OK on both changed Swift files; swift build complete; swift test 654 / 12 skipped / 0 failures; check-project.py all checks passed. Environment note: this VM lost libsqlite3-dev since the 1.0.93 verification; the test link failed (`cannot find -lsqlite3`) until a local `libsqlite3.so -> libsqlite3.so.0` symlink was made for verification only — CI installs libsqlite3-dev itself, so it is unaffected. Plugin-target SwiftUI cannot be type-checked on Linux — CI plugin-ios is the compile authority for these fixes.
+
 ## 1.0.93
 
 ### What changed

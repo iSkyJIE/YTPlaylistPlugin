@@ -208,7 +208,7 @@ struct MusicLocalArtistView: View {
             LazyVStack(alignment: .leading, spacing: 2) {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(L.string("own.artist")).font(.caption.weight(.semibold)).foregroundStyle(viewModel.player.themeAccent)
-                    Text(String(format: L.string("home.tracksCount"), tracks?.count ?? 0)).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                    Text(String(format: L.string("home.tracksCount"), tracks.count)).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                     MusicOwnPlayButtons(tracks: tracks ?? [], source: title, player: viewModel.player)
                 }
                 .padding(.bottom, 20)
