@@ -49,10 +49,11 @@ final class AlohaViewModel: ObservableObject {
     let healthStore: SourceHealthStore
     let historyStore: PlaybackHistoryStore
     let lyricsStore: LyricsStore
-    /// Downloaded tracks (1.0.9, model layer): the home page only
-    /// reads `hasDownloads` for its entry row; the downloads page
-    /// reads the tracks. Created here so the home and downloads
-    /// pages share one store.
+    /// Downloaded tracks (1.0.9, model layer): the home page used
+    /// to read `hasDownloads` for its entry row; since 1.0.83 the
+    /// entry row always shows (audit item 11) and the home no
+    /// longer gates on it. The downloads page reads the tracks.
+    /// Created here so the home and downloads pages share one store.
     let downloadsStore: DownloadsStore
     /// Browse shelves (1.0.74): the module-shared `MusicBrowseModel`
     /// (Yingxia `Store.musicBrowse`, `App/Store.swift:17`) — the
@@ -787,14 +788,12 @@ struct AlohaHomeView: View {
         let likedSongCount: Int = viewModel.favorites.tracks.count
         let likedCollectionCount: Int = viewModel.favorites.collections.count
         let playlistCount: Int = viewModel.playlists.count
-        let hasDownloads: Bool = downloadsStore.hasDownloads
         let historyCount: Int = viewModel.recentHistory.count
         return MusicHomeSections.sections(
             hasResume: hasResume,
             likedSongCount: likedSongCount,
             likedCollectionCount: likedCollectionCount,
             playlistCount: playlistCount,
-            hasDownloads: hasDownloads,
             historyCount: historyCount,
             browseLoaded: true
         )
@@ -1199,18 +1198,27 @@ struct AlohaHomeView: View {
                 playlistsShelf
             }
         case .downloads:
-            if downloadsStore.hasDownloads {
-                NavigationLink {
-                    MusicDownloadsView(downloadsStore: viewModel.downloadsStore, player: viewModel.player, viewModel: viewModel)
-                } label: {
-                    homeLinkRow(
-                        glyph: SectionGlyph(icon: "arrow.down.circle.fill", tint: viewModel.settingsStore.settings.themeTeal),
-                        title: L.string("home.downloads"),
-                        subtitle: downloadsSubtitle
-                    )
-                }
-                .buttonStyle(.plain)
+            // (1.0.83) Always shown, even with zero cached songs —
+            // the link is the only way into the cached-songs page,
+            // and gating it on `hasDownloads` made the empty page
+            // unreachable. Yingxia's own Music page does gate it
+            // (`App/MusicView.swift:356, 381`), but its
+            // always-visible route is the app-level Downloads tab
+            // (`App/MoreView.swift:35, 37`), which this plugin does
+            // not have; the link component itself has no internal
+            // gating (`App/MusicDownloadsView.swift:442-483`), and
+            // the empty subtitle reads "0 songs" per `details`
+            // (`:474-475`).
+            NavigationLink {
+                MusicDownloadsView(downloadsStore: viewModel.downloadsStore, player: viewModel.player, viewModel: viewModel)
+            } label: {
+                homeLinkRow(
+                    glyph: SectionGlyph(icon: "arrow.down.circle.fill", tint: viewModel.settingsStore.settings.themeTeal),
+                    title: L.string("home.downloads"),
+                    subtitle: downloadsSubtitle
+                )
             }
+            .buttonStyle(.plain)
         case .browse:
             MusicBrowseShelves(viewModel: viewModel, browse: viewModel.browseModel)
         case .history:
