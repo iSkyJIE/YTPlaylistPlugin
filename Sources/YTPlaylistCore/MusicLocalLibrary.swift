@@ -27,11 +27,12 @@ import UniformTypeIdentifiers
 //   survive as the identity check only.
 // - Aloha has no `MusicTrack` / `MusicLyrics` /
 //   `MusicPlaybackSelection` / `AVFoundationMusicInspector` /
-//   `MusicProviderError` / `Diagnostics` / `L10n`. Reads return
+//   `MusicProviderError` / `L10n`. Reads return
 //   Aloha `PlaylistTrack`s; lyrics return Aloha `Lyrics` (built
 //   from `LyricParser.parseLRCWithSync`); errors are Aloha
 //   `SourceError`; failures to index a folder are swallowed per
-//   folder (the index is left unchanged) with no Diagnostics log.
+//   folder (the index is left unchanged) and recorded in
+//   `MusicDiagnostics` (`Database.swift`).
 // - AVFoundation does NOT exist on Linux Swift, so every
 //   AVFoundation-dependent read is gated with
 //   `#if canImport(AVFoundation)` and falls back to the filename
@@ -307,10 +308,8 @@ public final class MusicLocalLibrary: @unchecked Sendable {
 
     /// Indexes every folder (or those named) unless one did within `minimumInterval`: new and changed files are read,
     /// files gone are dropped. One run at a time; asking during one waits for it. Progress is reported on any queue.
-    /// (Yingxia `MusicLocalLibrary.swift:200-220`, 65b207d, minus
-    /// the `Diagnostics` log — Aloha has no Diagnostics, so a
-    /// folder that fails to index is skipped silently and the
-    /// index is left unchanged.)
+    /// (Yingxia `MusicLocalLibrary.swift:200-220`, 65b207d — a folder that fails to index is recorded in
+    /// `MusicDiagnostics`, as Yingxia records it (`:212`), and the index is left unchanged.)
     public func scan(_ ids: [String]? = nil, minimumInterval: TimeInterval = 0,
                      progress: (@Sendable (MusicLocalScanProgress) -> Void)? = nil) async {
         if let running = withLock({ scanning }) { await running.value; return }
@@ -325,6 +324,7 @@ public final class MusicLocalLibrary: @unchecked Sendable {
                 } catch {
                     // A folder that can't be opened (moved drive,
                     // revoked bookmark) is skipped; its index stays.
+                    MusicDiagnostics.shared.record(.warning, "music", "local index failed: \(error)")
                 }
             }
             state.finished = true

@@ -30,12 +30,16 @@ import FoundationNetworking
 //   `MusicOwnLibraries.swift`); `selection` returns
 //   `MusicServerSelection` (stream URL + the probe Wave 8 wraps).
 // - Yingxia's `MusicLyrics` is Aloha's `Lyrics`.
-// - Yingxia's `Diagnostics` logging has no Aloha equivalent:
-//   fire-and-forget scrobble/star failures are silent.
-// - `save` with an empty password: Wave 1's Keychain treats an
-//   empty password as "remove", so unlike Yingxia (which stores
-//   the empty string) an empty-password server is not stored and
-//   `client(_:)` returns nil for it afterwards.
+// - Yingxia's `Diagnostics` logging is Aloha's `MusicDiagnostics`
+//   (`Database.swift`): scrobble/star failures and the other
+//   fire-and-forget failures are recorded there, retrievable
+//   from its snapshot and its log file.
+// - `save` with an empty password stores the empty string, as
+//   Yingxia does (`MusicServerLibrary.swift:76-77`, HEAD
+//   1e1ac37: `all[connected.id] = secret` where the secret may
+//   be `""`) — `MusicServerKeychain.setPassword` keeps an
+//   empty value instead of removing the entry, so
+//   `client(_:)` still finds the server afterwards.
 // - Gap (stated, not solved): server Keychain behavior under
 //   the Gnoix host's certificate/bundle ID is untested on
 //   device; Subsonic servers on plain http:// LAN addresses are
@@ -210,34 +214,38 @@ public final class MusicServerLibrary: @unchecked Sendable {
 
     public func cover(server: String, cover: String, side: Int) async -> Data? {
         guard let client = client(server) else { return nil }
-        let request = URLRequest(url: client.coverURL(cover, size: side), timeoutInterval: 20)
+        // (Yingxia `MusicServerLibrary.swift:151-153`, HEAD 1e1ac37 — the cover request is `MusicHTTP.request` too.)
+        let request = MusicHTTP.request(client.coverURL(cover, size: side), timeout: 20)
         guard let response = try? await transport.send(request, limit: 20_000_000), response.status == 200,
               !(response.headers["content-type"] ?? "").contains("xml"),
               !(response.headers["content-type"] ?? "").contains("json") else { return nil }
         return response.body
     }
 
-    /// Tells the server the song is playing (`submission` false) or counts the play. Failures are only logged in
-    /// Yingxia (`Diagnostics`); Aloha has no Diagnostics, so they are silent here: the listener's music goes on.
-    /// (Yingxia `MusicServerLibrary.swift:263-277`.)
+    /// Tells the server the song is playing (`submission` false) or counts the play. Failures are only logged:
+    /// the listener's music goes on. (Yingxia `MusicServerLibrary.swift:161-169`, HEAD 1e1ac37.)
     public func scrobble(_ track: PlaylistTrack, submission: Bool) {
         guard let ref = track.catalogIDs?[.server], let (serverID, id) = MusicServerRef.decode(ref), let client = client(serverID) else { return }
         Task.detached(priority: .utility) {
-            do { try await client.scrobble(id, submission: submission) } catch { }
+            do { try await client.scrobble(id, submission: submission) } catch {
+                MusicDiagnostics.shared.record(.info, "music", "server scrobble failed: \(error)")
+            }
         }
     }
 
     // MARK: Stars
 
     /// Stars or unstars a song liked or unliked here, and notes it as the server's.
-    /// (Yingxia `MusicServerLibrary.swift:285-305`.)
+    /// (Yingxia `MusicServerLibrary.swift:173-185`, HEAD 1e1ac37.)
     public func setStarred(_ ref: String, _ on: Bool) {
         guard let (serverID, id) = MusicServerRef.decode(ref), let client = client(serverID) else { return }
         Task.detached(priority: .utility) { [self] in
             do {
                 try await client.star(id, on)
                 setKnown(serverID, ref, on)
-            } catch { }
+            } catch {
+                MusicDiagnostics.shared.record(.info, "music", "server star failed: \(error)")
+            }
         }
     }
 
@@ -262,9 +270,10 @@ public final class MusicServerLibrary: @unchecked Sendable {
         }
     }
 
-    /// Brings the server's starred songs and Liked Songs together (`MusicServerStars`): stars and unstars on the
-    /// server what changed here, and answers what to like and unlike here. `liked` are the server's songs in Liked Songs.
-    /// (Yingxia `MusicServerLibrary.swift:347-369`.)
+    /// Brings the server's starred songs and Liked Songs together (`MusicServerStars`): stars on the server what
+    /// was liked here, and answers what to like and unlike here. `liked` are the server's songs in Liked Songs.
+    /// A sync never unstars (Yingxia `MusicServerLibrary.swift:206-220`, HEAD 1e1ac37): only `plan.star` is sent.
+    /// (Yingxia `MusicServerLibrary.swift:347-369` at 65b207d.)
     public func syncStars(_ serverID: String, liked: [PlaylistTrack]) async throws -> (like: [PlaylistTrack], unlike: Set<String>) {
         guard let client = client(serverID) else { throw SourceError.authRequired }
         let starred: [PlaylistTrack]
@@ -275,9 +284,9 @@ public final class MusicServerLibrary: @unchecked Sendable {
         }
         let byRef = Dictionary(starred.compactMap { track in track.catalogIDs?[.server].map { ($0, track) } }, uniquingKeysWith: { first, _ in first })
         let plan = MusicServerStars.reconcile(server: Set(byRef.keys), liked: Set(liked.compactMap { $0.catalogIDs?[.server] }), known: knownStars(serverID))
-        for ref in plan.star.union(plan.unstar) {
+        for ref in plan.star {
             guard let id = MusicServerRef.decode(ref)?.id else { continue }
-            try? await client.star(id, plan.star.contains(ref))
+            try? await client.star(id, true)
         }
         setKnown(serverID, plan.known)
         return (plan.likeHere.compactMap { byRef[$0] }, plan.unlikeHere)

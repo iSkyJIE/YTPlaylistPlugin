@@ -33,6 +33,13 @@ public enum SourceError: Error, LocalizedError, Equatable, Sendable {
     /// No channel was available to ask at all (all disabled, or the
     /// subscription listing is empty).
     case noChannels
+    /// Channels were asked and none could play the song — the LX
+    /// Music sources had nothing for it (Yingxia
+    /// `NoSourceCouldPlay`, `Sources/TVCore/MusicDownloads.swift:242-262`,
+    /// #5175). Distinct from `.noChannels`: there *were* channels
+    /// to ask, they just had nothing. Thrown by the download
+    /// resolve (1.0.100), not by the resolver itself.
+    case noSourceCouldPlay
 
     /// Whether this failure is the channel's own fault and should
     /// count against its health (Phase 3 cooling). A missing song,
@@ -41,7 +48,7 @@ public enum SourceError: Error, LocalizedError, Equatable, Sendable {
         switch self {
         case .rateLimited, .upstreamRisk, .authRequired, .timeout, .invalidResponse:
             return true
-        case .noResource, .network, .cancelled, .noChannels:
+        case .noResource, .network, .cancelled, .noChannels, .noSourceCouldPlay:
             return false
         }
     }
@@ -59,6 +66,7 @@ public enum SourceError: Error, LocalizedError, Equatable, Sendable {
         case .network(let detail): return "Network failure: \(detail)"
         case .cancelled: return "Cancelled"
         case .noChannels: return "No music source is available"
+        case .noSourceCouldPlay: return "No LX Music source could play it."
         }
     }
 
@@ -74,6 +82,7 @@ public enum SourceError: Error, LocalizedError, Equatable, Sendable {
         case .network: return "source.error.network"
         case .cancelled: return "source.error.cancelled"
         case .noChannels: return "source.error.noChannels"
+        case .noSourceCouldPlay: return "source.error.noSourceCouldPlay"
         }
     }
 }

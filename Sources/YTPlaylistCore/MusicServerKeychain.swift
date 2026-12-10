@@ -63,10 +63,13 @@ public struct MusicServerKeychain: Sendable {
     /// The saved password for one server, or nil.
     public func password(for serverID: String) -> String? { passwords()[serverID] }
 
-    /// Saves (or, with nil, removes) one server's password.
+    /// Saves (or, with nil, removes) one server's password. An empty password is stored as the empty string,
+    /// not removed: Yingxia stores it the same way (`MusicServerLibrary.swift:76-77`, HEAD 1e1ac37 —
+    /// `all[connected.id] = secret`, where the secret may be `""`), so an empty-password server stays signed in.
+    /// Only nil removes the entry.
     public func setPassword(_ password: String?, for serverID: String) throws {
         var all = passwords()
-        if let password, !password.isEmpty { all[serverID] = password } else { all.removeValue(forKey: serverID) }
+        if let password { all[serverID] = password } else { all.removeValue(forKey: serverID) }
         try write(all.isEmpty ? nil : all)
     }
 
