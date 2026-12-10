@@ -365,7 +365,9 @@
 "download.notReady" = "下载尚未就绪";
 "download.failed" = "下载失败";
 "download.exportFailed" = "导出失败";
-"download.hlsUnsupported" = "此音频为流媒体，无法下载";
+"download.hlsLive" = "直播流无法缓存";
+"download.hlsProtected" = "此音频受保护，无法缓存";
+"download.hlsNotMedia" = "此链接未返回流媒体，无法缓存";
 "studio.endsIn" = "%@ 后结束";
 "studio.dragToSeek" = "拖动以跳转";
 "studio.nextSong" = "%@ 后播放下一首";

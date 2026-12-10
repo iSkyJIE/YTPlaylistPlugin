@@ -548,11 +548,18 @@ public final class PlayerViewModel {
                 },
                 onFinished: { [weak self] item, result in
                     guard let self, let store = self.downloadsStore else { return }
-                    _ = try await store.save(
-                        track: item.track,
-                        from: result.fileURL,
-                        fileExtension: DownloadsStore.fileExtension(forMimeType: result.mimeType)
-                    )
+                    // (1.0.79) An HLS result is a folder, adopted in
+                    // place — the store only records it. A file
+                    // result is a temp file, adopted by copy.
+                    if let media = result.media {
+                        _ = try store.saveHLS(track: item.track, folder: result.fileURL, media: media)
+                    } else {
+                        _ = try await store.save(
+                            track: item.track,
+                            from: result.fileURL,
+                            fileExtension: DownloadsStore.fileExtension(forMimeType: result.mimeType)
+                        )
+                    }
                 }
             )
         }
@@ -943,23 +950,22 @@ public final class PlayerViewModel {
 
     /// Download a track's audio as a direct file (1.0.9): resolve
     /// the track through the normal chain and save the direct
-    /// link into the downloads library. Only a direct (progressive
-    /// / file) link is downloaded — an HLS media playlist is a
-    /// playlist, not a file, and downloading a whole HLS package
-    /// (master + segments) is not implemented: that case reports
-    /// `download.hlsUnsupported` and nothing is saved. The saved
-    /// extension comes from the download response's MIME type
+    /// link into the downloads library. An HLS-only resolution is
+    /// cached as a folder — master followed, playlist localized,
+    /// segments downloaded beside it (1.0.79, audit item 7). The
+    /// saved extension comes from the download response's MIME type
     /// (1.0.71): the temp file is `CFNetworkDownload_*.tmp` and its
     /// URL carries no usable extension.
     /// Queue a track's audio for caching (1.0.76): the song joins
     /// the downloads queue (`DownloadQueue`) and the queue fetches
     /// it two at a time, with progress on the downloads page. The
     /// call returns once the song is queued — it no longer waits
-    /// for the file. Only a direct (progressive / file) link is
-    /// downloadable — an HLS media playlist is a playlist, not a
-    /// file, and downloading a whole HLS package (master +
-    /// segments) is not implemented: that song fails in the queue
-    /// with `download.hlsUnsupported` (audit item 7). The saved
+    /// for the file. A direct (progressive / file) link streams
+    /// into a `.part` file; an HLS media playlist downloads as a
+    /// folder — master followed, playlist localized, segments
+    /// fetched four at a time (1.0.79). Either way a failed song
+    /// lands on the queue's failed row with its reason, and a retry
+    /// starts it again.
     /// extension comes from the download response's MIME type
     /// (1.0.71).
     public func download(track: PlaylistTrack) async {
@@ -971,19 +977,39 @@ public final class PlayerViewModel {
         log("Queued \(track.videoId) for download")
     }
 
-    /// The queue's byte transfer (1.0.76): resolve the track's
-    /// direct audio URL as the old one-shot `download()` did, then
-    /// stream the bytes into a `.part` file in the downloads
-    /// directory, reporting `(received, expected)` as each 64 KB
-    /// lands. The queue deletes the part file once the finisher
-    /// has adopted it (or failed to). Cancelling the task ends the
-    /// byte loop with `CancellationError` — that is how pausing
-    /// and cancelling stop a transfer.
+    /// What a track resolves to for download (1.0.79): either a
+    /// direct file, or an HLS playlist. The two used to be one URL
+    /// with an `.hlsOnly` throw for the second — now the transfer
+    /// dispatches on the kind.
+    private enum DownloadSource {
+        case file(url: URL, headers: [String: String])
+        case hls(url: URL, headers: [String: String])
+    }
+
+    /// The queue's byte transfer (1.0.76): resolve the track as the
+    /// old one-shot `download()` did, then fetch it — a direct file
+    /// streams into a `.part` file, an HLS playlist downloads as a
+    /// folder (1.0.79). The queue deletes the part file once the
+    /// finisher has adopted it (or failed to); an HLS folder stays —
+    /// it is the saved song. Cancelling the task ends the transfer
+    /// with `CancellationError` — that is how pausing and cancelling
+    /// stop a transfer.
     private func downloadTransfer(item: PendingDownload, report: @escaping (Int64, Int64?) -> Void) async throws -> DownloadTransferResult {
         let track = item.track
-        let direct = try await directAudioURL(for: track)
-        var request = URLRequest(url: direct.url)
-        for (field, value) in direct.headers {
+        switch try await downloadSource(for: track) {
+        case .file(let url, let headers):
+            return try await downloadFile(track: track, url: url, headers: headers, report: report)
+        case .hls(let url, let headers):
+            return try await downloadHLS(track: track, playlistURL: url, headers: headers, report: report)
+        }
+    }
+
+    /// Stream a direct file into a `.part` file in the downloads
+    /// directory, reporting `(received, expected)` as each 64 KB
+    /// lands — the 1.0.76 transfer, unchanged.
+    private func downloadFile(track: PlaylistTrack, url: URL, headers: [String: String], report: @escaping (Int64, Int64?) -> Void) async throws -> DownloadTransferResult {
+        var request = URLRequest(url: url)
+        for (field, value) in headers {
             request.setValue(value, forHTTPHeaderField: field)
         }
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
@@ -1017,40 +1043,199 @@ public final class PlayerViewModel {
         return DownloadTransferResult(fileURL: partURL, mimeType: response.mimeType)
     }
 
+    /// Cache an HLS song (1.0.79) — Yingxia `Transfer.prepareHLS`
+    /// + `fetch(.hls)` + `finish(.hls)`
+    /// (`Sources/TVCore/DownloadTransfer.swift:381-405,533-585,850-854`):
+    /// follow the master up to 3 levels, take the best variant by
+    /// bandwidth, localize the media playlist to files under
+    /// `parts/`, download the parts four at a time (skipping the
+    /// ones already on disk, so a retry resumes where the last run
+    /// stopped), and write the localized playlist as `index.m3u8`.
+    /// The folder is the result (`media: "index.m3u8"`) — the queue
+    /// keeps it and the store records it. Progress reports bytes
+    /// landed, with no expected total — Yingxia's `TransferPlan`
+    /// has no `expected` for HLS (`:105-113`), so the downloads row
+    /// shows its "caching" text and a sliver ring, as for any
+    /// unknown-size download. A live playlist or a protected one
+    /// fails with a translated reason; a part that fails fails the
+    /// whole song, and the queue's failed row offers the retry.
+    private func downloadHLS(track: PlaylistTrack, playlistURL: URL, headers: [String: String], report: @escaping (Int64, Int64?) -> Void) async throws -> DownloadTransferResult {
+        guard let store = downloadsStore else { throw CancellationError() }
+        let folder = DownloadQueue.folderURL(for: track.videoId, in: store.directory)
+        let partsFolder = folder.appendingPathComponent("parts", isDirectory: true)
+        try FileManager.default.createDirectory(at: partsFolder, withIntermediateDirectories: true)
+
+        // A master playlist: take the best variant (by bandwidth),
+        // which may itself be a master — Yingxia `prepareHLS`
+        // (`DownloadTransfer.swift:381-405`).
+        var (text, base) = try await Self.fetchHLSPlaylist(url: playlistURL, headers: headers)
+        for _ in 0..<3 {
+            guard let best = HLSPlaylist.variants(text, baseURL: base).max(by: { $0.bandwidth < $1.bandwidth }) else { break }
+            (text, base) = try await Self.fetchHLSPlaylist(url: best.url, headers: headers)
+        }
+        let localized: HLSPlaylist.LocalizedPlaylist
+        do {
+            localized = try HLSPlaylist.localize(text, baseURL: base)
+        } catch let error as HLSError {
+            throw DownloadFailure(hlsError: error)
+        }
+
+        // Only the parts missing on disk, four at a time — Yingxia
+        // `fetch(.hls)` (`DownloadTransfer.swift:533-585`). The
+        // workers only touch Sendable counters; progress is
+        // reported from here, since the queue's `report` touches
+        // MainActor state. The queue ticks once a second anyway,
+        // so a half-second poll is plenty.
+        let pending = localized.parts.filter { part in
+            !FileManager.default.fileExists(atPath: folder.appendingPathComponent(part.name).path)
+        }
+        let received = HLSByteCounter()
+        let progress = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                if !Task.isCancelled { report(received.total(), nil) }
+            }
+        }
+        defer { progress.cancel() }
+        do {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                let workQueue = HLSWorkQueue(parts: pending)
+                for _ in 0..<min(4, pending.count) {
+                    group.addTask {
+                        while let part = workQueue.next() {
+                            try Task.checkCancellation()
+                            let data = try await Self.fetchHLSPart(part, headers: headers)
+                            try data.write(to: folder.appendingPathComponent(part.name), options: .atomic)
+                            _ = received.add(Int64(data.count))
+                        }
+                    }
+                }
+                try await group.waitForAll()
+            }
+        } catch {
+            report(received.total(), nil)
+            throw error
+        }
+        report(received.total(), nil)
+
+        // The localized playlist, beside its parts — Yingxia
+        // `finish(.hls)` (`DownloadTransfer.swift:850-854`).
+        try Data(localized.text.utf8).write(
+            to: folder.appendingPathComponent("index.m3u8"), options: .atomic)
+        return DownloadTransferResult(fileURL: folder, mimeType: nil, media: "index.m3u8")
+    }
+
+    /// Fetch one playlist, checking it really is one — Yingxia
+    /// `prepare` (`DownloadTransfer.swift:316-326`): an expired
+    /// link answers HTML, not `#EXTM3U`, and that is `.notMedia`,
+    /// not a live stream. Returns the text and the final address
+    /// (after redirects) as the base for relative segment URLs.
+    private static func fetchHLSPlaylist(url: URL, headers: [String: String]) async throws -> (text: String, base: URL) {
+        var request = URLRequest(url: url)
+        for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
+        let (data, response) = try await URLSession.shared.fetchData(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw PlaylistError.httpStatus(http.statusCode)
+        }
+        guard HLSPlaylist.isPlaylist(data) else { throw DownloadFailure.hlsNotMedia }
+        return (String(decoding: data, as: UTF8.self), response.url ?? url)
+    }
+
+    /// Fetch one part, retrying network failures — Yingxia `get`
+    /// (`DownloadTransfer.swift:707-755`): up to 3 attempts, a
+    /// `2s × attempt` pause between them. A byte range becomes a
+    /// `Range` header, and the whole range is saved as one file.
+    /// The transport-stream sniff runs on TS parts (`fetch(.hls)`,
+    /// `:563-565`). A refused link (401/403/404/410) is not
+    /// retried — the link is dead, not the network; other HTTP
+    /// errors and network failures are, and after the last attempt
+    /// the failure is thrown, so the queue's failed row names it.
+    private static func fetchHLSPart(_ part: HLSPlaylist.Part, headers: [String: String]) async throws -> Data {
+        var failure: Error = PlaylistError.networkFailure("No response")
+        for attempt in 0..<3 {
+            if attempt > 0 { try await Task.sleep(for: .seconds(2 * attempt)) }
+            do {
+                var request = URLRequest(url: part.url)
+                for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
+                if let range = part.range {
+                    request.setValue("bytes=\(range.lowerBound)-\(range.upperBound)", forHTTPHeaderField: "Range")
+                }
+                let (data, response) = try await URLSession.shared.fetchData(for: request)
+                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                    if [401, 403, 404, 410].contains(http.statusCode) { throw PlaylistError.httpStatus(http.statusCode) }
+                    failure = PlaylistError.httpStatus(http.statusCode)
+                    continue
+                }
+                return part.transportStream ? HLSPlaylist.transportStream(data) : data
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError where error.code == .cancelled {
+                throw CancellationError()
+            } catch let error as PlaylistError {
+                // Only a refused link is final (Yingxia `get`
+                // throws a non-retriable `expired` at once); any
+                // other failure is retried below.
+                if case .httpStatus = error { throw error }
+                failure = error
+            } catch {
+                failure = error
+            }
+        }
+        throw failure
+    }
+
     private enum DownloadFailure: Error, LocalizedError {
-        /// The only resolution is an HLS playlist (no direct file).
-        case hlsOnly
+        /// The playlist is still live (no `#EXT-X-ENDLIST`).
+        case hlsLive
+        /// SAMPLE-AES / FairPlay, or a non-http(s) address.
+        case hlsProtected
+        /// The fetched text is not a playlist at all.
+        case hlsNotMedia
+
+        init(hlsError: HLSError) {
+            switch hlsError {
+            case .live: self = .hlsLive
+            case .protected: self = .hlsProtected
+            case .notMedia: self = .hlsNotMedia
+            }
+        }
 
         /// The failure text the queue's row shows:
         /// `localizedDescription` is what the queue stores
         /// (`DownloadQueue.fail`).
         var errorDescription: String? {
             switch self {
-            case .hlsOnly: return L.string("download.hlsUnsupported")
+            case .hlsLive: return L.string("download.hlsLive")
+            case .hlsProtected: return L.string("download.hlsProtected")
+            case .hlsNotMedia: return L.string("download.hlsNotMedia")
             }
         }
     }
 
-    /// The direct audio file URL for a track, with the request
+    /// What a track resolves to for download, with the request
     /// headers its channel needs (Migu's referer, Nianxin's user
-    /// agent); throws `.hlsOnly` when the resolution is HLS-only.
-    private func directAudioURL(for track: PlaylistTrack) async throws -> (url: URL, headers: [String: String]) {
+    /// agent). A progressive file is a file; an HLS-only
+    /// resolution is a playlist, downloaded as a folder (1.0.79).
+    private func downloadSource(for track: PlaylistTrack) async throws -> DownloadSource {
         switch track.effectiveSource {
         case .youtube, .spotify:
             let videoId = try await youTubeVideoID(for: track)
             let media = try await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality)
-            // The progressive file first; an HLS-only resolution
-            // has no downloadable file.
-            if let progressive = media.progressiveAudioURL { return (progressive, [:]) }
-            if case .progressive(let url, _) = media.audio { return (url, [:]) }
-            throw DownloadFailure.hlsOnly
+            // The progressive file first; otherwise the HLS audio
+            // playlist itself — the default audio rendition of the
+            // master, not the master: following the master would
+            // pick the best *video* variant.
+            if let progressive = media.progressiveAudioURL { return .file(url: progressive, headers: [:]) }
+            if case .progressive(let url, _) = media.audio { return .file(url: url, headers: [:]) }
+            if case .hls(let url) = media.audio { return .hls(url: url, headers: [:]) }
+            throw PlaylistError.noAudioFormat
         case .qq, .netease, .kuwo, .migu, .ext:
             let stream = try await resolveSourcedTrack(track)
             if stream.url.pathExtension.lowercased() == "m3u8"
                 || stream.url.absoluteString.contains(".m3u8") {
-                throw DownloadFailure.hlsOnly
+                return .hls(url: stream.url, headers: stream.headers)
             }
-            return (stream.url, stream.headers)
+            return .file(url: stream.url, headers: stream.headers)
         }
     }
 
@@ -2285,5 +2470,49 @@ public final class PlayerViewModel {
                 log("Artwork fetch failed for \(track.videoId): \(error.localizedDescription)")
             }
         }
+    }
+}
+
+// MARK: - HLS download helpers (1.0.79)
+//
+// Shared by the four workers of `downloadHLS`'s task group: a lock
+// each, so the workers need no `await` to count bytes or take the
+// next part, and no MainActor state is touched off the main actor
+// (the queue's `report` is only called from `downloadHLS` itself).
+
+/// Bytes landed for one HLS download.
+private final class HLSByteCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Int64 = 0
+
+    func add(_ count: Int64) -> Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        value += count
+        return value
+    }
+
+    func total() -> Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+}
+
+/// Parts handed out one at a time to the four workers — Yingxia
+/// `WorkQueue` (`Sources/TVCore/DownloadTransfer.swift:1286-1328`).
+private final class HLSWorkQueue: @unchecked Sendable {
+    private let lock = NSLock()
+    private var parts: [HLSPlaylist.Part]
+    private var position = 0
+
+    init(parts: [HLSPlaylist.Part]) { self.parts = parts }
+
+    func next() -> HLSPlaylist.Part? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard position < parts.count else { return nil }
+        defer { position += 1 }
+        return parts[position]
     }
 }

@@ -43,6 +43,13 @@ public struct DownloadedTrack: Identifiable, Codable, Equatable, Sendable {
     /// downloads row can draw the 48pt cover, Yingxia
     /// `MusicArtwork(url:size:)` (`App/MusicView.swift:491`).
     public var coverURLString: String?
+    /// The playable file, relative to the song's folder — Yingxia
+    /// `MusicDownload.media` (`Sources/TVCore/MusicDownloads.swift:31-33`):
+    /// "The audio file, relative to the song's folder". An HLS song
+    /// is a folder (`index.m3u8` + `parts/…`), so `media` is
+    /// `"index.m3u8"` and `fileName` is the folder name; a single
+    /// file download has no folder and `media` is nil. Added 1.0.79.
+    public var media: String?
     public var fileName: String
     public var size: Int64
     public var date: Date
@@ -57,13 +64,15 @@ public struct DownloadedTrack: Identifiable, Codable, Equatable, Sendable {
         date: Date,
         duration: Double? = nil,
         album: String? = nil,
-        coverURLString: String? = nil
+        coverURLString: String? = nil,
+        media: String? = nil
     ) {
         self.id = id
         self.title = title
         self.artist = artist
         self.album = album
         self.coverURLString = coverURLString
+        self.media = media
         self.fileName = fileName
         self.size = size
         self.date = date
@@ -167,16 +176,31 @@ public final class DownloadsStore {
         let onDiskNames = Set(onDisk.map { $0.lastPathComponent })
         var kept: [DownloadedTrack] = []
         for var entry in indexed where onDiskNames.contains(entry.fileName) {
-            if let size = fileSize(of: directory.appendingPathComponent(entry.fileName)) {
+            // (1.0.79) An HLS entry is a folder: the song is there
+            // only when its playlist is — Yingxia `hasMedia`
+            // (`MusicDownloads.swift:635-641`) checks the media
+            // file itself, not the folder. Its size is the whole
+            // folder (playlist + parts).
+            if let media = entry.media {
+                let mediaURL = directory.appendingPathComponent(entry.fileName).appendingPathComponent(media)
+                guard FileManager.default.fileExists(atPath: mediaURL.path) else { continue }
+                entry.size = directorySize(of: directory.appendingPathComponent(entry.fileName))
+            } else if let size = fileSize(of: directory.appendingPathComponent(entry.fileName)) {
                 entry.size = size
             }
             kept.append(entry)
         }
         let keptNames = Set(kept.map { $0.fileName })
         for url in onDisk where !keptNames.contains(url.lastPathComponent) {
+            // (1.0.79) A song folder is a directory, never an
+            // orphan audio file — an HLS folder's name has no audio
+            // extension anyway, but a track id ending in one (say
+            // `.mp3`) would otherwise list the whole folder as a
+            // file. Directories are skipped outright.
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey])
+            guard values?.isDirectory != true else { continue }
             let ext = url.pathExtension.lowercased()
             guard Self.audioExtensions.contains(ext), url.lastPathComponent != Self.indexFileName else { continue }
-            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
             kept.append(DownloadedTrack(
                 id: url.deletingPathExtension().lastPathComponent,
                 title: url.deletingPathExtension().lastPathComponent,
@@ -199,8 +223,12 @@ public final class DownloadsStore {
         // (`Sources/TVCore/MusicDownloads.swift:367-372`) — but
         // only ids the index knew: an id never indexed may still
         // be on its way in the queue, and the store cannot tell
-        // those apart from a gone file, so they stay.
-        let droppedIDs = Set(indexed.filter { !onDiskNames.contains($0.fileName) }.map(\.id))
+        // those apart from a gone file, so they stay. "Gone" is
+        // judged by `kept`, not by the folder name being on disk:
+        // an HLS entry whose folder is there but whose playlist
+        // is gone was already dropped above.
+        let keptIDs = Set(kept.map(\.id))
+        let droppedIDs = Set(indexed.filter { !keptIDs.contains($0.id) }.map(\.id))
         pruneCollections(dropping: droppedIDs)
         tracks = kept
     }
@@ -242,15 +270,51 @@ public final class DownloadsStore {
         return saved
     }
 
+    /// Adopt an HLS song's folder into the index (1.0.79): the
+    /// transfer already wrote `index.m3u8` + `parts/…` into
+    /// `folder`, so this only records it — Yingxia `finish`
+    /// (`Sources/TVCore/MusicDownloads.swift:419-435`) sets `media`
+    /// to the playable path inside the folder and `size` to the
+    /// folder's allocated size. `fileName` is the folder name, so
+    /// `fileURL(for:)` + `media` reads the playlist back. The
+    /// folder is already on disk; nothing is copied. The list is
+    /// refreshed before returning.
+    public func saveHLS(track: PlaylistTrack, folder: URL, media: String) throws -> DownloadedTrack {
+        let fileName = folder.lastPathComponent
+        let saved = DownloadedTrack(
+            id: track.videoId,
+            title: track.title,
+            artist: track.artist ?? "",
+            fileName: fileName,
+            size: directorySize(of: folder),
+            date: Date(),
+            duration: track.durationSeconds,
+            album: track.album,
+            coverURLString: track.coverURLString,
+            media: media
+        )
+        var index = loadIndex()
+        index.tracks.removeAll { $0.fileName == fileName || $0.id == saved.id }
+        index.tracks.append(saved)
+        try saveIndex(index)
+        refresh()
+        return saved
+    }
+
     /// Delete a downloaded track's file and its index entry.
     /// A file that is already gone is not an error. Its
     /// collections drop the song, and go once none of their
     /// songs is left — Yingxia `MusicDownloadLibrary.remove(_:)`
     /// (`Sources/TVCore/MusicDownloads.swift:141-148`).
     public func delete(_ track: DownloadedTrack) throws {
-        let fileURL = fileURL(for: track)
-        if FileManager.default.fileExists(atPath: fileURL.path) {
-            try FileManager.default.removeItem(at: fileURL)
+        // (1.0.79) An HLS song is a folder: removing it means the
+        // whole folder, not just the playlist inside it —
+        // `fileURL(for:)` is the playlist for those entries.
+        let removal = track.media == nil
+            ? fileURL(for: track)
+            : directory.appendingPathComponent(track.fileName)
+        if FileManager.default.fileExists(atPath: removal.path) {
+            try FileManager.default.removeItem(at: removal)
         }
         var index = loadIndex()
         index.tracks.removeAll { $0.fileName == track.fileName || $0.id == track.id }
@@ -259,9 +323,17 @@ public final class DownloadsStore {
         refresh()
     }
 
-    /// The audio file for a downloaded track.
+    /// The audio file for a downloaded track — Yingxia
+    /// `MusicDownloadLibrary.file(for:)`
+    /// (`Sources/TVCore/MusicDownloads.swift:553-561`): `folder(id)`
+    /// + `media`, only when the item is completed and the file
+    /// exists (the existence check lives in `localFileURL`). An
+    /// HLS song's file is its playlist inside its folder; a
+    /// single-file download's file is the file itself.
     public func fileURL(for track: DownloadedTrack) -> URL {
-        directory.appendingPathComponent(track.fileName)
+        let base = directory.appendingPathComponent(track.fileName)
+        guard let media = track.media else { return base }
+        return base.appendingPathComponent(media)
     }
 
     /// The saved file for a track, when it is on this device (1.0.77)
@@ -406,12 +478,17 @@ public final class DownloadsStore {
     /// plus the saved file's own audio extension — `.m4a` when the
     /// stored name has none (an old `.tmp` cache, whose content type
     /// was never recorded, exports as `.m4a`, the same fallback
-    /// Yingxia uses when a file has no extension).
+    /// Yingxia uses when a file has no extension). An HLS song is a
+    /// playlist beside its segments, so it exports as one ZIP —
+    /// Yingxia `CachedExport.videos` (`:43-51`): a playlist source
+    /// is the folder, suffix `"zip"`, `archive: true`.
     public func exportFileName(for track: DownloadedTrack, untitled: String = "Offline Cache") -> String {
+        let name = Self.exportSafeName(track.title)
+        let base = name.isEmpty ? untitled : name
+        if track.media != nil { return base + ".zip" }
         let stored = URL(fileURLWithPath: track.fileName).pathExtension.lowercased()
         let suffix = Self.audioExtensions.contains(stored) ? stored : "m4a"
-        let name = Self.exportSafeName(track.title)
-        return (name.isEmpty ? untitled : name) + "." + suffix
+        return base + "." + suffix
     }
 
     /// Copy a cached song into a fresh temporary folder under its
@@ -438,6 +515,17 @@ public final class DownloadsStore {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         do {
             let target = folder.appendingPathComponent(exportFileName(for: track, untitled: untitled))
+            // (1.0.79) An HLS song exports as one ZIP of its folder
+            // — Yingxia `CachedExportWriter.archive`
+            // (`CachedExport.swift:264-284`): the playlist and its
+            // relative segment paths survive the trip. `source` is
+            // the playlist inside the folder; the folder itself is
+            // `directory/fileName`.
+            if track.media != nil {
+                try ZipArchive.writeZip(
+                    folder: directory.appendingPathComponent(track.fileName), to: target)
+                return PreparedExport(url: target, folder: folder)
+            }
             do {
                 try FileManager.default.linkItem(at: source, to: target)
             } catch {
@@ -454,6 +542,22 @@ public final class DownloadsStore {
         guard let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
               let size = values.fileSize else { return nil }
         return Int64(size)
+    }
+
+    /// The bytes in a folder, recursively — an HLS song's size is
+    /// its playlist plus its parts (Yingxia `finish` sets `size =
+    /// DownloadLibrary.allocatedSize(folder)`,
+    /// `MusicDownloads.swift:419-435`). A missing folder is 0.
+    private func directorySize(of url: URL) -> Int64 {
+        guard let enumerator = FileManager.default.enumerator(
+            at: url, includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey]) else { return 0 }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+            guard values?.isDirectory != true else { continue }
+            total += Int64(values?.fileSize ?? 0)
+        }
+        return total
     }
 
     private func loadIndex() -> DownloadsIndex {

@@ -341,4 +341,71 @@ final class DownloadQueueTests: XCTestCase {
         queue.remove(["b"])
         XCTAssertTrue(queue.isPaused)
     }
+
+    // MARK: - 1.0.79 HLS results
+
+    // An HLS transfer hands back the song's folder (`media` set),
+    // not a temp file — the queue keeps it, and removing the song
+    // removes the folder. These pin the new contract (they build
+    // an HLS result, so old code does not compile); they are not
+    // old-code-fails / new-code-passes runtime regressions.
+
+    /// A finished HLS folder, as the transfer leaves it.
+    private func hlsFolder(_ id: String, in directory: URL) throws -> URL {
+        let folder = DownloadQueue.folderURL(for: id, in: directory)
+        let parts = folder.appendingPathComponent("parts", isDirectory: true)
+        try FileManager.default.createDirectory(at: parts, withIntermediateDirectories: true)
+        try Data("#EXTM3U\n".utf8).write(to: folder.appendingPathComponent("index.m3u8"))
+        try Data([0x47]).write(to: parts.appendingPathComponent("00000.ts"))
+        return folder
+    }
+
+    func testHLSResultKeepsFolder() async throws {
+        let directory = tempDirectory()
+        let fake = FakeTransfer()
+        let queue = makeQueue(directory: directory, fake: fake)
+        let folder = try hlsFolder("a", in: directory)
+        await fake.setResult(.success(DownloadTransferResult(
+            fileURL: folder, mimeType: nil, media: "index.m3u8")), for: "a")
+        queue.enqueue(track("a"))
+        await waitFor { queue.pending.isEmpty }
+        let finished = await fake.finishedIDs()
+        XCTAssertEqual(finished, ["a"])
+        // The queue's temp-file cleanup must NOT delete the folder:
+        // it is the saved song now.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: folder.appendingPathComponent("index.m3u8").path))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: folder.appendingPathComponent("parts/00000.ts").path))
+    }
+
+    func testRemoveDeletesHLSFolder() async throws {
+        let directory = tempDirectory()
+        let fake = FakeTransfer()
+        let queue = makeQueue(directory: directory, fake: fake)
+        let folder = try hlsFolder("a", in: directory)
+        queue.enqueue(track("a"))
+        await waitFor { await fake.startedCount() == 1 }
+        queue.remove(["a"])
+        XCTAssertTrue(queue.pending.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        // The cancelled transfer never fails its item.
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(queue.pending.isEmpty)
+    }
+
+    func testPauseAllDeletesHLSFolder() async throws {
+        let directory = tempDirectory()
+        let fake = FakeTransfer()
+        let queue = makeQueue(directory: directory, fake: fake)
+        let folder = try hlsFolder("a", in: directory)
+        queue.enqueue(track("a"))
+        await waitFor { await fake.startedCount() == 1 }
+        queue.pauseAll()
+        XCTAssertEqual(queue.pending.first?.status, .paused)
+        // Pause drops the partial download: the folder goes, so a
+        // resume restarts the song from byte 0 (the 1.0.76 rule).
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
 }
