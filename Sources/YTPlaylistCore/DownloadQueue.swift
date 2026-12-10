@@ -27,23 +27,34 @@ import Observation
 
 /// What a finished transfer hands back: the streamed file and the
 /// response's MIME type, so the finisher can save it under the right
-/// extension (1.0.71).
+/// extension (1.0.71). An HLS transfer hands back the song's folder
+/// instead — `fileURL` is the folder and `media` is the playable
+/// playlist inside it (`"index.m3u8"`), Yingxia `Transfer.finish`
+/// (`Sources/TVCore/DownloadTransfer.swift:850-854`) returning the
+/// playable path inside the folder (1.0.79). The queue must NOT
+/// delete that folder after `onFinished`: it is the saved song, not
+/// a temp file.
 public struct DownloadTransferResult: Sendable {
     public let fileURL: URL
     public let mimeType: String?
+    public let media: String?
 
-    public init(fileURL: URL, mimeType: String?) {
+    public init(fileURL: URL, mimeType: String?, media: String? = nil) {
         self.fileURL = fileURL
         self.mimeType = mimeType
+        self.media = media
     }
 }
 
 /// Fetches one pending song's bytes into a file, reporting
 /// `(received, expected)` as they land (expected nil when the
-/// response does not say how big the file is). The queue owns the
-/// state machine; the plugin layer owns the fetching, because only
-/// it can resolve a track to a direct audio URL
-/// (`PlayerViewModel.directAudioURL`). The transfer must throw
+/// response does not say how big the file is). An HLS song fetches
+/// its playlist + segments into a folder instead (1.0.79) and hands
+/// that folder back with `media` set — the queue then keeps the
+/// folder (see `DownloadTransferResult`). The queue owns the state
+/// machine; the plugin layer owns the fetching, because only it can
+/// resolve a track to a direct audio URL or an HLS playlist
+/// (`PlayerViewModel.downloadSource`). The transfer must throw
 /// `CancellationError` (or just end) when its task is cancelled —
 /// pausing and cancelling stop the transfer that way.
 public typealias DownloadTransfer = (
@@ -213,11 +224,13 @@ private final class DownloadMeter {
     /// `MusicDownloadLibrary.pauseAll` (`MusicDownloads.swift:312-324`).
     /// The partial file is dropped: resume restarts the song from
     /// byte 0 (see the file header — byte-range resume is audit
-    /// item 8, not this version).
+    /// item 8, not this version). An HLS song's folder goes with
+    /// it: its parts are the partial download.
     public func pauseAll() {
         for item in pending where item.status == .queued || item.isActive {
             stop(item.id)
             try? FileManager.default.removeItem(at: partURL(for: item.id))
+            try? FileManager.default.removeItem(at: folderURL(for: item.id))
             update(item.id) { $0.status = .paused }
         }
         save(); schedule(); notifyChange()
@@ -237,11 +250,13 @@ private final class DownloadMeter {
     /// Stops and deletes songs, saved or not — Yingxia
     /// `MusicDownloadLibrary.remove` (`MusicDownloads.swift:245-279`,
     /// minus the collections and the shared-cover bookkeeping,
-    /// which belong to audit items 4 and 9).
+    /// which belong to audit items 4 and 9). An HLS song's folder
+    /// goes too (1.0.79).
     public func remove(_ ids: [String]) {
         for id in ids {
             stop(id)
             try? FileManager.default.removeItem(at: partURL(for: id))
+            try? FileManager.default.removeItem(at: folderURL(for: id))
         }
         pending.removeAll { ids.contains($0.id) }
         save(); schedule(); notifyChange()
@@ -287,7 +302,11 @@ private final class DownloadMeter {
                 // The transfer's file is the queue's temp file: the
                 // store adopts it (a copy) in `onFinished`, so it is
                 // deleted here whether the adoption worked or not.
-                defer { try? FileManager.default.removeItem(at: result.fileURL) }
+                // An HLS result is the exception: its `fileURL` is
+                // the song's folder, adopted in place by
+                // `onFinished` (`media` set) — deleting it would
+                // delete the saved song (1.0.79).
+                defer { if result.media == nil { try? FileManager.default.removeItem(at: result.fileURL) } }
                 guard self.running[id]?.run == run else { return }
                 do {
                     try await self.onFinished(item, result)
@@ -363,18 +382,34 @@ private final class DownloadMeter {
     /// The in-progress file for a download: the track id made
     /// file-safe (the same rule as `DownloadsStore.fileName`) plus
     /// `.part`. Not an audio extension, so the store's `refresh()`
-    /// never lists it as an orphan.
-    public static func partURL(for trackID: String, in directory: URL) -> URL {
+    /// never lists it as an orphan. Pure, so `nonisolated` — the
+    /// queue is `@MainActor`, but this touches no actor state.
+    public nonisolated static func partURL(for trackID: String, in directory: URL) -> URL {
+        directory.appendingPathComponent(stem(for: trackID) + ".part")
+    }
+
+    func partURL(for id: String) -> URL { Self.partURL(for: id, in: directory) }
+
+    /// The folder an HLS song downloads into (1.0.79): the same
+    /// safe stem as the `.part` file, without the suffix — the
+    /// store records it as the song's `fileName`, so the folder
+    /// name and the index entry agree. Pure, so `nonisolated`.
+    public nonisolated static func folderURL(for trackID: String, in directory: URL) -> URL {
+        directory.appendingPathComponent(stem(for: trackID))
+    }
+
+    func folderURL(for id: String) -> URL { Self.folderURL(for: id, in: directory) }
+
+    /// A track id made file-safe: the same rule as
+    /// `DownloadsStore.fileName`'s stem.
+    private nonisolated static func stem(for trackID: String) -> String {
         let safe = trackID.map { ch -> Character in
             if ch.isLetter || ch.isNumber || ch == "-" || ch == "_" || ch == "." { return ch }
             return "_"
         }
         let stemmed = String(safe).trimmingCharacters(in: CharacterSet(charactersIn: "._"))
-        let stem = stemmed.isEmpty ? "track" : stemmed
-        return directory.appendingPathComponent(stem + ".part")
+        return stemmed.isEmpty ? "track" : stemmed
     }
-
-    func partURL(for id: String) -> URL { Self.partURL(for: id, in: directory) }
 
     // MARK: - Persistence
 
