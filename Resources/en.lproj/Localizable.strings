@@ -297,6 +297,7 @@
 "downloads.exportUntitled" = "Offline Cache";
 "downloads.localPlayNote" = "Tap a row to play the local file; the export button shares it.";
 "downloads.caching" = "Caching";
+"downloads.cachingCount" = "%lld caching";
 "downloads.waiting" = "Waiting";
 "downloads.paused" = "Paused";
 "downloads.finishing" = "Finishing…";
