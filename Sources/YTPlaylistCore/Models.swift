@@ -467,6 +467,15 @@ public enum PlaylistError: Error, LocalizedError, Equatable, Sendable {
         }
     }
 
+    /// 401/403/404/410: the link expired — Yingxia `TransferError.expired`
+    /// (`Sources/TVCore/DownloadTransfer.swift:63`): "links from most
+    /// sources expire, so the episode is resolved again." The status
+    /// list lives in one place, `DownloadRangeDecision.expiredStatuses`.
+    public var isExpiredLink: Bool {
+        if case .httpStatus(let code) = self { return DownloadRangeDecision.expiredStatuses.contains(code) }
+        return false
+    }
+
     /// Localization key used by the plugin UI (see Localizable.strings).
     public var localizationKey: String {
         switch self {

@@ -16,12 +16,14 @@ import Observation
 // `completed` in the same list, Aloha keeps completed songs in the
 // store's index instead (1.0.9), so the two halves never overlap.
 //
-// Resume is a restart, not a continuation (1.0.76): pausing stops
-// the transfer and drops the partial file, and resuming re-queues
-// the song from byte 0. Yingxia continues from where it stopped
-// (`Transfer` resume, `MusicDownloads.swift:364-392`); byte-range
-// resume is audit item 8, a later version — this version does not
-// pretend otherwise.
+// Resume is a continuation (1.0.80): pausing keeps the partial
+// file (or the HLS folder) and the resolved address, and resuming
+// fetches only what is missing — Yingxia `Transfer` resume
+// (`MusicDownloads.swift:164-172, 179-184`; `DownloadTransfer.swift:3-4`
+// — a stopped download reads its plan back and fetches only what is
+// missing). Cancelling still deletes the partial file; pausing does
+// not. An expired link is resolved again instead of failing the
+// song (`TransferError.expired`, `DownloadTransfer.swift:63`).
 
 // MARK: - Transfer
 
@@ -70,6 +72,28 @@ public typealias DownloadFinished = (
     DownloadTransferResult
 ) async throws -> Void
 
+/// The address a run resolved, kept across a pause or a relaunch so
+/// a resume asks the same address again instead of resolving a new
+/// one — Yingxia `TransferPlan.urls` / `headers` / `kind`
+/// (`Sources/TVCore/DownloadTransfer.swift:38-43`), saved beside the
+/// media as `plan.json` (`:3-4`). A fresh resolve replaces it; an
+/// expired link clears it so the next run resolves again. A
+/// re-resolve can return a different URL, and resuming a byte prefix
+/// against a different file would corrupt it — Yingxia avoids this by
+/// reusing the stored plan URLs. Optional with a default, so old
+/// pending JSON decodes with `decodeIfPresent`.
+public struct DownloadSourceRef: Codable, Hashable, Sendable {
+    public var url: String
+    public var headers: [String: String]
+    public var isHLS: Bool
+
+    public init(url: String, headers: [String: String], isHLS: Bool) {
+        self.url = url
+        self.headers = headers
+        self.isHLS = isHLS
+    }
+}
+
 /// One song on its way to the cache — Yingxia `MusicDownload`
 /// (`Sources/TVCore/MusicDownloads.swift:11-62`), pending half only:
 /// no `completed` status, no saved file, no lyrics or cover (those
@@ -98,6 +122,15 @@ public struct PendingDownload: Identifiable, Codable, Hashable, Sendable {
     public internal(set) var received: Int64 = 0
     /// Bytes the response promised, nil when it did not say.
     public internal(set) var expected: Int64?
+    /// The address the last run resolved (see `DownloadSourceRef`).
+    /// Nil until a run resolves, and cleared when the link expires.
+    public var source: DownloadSourceRef? = nil
+    /// The localized playlist text the last HLS run wrote — Yingxia
+    /// `TransferPlan.playlist` (`DownloadTransfer.swift:43`) — so
+    /// a renewal can tell whether the fresh playlist is the same
+    /// media: equal keeps the parts already down, different starts
+    /// over (`renew`, `:212-230`). Nil for file downloads.
+    public var hlsPlaylist: String? = nil
 
     public init(track: PlaylistTrack, created: Date) {
         self.track = track
@@ -138,7 +171,7 @@ private final class DownloadMeter {
 
     /// A song is one file, so a couple at a time is enough to keep
     /// the connection busy — Yingxia `MusicDownloadLibrary.simultaneous`
-    /// (`MusicDownloads.swift:94`).
+    /// (`MusicDownloads.swift:50`).
     public static let simultaneous = 2
 
     /// The songs on their way, in queue order.
@@ -156,6 +189,38 @@ private final class DownloadMeter {
     /// 1-second progress ticks. The player uses it to keep its
     /// `isDownloading` flag in step.
     public var onPendingChange: (() -> Void)?
+
+    /// Called each time a download starts running. The iOS app uses
+    /// it to keep downloads going in the background — Yingxia
+    /// `MusicDownloadLibrary.onStart` (`MusicDownloads.swift:64-65`).
+    /// Set by the player, which starts a background task in it.
+    public var onStart: (@MainActor () -> Void)?
+
+    /// Remembers the address a run resolved, so a pause or a
+    /// relaunch resumes against the same address — Yingxia
+    /// `TransferPlan`, saved as `plan.json`
+    /// (`DownloadTransfer.swift:3-4`).
+    public func setSource(_ source: DownloadSourceRef, for id: String) {
+        update(id) { $0.source = source }
+        save()
+    }
+
+    /// Forgets the resolved address: the link expired, so the next
+    /// run resolves again (Yingxia `TransferError.expired`,
+    /// `DownloadTransfer.swift:63`).
+    public func clearSource(for id: String) {
+        update(id) { $0.source = nil }
+        save()
+    }
+
+    /// Remembers the localized playlist the last HLS run wrote, so
+    /// a renewal can tell whether the fresh playlist is the same
+    /// media — Yingxia `TransferPlan.playlist`
+    /// (`DownloadTransfer.swift:43`) and `renew` (`:212-230`).
+    public func setHLSPlaylist(_ text: String?, for id: String) {
+        update(id) { $0.hlsPlaylist = text }
+        save()
+    }
 
     /// The directory holding the finished files and the pending
     /// index — the same directory the `DownloadsStore` owns.
@@ -221,31 +286,49 @@ private final class DownloadMeter {
 
     /// Stops every song on its way and keeps it paused, also after
     /// a relaunch, until `resumeAll()` — Yingxia
-    /// `MusicDownloadLibrary.pauseAll` (`MusicDownloads.swift:312-324`).
-    /// The partial file is dropped: resume restarts the song from
-    /// byte 0 (see the file header — byte-range resume is audit
-    /// item 8, not this version). An HLS song's folder goes with
-    /// it: its parts are the partial download.
+    /// `MusicDownloadLibrary.pauseAll` (`MusicDownloads.swift:164-172`).
+    /// The partial file (or the HLS folder) stays: resume fetches
+    /// only what is missing. Only cancelling (`remove`) deletes the
+    /// partial file. The meter is flushed into the item first, so
+    /// the saved byte count is the real one.
     public func pauseAll() {
+        tick()
         for item in pending where item.status == .queued || item.isActive {
             stop(item.id)
-            try? FileManager.default.removeItem(at: partURL(for: item.id))
-            try? FileManager.default.removeItem(at: folderURL(for: item.id))
             update(item.id) { $0.status = .paused }
         }
         save(); schedule(); notifyChange()
     }
 
-    /// Puts paused songs back in the queue; they start again from
-    /// the beginning — Yingxia `MusicDownloadLibrary.resumeAll`
-    /// (`MusicDownloads.swift:340-346`). (Yingxia continues from
-    /// where they stopped; Aloha restarts — see the file header.)
+    /// Puts paused songs back in the queue; they continue from where
+    /// they stopped — Yingxia `MusicDownloadLibrary.resumeAll`
+    /// (`MusicDownloads.swift:179-184`): "they continue from where
+    /// they stopped."
     public func resumeAll() {
         for item in pending where item.status == .paused {
             update(item.id) { $0.status = .queued }
         }
         save(); schedule(); notifyChange()
     }
+
+    /// Stops running downloads without failing them, for when the
+    /// app goes to the background: they continue from where they
+    /// were on `wake()` — Yingxia `suspend`/`wake`
+    /// (`MusicDownloads.swift:185-193`). Paused songs stay paused;
+    /// queued ones stay queued. The partial files stay, like
+    /// `pauseAll`.
+    public func suspend() {
+        tick()
+        for id in Array(running.keys) {
+            stop(id)
+            update(id) { $0.status = .queued }
+        }
+        save()
+    }
+
+    /// Restarts whatever `suspend()` stopped — Yingxia `wake`
+    /// (`MusicDownloads.swift:191`).
+    public func wake() { schedule() }
 
     /// Stops and deletes songs, saved or not — Yingxia
     /// `MusicDownloadLibrary.remove` (`MusicDownloads.swift:245-279`,
@@ -282,9 +365,17 @@ private final class DownloadMeter {
     }
 
     private func start(_ id: String) {
-        guard let item = item(id: id) else { return }
         let run = UUID(), meter = DownloadMeter()
-        update(id) { $0.status = .downloading; $0.failure = nil }
+        // The meter starts where the last run stopped: the bytes
+        // already on disk — Yingxia `Transfer.begin`
+        // (`DownloadTransfer.swift:247-268`) resets the meter to
+        // what is on disk (`saved`). The transfer itself stats the
+        // part file as ground truth for its Range offset and reports
+        // the resume point first, so the meter converges either way.
+        // The update runs before the item is read: the transfer
+        // must see the seeded byte count, not the pre-update one.
+        update(id) { $0.status = .downloading; $0.failure = nil; $0.received = self.diskBytes(for: id) }
+        guard let item = item(id: id) else { return }
         save()
         // The transfer reports into this run's meter; the ticker
         // copies it into the item once a second (Yingxia `tick`).
@@ -325,6 +416,32 @@ private final class DownloadMeter {
             }
         }
         running[id] = (run, task, meter)
+        // A download just started running: the iOS app uses this
+        // hook to keep downloads going in the background — Yingxia
+        // `onStart` (`MusicDownloads.swift:64-65`, called at `:237`).
+        onStart?()
+    }
+
+    /// Bytes already on disk for this item — the `.part` file for a
+    /// file download, the files inside the folder for an HLS
+    /// download — so a resumed transfer starts its meter where the
+    /// last run stopped, as Yingxia `Transfer.begin`
+    /// (`DownloadTransfer.swift:247-268`) resets the meter to what
+    /// is on disk. Directories inside the folder contribute nothing.
+    private func diskBytes(for id: String) -> Int64 {
+        var total: Int64 = 0
+        if let size = try? FileManager.default.attributesOfItem(atPath: partURL(for: id).path)[.size] as? NSNumber {
+            total += size.int64Value
+        }
+        let folder = folderURL(for: id)
+        if let enumerator = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey]) {
+            for case let file as URL in enumerator {
+                guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey]),
+                      values.isDirectory != true, let size = values.fileSize else { continue }
+                total += Int64(size)
+            }
+        }
+        return total
     }
 
     /// Drops a finished song from the queue — the store already
@@ -415,7 +532,7 @@ private final class DownloadMeter {
 
     /// A download interrupted by a relaunch comes back queued; a
     /// finished song never appears here (it lives in the store).
-    /// Yingxia `load` (`MusicDownloads.swift:674-692`): an active
+    /// Yingxia `load` (`MusicDownloads.swift:341`): an active
     /// item goes back to queued, a completed one is kept only when
     /// its file is still there.
     private func load() {
