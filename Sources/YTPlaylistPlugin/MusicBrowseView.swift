@@ -78,26 +78,13 @@ struct MusicBrowseShelves: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            if !browse.failedPlatforms.isEmpty, !browse.sections.isEmpty {
-                HStack(spacing: 8) {
-                    Text(L.string("browse.partialFailed"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Button(L.string("browse.retry")) {
-                        // Yingxia `MusicView.swift:753-755`: the retry
-                        // is a plain `load()` — it re-asks only the
-                        // catalogs whose shelves are missing, the
-                        // shown shelves stay. (1.0.87: the button is
-                        // an explicit retry, so it bypasses the
-                        // five-minute failure backoff.)
-                        Task { await browse.load(bypassBackoff: true) }
-                    }
-                    .font(.footnote)
-                }
-            }
             if browse.loading, browse.sections.isEmpty {
-                ProgressView(L.string("browse.loading"))
-                    .frame(maxWidth: .infinity, alignment: .center)
+                // Yingxia `App/MusicView.swift:476-477`: a bare
+                // `ProgressView` with 60pt vertical padding, no
+                // label text. (1.0.98 G12)
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 60)
             }
             ForEach(orderedSections) { section in
                 VStack(alignment: .leading, spacing: 8) {
@@ -143,25 +130,34 @@ struct MusicBrowseShelves: View {
                     }
                 }
             }
-            if browse.sections.isEmpty, !browse.loading {
-                if !browse.failedPlatforms.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(L.string("browse.partialFailed"))
-                            .foregroundStyle(.secondary)
-                        Button(L.string("browse.retry")) {
-                            // Yingxia `MusicView.swift:753-755`: plain
-                            // `load()` re-asks only the missing
-                            // catalogs. (1.0.87: an explicit retry,
-                            // so it bypasses the five-minute failure
-                            // backoff.)
-                            Task { await browse.load(bypassBackoff: true) }
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                } else {
-                    Text(L.string("browse.empty"))
-                        .foregroundStyle(.secondary)
+            if browse.incomplete, !browse.loading {
+                // Yingxia `App/MusicView.swift:478-493`: one
+                // full-width "Some lists couldn't load. Try again."
+                // label (with its retry action) whenever
+                // `browse.incomplete && !browse.loading` — not a
+                // small footnote plus a separate retry button.
+                // (1.0.98 G11; `browse.partialFailed` is Yingxia's
+                // exact label text.) Placed after the shelves, as
+                // in Yingxia — the shown shelves stay above it.
+                Button {
+                    // Yingxia `MusicView.swift:753-755`: the retry
+                    // is a plain `load()` — it re-asks only the
+                    // catalogs whose shelves are missing, the
+                    // shown shelves stay. (1.0.87: the button is
+                    // an explicit retry, so it bypasses the
+                    // five-minute failure backoff.)
+                    Task { await browse.load(bypassBackoff: true) }
+                } label: {
+                    Label(L.string("browse.partialFailed"), systemImage: "arrow.clockwise")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
                 }
+                .buttonStyle(.plain)
+                .padding(.bottom, 20)
+            } else if browse.sections.isEmpty, !browse.loading {
+                Text(L.string("browse.empty"))
+                    .foregroundStyle(.secondary)
             }
         }
         .navigationDestination(isPresented: Binding(
