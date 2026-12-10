@@ -9,7 +9,7 @@
 "home.hint" = "Any public playlist works: YouTube (youtube.com / music.youtube.com playlist links, watch links with a list parameter, or a bare playlist ID) and Spotify (open.spotify.com playlist links, spotify:playlist: links, or a bare playlist ID). Public lists only; YouTube plays directly, Spotify tracks play by matching to YouTube — no matching to other sources.";
 "home.myPlaylists" = "My Playlists";
 "myplaylists.noPlaylists" = "No Playlists";
-"myplaylists.noPlaylistsMessage" = "Make a playlist here, or from a song's menu with Add to Playlist.";
+"myplaylists.noPlaylistsMessage" = "Make a playlist here, from a song's menu with Add to Playlist, or import one from another music app.";
 "home.collectedPlaylists" = "Collected Playlists";
 "home.delete" = "Delete";
 "home.tracksCount" = "%lld songs";
@@ -24,6 +24,7 @@
 "tracklist.header" = "%lld songs";
 "tracklist.removeFromPlaylist" = "Remove from Playlist";
 "tracklist.deletePlaylist" = "Delete Playlist";
+"tracklist.deleteConfirm" = "Delete the playlist “%@”?";
 "tracklist.noSongs" = "No Songs Yet";
 "tracklist.noSongsMessage" = "Add a song from its menu with Add to Playlist.";
 "tracklist.incompleteNote" = "This playlist was not read to the end (page cap or a failed page); what you see is the part that was read.";
@@ -287,9 +288,14 @@
 "search.platformNoResponse" = "%@ didn't answer, so these results are from the other catalog.";
 "search.addToPlaylist" = "Add to Playlist";
 "search.choosePlaylist" = "Choose a playlist";
-"search.newPlaylist" = "New Playlist";
+"search.newPlaylist" = "New Playlist…";
 "playlist.untitled" = "Untitled Playlist";
 "playlist.create" = "Create";
+"playlist.newPlaylistTitle" = "New Playlist";
+"playlist.chooseImage" = "Choose Image…";
+"playlist.changeImage" = "Change Image…";
+"playlist.removeImage" = "Remove";
+"playlist.moveTo" = "Move to Playlist";
 "search.addedToPlaylist" = "Added to the playlist";
 "search.playMV" = "Play Music Video";
 "search.download" = "Cache";
