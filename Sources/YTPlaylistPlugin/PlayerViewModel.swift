@@ -1652,9 +1652,10 @@ public final class PlayerViewModel {
     }
 
     /// Fetch one playlist, checking it really is one — Yingxia
-    /// `prepare` (`DownloadTransfer.swift:316-326`): an expired
-    /// link answers HTML, not `#EXTM3U`, and that is `.notMedia`,
-    /// not a live stream. Returns the text and the final address
+    /// `prepareHLS` (`DownloadTransfer.swift:196-208`, fresh pull
+    /// of 36053c0): an expired link answers HTML, not `#EXTM3U`,
+    /// and that is `.notMedia`, not a live stream (`:203`).
+    /// Returns the text and the final address
     /// (after redirects) as the base for relative segment URLs.
     private static func fetchHLSPlaylist(url: URL, headers: [String: String]) async throws -> (text: String, base: URL) {
         var request = URLRequest(url: url)
@@ -1757,11 +1758,55 @@ public final class PlayerViewModel {
             throw PlaylistError.noAudioFormat
         case .qq, .netease, .kuwo, .migu, .ext:
             let stream = try await resolveSourcedTrack(track)
-            if stream.url.pathExtension.lowercased() == "m3u8"
-                || stream.url.absoluteString.contains(".m3u8") {
-                return .hls(url: stream.url, headers: stream.headers)
-            }
-            return .file(url: stream.url, headers: stream.headers)
+            return try await sniffDownloadSource(url: stream.url, headers: stream.headers)
+        }
+    }
+
+    /// What a resolved non-YouTube address IS, from its content
+    /// (1.0.89) — Yingxia `Transfer.prepare`
+    /// (`Sources/TVCore/DownloadTransfer.swift:152-179`, baseline
+    /// 36053c0): fetch the first 64 KB (`range: 0...65_535,
+    /// limit: 65_536`, `:161`); `#EXTM3U` → HLS (`:163`);
+    /// MIME `text/html` or `application/json` → `.notMedia`
+    /// (`:173`). The decision is the Core pure function
+    /// `MusicProber.classifyDownloadHead` — the URL string is
+    /// not consulted at all (the old code classified by
+    /// `.m3u8` in the URL, so a signed QQ/NetEase/LX address
+    /// whose content is a playlist was saved as a `.m4a` file
+    /// of playlist text). The head fetch reads at most 64 KB
+    /// and stops (`URLSession.bytes`, as `downloadFile` does):
+    /// a 200 answer without range support is read only to the
+    /// cap, never to the end of the file. A refused link
+    /// (401/403/404/410) throws `PlaylistError.httpStatus`, so
+    /// `downloadTransfer` renews it like any expired link;
+    /// any other non-2xx throws the same way. A not-media
+    /// answer throws `DownloadFailure.hlsNotMedia` — the row
+    /// shows the download's not-media text and the run does
+    /// NOT renew, exactly Yingxia's `prepare`: only `expired`
+    /// renews (`DownloadTransfer.swift:132-138`). Stored
+    /// addresses from before the sniff existed are NOT
+    /// re-sniffed here: the reverted 1.0.88 re-sniffed them in
+    /// `downloadTransfer`, an extra round-trip that could fail
+    /// downloads that used to work — out of scope for this
+    /// version; a stored address is re-resolved fresh once its
+    /// link expires, and the fresh resolve IS sniffed.
+    private func sniffDownloadSource(url: URL, headers: [String: String]) async throws -> DownloadSource {
+        var request = URLRequest(url: url)
+        for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
+        request.setValue("bytes=0-65535", forHTTPHeaderField: "Range")
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else { throw PlaylistError.httpStatus(0) }
+        guard (200..<300).contains(http.statusCode) else { throw PlaylistError.httpStatus(http.statusCode) }
+        var head = Data()
+        head.reserveCapacity(65536)
+        for try await byte in bytes {
+            head.append(byte)
+            if head.count >= 65536 { break }
+        }
+        switch MusicProber.classifyDownloadHead(head, mimeType: http.mimeType) {
+        case .file: return .file(url: url, headers: headers)
+        case .hls: return .hls(url: url, headers: headers)
+        case .notMedia: throw DownloadFailure.hlsNotMedia
         }
     }
 
@@ -1837,11 +1882,24 @@ public final class PlayerViewModel {
         audioItemBeforeVideo = nil
         Task { await lyricsStore?.load(for: track) }
         Task { await refreshLikedState() }
+        // (1.0.89) Mount with start detection, like the network
+        // branches: a dead cached file must fail loudly instead
+        // of faking "playing". This path never stages a run
+        // (`playCurrent` does that), so the current generation
+        // is the run — the guards pass until a newer load bumps
+        // it. Drop the outgoing item's watch / KVO first: a
+        // stale watchdog armed on the old item's clock would
+        // otherwise fire on this item (its guard only checks
+        // the generation, which this path never bumps).
+        cancelStartWatch()
+        itemStatusObservation = nil
         let item = AVPlayerItem(url: url)
+        observeItemStatus(item, run: playGeneration)
         player.replaceCurrentItem(with: item)
         currentTime = 0
         duration = trustedDuration ?? 0
         player.play()
+        armStartWatch(run: playGeneration)
         isPlaying = true
         resumeIfNeeded(for: track)
         // (1.0.77) A local start records Recently Played too —
@@ -1920,7 +1978,18 @@ public final class PlayerViewModel {
     /// Playing, artwork. No channel lookup, no prefetch of the next
     /// track's stream — the next song takes this same branch when
     /// it is saved too (`prefetchNext` skips saved tracks).
-    private func startLocalFile(url: URL, track: PlaylistTrack, resumePosition: Double? = nil) {
+    ///
+    /// (1.0.89) Mounts with start detection, like the network
+    /// branches: status KVO + 10 s start watchdog on the local
+    /// item, so a dead cached file fails loudly (and its
+    /// one-time re-resolve falls through to the network, because
+    /// the probe in `localFileURL` refuses the dead file on the
+    /// retry) instead of faking "playing" forever. Only this
+    /// local tail changes — the two network tails are left
+    /// byte-identical (no shared mount helper: the reverted
+    /// 1.0.88 routed all three tails through one `mountItem`
+    /// and is a prime suspect for its breakage).
+    private func startLocalFile(url: URL, track: PlaylistTrack, resumePosition: Double? = nil, run: Int) {
         detachedTrack = nil
         clearPrefetch()
         consecutiveFailures = 0
@@ -1928,10 +1997,12 @@ public final class PlayerViewModel {
         resolvedChannelLabel = nil
         trustedDuration = track.durationSeconds
         let item = AVPlayerItem(url: url)
+        observeItemStatus(item, run: run)
         player.replaceCurrentItem(with: item)
         currentTime = 0
         duration = trustedDuration ?? 0
         player.play()
+        armStartWatch(run: run)
         isPlaying = true
         resumeIfNeeded(for: track, at: resumePosition)
         recordStartedPlaying()
@@ -2107,9 +2178,25 @@ public final class PlayerViewModel {
         // checked before any channel lookup. The queue stays the
         // whole table, so the next song takes the same branch.
         if let url = localFileURL(for: track) {
-            startLocalFile(url: url, track: track, resumePosition: resumePosition)
+            startLocalFile(url: url, track: track, resumePosition: resumePosition, run: run)
             return
         }
+        // (1.0.89) No local file — the song may still be cached
+        // as a dead file: `localFileURL` refuses playlist text
+        // / error pages / empty files, so the tap falls through
+        // to the network below and plays instead of fake-playing.
+        // The dead file is deliberately NOT deleted here:
+        // Yingxia has no such mechanism — `localSelection`
+        // (`MusicDownloads.swift:299-306`) only refuses to
+        // select a song without a recorded candidate+probe, and
+        // `forgetMissing` (`:157-162`) only forgets entries
+        // whose file is GONE. The entry stays on the cache page
+        // until the user deletes it or re-downloads over it
+        // (the probe makes `localFileURL` return nil, so the
+        // re-download is no longer skipped as "already
+        // cached"). A lazy tap-time delete was in the first
+        // 1.0.89 draft and was removed: it was invented, with
+        // no Yingxia source.
         do {
             switch track.effectiveSource {
             case .youtube, .spotify:
