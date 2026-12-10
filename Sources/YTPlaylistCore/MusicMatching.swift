@@ -321,6 +321,41 @@ public enum MusicMatching {
         return base.isEmpty ? foldedAlphanumerics(title) : base
     }
 
+    /// The query without version words, normalized: what should match a title and artist
+    /// (Yingxia `MusicMatching.coreQuery`, `MusicMatching.swift:243-251`): every version
+    /// keyword is stripped from the width-folded query, then the result is folded the way
+    /// Yingxia's `normalize` folds it (`MusicMatching.swift:36-42`) — letters and digits
+    /// only, with NO version stripping. That last point matters: this uses
+    /// `foldedAlphanumerics`, not `normalize`, because Aloha's `normalize` also drops
+    /// bracketed segments, so "晴天 (伴奏版)" would come out "晴天" here while Yingxia's
+    /// reads "晴天版". Latin keywords match whole words ("dj" not in "adjust"); CJK ones
+    /// match anywhere — Yingxia `contains` (`MusicMatching.swift:234-243`).
+    public static func coreQuery(_ query: String) -> String {
+        var text = " " + query.precomposedStringWithCompatibilityMapping.lowercased() + " "
+        for (_, words) in MusicVersionTagKind.keywords {
+            for word in words where containsWord(text, word: word) {
+                text = text.replacingOccurrences(of: word, with: " ")
+            }
+        }
+        return foldedAlphanumerics(text)
+    }
+
+    /// Latin keywords match whole words ("dj" not in "adjust"); CJK ones match anywhere
+    /// (Yingxia `MusicMatching.contains`, `MusicMatching.swift:234-243`). Same rule as
+    /// `MusicVersionTag.containsWord`, repeated here because that helper is private to
+    /// the tag enum and `coreQuery` needs it.
+    private static func containsWord(_ text: String, word: String) -> Bool {
+        guard word.unicodeScalars.allSatisfy({ $0.isASCII }) else { return text.contains(word) }
+        var searchRange = text.startIndex..<text.endIndex
+        while let found = text.range(of: word, range: searchRange) {
+            let before = text[..<found.lowerBound].last, after = text[found.upperBound...].first
+            let isWordChar: (Character?) -> Bool = { $0.map { $0.isLetter && $0.isASCII || $0.isNumber } ?? false }
+            if !isWordChar(before) && !isWordChar(after) { return true }
+            searchRange = found.upperBound..<text.endIndex
+        }
+        return false
+    }
+
     /// The tolerance for two durations of one recording: `max(3 s,
     /// 2%)` (Yingxia `MusicMatching.durationTolerance`,
     /// `MusicMatching.swift:168-170`, c7e2eba). Call with the
