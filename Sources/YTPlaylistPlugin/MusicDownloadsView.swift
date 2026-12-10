@@ -21,11 +21,10 @@ import UIKit
 // (1.0.78): Yingxia `MusicDownloadsView.list`
 // (`MusicDownloadsView.swift:82-83`), each tile opening its
 // saved songs on their own page
-// (`MusicDownloadedCollectionView`, `:182-300`). Each row is Yingxia's
-// `MusicTrackRow` (`MusicView.swift:468`): 48pt placeholder art,
-// title, artist, activity mark, liked heart, duration; export
-// lives in the row's menu, with Like and View Artist ahead of it,
-// as in Yingxia's row menu. Swipe to delete. Tapping a row plays
+// (`MusicDownloadedCollectionView`, `:182-300`). Each row IS Yingxia's
+// `MusicTrackRow` (`MusicView.swift:468-545`): the shared row with its
+// 10-item menu, download slot and saved cover — the hand-built copy
+// is gone in 1.0.92. No swipe to delete. Tapping a row plays
 // the whole saved table from that row, through
 // `player.playLocalTracks` — the queue, not a single file.
 
@@ -152,6 +151,15 @@ struct MusicDownloadsView: View {
         let totalSize = downloadsStore.tracks.reduce(Int64(0)) { $0 + $1.size }
         if totalSize > 0 { parts.append(Self.sizeFormatter.string(fromByteCount: totalSize)) }
         return parts.joined(separator: " · ")
+    }
+
+    /// Whether the saved-songs section gets its "Cached"/"Songs"
+    /// header — Yingxia `MusicDownloadsView.list`
+    /// (`App/MusicDownloadsView.swift:88-90`): only when saved
+    /// songs exist AND there are songs on their way or shelves.
+    private var showsSavedSectionHeader: Bool {
+        !downloadsStore.tracks.isEmpty
+            && (!(player.downloadQueue?.pending.isEmpty ?? true) || !downloadsStore.collections.isEmpty)
     }
 
     private static let sizeFormatter: ByteCountFormatter = {
@@ -376,164 +384,51 @@ struct MusicDownloadsView: View {
                     // collections exist, "Cached" when songs are
                     // only on their way — Yingxia
                     // `MusicDownloadsView.list`
-                    // (`App/MusicDownloadsView.swift:88-90`); no
-                    // header when there is neither. (1.0.90) The
-                    // guard is `!saved.isEmpty`: with zero saved
-                    // songs the title never shows, even when
-                    // shelves or pending songs are on the page
-                    // (`:84-87`).
-                    if !downloadsStore.tracks.isEmpty {
+                    // (`App/MusicDownloadsView.swift:88-90`): the
+                    // header shows only when saved songs exist AND
+                    // there are songs on their way or shelves; with
+                    // saved songs alone there is no header — the
+                    // songs follow the page header directly.
+                    // (1.0.92: the old guard was `!saved.isEmpty`
+                    // alone, so the title showed with saved songs
+                    // alone — Jack's screenshot of Yingxia has no
+                    // header there.)
+                    if showsSavedSectionHeader {
                         Text(L.string(downloadsStore.collections.isEmpty ? "downloads.cached" : "downloads.songs"))
                             .font(.title2.bold())
                             .padding(.top, 24)
                             .padding(.bottom, 8)
                     }
                     ForEach(downloadsStore.tracks) { track in
-                        // Yingxia `MusicTrackRow` (`MusicView.swift:468`): HStack gap 14, 48pt art, VStack
-                        // spacing 3, title `.headline` (theme accent when current), subtitle `.subheadline`
-                        // secondary, version pills after the spacer, activity mark, download-state slot,
-                        // heart when liked, duration `.subheadline` monospaced with a hidden "00:00",
-                        // row `.padding(.vertical, 6)`; export lives in the row's menu, as in Yingxia.
-                        // (1.0.75: the art is the saved cover and the subtitle is artist · album, per
-                        // Yingxia — the 1.0.40 note that "the downloaded file has no album" is gone with
-                        // the model gap.)
+                        // Yingxia `MusicDownloadsView.list`
+                        // (`App/MusicDownloadsView.swift:88-91`): the
+                        // saved table is the shared `MusicTrackRow`
+                        // — the same row every other page uses —
+                        // with its download slot on (every row here
+                        // is a saved file) and its cover from the
+                        // saved file first. (1.0.92: the hand-built
+                        // copy of the row is gone — it had drifted
+                        // from the shared row, and its activity
+                        // mark missed the failure branch.)
                         let playlistTrack = playlistTrack(for: track)
-                        let isCurrent = player.currentTrack?.videoId == track.id
-                        HStack(spacing: 14) {
-                            // Yingxia `MusicTrackRow`
-                            // (`App/MusicView.swift:491`):
-                            // `MusicArtwork(url: track.artwork,
-                            // size: MusicLayout.art)` — 48pt
-                            // (`MusicView.swift:344-345`), symbol
-                            // "music.note" when there is no cover
-                            // (`App/MusicMiniPlayer.swift:8`). The
-                            // AsyncImage + placeholder shape is the
-                            // one the favorites rows already use.
-                            // (1.0.81) A cached song's own cover
-                            // file first — Yingxia `PosterLoader`
-                            // (`App/GlassKit.swift:1471`): saved
-                            // songs keep their covers, for
-                            // listening with no connection.
-                            if let cover = track.coverURL {
-                                SavedCoverImage(remote: cover, local: downloadsStore.localArtworkURL(for: track)) { image in
-                                    image.resizable().scaledToFill()
-                                } placeholder: {
-                                    Color.secondary.opacity(0.2)
-                                }
-                                .frame(width: 48, height: 48)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                            } else {
-                                Image(systemName: "music.note")
-                                    .frame(width: 48, height: 48)
-                                    .background(Color.secondary.opacity(0.2))
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                        MusicTrackRow(track: playlistTrack, viewModel: viewModel,
+                                      downloadedMark: true,
+                                      localCoverURL: downloadsStore.localArtworkURL(for: track))
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                play(track)
                             }
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(track.title)
-                                    .font(.headline)
-                                    .foregroundStyle(isCurrent ? player.themeAccent : .primary)
-                                    .lineLimit(1)
-                                Text(downloadSubtitle(for: track))
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                            .contextMenu {
+                                MusicDownloadTrackMenu(
+                                    track: playlistTrack,
+                                    viewModel: viewModel,
+                                    player: player,
+                                    downloadsStore: downloadsStore,
+                                    play: { play(track) },
+                                    remove: { removeDownload(track) },
+                                    share: { share(track) }
+                                )
                             }
-                            Spacer(minLength: 8)
-                            // Version pills — Yingxia `MusicTrackRow`
-                            // (`App/MusicView.swift:500`): every tag,
-                            // sorted, after the spacer; the same
-                            // labels `MusicTrackRow` draws.
-                            ForEach(MusicTrackRow.versionTagLabels(for: track.title), id: \.self) { tag in
-                                Text(tag)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .glassSurface(.regular.tint(.secondary.opacity(0.15)), in: Capsule())
-                            }
-                            if isCurrent {
-                                Group {
-                                    if player.isResolving {
-                                        ProgressView()
-                                    } else if player.isPlaying {
-                                        Image(systemName: "waveform")
-                                            .foregroundStyle(player.themeAccent)
-                                    } else {
-                                        Image(systemName: "speaker.wave.2.fill")
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                .frame(width: 24, height: 24)
-                            }
-                            // The download-state slot — Yingxia
-                            // `MusicTrackRow`
-                            // (`App/MusicView.swift:503-508`): a
-                            // slot `DownloadState.size × 1.2` wide
-                            // on every row with a library record.
-                            // Every row here is saved, so the slot
-                            // is the completed mark: a solid
-                            // down-arrow in the theme accent
-                            // (`App/DownloadsView.swift:1478-1479`).
-                            DownloadState(status: .completed, fraction: 1, accent: player.themeAccent)
-                                .frame(width: DownloadState.size * 1.2)
-                            if viewModel.isLikedSync(track: playlistTrack) {
-                                Image(systemName: "heart.fill")
-                                    // Yingxia's row heart is 13pt
-                                    // semibold (`MusicTrackRow`,
-                                    // `App/MusicView.swift:509-513`;
-                                    // `DownloadState.size`, iOS thumb
-                                    // 46 → 13,
-                                    // `App/DownloadsView.swift:1473,548`).
-                                    .font(.system(size: 13, weight: .semibold))
-                                    // Yingxia `Brand.rose` (App/GlassKit.swift:613), fixed across themes.
-                                    .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42))
-                                    .accessibilityHidden(true)
-                            }
-                            if let duration = track.duration {
-                                ZStack(alignment: .trailing) {
-                                    Text("00:00").hidden()
-                                    Text(formatTrackDuration(duration))
-                                }
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            play(track)
-                        }
-                        .contextMenu {
-                            // Yingxia `MusicTrackRow`'s menu
-                            // (`App/MusicView.swift:527-545`): Favorite
-                            // first, then Go to Artist, then a
-                            // Divider and the download item, then
-                            // Export. (Play Next / Add to Up Next
-                            // are not ported yet.)
-                            Button {
-                                Task { await viewModel.toggleLike(track: playlistTrack) }
-                            } label: {
-                                Label(
-                                    L.string(viewModel.isLikedSync(track: playlistTrack) ? "favorites.unlike" : "favorites.like"),
-                                    systemImage: viewModel.isLikedSync(track: playlistTrack) ? "heart.slash" : "heart")
-                            }
-                            if let artist = track.displayArtist {
-                                Button {
-                                    viewModel.artistDestination = artist
-                                } label: {
-                                    Label(L.string("artist.viewArtist"), systemImage: "person")
-                                }
-                            }
-                            Divider()
-                            MusicDownloadMenuItems {
-                                removeDownload(track)
-                            }
-                            Button {
-                                share(track)
-                            } label: {
-                                Label(L.string("downloads.export"), systemImage: "square.and.arrow.up")
-                            }
-                        }
                     }
                 }
             }
@@ -569,6 +464,12 @@ struct MusicDownloadsView: View {
         }
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: player, contentGap: 16)
+        // Yingxia `.task { library.forgetMissing() }`
+        // (`App/MusicDownloadsView.swift:29`): entries whose file
+        // is gone are dropped on appear — `refresh()` is that
+        // load (`Sources/TVCore/MusicDownloads.swift:159`,
+        // `:341-372`): it drops missing-file entries, rewrites
+        // the index, sorts newest first, and prunes collections.
         .task {
             downloadsStore.refresh()
         }
@@ -612,17 +513,6 @@ struct MusicDownloadsView: View {
                 .accessibilityElement(children: .combine)
             }
         }
-    }
-
-    /// The row subtitle, Yingxia `MusicTrackRow`
-    /// (`App/MusicView.swift:497-498`): artist, then album, joined
-    /// with " · ", empty parts dropped; the album is left out on a
-    /// numbered row — downloads rows are never numbered, so it is
-    /// always in. When both are missing, the "unknown artist" copy.
-    private func downloadSubtitle(for track: DownloadedTrack) -> String {
-        let parts = [track.displayArtist, track.album]
-            .compactMap { $0 }.filter { !$0.isEmpty }
-        return parts.isEmpty ? L.string("player.unknownArtist") : parts.joined(separator: " · ")
     }
 
     /// The saved table as play tracks, in the store's order — the
@@ -847,45 +737,30 @@ private struct MusicDownloadedCollectionView: View {
                     }
                     if !savedTracks.isEmpty {
                         ForEach(Array(savedTracks.enumerated()), id: \.element.id) { index, track in
+                            // Yingxia `MusicDownloadedCollectionView`
+                            // (`App/MusicDownloadsView.swift:217-218`):
+                            // the shared `MusicTrackRow`, with its
+                            // download slot on (every row here is a
+                            // saved file) and its cover from the
+                            // saved file first.
                             MusicTrackRow(track: track, viewModel: viewModel,
-                                          index: collection.kind == .album ? index : nil)
+                                          index: collection.kind == .album ? index : nil,
+                                          downloadedMark: true,
+                                          localCoverURL: downloadsStore.localArtworkURL(for: track))
                                 .contentShape(Rectangle())
                                 .onTapGesture {
                                     player.playLocalTracks(savedTracks, at: index)
                                 }
                                 .contextMenu {
-                                    // The downloads page's row menu
-                                    // (Like, View Artist, Remove from
-                                    // Cache, Export) — the same order
-                                    // as Yingxia's `MusicTrackRow`
-                                    // menu (`App/MusicView.swift:527-545`):
-                                    // the download item sits after a
-                                    // Divider, before Export. The
-                                    // export item is Yingxia's
-                                    // `exportAction` (`:288-300`).
-                                    Button {
-                                        Task { await viewModel.toggleLike(track: track) }
-                                    } label: {
-                                        Label(
-                                            L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
-                                            systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
-                                    }
-                                    if let artist = track.artist, !artist.isEmpty {
-                                        Button {
-                                            viewModel.artistDestination = artist
-                                        } label: {
-                                            Label(L.string("artist.viewArtist"), systemImage: "person")
-                                        }
-                                    }
-                                    Divider()
-                                    MusicDownloadMenuItems {
-                                        removeDownload(track)
-                                    }
-                                    Button {
-                                        share(track)
-                                    } label: {
-                                        Label(L.string("downloads.export"), systemImage: "square.and.arrow.up")
-                                    }
+                                    MusicDownloadTrackMenu(
+                                        track: track,
+                                        viewModel: viewModel,
+                                        player: player,
+                                        downloadsStore: downloadsStore,
+                                        play: { player.playLocalTracks(savedTracks, at: index) },
+                                        remove: { removeDownload(track) },
+                                        share: { share(track) }
+                                    )
                                 }
                         }
                     }
@@ -1074,26 +949,136 @@ private struct MusicDownloadedCollectionView: View {
     }
 }
 
-/// "Remove from Cache" for a saved song's menu — Yingxia
-/// `MusicDownloadMenuItems` (`App/MusicDownloadsView.swift:485-503`,
-/// 36053c0): a saved song's menu shows the destructive remove item
-/// (trash) instead of Cache, and it removes at once — no
-/// confirmation. It sits after a Divider and before Export, as in
-/// Yingxia's `MusicTrackRow` menu (`App/MusicView.swift:527-545`).
-/// Only the remove branch is ported: the rows on these two menus
-/// are saved songs, so the Cache branch (`:498-500`) and the
-/// source/local EmptyView branch (`:491-493`) never apply here —
-/// a song still on its way lives in `MusicPendingRow` with its own
-/// cancel, not in these lists.
-/// The caller supplies the removal, because the two menus hold
-/// different track types (`DownloadedTrack` on the main page,
-/// `PlaylistTrack` on the collection page).
-private struct MusicDownloadMenuItems: View {
+/// The song-row menu for pages whose rows can be downloaded and
+/// exported — Yingxia `MusicTrackRow`'s menu
+/// (`App/MusicView.swift:527-545`, 36053c0), in Yingxia's order:
+/// Like, Play Next, Add to Up Next, Add to Playlist, Go to Artist,
+/// Go to Album, Play MV, Divider, the download item, Export.
+/// One struct for all three call sites (the collection page, the
+/// cached-songs table, the downloaded-collection page) so the menus
+/// cannot drift apart again — the cached pages had hand-written
+/// 5-item menus here until 1.0.92 (Jack 2026-12-10 04:26 HST:
+/// "菜单都不一样"), while Yingxia's cached page renders the same
+/// shared `MusicTrackRow` (`App/MusicDownloadsView.swift:89`,
+/// `:217-218`). Icons are Yingxia's: Add to Playlist
+/// `text.badge.plus` (`MusicPlaylistMenu`,
+/// `App/MusicPlaylistViews.swift`), Go to Artist `music.mic`
+/// (`MusicArtistMenu`, `App/MusicView.swift:560-584`), Go to Album
+/// `square.stack` (`MusicAlbumMenu`, `:586-605`), Play MV
+/// `music.note.tv` (`MusicVideoMenuItem`,
+/// `App/MusicVideoViews.swift`), Cache `arrow.down.circle`
+/// (`MusicDownloadMenuItems`, `App/MusicDownloadsView.swift:485-503`).
+/// The download item is Yingxia's record rule (`:485-503`): all
+/// tracks have records but not all completed -> Cancel Caching;
+/// all completed -> Remove from Cache; else Cache. Export is
+/// Yingxia's `exportAction` (`:288-300`): only a finished (saved)
+/// file exports. The conditional history/playlist removals of
+/// `MusicView.swift:527-545` are nil here, so the menu is exactly
+/// these 10 items. The caller supplies play (for Play MV), remove
+/// and share, because the three pages hold different track types
+/// and play paths.
+struct MusicDownloadTrackMenu: View {
+    let track: PlaylistTrack
+    let viewModel: AlohaViewModel
+    let player: PlayerViewModel
+    let downloadsStore: DownloadsStore
+    /// Play this track, in its own list.
+    let play: () -> Void
+    /// Remove from cache, or cancel a download on its way.
     let remove: () -> Void
+    /// Export the finished file.
+    let share: () -> Void
 
     var body: some View {
-        Button(role: .destructive, action: remove) {
-            Label(L.string("downloads.removeFromCache"), systemImage: "trash")
+        Button {
+            Task { await viewModel.toggleLike(track: track) }
+        } label: {
+            Label(
+                L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
+                systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+        }
+        Button {
+            player.playNext(track: track)
+        } label: {
+            Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+        }
+        Button {
+            player.enqueue(track: track)
+        } label: {
+            Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
+        }
+        Button {
+            viewModel.addToPlaylistTrack = track
+        } label: {
+            Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
+        }
+        if let artist = track.displayArtist {
+            Button {
+                viewModel.artistDestination = artist
+            } label: {
+                Label(L.string("artist.viewArtist"), systemImage: "music.mic")
+            }
+        }
+        if MusicAlbumLookup.canLook(track) {
+            Button {
+                Task { await viewModel.openAlbum(for: track) }
+            } label: {
+                Label(L.string("collection.viewAlbum"), systemImage: "square.stack")
+            }
+        }
+        Button {
+            playMusicVideo()
+        } label: {
+            Label(L.string("search.playMV"), systemImage: "music.note.tv")
+        }
+        Divider()
+        // The download item — Yingxia `MusicDownloadMenuItems`
+        // (`App/MusicDownloadsView.swift:485-503`): the check is the
+        // saved record plus the queue, not `localFileURL`: a legacy
+        // entry with no recorded probe still shows Remove, and
+        // tapping Cache on a saved song never re-enqueues it.
+        let isSaved = downloadsStore.tracks.contains(where: { $0.id == track.videoId })
+        let pendingItem = player.downloadQueue?.item(id: track.videoId)
+        if isSaved && pendingItem == nil {
+            Button(role: .destructive, action: remove) {
+                Label(L.string("downloads.removeFromCache"), systemImage: "trash")
+            }
+        } else if isSaved || pendingItem != nil {
+            Button(role: .destructive, action: remove) {
+                Label(L.string("downloads.cancelCaching"), systemImage: "trash")
+            }
+        } else {
+            Button {
+                Task { await player.download(track: track) }
+            } label: {
+                Label(L.string("search.download"), systemImage: "arrow.down.circle")
+            }
+        }
+        // Export — Yingxia `exportAction`
+        // (`App/MusicDownloadsView.swift:288-300`): only a finished
+        // (saved) file exports.
+        if isSaved {
+            Button(action: share) {
+                Label(L.string("downloads.export"), systemImage: "square.and.arrow.up")
+            }
+        }
+    }
+
+    /// Play a row's MV (same pattern as the search page): the
+    /// player only plays the MV of the current track, so a
+    /// non-playing row starts playing first and its MV opens once
+    /// the track is current.
+    private func playMusicVideo() {
+        if player.currentTrack?.videoId == track.videoId {
+            player.openMusicVideo()
+            return
+        }
+        play()
+        Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            if player.currentTrack?.videoId == track.videoId {
+                player.openMusicVideo()
+            }
         }
     }
 }
@@ -1192,8 +1177,9 @@ private struct MusicPendingRow: View {
 /// `DownloadState.size` is `DownloadMetrics.thumb > 60 ? 24 : 13`
 /// (`:1473`) and the iOS thumb is 46 (`:548`). The pending rows
 /// map from `PendingDownload.Status`; the saved rows are
-/// completed.
-private struct DownloadState: View {
+/// completed. (1.0.92) Module-internal, not private: the shared
+/// `MusicTrackRow` draws the slot too.
+struct DownloadState: View {
     enum Status: Equatable {
         case completed, downloading, finishing, queued, paused, failed
 
