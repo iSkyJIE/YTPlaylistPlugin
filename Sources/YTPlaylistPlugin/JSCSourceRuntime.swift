@@ -19,10 +19,14 @@ import Security
 // a serial queue and every evaluation happens on it. A runaway
 // script can only block its own session's queue — the lookup
 // timeout drops that session and the next call starts fresh.
-// `JSCSourceRuntime` itself is `@MainActor` (its callers — the
-// source store, the provider — are main-actor isolated); the
-// session's cross-thread state (HTTP states, timers, the inited
-// signal) is guarded by its own lock.
+// `JSCSourceRuntime` is a plain actor (Yingxia `LXSourceRuntime`,
+// `MusicLXSources.swift:289`), NOT `@MainActor`: a cold load used
+// to evaluate the 18 KB prelude and the whole-script info
+// assignment with `queue.sync` on the MainActor, freezing every
+// tap-to-play for seconds until the loads finished. On this actor
+// those waits block a pool thread instead, and the main thread
+// stays free. The session's cross-thread state (HTTP states,
+// timers, the inited signal) is guarded by its own lock.
 //
 // Security (see docs/YINGXIA-SOURCES-PLAN.md §8.3): scripts are
 // third-party code and only run after the user explicitly imports
@@ -517,8 +521,11 @@ final class JSCSourceSession {
 /// Yingxia caps at 3, this plugin deliberately does not). A
 /// session that fails to load is dropped — the next call starts
 /// it fresh.
-@MainActor
-final class JSCSourceRuntime {
+///
+/// A plain actor, mirroring Yingxia's `LXSourceRuntime`
+/// (`MusicLXSources.swift:289`): script start and evaluation run
+/// off the main thread, so a cold load never freezes tap-to-play.
+actor JSCSourceRuntime {
     /// How long `load` waits for the script's `inited`.
     static let loadTimeout: TimeInterval = 20
     /// How long one `musicUrl` lookup may take.
@@ -538,7 +545,32 @@ final class JSCSourceRuntime {
     /// record and its script, or nil when the source is gone or
     /// disabled. Used by `musicUrl` to reload a missing session
     /// instead of failing with `.noChannels`.
-    var scriptLoader: (@MainActor (String) async -> (LXSource, String)?)?
+    ///
+    /// The loader lives in a lock-guarded box, not an
+    /// actor-isolated property: the store wires it in `init`,
+    /// which cannot await. It is written once on the MainActor
+    /// before the runtime escapes, then only read from this
+    /// actor; the closure itself is `@MainActor`, so calling it
+    /// hops back to the main thread.
+    private final class ScriptLoaderBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var loader: (@MainActor (String) async -> (LXSource, String)?)?
+        func set(_ loader: (@MainActor (String) async -> (LXSource, String)?)?) {
+            lock.lock(); defer { lock.unlock() }
+            self.loader = loader
+        }
+        func take() -> (@MainActor (String) async -> (LXSource, String)?)? {
+            lock.lock(); defer { lock.unlock() }
+            return loader
+        }
+    }
+    private let loaderBox = ScriptLoaderBox()
+
+    /// Set the on-demand script fetcher (see above). Nonisolated
+    /// so the store can call it from `init`.
+    nonisolated func setScriptLoader(_ loader: (@MainActor (String) async -> (LXSource, String)?)?) {
+        loaderBox.set(loader)
+    }
 
     /// Load a source script: evaluate the prelude (once, at
     /// session creation) + the script, then wait for its `inited`.
@@ -567,7 +599,9 @@ final class JSCSourceRuntime {
                 inFlight.cancel()
             }
         }
-        let task = Task { @MainActor [weak self] in
+        // The task inherits this actor's isolation, so `loadFresh`
+        // (and its `queue.sync` waits) run off the main thread.
+        let task = Task { [weak self] in
             guard let self else { throw SourceError.noChannels }
             return try await self.loadFresh(source: source, script: script)
         }
@@ -685,7 +719,7 @@ final class JSCSourceRuntime {
         if let session = sessions[source.id], !session.invalid {
             return
         }
-        guard let loader = scriptLoader,
+        guard let loader = loaderBox.take(),
               let (fresh, script) = await loader(source.id) else {
             throw SourceError.noChannels
         }
