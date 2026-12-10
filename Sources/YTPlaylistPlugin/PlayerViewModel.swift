@@ -48,6 +48,14 @@ private final class PlayerObservationTokens {
     weak var player: AVPlayer?
     var timeObserver: Any?
     var endObserver: NSObjectProtocol?
+    /// Item-failure observer (1.0.85): AVPlayer posts
+    /// `AVPlayerItemFailedToPlayToEndTime` when the current item
+    /// cannot be played (its status became .failed) — the only
+    /// signal a resolved-but-dead stream leaves behind. Without
+    /// it a dead item sits on screen with `isPlaying == true`
+    /// and a frozen progress bar, and nothing ever fails the
+    /// track.
+    var itemFailedObserver: NSObjectProtocol?
     /// Audio-session interruption observer (1.0.12): re-activate
     /// the session when an interruption ends, so the status bar
     /// does not stay empty after a call.
@@ -70,6 +78,7 @@ private final class PlayerObservationTokens {
     deinit {
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        if let itemFailedObserver { NotificationCenter.default.removeObserver(itemFailedObserver) }
         if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
         if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
         if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
@@ -529,6 +538,35 @@ public final class PlayerViewModel {
                 guard let item = notification.object as? AVPlayerItem,
                       item == self.player.currentItem else { return }
                 await self.handleTrackEnded()
+            }
+        }
+        // (1.0.85) A resolved stream can still be a dead item:
+        // a fast low-priority source can answer an address the
+        // prober passes (`MusicProber` passes .m3u8, short
+        // answers and network errors) that AVPlayer then cannot
+        // play. Nothing watched the item's status, so the play
+        // tail ran (replaceCurrentItem, player.play(),
+        // isPlaying = true) and the dead item faked "playing"
+        // forever — no sound, frozen progress, no error. The
+        // player posts AVPlayerItemFailedToPlayToEndTime when an
+        // item fails to play, so this observer — the same shape
+        // as the end observer above, registered once in init —
+        // routes that failure through the existing resolve
+        // failure path (see handleItemFailed): the track shows
+        // its error, and after two consecutive failures the
+        // player gives up on it, exactly as a failed resolve
+        // does. The guard keeps stale items out: a stop or a
+        // newer tap replaces the current item first, so a late
+        // failure from an old item never matches.
+        observationTokens.itemFailedObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let self else { return }
+            Task { @MainActor in
+                guard let item = notification.object as? AVPlayerItem,
+                      item == self.player.currentItem else { return }
+                await self.handleItemFailed()
             }
         }
         // Audio-session interruptions (phone call, Siri, alarm):
@@ -1016,6 +1054,47 @@ public final class PlayerViewModel {
         clearNowPlaying()
         // currentTrack, errorKey and nowPlayingPresented stay:
         // the failure stays visible with its retry.
+    }
+
+    /// Count one play failure and either give up on the track
+    /// (two in a row — the 1.0.32 rule: the failed track stays
+    /// on screen with its error and the retry, instead of being
+    /// cleared) or advance to the next track after a 1 s pause.
+    /// Shared by the resolve-failure catches in `playCurrent`
+    /// and by `handleItemFailed`, so a dead item follows exactly
+    /// the same path as a failed resolve. `run` is the load
+    /// generation that failed (1.0.58): a newer load or a stop
+    /// in the meantime abandons the count and the advance.
+    private func notePlayFailure(run: Int) async {
+        guard playGeneration == run else { return }
+        consecutiveFailures += 1
+        if consecutiveFailures >= 2 {
+            log("Two consecutive play failures - stopping auto-advance")
+            giveUpOnCurrentTrack()
+        } else {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard playGeneration == run else { return }
+            nextTrack()
+        }
+    }
+
+    /// (1.0.85) The current item failed to play: the address a
+    /// route resolved cannot be played (dead link, unsupported
+    /// container, expired address the prober passed through).
+    /// This is a resolve failure in everything but timing — the
+    /// stream was trusted, the item was mounted, `isPlaying` was
+    /// set — so it goes through the same path: show the
+    /// no-resource error, count the failure, and either advance
+    /// or give up. The `isPlaying` guard keeps a paused dead
+    /// item from auto-advancing: pausing does not move the
+    /// generation, so without it a failure surfacing after a
+    /// manual pause would still jump to the next track.
+    private func handleItemFailed() async {
+        guard isPlaying else { return }
+        let run = playGeneration
+        errorKey = SourceError.noResource.localizationKey
+        log("Play failed: current item failed to play")
+        await notePlayFailure(run: run)
     }
 
     public func clearError() {
@@ -1890,46 +1969,23 @@ public final class PlayerViewModel {
             // (1.0.58) A stopped or superseded load must not count
             // this failure, give up, or advance to the next track
             // (Yingxia `loadCurrent`, `MusicPlaybackSession.swift:859`:
-            // the catch path guards the generation too).
+            // the catch path guards the generation too). The
+            // counting/advance itself lives in `notePlayFailure`
+            // (1.0.85), shared with `handleItemFailed`.
             guard playGeneration == run else { return }
             errorKey = error.localizationKey
             log("Play failed: \(error)")
-            consecutiveFailures += 1
-            if consecutiveFailures >= 2 {
-                log("Two consecutive play failures - stopping auto-advance")
-                giveUpOnCurrentTrack()
-            } else {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                // Stopped during the retry wait: do not advance.
-                guard playGeneration == run else { return }
-                nextTrack()
-            }
+            await notePlayFailure(run: run)
         } catch let error as SourceError {
             guard playGeneration == run else { return }
             errorKey = error.localizationKey
             log("Play failed: \(error)")
-            consecutiveFailures += 1
-            if consecutiveFailures >= 2 {
-                log("Two consecutive play failures - stopping auto-advance")
-                giveUpOnCurrentTrack()
-            } else {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard playGeneration == run else { return }
-                nextTrack()
-            }
+            await notePlayFailure(run: run)
         } catch {
             guard playGeneration == run else { return }
             errorKey = "play.error"
             log("Play failed: \(error)")
-            consecutiveFailures += 1
-            if consecutiveFailures >= 2 {
-                log("Two consecutive play failures - stopping auto-advance")
-                giveUpOnCurrentTrack()
-            } else {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard playGeneration == run else { return }
-                nextTrack()
-            }
+            await notePlayFailure(run: run)
         }
     }
 
