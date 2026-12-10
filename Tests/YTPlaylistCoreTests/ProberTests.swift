@@ -14,6 +14,16 @@ final class ProberTests: XCTestCase {
         XCTAssertEqual(MusicProber.sniff([0xFF, 0xFB, 0x90, 0x00]), .mp3)
     }
 
+    func testSniffADTS() {
+        // (1.0.90) Yingxia `Transfer.fileExtension`
+        // (`DownloadTransfer.swift:468-496`) splits ADTS AAC
+        // (0xFF, 0xF0 & 0xF6) from MPEG (0xFF, 0xE0): ADTS is
+        // aac, NOT mp3. 0xF1 and 0xF9 both match the ADTS mask;
+        // 0xFB is MPEG (0xFB & 0xF6 == 0xF2) and stays mp3.
+        XCTAssertEqual(MusicProber.sniff([0xFF, 0xF1, 0x50, 0x80]), .aac)
+        XCTAssertEqual(MusicProber.sniff([0xFF, 0xF9, 0x50, 0x80]), .aac)
+    }
+
     func testSniffMP3ID3() {
         XCTAssertEqual(MusicProber.sniff(Array("ID3".utf8) + [0x04, 0x00, 0x00]), .mp3)
     }
@@ -57,8 +67,8 @@ final class ProberTests: XCTestCase {
     // playlist text as .m4a). The order is Yingxia
     // `Transfer.prepare` verbatim (playlist, then MIME, then
     // file): `prepare` has no text-head rule and no empty-head
-    // rule, so neither does this classifier — the saved-file
-    // probe at playback time is the backstop for those.
+    // rule, so neither does this classifier — the download's
+    // recorded probe (1.0.90) is the backstop for those.
     func testClassifyDownloadHeadPlaylistBeatsMime() {
         let playlist = Array("#EXTM3U\n#EXTINF:10,\nhttp://x/y.ts\n".utf8)
         XCTAssertEqual(MusicProber.classifyDownloadHead(Data(playlist), mimeType: "audio/mpeg"), .hls)
@@ -69,7 +79,7 @@ final class ProberTests: XCTestCase {
         // `prepare`'s MIME gate (:173) runs before the file
         // plan: an ID3 head served as text/html is not-media,
         // not a file. `fileExtension`'s "first bytes win"
-        // (:468-479) only decides the EXTENSION of a file
+        // (:468-496) only decides the EXTENSION of a file
         // `prepare` already accepted — it does not override
         // the MIME gate.
         let head = Array("ID3".utf8) + [0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
@@ -82,7 +92,8 @@ final class ProberTests: XCTestCase {
         XCTAssertEqual(MusicProber.classifyDownloadHead(Data(html), mimeType: "text/html"), .notMedia)
         // No text-head rule in `prepare`: with a missing or
         // wrong MIME an error page is saved as a file, and the
-        // saved-file probe refuses it at playback time instead.
+        // download's recorded probe refuses it at local play
+        // instead (`localSelection`, `MusicDownloads.swift:299-306`).
         XCTAssertEqual(MusicProber.classifyDownloadHead(Data(html), mimeType: nil), .file)
         let json = Array("{\"error\":\"not found\",\"code\":404}".utf8)
         XCTAssertEqual(MusicProber.classifyDownloadHead(Data(json), mimeType: "application/json"), .notMedia)
@@ -90,9 +101,9 @@ final class ProberTests: XCTestCase {
 
     func testClassifyDownloadHeadEmptyFallsThroughToFile() {
         // No empty-head rule in `prepare`: an empty answer
-        // falls through to `.file`. The saved-file probe
-        // refuses empty files at playback time instead, so an
-        // empty download can never fake-play.
+        // falls through to `.file`. The download's recorded
+        // probe places nothing for an empty file, so an empty
+        // download can never fake-play.
         XCTAssertEqual(MusicProber.classifyDownloadHead(Data(), mimeType: "audio/mpeg"), .file)
     }
 
@@ -102,34 +113,5 @@ final class ProberTests: XCTestCase {
         // watchdog is the backstop for it.
         let bytes: [UInt8] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]
         XCTAssertEqual(MusicProber.classifyDownloadHead(Data(bytes), mimeType: "audio/mpeg"), .file)
-    }
-
-    // (1.0.89) A saved file's head decides whether it may mount.
-    func testClassifySavedFileHeadPlaylist() {
-        let playlist = Array("#EXTM3U\n#EXTINF:10,\nhttp://x/y.ts\n".utf8)
-        XCTAssertEqual(MusicProber.classifySavedFileHead(Data(playlist)), .playlist)
-    }
-
-    func testClassifySavedFileHeadAudio() {
-        XCTAssertEqual(
-            MusicProber.classifySavedFileHead(Data(Array("ID3".utf8) + [0x04, 0x00, 0x00])),
-            .audio(.mp3))
-        let mp4: [UInt8] = [0, 0, 0, 0] + Array("ftyp".utf8)
-        XCTAssertEqual(MusicProber.classifySavedFileHead(Data(mp4)), .audio(.mp4))
-    }
-
-    func testClassifySavedFileHeadRejectsErrorPagesAndEmpty() {
-        let html = Array("<!DOCTYPE html><html><body>403</body></html>".utf8)
-        XCTAssertEqual(MusicProber.classifySavedFileHead(Data(html)), .notMedia)
-        XCTAssertEqual(MusicProber.classifySavedFileHead(Data()), .notMedia)
-    }
-
-    func testClassifySavedFileHeadShortSamplesAreUnknown() {
-        // Two printable bytes prove nothing — kept, never deleted.
-        XCTAssertEqual(MusicProber.classifySavedFileHead(Data([0x39, 0x39])), .unknown)
-        // Binary the sniffer cannot place is kept too.
-        XCTAssertEqual(
-            MusicProber.classifySavedFileHead(Data([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08])),
-            .unknown)
     }
 }
