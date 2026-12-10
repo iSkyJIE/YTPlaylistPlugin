@@ -57,6 +57,8 @@ CORE_FILES = [
     "PlaybackHistory.swift",
     "DownloadsStore.swift",
     "DownloadQueue.swift",
+    "HLSPlaylist.swift",
+    "ZipArchive.swift",
     "MusicHomeSections.swift",
 ]
 PLUGIN_FILES = [
