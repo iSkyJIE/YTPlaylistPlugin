@@ -16,7 +16,12 @@ import UIKit
 // `MusicPendingActions` (`:666-727`) and `MusicPendingRow`
 // (`:730-855`) — one row per song on its way, with progress,
 // pause, resume, retry and cancel, two at a time. A finished
-// song leaves the queue for the list below. Each row is Yingxia's
+// song leaves the queue for the list below. Above the songs,
+// the downloaded albums and playlists shelf as 132pt tiles
+// (1.0.78): Yingxia `MusicDownloadsView.list`
+// (`MusicDownloadsView.swift:82-83`), each tile opening its
+// saved songs on their own page
+// (`MusicDownloadedCollectionView`, `:182-300`). Each row is Yingxia's
 // `MusicTrackRow` (`MusicView.swift:473`): 48pt placeholder art,
 // title, artist, activity mark, liked heart, duration; export
 // lives in the row's menu, with Like and View Artist ahead of it,
@@ -44,6 +49,12 @@ struct MusicDownloadsView: View {
     /// Delete All asks first (Yingxia `MusicDownloadsView`,
     /// `App/MusicDownloadsView.swift:30-32`).
     @State private var confirmsDeleteAll = false
+    /// The downloaded album/playlist whose songs are open
+    /// (1.0.78): a Button + `.navigationDestination`, NOT a
+    /// NavigationLink — a List draws its own disclosure chevron
+    /// beside every NavigationLink row (the 1.0.47 pattern in
+    /// `AlohaHomeView.swift:1784`).
+    @State private var selectedDownloadedCollection: DownloadedCollection?
 
     init(downloadsStore: DownloadsStore, player: PlayerViewModel, viewModel: AlohaViewModel) {
         self.downloadsStore = downloadsStore
@@ -128,6 +139,46 @@ struct MusicDownloadsView: View {
         .fixedSize()
     }
 
+    /// Downloaded playlists, most recent first — Yingxia
+    /// `library.collections.filter { $0.collection.kind == .playlist }`
+    /// (`App/MusicDownloadsView.swift:82`).
+    private var downloadedPlaylists: [DownloadedCollection] {
+        downloadsStore.collections.filter { $0.collection.kind == .playlist }
+    }
+
+    /// Downloaded albums, most recent first — Yingxia `:83`.
+    private var downloadedAlbums: [DownloadedCollection] {
+        downloadsStore.collections.filter { $0.collection.kind == .album }
+    }
+
+    /// A row of downloaded albums or playlists — Yingxia `shelf`
+    /// (`App/MusicDownloadsView.swift:106-128`, 36053c0): a
+    /// section title over a horizontal row of 132pt tiles
+    /// (`:105`), 16pt apart, the row reaching the page edge
+    /// (`.scrollClipDisabled()`). The title is Aloha's own
+    /// `.title2.bold()` (Yingxia's `SectionHeader` has no
+    /// separate size to port here — the 1.0.76 note).
+    private func shelf(title: String, collections: [DownloadedCollection]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.title2.bold())
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 16) {
+                    ForEach(collections) { entry in
+                        Button {
+                            selectedDownloadedCollection = entry
+                        } label: {
+                            MusicDownloadedTile(entry: entry, downloadsStore: downloadsStore)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .scrollClipDisabled()
+        }
+        .padding(.top, 24)
+    }
+
     var body: some View {
         List {
             Section {
@@ -200,6 +251,28 @@ struct MusicDownloadsView: View {
                     .listRowSeparator(.hidden)
                 }
             }
+            // The downloaded albums and playlists (1.0.78) —
+            // Yingxia `MusicDownloadsView.list`
+            // (`App/MusicDownloadsView.swift:82-83`): a Playlists
+            // shelf and an Albums shelf above the songs, each a
+            // 132pt tile row (`:105`, `:106-128`). Each tile opens
+            // its saved songs.
+            if !downloadsStore.collections.isEmpty {
+                Section {
+                    if !downloadedPlaylists.isEmpty {
+                        shelf(title: L.string("downloads.playlists"), collections: downloadedPlaylists)
+                            .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+                    if !downloadedAlbums.isEmpty {
+                        shelf(title: L.string("downloads.albums"), collections: downloadedAlbums)
+                            .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+                }
+            }
             // The empty state shows only when there is nothing
             // saved AND nothing on its way — Yingxia's
             // `EmptyResults` guards on the whole library
@@ -216,6 +289,21 @@ struct MusicDownloadsView: View {
                 }
             } else {
                 Section {
+                    // The saved songs are headed "Songs" once
+                    // collections exist, "Cached" when songs are
+                    // only on their way — Yingxia
+                    // `MusicDownloadsView.list`
+                    // (`App/MusicDownloadsView.swift:88-90`); no
+                    // header when there is neither.
+                    if !downloadsStore.collections.isEmpty || !(player.downloadQueue?.pending.isEmpty ?? true) {
+                        Text(L.string(downloadsStore.collections.isEmpty ? "downloads.cached" : "downloads.songs"))
+                            .font(.title2.bold())
+                            .padding(.top, 24)
+                            .padding(.bottom, 8)
+                            .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
                     ForEach(downloadsStore.tracks) { track in
                         // Yingxia `MusicTrackRow` (`MusicView.swift:473`): HStack gap 14, 48pt art, VStack
                         // spacing 3, title `.headline` (theme accent when current), subtitle `.subheadline`
@@ -386,6 +474,20 @@ struct MusicDownloadsView: View {
         .background { ThemeBackdrop(settings: player.themeSettings) }
         .navigationTitle(L.string("downloads.title"))
         .navigationBarTitleDisplayMode(.inline)
+        // A downloaded album/playlist opens its saved songs
+        // (1.0.78) — Yingxia `MusicDownloadedTile`'s `RouteLink`
+        // (`App/MusicDownloadsView.swift:303-341`): a Button +
+        // `.navigationDestination`, NOT a NavigationLink (the
+        // 1.0.47 pattern — a List draws its own disclosure
+        // chevron beside every NavigationLink row).
+        .navigationDestination(isPresented: Binding(
+            get: { selectedDownloadedCollection != nil },
+            set: { if !$0 { selectedDownloadedCollection = nil } }
+        )) {
+            if let entry = selectedDownloadedCollection {
+                MusicDownloadedCollectionView(id: entry.id, downloadsStore: downloadsStore, player: player, viewModel: viewModel)
+            }
+        }
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: player, contentGap: 16)
         .task {
@@ -521,6 +623,322 @@ struct MusicDownloadsView: View {
             do {
                 let prepared = try downloadsStore.prepareExport(
                     for: track, untitled: L.string("downloads.exportUntitled"))
+                isPreparingExport = false
+                preparedExport = prepared
+            } catch {
+                isPreparingExport = false
+                showExportFailed = true
+            }
+        }
+    }
+}
+
+/// A saved album or playlist as its cover, title and song count;
+/// it opens the songs saved from it — Yingxia
+/// `MusicDownloadedTile` (`App/MusicDownloadsView.swift:303-341`,
+/// 36053c0): a 132pt cover (`:105`), title
+/// `.subheadline.weight(.medium)`, "%lld songs" `.caption`
+/// `.monospacedDigit` secondary, 7pt between the art and the
+/// text, 2pt between the lines, the tile 132pt wide. The count
+/// is the saved songs in the entry (`:307`). The corner radius
+/// is `MusicArtwork`'s default (`MusicMiniPlayer.swift:36`):
+/// max(4, 132 * 0.12) = 16.
+private struct MusicDownloadedTile: View {
+    let entry: DownloadedCollection
+    let downloadsStore: DownloadsStore
+
+    /// Songs saved from this collection.
+    private var savedCount: Int {
+        entry.trackIDs.filter { id in downloadsStore.tracks.contains { $0.id == id } }.count
+    }
+
+    var body: some View {
+        let collection = entry.collection
+        VStack(alignment: .leading, spacing: 7) {
+            if let cover = collection.artworkURL {
+                AsyncImage(url: cover) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.2)
+                }
+                .frame(width: 132, height: 132)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+            } else {
+                Image(systemName: collection.kind == .album ? "square.stack" : "music.note.list")
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 132, height: 132)
+                    .background(Color.secondary.opacity(0.2))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(collection.title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(String(format: L.string("home.tracksCount"), savedCount))
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(width: 132, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+/// An album or playlist downloaded from its page: its saved
+/// songs in their order with Play and Shuffle, the songs still
+/// on their way, and Remove Download for all of it — Yingxia
+/// `MusicDownloadedCollectionView`
+/// (`App/MusicDownloadsView.swift:182-300`, 36053c0).
+private struct MusicDownloadedCollectionView: View {
+    let id: String
+    let downloadsStore: DownloadsStore
+    let player: PlayerViewModel
+    let viewModel: AlohaViewModel
+    @Environment(\.dismiss) private var dismiss
+    /// Remove Download asks first — Yingxia `:238-243`.
+    @State private var confirmsRemove = false
+    /// The prepared export copy the share sheet reads (the
+    /// downloads page's presenter shape).
+    @State private var preparedExport: PreparedExport?
+    @State private var isPreparingExport = false
+    @State private var showExportFailed = false
+
+    /// The record, if it is still there — Yingxia looks it up
+    /// by id on every body (`:185`); a record removed while the
+    /// page is open reads as no saved songs.
+    private var entry: DownloadedCollection? {
+        downloadsStore.collection(id: id)
+    }
+
+    /// The saved songs in the record's order — Yingxia `:194`:
+    /// `items.filter { $0.status == .completed }.map(\.track)`.
+    private var savedTracks: [PlaylistTrack] {
+        guard let entry else { return [] }
+        return entry.trackIDs.compactMap { trackID in
+            downloadsStore.tracks.first { $0.id == trackID }
+        }.map { playlistTrack(for: $0) }
+    }
+
+    /// The songs still on their way — Yingxia `:195`:
+    /// `items.filter(\.isPending)`.
+    private var pendingItems: [PendingDownload] {
+        guard let entry, let queue = player.downloadQueue else { return [] }
+        return queue.pending.filter { entry.trackIDs.contains($0.id) }
+    }
+
+    var body: some View {
+        if let collection = entry?.collection {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    header(collection, savedTracks)
+                        .padding(.bottom, 24)
+                    if !pendingItems.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(pendingItems) { item in
+                                if let queue = player.downloadQueue {
+                                    MusicPendingRow(item: item, queue: queue, player: player)
+                                }
+                            }
+                        }
+                        .padding(.bottom, 12)
+                    }
+                    if !savedTracks.isEmpty {
+                        ForEach(Array(savedTracks.enumerated()), id: \.element.id) { index, track in
+                            MusicTrackRow(track: track, viewModel: viewModel,
+                                          index: collection.kind == .album ? index : nil)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    player.playLocalTracks(savedTracks, at: index)
+                                }
+                                .contextMenu {
+                                    // The downloads page's row menu
+                                    // (Like, View Artist, Export) —
+                                    // the export item is Yingxia's
+                                    // `exportAction` (`:288-300`).
+                                    Button {
+                                        Task { await viewModel.toggleLike(track: track) }
+                                    } label: {
+                                        Label(
+                                            L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
+                                            systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+                                    }
+                                    if let artist = track.artist, !artist.isEmpty {
+                                        Button {
+                                            viewModel.artistDestination = artist
+                                        } label: {
+                                            Label(L.string("artist.viewArtist"), systemImage: "person")
+                                        }
+                                    }
+                                    Button {
+                                        share(track)
+                                    } label: {
+                                        Label(L.string("downloads.export"), systemImage: "square.and.arrow.up")
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+            // Yingxia `pageContainer` (`GlassKit.swift:735-740`):
+            // 16pt on all sides, content capped at 1240pt wide —
+            // the collection page's shape (1.0.52).
+            .padding(16)
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { ThemeBackdrop(settings: player.themeSettings) }
+            .navigationTitle(collection.title)
+            .navigationBarTitleDisplayMode(.inline)
+            // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
+            .alohaPlayerInset(player: player, contentGap: 16)
+            .toolbar {
+                Button { confirmsRemove = true } label: {
+                    Image(systemName: "trash")
+                }
+                .accessibilityLabel(L.string("downloads.removeFromCache"))
+            }
+            // Remove Download asks first — Yingxia `:242-243`:
+            // the collection title with a destructive "Remove
+            // from Cache" that removes the collection and pops
+            // the page.
+            .confirmationDialog(collection.title, isPresented: $confirmsRemove, titleVisibility: .visible) {
+                Button(L.string("downloads.removeFromCache"), role: .destructive) { removeCollection() }
+            }
+            .sheet(item: $preparedExport) { export in
+                ShareSheet(url: export.url)
+                    .onDisappear {
+                        export.cleanup()
+                        preparedExport = nil
+                    }
+            }
+            .alert(L.string("download.exportFailed"), isPresented: $showExportFailed) {
+                Button(L.string("home.renameCancel"), role: .cancel) {}
+            }
+            // Yingxia's "Preparing to export…" card
+            // (`DownloadsView.swift:116-128`): the downloads
+            // page's overlay, same shape.
+            .overlay {
+                if isPreparingExport {
+                    ZStack {
+                        Color.black.opacity(0.18).ignoresSafeArea()
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text(L.string("downloads.exportPreparing")).font(.callout)
+                        }
+                        .padding(.horizontal, 20).padding(.vertical, 14)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .shadow(radius: 12)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        } else {
+            // No record reads as no saved songs — Yingxia
+            // `:248-250`: the empty state on the theme canvas.
+            emptyState(symbol: "arrow.down.circle", title: L.string("downloads.empty"),
+                       message: nil, settings: player.themeSettings)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background { ThemeBackdrop(settings: player.themeSettings) }
+        }
+    }
+
+    /// The art row and the button row — Yingxia
+    /// `MusicDownloadedCollectionView.header`
+    /// (`App/MusicDownloadsView.swift:250-283`, 36053c0):
+    /// 150pt art (`MusicLayout.header`, `MusicView.swift:343`),
+    /// the kind word, title `.title2.bold` (at most 2 lines), a
+    /// details line `.subheadline` (at most 2 lines: subtitle ·
+    /// track count), then Play / Shuffle in a row spaced 10,
+    /// `.fixedSize()`.
+    private func header(_ collection: MusicCollection, _ tracks: [PlaylistTrack]) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .center, spacing: 19.6) {
+                if let cover = collection.artworkURL {
+                    AsyncImage(url: cover) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.secondary.opacity(0.2)
+                    }
+                    .frame(width: 150, height: 150)
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                } else {
+                    Image(systemName: collection.kind == .album ? "square.stack" : "music.note.list")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 150, height: 150)
+                        .background(Color.secondary.opacity(0.2))
+                        .clipShape(RoundedRectangle(cornerRadius: 18))
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L.string(collection.kind == .album ? "collection.album" : "collection.playlist"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(player.themeAccent)
+                    Text(collection.title)
+                        .font(.title2.weight(.bold))
+                        .lineLimit(2)
+                    Text([collection.subtitle, String(format: L.string("home.tracksCount"), tracks.count)].compactMap { $0 }.joined(separator: " · "))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+            HStack(spacing: 10) {
+                Group {
+                    Button { player.playLocalTracks(tracks, at: 0) } label: {
+                        ControlButtonLabel(title: L.string("collection.play"), systemImage: "play.fill")
+                    }
+                    .buttonStyle(GlassButtonStyle(prominent: true, tint: player.themeAccent))
+                    Button { player.playLocalTracksShuffled(tracks) } label: {
+                        ControlButtonLabel(title: L.string("collection.shuffle"), systemImage: "shuffle")
+                    }
+                    .buttonStyle(GlassButtonStyle())
+                }
+                .disabled(tracks.isEmpty)
+            }
+            .fixedSize()
+        }
+    }
+
+    /// One saved song as a play track (the downloads page's
+    /// helper, same shape: cover + album ride along so the mini
+    /// bar / Now Playing get the cover).
+    private func playlistTrack(for track: DownloadedTrack) -> PlaylistTrack {
+        PlaylistTrack(videoId: track.id, title: track.title, artist: track.artist, durationSeconds: track.duration, coverURLString: track.coverURLString, album: track.album)
+    }
+
+    /// Remove this album/playlist with its songs, except those
+    /// another saved one also keeps — Yingxia
+    /// `MusicDownloadLibrary.remove(collection:)`
+    /// (`Sources/TVCore/MusicDownloads.swift:150-156`).
+    private func removeCollection() {
+        guard let entry else { return }
+        let doomed = downloadsStore.removeCollection(id: entry.id)
+        if let queue = player.downloadQueue { queue.remove(doomed) }
+        for trackID in doomed {
+            if let track = downloadsStore.tracks.first(where: { $0.id == trackID }) {
+                try? downloadsStore.delete(track)
+            }
+        }
+        downloadsStore.refresh()
+        dismiss()
+    }
+
+    /// Export a downloaded file (Yingxia `exportAction`,
+    /// `App/MusicDownloadsView.swift:288-300`): only a finished
+    /// file exports; the share sheet gets a prepared copy, never
+    /// the cache file itself.
+    private func share(_ track: PlaylistTrack) {
+        guard !isPreparingExport,
+              let saved = downloadsStore.tracks.first(where: { $0.id == track.videoId }) else { return }
+        isPreparingExport = true
+        Task {
+            do {
+                let prepared = try downloadsStore.prepareExport(
+                    for: saved, untitled: L.string("downloads.exportUntitled"))
                 isPreparingExport = false
                 preparedExport = prepared
             } catch {

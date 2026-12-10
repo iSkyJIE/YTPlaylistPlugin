@@ -29,7 +29,22 @@ struct MusicCollectionView: View {
     @State private var isLoading = false
     @State private var loadFailed = false
     @State private var apple: AppleMusicMetadata?
-    @State private var isDownloading = false
+    /// The downloads store, observed so the Download button's
+    /// Cached/Caching/Cache state follows it (1.0.78) — the
+    /// wrapper pattern is the home page's
+    /// (`AlohaHomeView.swift:775`); the player is a plain `let`
+    /// because it is `@Observable`, so reads in `body` track
+    /// without `@ObservedObject` (the 1.0.45 pattern in
+    /// `MusicTrackRow`).
+    @ObservedObject private var downloadsStore: DownloadsStore
+    private let player: PlayerViewModel
+
+    init(collection: MusicCollection, viewModel: AlohaViewModel) {
+        self.collection = collection
+        self.viewModel = viewModel
+        self._downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
+        self.player = viewModel.player
+    }
 
     /// The details line: subtitle · N songs · year · platform.
     private var detailsText: String {
@@ -138,22 +153,30 @@ struct MusicCollectionView: View {
                         }
                         .buttonStyle(GlassButtonStyle())
                         // Yingxia `MusicDownloadButton`
-                        // (`MusicDownloadsView.swift:505`): an
-                        // icon-only control button —
-                        // `arrow.down.circle`, the dotted circle
-                        // while it runs. (Yingxia also shows a
-                        // checkmark "Cached" state once every
-                        // track is saved; this plugin's store has
-                        // no per-track lookup, so that state has
-                        // no port — see the handoff.)
+                        // (`App/MusicDownloadsView.swift:505-530`,
+                        // 36053c0): an icon-only control button —
+                        // "Cache" (`arrow.down.circle`) until every
+                        // song is saved or on its way, "Caching"
+                        // (dotted circle) while they run, "Cached"
+                        // (`checkmark.circle`) once every song is
+                        // saved. The record is what makes it
+                        // Cached: "Songs saved one by one before
+                        // still leave the button on until the album
+                        // or playlist is kept too" — the per-track
+                        // lookup is the store (`localFileURL(for:)`,
+                        // 1.0.77) plus the queue, so the old "no
+                        // per-track lookup" note is gone with this
+                        // version. Disabled while queued (which
+                        // includes done).
                         Button {
                             downloadAll()
                         } label: {
-                            Label(L.string("collection.download"), systemImage: isDownloading ? "arrow.down.circle.dotted" : "arrow.down.circle")
+                            Label(downloadButton.label, systemImage: downloadButton.systemImage)
                                 .labelStyle(.iconOnly)
                         }
                         .buttonStyle(GlassButtonStyle())
-                        .disabled(isDownloading)
+                        .disabled(downloadButton.disabled)
+                        .accessibilityLabel(downloadButton.label)
                         // Yingxia `MusicCollectionLikeButton`
                         // (`MusicView.swift:660`, iconOnly):
                         // heart / heart.fill in a control button,
@@ -433,19 +456,52 @@ struct MusicCollectionView: View {
         viewModel.player.play(playlist: playlist, at: index, collection: collection)
     }
 
-    /// Enqueue every track, in order (1.0.76): `download(track:)`
-    /// only queues now, so this loop returns at once and the queue
-    /// fetches two at a time. A single failure only marks that
-    /// song failed in the queue; the rest still download. (The
-    /// local flag still guards a double tap while the loop runs.)
+    /// The Download button's label, icon and disabled state —
+    /// Yingxia `MusicDownloadButton`
+    /// (`App/MusicDownloadsView.swift:505-530`, 36053c0):
+    /// `kept` is whether this album/playlist was downloaded
+    /// from its page (a record exists); `queued` is every song
+    /// saved or on its way with none failed; `done` is every
+    /// song saved. Cached and Caching disable the button; Cache
+    /// does not.
+    private var downloadButton: (label: String, systemImage: String, disabled: Bool) {
+        let kept = downloadsStore.collection(id: collection.id) != nil
+        var allSaved = true
+        var allAccounted = true
+        var anyFailed = false
+        for track in tracks {
+            if downloadsStore.localFileURL(for: track) != nil { continue }
+            allSaved = false
+            if let item = player.downloadQueue?.item(id: track.videoId) {
+                if item.status == .failed { anyFailed = true }
+            } else {
+                allAccounted = false
+            }
+        }
+        let queued = kept && !tracks.isEmpty && allAccounted && !anyFailed
+        let done = queued && allSaved
+        if done { return (L.string("downloads.cached"), "checkmark.circle", true) }
+        if queued { return (L.string("downloads.caching"), "arrow.down.circle.dotted", true) }
+        return (L.string("collection.download"), "arrow.down.circle", false)
+    }
+
+    /// Enqueue every track not saved yet, in order, and remember
+    /// the collection (1.0.78): `download(track:)` only queues
+    /// now, so this loop returns at once and the queue fetches
+    /// two at a time. A single failure only marks that song
+    /// failed in the queue; the rest still download. Yingxia
+    /// `MusicDownloadLibrary.download(_:from:)`
+    /// (`Sources/TVCore/MusicDownloads.swift:106-122`): the
+    /// collection is recorded first, then songs already saved
+    /// are skipped — failed and paused ones are tried again by
+    /// `enqueue` itself (`DownloadQueue.enqueue`).
     private func downloadAll() {
-        guard !isDownloading else { return }
-        isDownloading = true
+        downloadsStore.recordCollection(collection, trackIDs: tracks.map(\.videoId))
         Task {
             for track in tracks {
+                guard downloadsStore.localFileURL(for: track) == nil else { continue }
                 await viewModel.player.download(track: track)
             }
-            isDownloading = false
         }
     }
 
