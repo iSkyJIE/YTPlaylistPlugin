@@ -36,6 +36,8 @@ import GnoixPluginKit
 //      "保存" + "使用官方服务".
 //   6. 洛雪音乐自定义源 (LXSourcesSection).
 //   7. 音乐扩展 (ExtSourcesSection).
+//   8. 音乐服务器 (MusicServersSection, 1.0.93).
+//   9. 本地音乐 (MusicLocalFoldersSection, 1.0.93, last).
 //
 // The source-health section is gone (1.0.9): the `healthStore`
 // init parameter is kept only so AlohaModule's call site
@@ -64,17 +66,25 @@ struct SettingsView: View {
     /// before the tab was ever opened — the picker then writes
     /// the setting directly, as before.
     let player: PlayerViewModel?
+    /// The listener's own music (1.0.93): servers and local
+    /// folders, the same optional-store threading as `lxSources`
+    /// / `extSources` above — nil when the module was created
+    /// without it, and the sections are then hidden. The model
+    /// itself is the shared `MusicOwnModel.shared`, created once
+    /// in the module (`AlohaModule.sharedStores`).
+    let ownModel: MusicOwnModel?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @State private var isShowingTTMLMirrorEditor = false
 
-    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil) {
+    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil) {
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
         self.extSources = extSources
         self.healthStore = healthStore
         self.player = player
+        self.ownModel = ownModel
     }
 
     private var languageCode: String {
@@ -136,6 +146,16 @@ struct SettingsView: View {
                 // .ext scripts, asked after the LX sources.
                 if let extSources {
                     ExtSourcesSection(store: extSources)
+                }
+
+                // Music servers, then local music (1.0.93):
+                // Yingxia's settings tail order
+                // (`MusicPlayerViews.swift:716-719`, 65b207d) —
+                // LX sources → extensions → servers → local
+                // folders, the local section last.
+                if let ownModel {
+                    MusicServersSection(own: ownModel)
+                    MusicLocalFoldersSection(own: ownModel)
                 }
             }
             .modifier(ThemeSettingsRows(settings: settingsStore.settings))
