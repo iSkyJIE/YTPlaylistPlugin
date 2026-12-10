@@ -679,7 +679,7 @@ private struct MusicImportRow: View {
     var body: some View {
         HStack(spacing: 10) {
             NavigationLink {
-                MusicImportChoiceView(id: item.id, session: session)
+                MusicImportChoiceView(id: item.id, session: session, accent: accent)
             } label: {
                 content
             }
@@ -688,7 +688,7 @@ private struct MusicImportRow: View {
             if item.match.track != nil {
                 Button { session.setIncluded(!item.included, for: item.id) } label: {
                     Image(systemName: item.included ? "checkmark.square.fill" : "square")
-                        .font(.title3).foregroundStyle(item.included ? accent : .tertiary)
+                        .font(.title3).foregroundStyle(item.included ? accent : .secondary)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -770,6 +770,7 @@ private struct MusicImportRow: View {
 struct MusicImportChoiceView: View {
     let id: Int
     let session: MusicPlaylistImportSession
+    let accent: Color
 
     @Environment(\.dismiss) private var dismiss
 
@@ -861,7 +862,7 @@ struct MusicImportChoiceView: View {
                 }
                 Spacer(minLength: 8)
                 if picked {
-                    Image(systemName: "checkmark").font(.headline).foregroundStyle(.accent)
+                    Image(systemName: "checkmark").font(.headline).foregroundStyle(accent)
                 }
                 if let duration = track.durationSeconds {
                     Text(formatTrackDuration(duration))
