@@ -84,6 +84,19 @@ public struct ResolveAttempt: Sendable, Equatable {
 //     first, LX after): it still decides the candidate list and
 //     which error is reported when all fail, just not who gets
 //     asked.
+//     (1.0.85) The winner is order-gated, not arrival-gated:
+//     a later route's success is held for `priorityGrace` (1 s)
+//     while an earlier route is still unanswered, so a fast bad
+//     answer from a low-priority source cannot beat a good
+//     channel that is a fraction of a second behind it. The
+//     grace only applies to that case — the earliest route
+//     winning first, a single route, and all-earlier-failed all
+//     return at once. Priority is the position in the wave's
+//     candidate list (subscription order, with a Channels-sheet
+//     preferred provider moved first). Jack's "parallel,
+//     fastest wins" still holds within one priority: routes of
+//     the same standing race freely, and every route still
+//     starts at t=0.
 //   - Stream verification: when a `verifier` is set (the Range
 //     prober), a resolved address is sniffed before it is returned;
 //     a positively-bad address counts as `.noResource` and the
@@ -116,6 +129,20 @@ public actor SourceResolver {
     /// The companion lookup's own cap (Yingxia
     /// `MusicResolution.swift:395`: `min(6, deadline - 1.5)`).
     public static let companionLookupTimeout: TimeInterval = 6
+    /// How long a later route's success is held while an
+    /// earlier-priority route is still unanswered (1.0.85):
+    /// 1 s. Subscription channels answer in ~0.05–0.5 s when
+    /// healthy (the 1.0.70/1.0.73 tests pin a 0.05 s fast win),
+    /// so a good earlier channel almost always answers inside
+    /// the grace; the price is at most one grace of added delay,
+    /// and only in the held case — the earliest route winning
+    /// first, a single route, and all-earlier-routes-failed all
+    /// return at once with no added delay. The value is a
+    /// latency bet, not a protocol constant: 1 s is ~2–20x the
+    /// healthy channel latency, so it catches the good channel
+    /// that is a fraction of a second behind a fast bad answer
+    /// without ever approaching the 15 s budget.
+    public static let priorityGrace: TimeInterval = 1.0
     /// This selection's overall budget. Defaults to
     /// `selectionTimeout` (15 s, Yingxia's resolver budget);
     /// injectable so tests can pin the deadline without waiting
@@ -291,9 +318,13 @@ public actor SourceResolver {
         // fastest wins". The old first-4 + serial rest starved
         // the tail: a cold LX route in the first wave held it
         // open past the budget, and the serial rest then had no
-        // time left for lx3…lx16. The wave enforces the shared
-        // deadline itself (see runParallelWave), so a slow route
-        // cannot eat the whole 15 s either.
+        // time left for lx3…lx16. (1.0.85) "Wins" is order-gated
+        // now, not arrival-gated: a later route's success is
+        // held for `priorityGrace` (1 s) while an earlier route
+        // is still unanswered — see `runParallelWave`. The wave
+        // enforces the shared deadline itself (see
+        // runParallelWave), so a slow route cannot eat the whole
+        // 15 s either.
         do {
             return try await runParallelWave(usable, track: track, quality: quality, key: key, deadline: deadline, requiresLossless: requiresLossless)
         } catch let error as SourceError {
@@ -441,9 +472,14 @@ public actor SourceResolver {
     /// reported error is deterministic, the way the serial
     /// resolver's was. A timer task enforces the shared `deadline`
     /// (1.0.68): without it a slow route held the wave open past
-    /// the budget. (The success case is deliberately first-wins:
-    /// subscription order decides the candidate list and the
-    /// reported error, not which parallel answer arrives first.)
+    /// the budget. (1.0.85) The winner is order-gated, not
+    /// arrival-gated: a later route's success is held for
+    /// `priorityGrace` while an earlier route is still
+    /// unanswered, so a fast bad answer from a low-priority
+    /// source cannot beat a good channel that is a fraction of
+    /// a second behind it. Within one priority — or when the
+    /// earliest route answers first — nothing is held: the
+    /// first success returns at once, exactly as before.
     private func runParallelWave(
         _ items: [(route: MusicRoutes.Route, provider: any MusicStreamProvider, songID: String)],
         track: PlaylistTrack?, quality: MusicAudioQuality, key: String, deadline: Date, requiresLossless: Bool = false
@@ -474,23 +510,87 @@ public actor SourceResolver {
                 return (-1, .failure(.timeout))
             }
             var failures: [Int: SourceError] = [:]
-            var pending = items.count
+            var unanswered = Set(items.indices)
+            // (1.0.85) The held success: a later route answered
+            // while an earlier route was still unanswered. It is
+            // used as soon as every earlier route has failed, or
+            // when the grace runs out — whichever comes first.
+            // Only the earliest held success is kept: a later
+            // success never displaces an earlier one.
+            var held: (index: Int, stream: ResolvedSourceStream)?
+            var graceTimerAdded = false
             for try await (index, result) in group {
                 // Index -1 is the deadline timer: the budget ran
-                // out with routes still unanswered.
+                // out with routes still unanswered. A held
+                // success beats the timeout — the grace (1 s) is
+                // far shorter than the budget (15 s), so this
+                // only fires if the grace timer itself was lost.
                 if index == -1 {
+                    if let held {
+                        group.cancelAll()
+                        return held.stream
+                    }
                     if case .failure(let error) = result { throw error }
                     throw SourceError.timeout
                 }
+                // Index -2 is the priority-grace timer (1.0.85):
+                // the grace ran out with earlier routes still
+                // unanswered — use the held success.
+                if index == -2 {
+                    if let held {
+                        group.cancelAll()
+                        return held.stream
+                    }
+                    continue
+                }
+                unanswered.remove(index)
                 switch result {
                 case .success(let stream):
-                    group.cancelAll()
-                    return stream
+                    // No earlier route is still unanswered: this
+                    // success wins at once — the common case
+                    // (the earliest route answered first, or
+                    // every earlier route already failed) pays
+                    // no grace at all.
+                    guard unanswered.contains(where: { $0 < index }) else {
+                        group.cancelAll()
+                        return stream
+                    }
+                    // An earlier route is still unanswered: hold
+                    // this success and give the earlier route a
+                    // short grace to answer instead. A later
+                    // success never displaces an earlier held
+                    // one, and the grace clock starts at the
+                    // first hold — it is not restarted by a
+                    // second success.
+                    switch held {
+                    case .none:
+                        held = (index, stream)
+                    case .some(let current) where index < current.index:
+                        held = (index, stream)
+                    case .some:
+                        break
+                    }
+                    if !graceTimerAdded {
+                        graceTimerAdded = true
+                        group.addTask {
+                            try? await Task.sleep(for: .seconds(Self.priorityGrace))
+                            if Task.isCancelled { return (-2, .failure(.cancelled)) }
+                            return (-2, .failure(.timeout))
+                        }
+                    }
                 case .failure(let error):
                     if error == .cancelled { throw SourceError.cancelled }
                     failures[index] = error
-                    pending -= 1
-                    if pending == 0 {
+                    // Every earlier route has now failed: the
+                    // held success is the best answer left —
+                    // use it at once instead of waiting out the
+                    // grace, so a later route is never starved
+                    // by earlier failures.
+                    if let held, !unanswered.contains(where: { $0 < held.index }) {
+                        group.cancelAll()
+                        return held.stream
+                    }
+                    if unanswered.isEmpty {
                         // Every route answered: no reason to wait
                         // for the deadline timer — report the
                         // last route's error, as before.
@@ -498,6 +598,7 @@ public actor SourceResolver {
                     }
                 }
             }
+            if let held { return held.stream }
             throw failures[failures.keys.max() ?? 0] ?? .noResource
         }
     }
