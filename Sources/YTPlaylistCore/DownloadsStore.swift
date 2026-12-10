@@ -175,20 +175,7 @@ public final class DownloadsStore {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         collections = loadCollections()
         refresh()
-        // (1.0.88) One-time self-check at startup: a cached
-        // single file whose content is playlist text / an error
-        // page / empty is not audio — it was saved by the
-        // pre-1.0.88 URL-string classification (see
-        // `pruneDeadFiles`). Runs once per store lifetime, on
-        // the files already here — including songs cached under
-        // 1.0.87, not only older versions — so they can neither
-        // fake-play nor be exported as audio after the upgrade.
-        prunedDeadFiles = pruneDeadFiles()
     }
-
-    /// Songs the startup self-check removed (1.0.88) — the
-    /// caller can log them. Empty when nothing was dead.
-    public private(set) var prunedDeadFiles: [DownloadedTrack] = []
 
     /// Re-read the directory: index entries whose file is gone are
     /// dropped (and the index rewritten); audio files with no index
@@ -379,79 +366,11 @@ public final class DownloadsStore {
     /// must be completed and the file must exist; a missing file
     /// plays from the network again (`forgetMissing`, :157-162).
     /// Nil when the track was never saved, or its file is gone.
-    ///
-    /// (1.0.88) A saved single file is also probed before it is
-    /// mounted: a file whose content is playlist text / an error
-    /// page / empty is refused here (nil), so the player falls
-    /// through to the network instead of fake-playing a dead
-    /// file. Yingxia's `localSelection` never mounts a dead file
-    /// either — it requires the download's recorded `candidate`
-    /// AND `probe` (`:301`), and a probe is only recorded for
-    /// media that sniffed as audio (`MusicDownloads.swift:247`).
-    /// Only single files are probed: an HLS entry's media IS a
-    /// playlist by design. A file the probe cannot place
-    /// (`.unknown` binary) still mounts — the local branch's
-    /// watchdog / status KVO fails it loudly if it really is
-    /// dead, and the startup self-check never deletes it.
     public func localFileURL(for track: PlaylistTrack) -> URL? {
         guard let saved = tracks.first(where: { $0.id == track.videoId }) else { return nil }
         let url = fileURL(for: saved)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        if saved.media == nil, !Self.isPlayableSavedFile(at: url) { return nil }
         return url
-    }
-
-    /// Whether a saved single file may be mounted for local
-    /// playback (1.0.88): read the first 16 KB and classify the
-    /// content (`MusicProber.classifySavedFileHead`). Known audio
-    /// and unplaceable binary mount; playlist text, error pages
-    /// and empty files do not. A missing or unreadable file does
-    /// not mount either — the caller falls through to the
-    /// network, as for a missing file.
-    public static func isPlayableSavedFile(at url: URL) -> Bool {
-        guard let handle = FileHandle(forReadingAtPath: url.path) else { return false }
-        defer { try? handle.close() }
-        let head = (try? handle.read(upToCount: MusicProber.probeBytes)) ?? Data()
-        switch MusicProber.classifySavedFileHead(head) {
-        case .audio, .unknown: return true
-        case .playlist, .notMedia: return false
-        }
-    }
-
-    /// Delete every cached single file whose content is not
-    /// audio (1.0.88) — the startup self-check, run once from
-    /// `init`. A file saved as playlist text / an error page /
-    /// empty by the pre-1.0.88 URL-string classification is
-    /// removed with its index entry, so it can neither
-    /// fake-play nor be exported as audio after the upgrade;
-    /// the song itself is still in the user's playlists and
-    /// search, and re-downloading it now caches real audio.
-    /// Only positive evidence deletes: `.unknown` binary is
-    /// kept, and HLS entries (`media != nil`) are never probed
-    /// — their media IS a playlist. The lyric sidecar and the
-    /// shared cover are left alone, as `delete(_:)` leaves the
-    /// lyric: a re-download re-fetches the lyric, and a cover
-    /// another song still shows must stay. Returns the removed
-    /// entries, so the caller can log them; empty when nothing
-    /// was dead.
-    @discardableResult
-    public func pruneDeadFiles() -> [DownloadedTrack] {
-        var removed: [DownloadedTrack] = []
-        var index = loadIndex()
-        for track in tracks where track.media == nil {
-            let url = fileURL(for: track)
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
-            guard !Self.isPlayableSavedFile(at: url) else { continue }
-            try? FileManager.default.removeItem(at: url)
-            index.tracks.removeAll { $0.fileName == track.fileName || $0.id == track.id }
-            removed.append(track)
-        }
-        if !removed.isEmpty {
-            try? saveIndex(index)
-            pruneCollections(dropping: Set(removed.map(\.id)))
-            refresh()
-        }
-        return removed
     }
 
     // MARK: - Lyrics and cover saved with the song (1.0.81)
