@@ -236,15 +236,19 @@ final class AlohaViewModel: ObservableObject {
 
     /// The resumable point for the continue-playing card:
     /// Yingxia `resumable = store.music.track == nil ?
-    /// library.resumePoint : nil` (`App/MusicView.swift:355`) —
-    /// the whole saved queue, only while nothing is playing.
-    /// Whether the saved position is a real resume point lives
-    /// on the point itself (`PlaybackResumePoint.isResumable`:
-    /// past 10 s, not within the last 10 s of the track — the
-    /// same rule as `PlaybackHistoryStore.resumePosition`, so a
-    /// finished track has no resume point). The card still hides
-    /// while playing and returns when the mini bar closes
-    /// (1.0.36 behaviour, kept).
+    /// library.resumePoint : nil` (`App/MusicView.swift:433`,
+    /// HEAD 1e1ac37) — the whole saved queue, only while nothing
+    /// is playing. Whether the point is a real resume point lives
+    /// on the point itself (`PlaybackResumePoint.isResumable`,
+    /// `PlaybackHistory.swift:118`): it is just
+    /// `currentTrack != nil` — the saved queue has a current
+    /// track — with no position gate, exactly as Yingxia decides
+    /// it. (1.0.98 G17: the old comment claimed a "past 10 s, not
+    /// within the last 10 s" rule — there is none. The position
+    /// rules live in `PlaybackHistoryStore.resumePosition(for:)`,
+    /// a per-track resume position, not the card's visibility.)
+    /// The card still hides while playing and returns when the
+    /// mini bar closes (1.0.36 behaviour, kept).
     var resumablePoint: PlaybackResumePoint? {
         guard player.currentTrack == nil else { return nil }
         guard let point = resumePoint, point.isResumable else { return nil }
@@ -832,7 +836,17 @@ struct AlohaHomeView: View {
             historyCount: historyCount,
             browseLoaded: true,
             hasOwnServers: !own.servers.isEmpty,
-            showsLocal: own.showsLocal
+            showsLocal: own.showsLocal,
+            // (1.0.98 G5) The empty decision's real browse and
+            // downloads state — Yingxia `MusicView.swift:437`:
+            // the downloads *library* and the browse shelves'
+            // settled state, not the always-rendered sections.
+            // `browseLoaded` stays true: the `.browse` section
+            // always renders, its view owns the loading /
+            // failure UI.
+            hasDownloads: !viewModel.downloadsStore.tracks.isEmpty,
+            browseHasShelves: !viewModel.browseModel.sections.isEmpty,
+            browseLoading: viewModel.browseModel.loading
         )
     }
 
@@ -862,11 +876,17 @@ struct AlohaHomeView: View {
                     // paste sheet); it keeps the section rhythm.
                     importRow
                         .padding(.bottom, 20)
-                    // Recent searches, only while the search box is
-                    // empty — above the shelves, per spec §1.
+                    // Recent searches, only while the search field
+                    // is empty AND in use — above the shelves, per
+                    // spec §1. Yingxia `recentSearches`
+                    // (`App/MusicView.swift:63-72`, HEAD 1e1ac37):
+                    // shown while the field is empty and in use, so
+                    // the chips hide again once the field is left.
+                    // `WhileSearching` reads `isSearching` in a view
+                    // inside the page, as Yingxia does (`:10-25`).
                     if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                        !viewModel.recentSearches.queries.isEmpty {
-                        recentSearchChips
+                        WhileSearching { recentSearchChips }
                     }
                     ForEach(homeSections, id: \.self) { section in
                         if section == .history {
@@ -1051,12 +1071,17 @@ struct AlohaHomeView: View {
     /// `MusicHome`, App/MusicView.swift:373-383): 20 after the
     /// continue card, the liked links, my playlists and
     /// downloads; 28 after the browse shelves; none after
-    /// recent plays or the empty state.
+    /// recent plays or the empty state — and none after the own
+    /// section either (1.0.98 G15): each own row already carries
+    /// its own 20pt bottom padding (Yingxia `MusicOwnLinks`,
+    /// App/MusicOwnViews.swift:148-176), and `MusicHome` adds
+    /// nothing after it, so the gap after the last own row is
+    /// 20pt total, not 20 + 20.
     private func sectionBottomPadding(_ section: HomeSection) -> CGFloat {
         switch section {
         case .browse: return 28
         case .history, .empty: return 0
-        case .own: return 20
+        case .own: return 0
         default: return 20
         }
     }
@@ -1118,7 +1143,7 @@ struct AlohaHomeView: View {
         .buttonStyle(.plain)
     }
 
-    /// Recent searches (Yingxia `RecentSearches`,
+/// Recent searches (Yingxia `RecentSearches`,
     /// App/GlassKit.swift:1199-1227): a bold title row with a
     /// Clear button above the chips; the chips are the newest
     /// eight (`history.prefix(8)`), in a `ChipRow` — room for
@@ -1152,6 +1177,18 @@ struct AlohaHomeView: View {
                                 Text(query)
                             }
                             .buttonStyle(GlassChipStyle(selected: false))
+                            .contextMenu {
+                                // Yingxia `RecentSearches.chip`
+                                // (`App/GlassKit.swift:1228-1237`, HEAD
+                                // 1e1ac37): a long press offers to
+                                // forget just that one — Delete,
+                                // destructive, trash icon.
+                                Button(role: .destructive) {
+                                    viewModel.recentSearches.remove(query)
+                                } label: {
+                                    Label(L.string("home.delete"), systemImage: "trash")
+                                }
+                            }
                         }
                     }
                 }
@@ -1621,18 +1658,27 @@ struct AlohaHomeView: View {
                 }
             }
         } else if let track = entry.track {
-            // Yingxia `MusicTrackRow` (`MusicView.swift:580-630`): the row IS a Button whose
-            // action plays the track (`store.music.play(track)`, `:502`) — not a tap gesture
-            // on a plain row. (1.0.56: the gesture form was the one deviation from Yingxia on
-            // this tap path; Jack 2026-12-09 02:23 HST still saw a blank page on a song tap.)
-            Button {
-                viewModel.playHistoryEntry(entry)
-            } label: {
-                historyRow(track)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .contextMenu {
+            // Yingxia `MusicTrackRow` (`App/MusicView.swift:580-584, 587-650`, HEAD 1e1ac37): the
+            // home history rows are the shared row — cover, title, subtitle, version-tag `Pill`s,
+            // activity mark, download slot, duration — with the tappable 17pt `MusicRowHeart`
+            // beside it (`:582`, outline when unliked), NOT inside the row's button: a heart tap
+            // likes without playing. The shared row bundles row + heart, so history passes
+            // `showsFavoriteMark: false` (Yingxia's own option, `:560-562`) and puts the same
+            // `MusicRowHeart` beside the button, exactly as Yingxia structures it. The button
+            // form stays (1.0.56: the gesture form was the one deviation from Yingxia on this tap
+            // path; Jack 2026-12-09 02:23 HST still saw a blank page on a song tap) — the row IS
+            // a Button whose action plays the track (`store.music.play(track)`, `:501`).
+            HStack(spacing: 4) {
+                Button {
+                    viewModel.playHistoryEntry(entry)
+                } label: {
+                    MusicTrackRow(track: track, viewModel: viewModel,
+                                  downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
+                                  showsFavoriteMark: false)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
                     TrackRowMenu(
                         viewModel: viewModel,
                         track: track,
@@ -1642,6 +1688,8 @@ struct AlohaHomeView: View {
                         }
                     )
                 }
+                MusicRowHeart(track: track, viewModel: viewModel)
+            }
         }
     }
 
@@ -1680,66 +1728,6 @@ struct AlohaHomeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    /// Yingxia `MusicTrackRow` (`MusicView.swift:473`): HStack gap 14, 48pt art, VStack spacing 3, title
-    /// `.headline` (theme accent when current), subtitle artist + album `.subheadline` secondary, download
-    /// slot, activity mark, heart.fill 13pt semibold rose when liked, duration `.subheadline` monospaced with a hidden
-    /// "00:00" for a steady column, row `.padding(.vertical, 6)`.
-    private func historyRow(_ track: PlaylistTrack) -> some View {
-        let isCurrent = viewModel.player.currentTrack?.videoId == track.videoId
-        return HStack(spacing: 14) {
-            if let cover = track.coverURL {
-                AsyncImage(url: cover) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Color.secondary.opacity(0.2)
-                }
-                .frame(width: 48, height: 48)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-            } else {
-                Image(systemName: "music.note")
-                    .frame(width: 48, height: 48)
-                    .background(Color.secondary.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(track.title)
-                    .font(.headline)
-                    .foregroundStyle(isCurrent ? viewModel.settingsStore.settings.themeAccent : .primary)
-                    .lineLimit(1)
-                Text([track.displayArtist, track.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            RowDownloadMark(
-                downloaded: downloadsStore.tracks.contains { $0.id == track.videoId },
-                accent: viewModel.settingsStore.settings.themeAccent
-            )
-            if isCurrent {
-                RowActivityMark(
-                    player: viewModel.player,
-                    accent: viewModel.settingsStore.settings.themeAccent
-                )
-            }
-            if viewModel.isLikedSync(track: track) {
-                Image(systemName: "heart.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Self.favoritesRose)
-                    .accessibilityHidden(true)
-            }
-            if let duration = track.durationSeconds {
-                ZStack(alignment: .trailing) {
-                    Text("00:00").hidden()
-                    Text(formatTrackDuration(duration))
-                }
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 6)
     }
 
     /// The home empty state: Yingxia `EmptyPage` (App/MusicView.swift:430-434
@@ -1795,6 +1783,21 @@ struct AlohaHomeView: View {
         case .migu: return L.platformName(.migu)
         case .ext: return L.platformName(.ext)
         }
+    }
+}
+
+/// Shows `content` only while the search field is in use — Yingxia `WhileSearching`
+/// (`App/MusicView.swift:10-25`, HEAD 1e1ac37): the state is read here, in a view inside the
+/// page, because a view that applies `.searchable` itself never sees `isSearching` turn on.
+/// The home's `.searchable` sits on the page's `Group`; this wrapper sits inside the page, so
+/// it sees the field's focus. (1.0.98 G1: the chips used to show whenever the query was empty,
+/// even with the field untouched.)
+private struct WhileSearching<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.isSearching) private var isSearching
+
+    var body: some View {
+        if isSearching { content }
     }
 }
 
@@ -2340,87 +2343,40 @@ struct HistoryAllView: View {
                         }
                     }
                 } else if let track = entry.track {
-                // Yingxia `MusicTrackRow` (`MusicView.swift:473`), same as the home history rows:
-                // HStack gap 14, VStack spacing 3, title `.headline` (theme accent when current), subtitle
-                // artist + album `.subheadline` secondary, download slot, activity mark, heart 13pt when liked,
-                // duration `.subheadline` monospaced with a hidden "00:00" for a steady column, row
-                // `.padding(.vertical, 6)`.
-                let isCurrent = viewModel.player.currentTrack?.videoId == track.videoId
-                // Yingxia `MusicTrackRow` (`MusicView.swift:580-630`): the row IS a Button whose
-                // action plays the track (`store.music.play(track)`, `:1524`) — not a tap gesture
-                // on a plain row (see the home list's note above).
-                Button {
-                    viewModel.playHistoryEntry(entry)
-                } label: {
-                    HStack(spacing: 14) {
-                    if let cover = track.coverURL {
-                        AsyncImage(url: cover) { image in
-                            image.resizable().scaledToFill()
-                        } placeholder: {
-                            Color.secondary.opacity(0.2)
-                        }
-                        .frame(width: 48, height: 48)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                    } else {
-                        Image(systemName: "music.note")
-                            .frame(width: 48, height: 48)
-                            .background(Color.secondary.opacity(0.2))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                // (1.0.98 G13, same as the home history rows above)
+                // Yingxia `MusicTrackRow` (`App/MusicView.swift:580-584,
+                // 587-650`, HEAD 1e1ac37): the See All rows are the
+                // shared row — cover, title, subtitle, version-tag
+                // `Pill`s, activity mark, download slot, duration —
+                // with the tappable 17pt `MusicRowHeart` beside it
+                // (`:582`, outline when unliked), NOT inside the
+                // row's button: a heart tap likes without playing.
+                // The button form stays (1.0.56) — the row IS a
+                // Button whose action plays the track.
+                HStack(spacing: 4) {
+                    Button {
+                        viewModel.playHistoryEntry(entry)
+                    } label: {
+                        MusicTrackRow(track: track, viewModel: viewModel,
+                                      downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
+                                      showsFavoriteMark: false)
+                            .contentShape(Rectangle())
                     }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(track.title)
-                            .font(.headline)
-                            .foregroundStyle(isCurrent ? viewModel.settingsStore.settings.themeAccent : .primary)
-                            .lineLimit(1)
-                        Text([track.displayArtist, track.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    RowDownloadMark(
-                        downloaded: downloadsStore.tracks.contains { $0.id == track.videoId },
-                        accent: viewModel.settingsStore.settings.themeAccent
-                    )
-                    if isCurrent {
-                        RowActivityMark(
-                            player: viewModel.player,
-                            accent: viewModel.settingsStore.settings.themeAccent
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        TrackRowMenu(
+                            viewModel: viewModel,
+                            track: track,
+                            play: { viewModel.playHistoryEntry(entry) },
+                            removeFromHistory: {
+                                Task {
+                                    await viewModel.deleteHistoryEntry(entry)
+                                    entries = await viewModel.loadAllHistory()
+                                }
+                            }
                         )
                     }
-                    if viewModel.isLikedSync(track: track) {
-                        Image(systemName: "heart.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            // Yingxia `Brand.rose` (App/GlassKit.swift:613), fixed across themes — the same
-                            // value as the home view's `favoritesRose`.
-                            .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42))
-                            .accessibilityHidden(true)
-                    }
-                    if let duration = track.durationSeconds {
-                        ZStack(alignment: .trailing) {
-                            Text("00:00").hidden()
-                            Text(formatTrackDuration(duration))
-                        }
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    }
-                }
-                    .padding(.vertical, 6)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    TrackRowMenu(
-                        viewModel: viewModel,
-                        track: track,
-                        play: { viewModel.playHistoryEntry(entry) },
-                        removeFromHistory: {
-                            Task {
-                                await viewModel.deleteHistoryEntry(entry)
-                                entries = await viewModel.loadAllHistory()
-                            }
-                        }
-                    )
+                    MusicRowHeart(track: track, viewModel: viewModel)
                 }
                 }
             }
@@ -2558,7 +2514,7 @@ private struct TrackRowMenu: View {
         Button {
             viewModel.player.enqueue(track: track)
         } label: {
-            Label(L.string("search.enqueue"), systemImage: "text.append")
+            Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
         }
         Button {
             viewModel.addToPlaylistTrack = track
@@ -2582,7 +2538,7 @@ private struct TrackRowMenu: View {
         Button {
             playMusicVideo()
         } label: {
-            Label(L.string("search.playMV"), systemImage: "play.rectangle")
+            Label(L.string("search.playMV"), systemImage: "music.note.tv")
         }
         Divider()
         Button {
