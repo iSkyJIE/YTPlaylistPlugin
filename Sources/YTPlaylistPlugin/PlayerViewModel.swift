@@ -1242,6 +1242,31 @@ public final class PlayerViewModel {
         }
     }
 
+    /// Mount an item on the player with start detection (1.0.88)
+    /// — Yingxia `MusicPlaybackSession.setItem`
+    /// (`App/MusicPlaybackSession.swift:863-923`, baseline
+    /// 36053c0): status KVO (`:884-896`), FailedToPlayToEndTime
+    /// (`:897-900`, the 1.0.85 observer) and the 10 s start
+    /// watchdog (`:911-916`) apply to ALL items — Yingxia's
+    /// `start` calls `setItem` for a downloaded song too
+    /// (`loadCurrent`, `:785-790`, → `start`, `:822`). Aloha
+    /// 1.0.86 only armed the two network branches; the local
+    /// branch mounted bare, so a dead cached file sat faking
+    /// "playing" forever. All three success tails mount through
+    /// here now, so the local branch cannot silently skip
+    /// detection again. Order is the network branches' old
+    /// order, unchanged: observe, replace, reset the clock,
+    /// play, arm the watch, then mark playing.
+    private func mountItem(_ item: AVPlayerItem, run: Int) {
+        observeItemStatus(item, run: run)
+        player.replaceCurrentItem(with: item)
+        currentTime = 0
+        duration = trustedDuration ?? 0
+        player.play()
+        armStartWatch(run: run)
+        isPlaying = true
+    }
+
     /// The start watchdog fired (1.0.86): the item never sounded
     /// within 10 s. Same dead-item path as a failed status.
     private func handleStartStall(run: Int) async {
@@ -1395,6 +1420,19 @@ public final class PlayerViewModel {
                 let fresh = try await downloadSource(for: track)
                 downloadQueue?.setSource(fresh.ref, for: track.videoId)
                 source = fresh
+            } else if let stored = source, case .file(let url, let headers) = stored {
+                // (1.0.88) A stored address from before the sniff
+                // existed (a pending download carried over the
+                // upgrade) was classified by the URL string only
+                // — re-sniff it once before trusting it as a file.
+                // A fresh resolve above is already sniffed, so
+                // this only runs for stored addresses. An HLS
+                // answer switches the run to `downloadHLS` (which
+                // clears the stale `.part` first); a not-media
+                // answer fails the row instead of saving a dead
+                // file.
+                source = try await sniffDownloadSource(url: url, headers: headers)
+                downloadQueue?.setSource(source!.ref, for: track.videoId)
             }
             do {
                 switch source! {
@@ -1757,11 +1795,49 @@ public final class PlayerViewModel {
             throw PlaylistError.noAudioFormat
         case .qq, .netease, .kuwo, .migu, .ext:
             let stream = try await resolveSourcedTrack(track)
-            if stream.url.pathExtension.lowercased() == "m3u8"
-                || stream.url.absoluteString.contains(".m3u8") {
-                return .hls(url: stream.url, headers: stream.headers)
-            }
-            return .file(url: stream.url, headers: stream.headers)
+            return try await sniffDownloadSource(url: stream.url, headers: stream.headers)
+        }
+    }
+
+    /// What a resolved non-YouTube address IS, from its content
+    /// (1.0.88) — Yingxia `Transfer.prepare`
+    /// (`Sources/TVCore/DownloadTransfer.swift:150-177`, baseline
+    /// 36053c0): fetch the first 64 KB (`range: 0...65_535,
+    /// limit: 65_536`, `:160`); `#EXTM3U` → HLS (`:163`);
+    /// MIME `text/html` or `application/json` → `.notMedia`
+    /// (`:173`). The decision is the Core pure function
+    /// `MusicProber.classifyDownloadHead` — the URL string is
+    /// not consulted at all (the old code classified by
+    /// `.m3u8` in the URL, so a signed QQ/NetEase/LX address
+    /// whose content is a playlist was saved as a `.m4a` file
+    /// of playlist text). The head fetch reads at most 64 KB
+    /// and stops (`URLSession.bytes`, as `downloadFile` does):
+    /// a 200 answer without range support is read only to the
+    /// cap, never to the end of the file. A refused link
+    /// (401/403/404/410) throws `PlaylistError.httpStatus`, so
+    /// `downloadTransfer` renews it like any expired link;
+    /// any other non-2xx throws the same way. A not-media
+    /// answer throws `DownloadFailure.hlsNotMedia` — the row
+    /// shows "this link didn't return a video" and the run
+    /// does NOT renew, exactly Yingxia's `prepare`: only
+    /// `expired` renews (`DownloadTransfer.swift:132-138`).
+    private func sniffDownloadSource(url: URL, headers: [String: String]) async throws -> DownloadSource {
+        var request = URLRequest(url: url)
+        for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
+        request.setValue("bytes=0-65535", forHTTPHeaderField: "Range")
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else { throw PlaylistError.httpStatus(0) }
+        guard (200..<300).contains(http.statusCode) else { throw PlaylistError.httpStatus(http.statusCode) }
+        var head = Data()
+        head.reserveCapacity(65536)
+        for try await byte in bytes {
+            head.append(byte)
+            if head.count >= 65536 { break }
+        }
+        switch MusicProber.classifyDownloadHead(head, mimeType: http.mimeType) {
+        case .file: return .file(url: url, headers: headers)
+        case .hls: return .hls(url: url, headers: headers)
+        case .notMedia: throw DownloadFailure.hlsNotMedia
         }
     }
 
@@ -1837,12 +1913,18 @@ public final class PlayerViewModel {
         audioItemBeforeVideo = nil
         Task { await lyricsStore?.load(for: track) }
         Task { await refreshLikedState() }
+        // (1.0.88) Mount with start detection (see `mountItem`),
+        // like the network branches: a dead cached file must fail
+        // loudly instead of faking "playing". This path never
+        // stages a run (`playCurrent` does that), so the current
+        // generation is the run — the guards pass until a newer
+        // load bumps it. Drop the outgoing item's watch / KVO
+        // first: a stale watchdog armed on the old item's clock
+        // would otherwise fire on this item.
+        cancelStartWatch()
+        itemStatusObservation = nil
         let item = AVPlayerItem(url: url)
-        player.replaceCurrentItem(with: item)
-        currentTime = 0
-        duration = trustedDuration ?? 0
-        player.play()
-        isPlaying = true
+        mountItem(item, run: playGeneration)
         resumeIfNeeded(for: track)
         // (1.0.77) A local start records Recently Played too —
         // the `playCurrent` success tail, same call order.
@@ -1920,7 +2002,13 @@ public final class PlayerViewModel {
     /// Playing, artwork. No channel lookup, no prefetch of the next
     /// track's stream — the next song takes this same branch when
     /// it is saved too (`prefetchNext` skips saved tracks).
-    private func startLocalFile(url: URL, track: PlaylistTrack, resumePosition: Double? = nil) {
+    /// (1.0.88) Mounts through `mountItem`, like the network
+    /// branches: a local item gets the same status KVO and start
+    /// watchdog, so a dead cached file fails loudly (and its
+    /// one-time re-resolve falls through to the network, because
+    /// the probe in `localFileURL` refuses the dead file on the
+    /// retry) instead of faking "playing" forever.
+    private func startLocalFile(url: URL, track: PlaylistTrack, resumePosition: Double? = nil, run: Int) {
         detachedTrack = nil
         clearPrefetch()
         consecutiveFailures = 0
@@ -1928,11 +2016,7 @@ public final class PlayerViewModel {
         resolvedChannelLabel = nil
         trustedDuration = track.durationSeconds
         let item = AVPlayerItem(url: url)
-        player.replaceCurrentItem(with: item)
-        currentTime = 0
-        duration = trustedDuration ?? 0
-        player.play()
-        isPlaying = true
+        mountItem(item, run: run)
         resumeIfNeeded(for: track, at: resumePosition)
         recordStartedPlaying()
         updateNowPlaying()
@@ -2102,12 +2186,12 @@ public final class PlayerViewModel {
         defer { if playGeneration == run { isResolving = false } }
         // (1.0.77) A downloaded song plays from its file, with no
         // channel to find — Yingxia `loadCurrent`
-        // (`App/MusicPlaybackSession.swift:784-790`):
+        // (`App/MusicPlaybackSession.swift:785-790`):
         // `MusicDownloadLibrary.shared.localSelection(for: track)`,
         // checked before any channel lookup. The queue stays the
         // whole table, so the next song takes the same branch.
         if let url = localFileURL(for: track) {
-            startLocalFile(url: url, track: track, resumePosition: resumePosition)
+            startLocalFile(url: url, track: track, resumePosition: resumePosition, run: run)
             return
         }
         do {
@@ -2135,17 +2219,10 @@ public final class PlayerViewModel {
                 resolvedChannelLabel = nil
                 trustedDuration = media.trueDurationSeconds ?? track.durationSeconds
                 let item = AVPlayerItem(url: media.audio.url)
-                // (1.0.86) Watch this item's status and arm the
-                // start watchdog (see observeItemStatus /
-                // armStartWatch): a resolved-but-dead address must
+                // (1.0.86/1.0.88) Mount with start detection (see
+                // `mountItem`): a resolved-but-dead address must
                 // fail loudly instead of faking "playing".
-                observeItemStatus(item, run: run)
-                player.replaceCurrentItem(with: item)
-                currentTime = 0
-                duration = trustedDuration ?? 0
-                player.play()
-                armStartWatch(run: run)
-                isPlaying = true
+                mountItem(item, run: run)
                 resumeIfNeeded(for: track, at: resumePosition)
                 recordStartedPlaying()
                 updateNowPlaying()
@@ -2177,17 +2254,10 @@ public final class PlayerViewModel {
                     asset = AVURLAsset(url: stream.url)
                 }
                 let item = AVPlayerItem(asset: asset)
-                // (1.0.86) Watch this item's status and arm the
-                // start watchdog (see observeItemStatus /
-                // armStartWatch): a resolved-but-dead address must
+                // (1.0.86/1.0.88) Mount with start detection (see
+                // `mountItem`): a resolved-but-dead address must
                 // fail loudly instead of faking "playing".
-                observeItemStatus(item, run: run)
-                player.replaceCurrentItem(with: item)
-                currentTime = 0
-                duration = trustedDuration ?? 0
-                player.play()
-                armStartWatch(run: run)
-                isPlaying = true
+                mountItem(item, run: run)
                 resumeIfNeeded(for: track, at: resumePosition)
                 recordStartedPlaying()
                 updateNowPlaying()
