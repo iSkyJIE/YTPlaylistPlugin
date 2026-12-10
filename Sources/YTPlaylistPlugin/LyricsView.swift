@@ -59,10 +59,12 @@ final class LyricsStore: ObservableObject {
     var settingsStore: PluginSettingsStore?
 
     /// The lyric saved with a cached song, if it has one — set by
-    /// PlayerViewModel from the downloads store (1.0.81). The
-    /// loader below still runs, so a mirrored lyric or a fresh
-    /// online TTML lyric wins over the saved one; offline the
-    /// loader returns nil and the saved lyric stays.
+    /// PlayerViewModel from the downloads store (1.0.81). (1.0.100)
+    /// It stands instead of the catalog lookup: `load` asks only
+    /// the mirror and the online TTML source over it, so a
+    /// mirrored lyric or a fresh online TTML lyric still wins
+    /// over the saved one; offline both return nil and the saved
+    /// lyric stays.
     var savedLyrics: ((PlaylistTrack) -> Lyrics?)?
 
     private let mirror: LyricsMirrorStore
@@ -118,15 +120,28 @@ final class LyricsStore: ObservableObject {
         // Yingxia `loadLyrics`
         // (`App/MusicPlaybackSession.swift:1126-1148`): the saved
         // lyric is the baseline in the race with online TTML,
-        // which wins when it arrives. The loader still runs below
-        // (a mirrored lyric wins over the saved one, and a fresh
-        // online lyric replaces it); offline it returns nil and
-        // the saved lyric stays on screen.
+        // which wins when it arrives. (1.0.100) The baseline now
+        // stands instead of the catalog lookup: Yingxia's
+        // non-online branch returns the saved lyric, else the own
+        // lyric, else the catalog lookup (`:1142`) — so when a
+        // saved/own lyric exists the loader's catalog-ID fetch
+        // and keyword search do not run at all. Only a lyric the
+        // listener picked (mirror, #3995) or a fresh online TTML
+        // lyric may replace it, so those two are asked directly;
+        // offline both return nil and the saved lyric stays on
+        // screen.
         if let saved = savedLyrics?(track) {
             lyrics = saved
-        } else {
-            isLoading = true
+            let loader = loader()
+            if let mirrored = loader.mirror.lyrics(for: track) {
+                lyrics = mirrored
+            } else if let ttml = loader.ttml, let online = await ttml.lyrics(for: track) {
+                lyrics = online
+            }
+            isLoading = false
+            return
         }
+        isLoading = true
         if let loaded = await loader().load(track: track), loaded != lyrics {
             lyrics = loaded
         }

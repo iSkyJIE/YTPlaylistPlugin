@@ -116,6 +116,7 @@ PLUGIN_FILES = [
     "MusicPlaylistImportView.swift",
     "MusicServerViews.swift",
     "MusicLocalViews.swift",
+    "MusicOwnQA.swift",
     "MusicOwnViews.swift",
     "MusicOwnSettings.swift",
     "MusicSongPicker.swift",

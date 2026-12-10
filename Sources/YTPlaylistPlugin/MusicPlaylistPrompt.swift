@@ -62,8 +62,7 @@ private struct MusicPlaylistPromptHost: ViewModifier {
 
     func body(content: Content) -> some View {
         let prompt = viewModel.playlistPrompt
-        let renaming: Bool
-        if case .rename = prompt?.kind { renaming = true } else { renaming = false }
+        let renaming = if case .rename = prompt?.kind { true } else { false }
         content
             .alert(
                 L.string(renaming ? "home.renameTitle" : "playlist.newPlaylistTitle"),

@@ -224,6 +224,20 @@ public final class DownloadsStore {
         "m4a", "mp3", "flac", "wav", "aac", "ogg", "opus", "aiff",
     ]
 
+    /// Container extensions a sniffed download can be saved under
+    /// — Yingxia's known list in `fileExtension(url:mime:head:)`
+    /// (`Sources/TVCore/DownloadTransfer.swift:481-482`), the
+    /// video-inclusive list kept whole so a video extension is
+    /// never renamed by accident. Together with
+    /// `audioExtensions` this is every extension a stored file
+    /// can carry (1.0.100): the stored name keeps them, and the
+    /// export keeps the stored name.
+    public static let containerExtensions: Set<String> = [
+        "mp4", "m4v", "mov", "mkv", "webm", "flv", "avi", "ts",
+        "iso", "f4v", "wmv", "asf", "rm", "rmvb", "mpg", "mpeg",
+        "vob", "divx", "xvid",
+    ]
+
     private static let indexFileName = "downloads.json"
     /// The collections file (`downloads-collections.json` in the
     /// same directory) — Yingxia `music-collections.json`
@@ -456,10 +470,13 @@ public final class DownloadsStore {
     /// the 1.0.90 redo: 1.0.89 probed the saved file's head at
     /// playback time, an adaptation; the recorded probe is the
     /// only check now. Entries saved before 1.0.90 record no
-    /// candidate+probe, so they play from the network until they
-    /// are downloaded again — the strict Yingxia behaviour, no
-    /// backfill is invented for them. A dead file stays listed
-    /// until the user deletes it or re-downloads over it.
+    /// candidate+probe, so they play from the network — the
+    /// strict Yingxia behaviour, no backfill is invented for
+    /// them. They are listed as Cached and `download(track:)`
+    /// will not re-download them (1.0.100 G8); the way to a
+    /// playable local copy is to delete the entry and download
+    /// it again. A dead file stays listed until the user
+    /// deletes it.
     public func localFileURL(for track: PlaylistTrack) -> URL? {
         guard let saved = tracks.first(where: { $0.id == track.videoId }),
               saved.candidate != nil,
@@ -632,6 +649,18 @@ public final class DownloadsStore {
     /// every non-filename character replaced by `_`, plus the URL's
     /// extension (or `.m4a`). Pure, covered by tests.
     ///
+    /// (1.0.100) A caller-supplied `fileExtension` is the
+    /// content-sniffed extension — Yingxia `Transfer.fileExtension`
+    /// (`DownloadTransfer.swift:468-496`) — and is kept verbatim,
+    /// container extensions included (`mp4`/`mov`/`mkv`/`webm`/
+    /// `ts`, default `mp4`): the old audio-only check renamed
+    /// every sniffed container to `.m4a`, so a saved MP4 was
+    /// stored as `.m4a` (same bytes, wrong suffix). The
+    /// no-extension branch below is unchanged: without a sniffed
+    /// extension a URL extension outside the audio set still
+    /// falls back to `.m4a` (pinned by
+    /// `testFileNameRejectsTmpExtension`).
+    ///
     /// (1.0.71) The extension is `fileExtension` when the caller
     /// knows it (1.0.90: the content-sniffed extension from
     /// `fileExtension(url:mime:head:)`); otherwise it is the
@@ -650,7 +679,7 @@ public final class DownloadsStore {
         let stemmed = base.trimmingCharacters(in: CharacterSet(charactersIn: "._"))
         let stem = stemmed.isEmpty ? "track" : stemmed
         let ext: String
-        if let fileExtension, Self.audioExtensions.contains(fileExtension.lowercased()) {
+        if let fileExtension, !fileExtension.isEmpty {
             ext = fileExtension.lowercased()
         } else {
             let raw = sourceURL.pathExtension.lowercased()
@@ -750,10 +779,13 @@ public final class DownloadsStore {
 
     /// A cached song's export file name, Yingxia `CachedExport.songs`
     /// (`CachedExport.swift:34-40`): the song title made file-safe,
-    /// plus the saved file's own audio extension — `.m4a` when the
+    /// plus the saved file's own extension — `.m4a` when the
     /// stored name has none (an old `.tmp` cache, whose content type
     /// was never recorded, exports as `.m4a`, the same fallback
-    /// Yingxia uses when a file has no extension). An HLS song is a
+    /// Yingxia uses when a file has no extension). (1.0.100) The
+    /// stored extension is kept when it is a media extension
+    /// (audio or container): a stored `.mp4` used to export as
+    /// `.m4a` here because only `audioExtensions` passed. An HLS song is a
     /// playlist beside its segments, so it exports as one ZIP —
     /// Yingxia `CachedExport.videos` (`:43-51`): a playlist source
     /// is the folder, suffix `"zip"`, `archive: true`.
@@ -762,7 +794,7 @@ public final class DownloadsStore {
         let base = name.isEmpty ? untitled : name
         if track.media != nil { return base + ".zip" }
         let stored = URL(fileURLWithPath: track.fileName).pathExtension.lowercased()
-        let suffix = Self.audioExtensions.contains(stored) ? stored : "m4a"
+        let suffix = (Self.audioExtensions.contains(stored) || Self.containerExtensions.contains(stored)) ? stored : "m4a"
         return base + "." + suffix
     }
 

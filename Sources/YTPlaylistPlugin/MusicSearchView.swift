@@ -2216,6 +2216,37 @@ struct AddToPlaylistSheet: View {
 /// drawer stays: the bug is iOS 26+ Liquid Glass only. Only the liked-songs page uses this now:
 /// the search view is embedded in the home page, so it shares the home's field instead of pushing
 /// with its own.
+/// Calls `action` when someone starts scrolling by hand. Before iOS 18 there is no scroll phase,
+/// so a drag on the scroll view stands in. (Yingxia `GlassKit.swift:308-320`, HEAD 1e1ac37.)
+extension View {
+    @ViewBuilder func onScrollByHand(_ action: @escaping () -> Void) -> some View {
+        if #available(iOS 18, *) {
+            onScrollPhaseChange { _, phase in if phase == .interacting { action() } }
+        } else {
+            simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in action() })
+        }
+    }
+}
+
+/// The system search field, whose search mode ends when the page is scrolled or the keyboard hides with the field
+/// empty. Left alone, tapping the field and then scrolling kept the page in search mode until Cancel: no title, no
+/// back button, no swipe back, and a page that dropped frames while scrolling (#699). Applied to the page's scroll
+/// view. (Yingxia `IdleEndingSearch`, `App/GlassKit.swift:32-45`, HEAD 1e1ac37.)
+private struct IdleEndingSearch: ViewModifier {
+    @Binding var text: String
+    let prompt: String
+    @State private var presented = false
+    func body(content: Content) -> some View {
+        content
+            .searchable(text: $text, isPresented: $presented, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(prompt))
+            .onScrollByHand { endIfIdle() }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in endIfIdle() }
+    }
+    private func endIfIdle() {
+        if presented && text.isEmpty { presented = false }
+    }
+}
+
 struct PushedSearchField: ViewModifier {
     @Binding var query: String
     var prompt: String
@@ -2226,8 +2257,11 @@ struct PushedSearchField: ViewModifier {
                 .scrollDismissesKeyboard(.interactively)
                 .safeAreaInset(edge: .top) { PinnedSearchBar(text: $query, prompt: prompt) }
         } else {
+            // Below iOS 26 the search ends when idle, as Yingxia's `catalogSearchable(endsWhenIdle: true)` does
+            // (`App/GlassKit.swift:11-25`, HEAD 1e1ac37 — the own pages' `musicOwnSearch` and the liked page's
+            // `musicLikedSearch` both take it there, `App/MusicView.swift:1430-1437`).
             content
-                .searchable(text: $query, prompt: Text(prompt))
+                .modifier(IdleEndingSearch(text: $query, prompt: prompt))
         }
     }
 }

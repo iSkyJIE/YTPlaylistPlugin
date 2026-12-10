@@ -28,6 +28,17 @@ import UIKit
 // the whole saved table from that row, through
 // `player.playLocalTracks` — the queue, not a single file.
 
+/// "1 song" / "%lld songs" — Yingxia `MusicCount.songs`
+/// (`Sources/TVCore/Localization.swift:55-58`): English needs the
+/// singular ("1 song", not "1 songs"); the other languages say
+/// both alike, so the singular key carries the same text there.
+/// Used by every counts line in this file (header, collection
+/// tile, collection page).
+private func downloadsSongsCount(_ count: Int) -> String {
+    count == 1 ? L.string("home.tracksCount.singular")
+        : String(format: L.string("home.tracksCount"), count)
+}
+
 /// Space used by downloads against the rest of the device, as one
 /// bar — Yingxia `StorageCard`, on the episode page's
 /// `DownloadStorageSection` (`App/DownloadsView.swift:226-239`,
@@ -153,7 +164,7 @@ struct MusicDownloadsView: View {
     /// `MusicDownloadsView.swift:139-141`): "%lld songs · size".
     /// Same formatter as the home downloads row.
     private var downloadsSubtitle: String {
-        var parts = [String(format: L.string("home.tracksCount"), downloadsStore.tracks.count)]
+        var parts = [downloadsSongsCount(downloadsStore.tracks.count)]
         let totalSize = downloadsStore.tracks.reduce(Int64(0)) { $0 + $1.size }
         if totalSize > 0 { parts.append(Self.sizeFormatter.string(fromByteCount: totalSize)) }
         return parts.joined(separator: " · ")
@@ -736,7 +747,7 @@ private struct MusicDownloadedTile: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                Text(String(format: L.string("home.tracksCount"), savedCount))
+                Text(downloadsSongsCount(savedCount))
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -938,7 +949,7 @@ private struct MusicDownloadedCollectionView: View {
                     Text(collection.title)
                         .font(.title2.weight(.bold))
                         .lineLimit(2)
-                    Text([collection.subtitle, String(format: L.string("home.tracksCount"), tracks.count)].compactMap { $0 }.joined(separator: " · "))
+                    Text([collection.subtitle, downloadsSongsCount(tracks.count)].compactMap { $0 }.joined(separator: " · "))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)

@@ -334,6 +334,31 @@ public struct URLSessionMusicTransport: MusicTransport {
     }
 }
 
+// MARK: - Request construction (Yingxia `MusicHTTP`, `MusicNetwork.swift:63-86`, HEAD 1e1ac37)
+
+/// How every Subsonic request is built: a browser's User-Agent (a script's default was turned away), no local cache,
+/// and `+` percent-encoded (URLComponents leaves it alone, and servers read it as a space).
+enum MusicHTTP {
+    /// GD Studio turned away a script's default user agent; a browser's works everywhere.
+    /// (Yingxia `MusicNetwork.swift:64-65` — the string is Yingxia's verbatim.)
+    static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Safari/537.36"
+
+    static func request(_ url: URL, timeout: TimeInterval, headers: [String: String] = [:]) -> URLRequest {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        return request
+    }
+
+    static func url(_ base: String, _ query: [(String, String)]) -> URL {
+        var components = URLComponents(string: base)!
+        components.queryItems = query.map { URLQueryItem(name: $0.0, value: $0.1) }
+        // URLComponents leaves "+" alone, which servers read as a space.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return components.url!
+    }
+}
+
 // MARK: - Subsonic client
 
 /// The Subsonic REST API for one server (subsonic.org/pages/api.jsp, opensubsonic.netlify.app): JSON, or the XML that
@@ -376,12 +401,12 @@ public struct SubsonicClient: Sendable {
     }
 
     /// `<address>/rest/<method>.view?…`: `.view` is what the original Subsonic needs, and every other server takes it.
+    /// (Yingxia `SubsonicClient.url`, `MusicServers.swift:160-163`, HEAD 1e1ac37 — through `MusicHTTP.url`, whose
+    /// `+` → `%2B` fix URLComponents would otherwise skip.)
     func url(_ method: String, _ query: [(String, String)] = [], plain: Bool? = nil, json: Bool = true) -> URL {
         let base = server.address.hasSuffix("/") ? String(server.address.dropLast()) : server.address
-        var parts = URLComponents(string: base + "/rest/" + method + ".view")!
-        parts.queryItems = (authentication(plain: plain ?? server.plainAuth) + query + (json ? [("f", "json")] : []))
-            .map { URLQueryItem(name: $0.0, value: $0.1) }
-        return parts.url!
+        return MusicHTTP.url(base + "/rest/" + method + ".view",
+                             authentication(plain: plain ?? server.plainAuth) + query + (json ? [("f", "json")] : []))
     }
 
     /// The song's audio at `quality`; for playing, never saved.
@@ -406,8 +431,9 @@ public struct SubsonicClient: Sendable {
     }
 
     func send(_ method: String, _ query: [(String, String)], plain: Bool) async throws -> [String: Any] {
-        var request = URLRequest(url: url(method, query, plain: plain), timeoutInterval: Self.timeout)
-        request.httpMethod = "GET"
+        // (Yingxia `SubsonicClient.send`, `MusicServers.swift:186-189`, HEAD 1e1ac37 — the request is
+        // `MusicHTTP.request`, with its browser User-Agent and `reloadIgnoringLocalCacheData`.)
+        let request = MusicHTTP.request(url(method, query, plain: plain), timeout: Self.timeout)
         let response = try await Self.withTimeout(Self.timeout) { [transport] in
             try await transport.send(request, limit: 16_000_000)
         }
@@ -714,28 +740,27 @@ public enum MusicServerScrobble {
 
 /// Liked Songs and a server's starred songs kept as one. `known` is what the server had starred when last
 /// asked, so a change on either side since then can be told from one on the other: starred elsewhere since is liked
-/// here, unstarred elsewhere is unliked here, and a like or unlike here that didn't reach the server is sent again.
-/// (Yingxia `MusicServerStars`, `MusicServers.swift:788-835`, 65b207d.)
+/// here, unstarred elsewhere is unliked here, and a like here that didn't reach the server is sent again.
+/// A sync never unstars: a starred song missing from Liked Songs may be another profile's, or Liked Songs from
+/// before a reset, and unliking here is sent the moment it happens (`MusicServerLibrary.setStarred`).
+/// (Yingxia `MusicServerStars`, `MusicServers.swift:419-443`, HEAD 1e1ac37 — there is no `unstar` in the plan.)
 public enum MusicServerStars {
 
     public struct Plan: Equatable, Sendable {
         public var likeHere: Set<String> = []
         public var unlikeHere: Set<String> = []
         public var star: Set<String> = []
-        public var unstar: Set<String> = []
         /// What the server has starred once the plan is carried out.
         public var known: Set<String> = []
     }
 
     public static func reconcile(server: Set<String>, liked: Set<String>, known: Set<String>) -> Plan {
         var plan = Plan()
-        for id in server.subtracting(liked) {
-            if known.contains(id) { plan.unstar.insert(id) } else { plan.likeHere.insert(id) }
-        }
+        for id in server.subtracting(liked) where !known.contains(id) { plan.likeHere.insert(id) }
         for id in liked.subtracting(server) {
             if known.contains(id) { plan.unlikeHere.insert(id) } else { plan.star.insert(id) }
         }
-        plan.known = server.subtracting(plan.unstar).union(plan.star)
+        plan.known = server.union(plan.star)
         return plan
     }
 }

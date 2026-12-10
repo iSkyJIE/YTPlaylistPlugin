@@ -321,14 +321,14 @@ final class MusicServerTests: XCTestCase {
     }
 
     func testServerStarsReconcile() {
-        // Server-starred but unliked here: known → unstar on server, else like here.
+        // Server-starred but unliked here: unknown → like here, known → nothing
+        // (a sync never unstars, Yingxia `MusicServers.swift:424-443`).
         // Liked here but unstarred there: known → unlike here, else star on server.
         var plan = MusicServerStars.reconcile(server: ["a", "b"], liked: ["b", "c"], known: ["a"])
-        XCTAssertEqual(plan.unstar, ["a"])
         XCTAssertEqual(plan.likeHere, [])
         XCTAssertEqual(plan.star, ["c"])
         XCTAssertEqual(plan.unlikeHere, [])
-        XCTAssertEqual(plan.known, ["b", "c"])
+        XCTAssertEqual(plan.known, ["a", "b", "c"])
         plan = MusicServerStars.reconcile(server: ["a"], liked: [], known: [])
         XCTAssertEqual(plan.likeHere, ["a"])
         XCTAssertEqual(plan.known, ["a"])

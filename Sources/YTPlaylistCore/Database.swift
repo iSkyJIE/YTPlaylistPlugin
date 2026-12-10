@@ -40,9 +40,9 @@ import CSQLite3
 // - The file lives under `AlohaMusic/Databases`, not Yingxia's
 //   `com.tvbox.yingxia/Databases` (`Database.swift:263-273`).
 // - Yingxia's `writeLater` logs failures through its
-//   `Diagnostics`; Aloha has no Diagnostics, so a failure is
-//   reported only through the `failed` callback (and dropped when
-//   there is none) — never silently swallowed anywhere else.
+//   `Diagnostics`; Aloha's is `MusicDiagnostics` below, and
+//   `writeLater` records its failures there (never silently
+//   swallowed anywhere else).
 
 public final class Database: @unchecked Sendable {
 
@@ -274,12 +274,14 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    /// Queues a `write` to run after those already queued, off the caller's thread. A failure is rolled
-    /// back and `failed` told (on the database's queue); later reads see it once it ran (they wait on
-    /// the same queue).
+    /// Queues a `write` to run after those already queued, off the caller's thread. A failure is logged and rolled
+    /// back, and `failed` told (on the database's queue); later reads see it once it ran (they wait on the same queue).
+    /// (Yingxia `Database.swift:232-240`, HEAD 1e1ac37 — the failure goes to `Diagnostics` there, `MusicDiagnostics`
+    /// here.)
     public func writeLater(_ body: @escaping @Sendable (Connection) throws -> Void, failed: (@Sendable (Error) -> Void)? = nil) {
         queue.async { [self] in
             do { try transaction(body) } catch {
+                MusicDiagnostics.shared.record(.error, "database", "\(url.lastPathComponent) write failed: \(error)")
                 failed?(error)
             }
         }
@@ -316,6 +318,138 @@ public final class Database: @unchecked Sendable {
         _ = try? read { connection in
             try connection.execute("PRAGMA incremental_vacuum")
             _ = try connection.query("PRAGMA wal_checkpoint(TRUNCATE)") { $0.int(0) }
+        }
+    }
+}
+
+// MARK: - Diagnostics (Yingxia `Diagnostics`, `Sources/TVCore/Diagnostics.swift`, HEAD 1e1ac37)
+//
+// The smallest faithful equivalent of Yingxia's log: the same
+// `record(level, category, message)` call the core's silent
+// failures go through (scrobble/star, the local index, a
+// `writeLater` failure), the same bounded in-memory buffer with
+// a JSON-lines file beside it, and the same redaction of URL
+// credentials and query strings before either is kept. What it
+// deliberately leaves out, as disproportionate for the three
+// call sites it serves: rotation across numbered files, the
+// overload-dropped accounting, the export, and the diagnostics
+// viewer — the log file below is the retrievable record, and a
+// viewer can read `snapshot()` or that file when one is wanted.
+
+/// How bad a diagnostics entry is (Yingxia `LogLevel`, `Diagnostics.swift:4-6`).
+public enum MusicDiagnosticLevel: String, CaseIterable, Codable, Sendable {
+    case debug, info, warning, error
+}
+
+/// One diagnostics entry (Yingxia `LogEntry`, `Diagnostics.swift:8-14`).
+public struct MusicDiagnosticEntry: Identifiable, Codable, Sendable {
+    public let id: UUID
+    public let date: Date
+    public let level: MusicDiagnosticLevel
+    public let category: String
+    public let message: String
+}
+
+/// Producers only take a short lock to append bounded records; formatting and all disk work belong to the utility
+/// queue. At most one drain is scheduled. (Yingxia `Diagnostics`, `Diagnostics.swift:22-24`.)
+public final class MusicDiagnostics: @unchecked Sendable {
+    public static let shared = MusicDiagnostics()
+
+    /// The JSON-lines file the entries are appended to, for retrieval outside the app.
+    public let fileURL: URL
+    private let queue = DispatchQueue(label: "aloha.diagnostics", qos: .utility)
+    private let lock = NSLock()
+    private var pending: [MusicDiagnosticEntry] = []
+    private var scheduled = false
+    private var recent: [MusicDiagnosticEntry] = []
+    private let capacity: Int
+    private let encoder = JSONEncoder()
+
+    public init(directory: URL? = nil, capacity: Int = 512) {
+        let base = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("AlohaMusic/Logs", isDirectory: true)
+        self.fileURL = base.appendingPathComponent("runtime-0.jsonl")
+        self.capacity = max(1, capacity)
+    }
+
+    public func record(_ level: MusicDiagnosticLevel = .info, _ category: String, _ message: String) {
+        // Bound producer work even when a caller emits an enormous line.
+        let entry = MusicDiagnosticEntry(id: UUID(), date: Date(), level: level,
+                                         category: String(category.prefix(80)), message: String(message.prefix(2048)))
+        lock.lock()
+        if pending.count < capacity { pending.append(entry) }
+        else if (level == .error || level == .warning),
+                let index = pending.firstIndex(where: { $0.level == .debug || $0.level == .info }) {
+            pending.remove(at: index); pending.append(entry)
+        }
+        let start = !scheduled
+        scheduled = true
+        lock.unlock()
+        if start { queue.asyncAfter(deadline: .now() + .milliseconds(250)) { self.drain() } }
+    }
+
+    /// A failure the listener saw, as an error with the error's domain and code. A cancellation is not a failure.
+    /// (Yingxia `Diagnostics.failure`, `Diagnostics.swift:71-76`.)
+    public func failure(_ category: String, _ context: String, _ error: Error) {
+        if error is CancellationError || (error as NSError).domain == NSURLErrorDomain && (error as NSError).code == NSURLErrorCancelled { return }
+        record(.error, category, context + " " + Self.describe(error))
+    }
+
+    public static func describe(_ error: Error) -> String {
+        let error = error as NSError
+        var text = "error=\(error.domain) \(error.code): \(error.localizedDescription)"
+        if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
+            text += " underlying=\(underlying.domain) \(underlying.code): \(underlying.localizedDescription)"
+        }
+        return text
+    }
+
+    /// The entries kept in memory, newest last.
+    public func snapshot() -> [MusicDiagnosticEntry] {
+        lock.withLock { recent }
+    }
+
+    private func drain() {
+        lock.lock()
+        var batch = pending; pending.removeAll(keepingCapacity: true); scheduled = false
+        lock.unlock()
+        guard !batch.isEmpty else { return }
+        let safe = batch.map { MusicDiagnosticEntry(id: $0.id, date: $0.date, level: $0.level, category: Self.redact($0.category), message: Self.redact($0.message)) }
+        lock.withLock {
+            recent.append(contentsOf: safe)
+            if recent.count > 1000 { recent.removeFirst(recent.count - 1000) }
+        }
+        queue.async { [safe] in
+            do {
+                try FileManager.default.createDirectory(at: self.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                var buffer = Data()
+                for entry in safe {
+                    var line = try self.encoder.encode(entry); line.append(10)
+                    buffer.append(line)
+                }
+                if FileManager.default.fileExists(atPath: self.fileURL.path) {
+                    let handle = try FileHandle(forWritingTo: self.fileURL)
+                    try handle.seekToEnd(); try handle.write(contentsOf: buffer); try handle.close()
+                } else {
+                    try buffer.write(to: self.fileURL, options: .atomic)
+                }
+            } catch {
+                // The log file is best-effort: the in-memory snapshot still holds the entries.
+            }
+        }
+    }
+
+    // Raw output is untrusted. Strip URL credentials/query and common authorization headers before either the
+    // snapshot or disk sees the text. (Yingxia `Diagnostics.redact`, `Diagnostics.swift:197-208`.)
+    private static let patterns: [(NSRegularExpression, String)] = [
+        (#"(?i)(https?://)[^\s/@]+:[^\s/@]+@"#, "$1[redacted]@"),
+        (#"(?i)(https?://[^\s?#]+)[?#][^\s]*"#, "$1?[redacted]"),
+        (#"(?im)(?<!unexpected )\b(authorization|cookie|set-cookie|token|password|secret|api[_-]?key)\b[\"\s]*[:=][^\r\n]*"#, "$1=[redacted]")
+    ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
+
+    static func redact(_ text: String) -> String {
+        patterns.reduce(text) { result, rule in
+            rule.0.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: rule.1)
         }
     }
 }

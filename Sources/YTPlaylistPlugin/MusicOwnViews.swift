@@ -154,20 +154,27 @@ import SwiftUI
     /// (Yingxia `MusicOwnViews.swift:86-104`, 65b207d. Aloha has
     /// no `Favorites.setLiked(_:_:)` — the view model's
     /// `toggleLike(track:)` is the like/unlike path
-    /// (`AlohaHomeView.swift:314-320`). The re-star it triggers
-    /// through the install diff is idempotent: the server
-    /// already holds that state from the reconcile.)
+    /// (`AlohaHomeView.swift:314-320`). The toggles below are
+    /// therefore guarded by the current state, so they set
+    /// absolutely as Yingxia's `favorites.setLiked(track, liked)`
+    /// does (`Favorites.swift:297-306`, HEAD 1e1ac37): a plain
+    /// toggle would flip the wrong way if the state changed
+    /// between the plan and the apply. The re-star a guarded
+    /// like triggers through the install diff is idempotent:
+    /// the server already holds that state from the reconcile.)
     func syncStars(_ serverID: String) async {
         guard let viewModel = Self.installedViewModel, synced.insert(serverID).inserted else { return }
         let liked = viewModel.favorites.tracks.filter { $0.catalogIDs?[.server].flatMap(MusicServerRef.decode)?.server == serverID }
         do {
             let (like, unlike) = try await MusicServerLibrary.shared.syncStars(serverID, liked: liked)
-            for track in like { await viewModel.toggleLike(track: track) }
-            for track in liked where track.catalogIDs?[.server].map(unlike.contains) == true {
+            for track in like where !viewModel.isLikedSync(track: track) { await viewModel.toggleLike(track: track) }
+            for track in liked where track.catalogIDs?[.server].map(unlike.contains) == true
+                    && viewModel.isLikedSync(track: track) {
                 await viewModel.toggleLike(track: track)
             }
         } catch {
             synced.remove(serverID)
+            MusicDiagnostics.shared.record(.info, "music", "server stars not synced: \(error)")
         }
     }
 
@@ -298,8 +305,12 @@ struct MusicOwnChips<Section: Hashable>: View {
 
 /// An artist row: their name and what they have. (Yingxia
 /// `MusicOwnArtistRow`, `MusicOwnViews.swift:199-219`, 65b207d —
-/// the cover is Aloha's `AsyncImage` 48pt art with the `music.mic`
-/// fallback; there is no shared `MusicArtwork` view in Aloha.)
+/// the cover is `MusicArtwork`, which asks `MusicOwnArtwork.data(for:)`
+/// for the plugin's own `yingxia-music://` addresses; here that is
+/// `CachedCoverImage`, which routes those addresses to
+/// `MusicOwnArtwork.data(for:)` instead of `URLSession` — a plain
+/// `AsyncImage` can never fetch the custom scheme, so server and
+/// local artist covers rendered blank.)
 struct MusicOwnArtistRow<Destination: View>: View {
     let name: String
     let detail: String
@@ -310,7 +321,7 @@ struct MusicOwnArtistRow<Destination: View>: View {
         NavigationLink(destination: destination) {
             HStack(spacing: 14) {
                 if let artwork {
-                    AsyncImage(url: artwork) { image in
+                    CachedCoverImage(url: artwork) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
                         Color.secondary.opacity(0.2)
@@ -349,7 +360,11 @@ struct MusicOwnCollectionRow: View {
     var body: some View {
         HStack(spacing: 14) {
             if let cover = collection.artworkURL {
-                AsyncImage(url: cover) { image in
+                // (Yingxia `MusicArtwork`, `MusicOwnViews.swift:199-219`, HEAD 1e1ac37 — the cover comes through
+                // `MusicOwnArtwork.data(for:)` for the plugin's own `yingxia-music://` addresses; `CachedCoverImage`
+                // routes those there, while a plain `AsyncImage` can never fetch the custom scheme, so server and
+                // local album covers rendered blank.)
+                CachedCoverImage(url: cover) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.secondary.opacity(0.2)
@@ -499,5 +514,89 @@ enum MusicOwnArtistPage {
             return AnyView(MusicLocalArtistView(name: artist, viewModel: viewModel))
         }
         return nil
+    }
+}
+
+/// Where a song's "Go to Artist" goes, as a navigation destination: the artist's page on their own server or in
+/// their own folders (Yingxia `MusicOwnArtistPage.view` above). The page holds one in state and pushes it with
+/// `.navigationDestination(item:)`.
+struct MusicOwnArtistPageDestination: Identifiable {
+    let id = UUID()
+    let page: AnyView
+}
+
+/// The song-row menu on the listener's own pages — Yingxia
+/// `MusicTrackRow`'s menu (`App/MusicView.swift:636-668`, HEAD
+/// 1e1ac37), in Yingxia's order: Like, Play Next, Add to Up Next,
+/// Add to Playlist, Go to Artist, Go to Album, Play MV, Divider,
+/// Download. "Go to Artist" routes through
+/// `MusicOwnArtistPage.view`, so a song of the listener's own
+/// server or folder opens the artist there, not in the catalogs;
+/// a song with no own artist (a catalog song listed here) shows
+/// no such item. "Go to Album" shows when the song's album page
+/// is known (`MusicAlbumLookup.known`, which carries own albums).
+/// Play MV plays the row first when it is not the current track,
+/// as the search page's menu does
+/// (`MusicSearchView.swift:1309-1321`).
+struct MusicOwnTrackMenu: View {
+    let track: PlaylistTrack
+    /// The list's songs, in order, for playing the row.
+    let tracks: [PlaylistTrack]
+    let index: Int
+    let viewModel: AlohaViewModel
+    /// Plays this row in its list.
+    let play: () -> Void
+    /// Pushes the artist's own page (the caller holds the destination state).
+    let goToArtist: (PlaylistTrack, String) -> Void
+
+    var body: some View {
+        Button {
+            Task { await viewModel.toggleLike(track: track) }
+        } label: {
+            Label(
+                L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
+                systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+        }
+        Button { viewModel.player.playNext(track: track) } label: {
+            Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+        }
+        Button { viewModel.player.enqueue(track: track) } label: {
+            Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
+        }
+        MusicPlaylistMenu(tracks: [track], viewModel: viewModel)
+        if let artist = track.artist, !artist.isEmpty,
+           MusicOwnArtistPage.view(for: track, artist: artist, viewModel: viewModel) != nil {
+            Button { goToArtist(track, artist) } label: {
+                Label(L.string("artist.viewArtist"), systemImage: "music.mic")
+            }
+        }
+        if MusicAlbumLookup.known(track) != nil {
+            Button { Task { await viewModel.openAlbum(for: track) } } label: {
+                Label(L.string("collection.viewAlbum"), systemImage: "square.stack")
+            }
+        }
+        Button { playMusicVideo() } label: {
+            Label(L.string("search.playMV"), systemImage: "music.note.tv")
+        }
+        Divider()
+        Button { Task { await viewModel.player.download(track: track) } } label: {
+            Label(L.string("search.download"), systemImage: "arrow.down.to.line")
+        }
+    }
+
+    /// Play a row's MV: the player only plays the MV of the current track, so a non-playing row starts playing
+    /// first and its MV opens once the track is current.
+    private func playMusicVideo() {
+        if viewModel.player.currentTrack?.videoId == track.videoId {
+            viewModel.player.openMusicVideo()
+            return
+        }
+        play()
+        Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            if viewModel.player.currentTrack?.videoId == track.videoId {
+                viewModel.player.openMusicVideo()
+            }
+        }
     }
 }

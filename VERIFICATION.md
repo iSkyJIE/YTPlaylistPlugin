@@ -1371,6 +1371,42 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.100
+
+### What changed
+
+- Version bumped to 1.0.100 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.99 remains in those places.
+- Part 1 — Build #379 fix: `MusicPlaylistPrompt.swift:66` had a bare `if case` statement in a ViewBuilder body (`MusicPlaylistPromptHost.body`), failing with "type '()' cannot conform to 'View'". Now an if-expression (`let renaming = if case .rename = prompt?.kind { true } else { false }`), the form already used in `TurntableStage.swift:873`. Same-pattern audit: all other `if case` sites in the plugin target are inside non-View functions/closures or are if-expressions already.
+- Area 3 of the full-project audit (Downloads / Cache / Export), 10 of 11 gaps; G11 (script conversion on cached/collection titles) is NOT done — Aloha has no `ContentText` infrastructure (no setting, no zh-Hant locale, no Traditional converter), so it needs a shared `ContentText` + settings toggle first. All Yingxia citations are HEAD 1e1ac37 unless noted.
+- G1 — picker on the collection page: `MusicSongPicker(.list)`, header Select button, shared `MusicTrackRow` rows, `.musicPickerBar`. Yingxia `App/MusicView.swift:1037,1139,1070,1083,636-645`.
+- G2 — server/local collections load via `MusicServerCatalog()` / `MusicLocalCatalog()`; only `.kuwo/.migu/.ext` still return nil. Yingxia `Sources/TVCore/MusicSearchModel.swift:67-79`.
+- G3 — Download button hidden for local collections (`App/MusicView.swift:1137`).
+- G4 — collection error state is now `collectionErrorState()` (problem-tone disc, summary, Retry, Show/Hide details), the search page's 1.0.98 G8 look reused. Yingxia `App/MusicView.swift:1057-1064,1147-1155`; `Sources/TVCore/ErrorPresentation.swift:18-32`.
+- G5 — Apple About: enrichment runs for every album; header cover is Apple's 600px copy; About shows "Released \<long date\>" + genre. Yingxia `App/MusicView.swift:1101-1102`; `App/MusicAppleViews.swift:69,83-92,99-135`. Notes/label/copyright NOT ported — Aloha's iTunes lookup reads title/artist/cover/release-date/genre only.
+- G6 — own-server covers saved at download via `MusicOwnArtwork.data(for:)` when handled. Yingxia `Sources/TVCore/MusicDownloads.swift:338-345`.
+- G7 — sniffed container extensions kept verbatim (`mp4`/`mov`/`mkv`/`webm`/`ts`, default `mp4`); `exportFileName` keeps the stored extension. Yingxia `Sources/TVCore/DownloadTransfer.swift:427,468-496`; `CachedExport.swift:34-40`.
+- G8 — already-saved guard in `download(track:)` (record + file on disk; probe not required, so pre-1.0.90 entries count) and `isSaved(_:)` driving the collection "Cached" button + `downloadAll()` skip. Yingxia `Sources/TVCore/MusicDownloads.swift:106-122`; `App/MusicDownloadsView.swift:505-530`. The `localFileURL` comment now says a legacy entry's path to a playable local copy is delete + download again.
+- G9 — singular "1 song" via `downloadsSongsCount(_:)` at the three cited sites. Yingxia `Sources/TVCore/Localization.swift:55-58`.
+- G10 — `NoSourceCouldPlay` error, thrown only when the resolver actually had providers to ask. Yingxia `Sources/TVCore/MusicDownloads.swift:242-262` (#5175).
+- Area 5 of the full-project audit (Own Libraries: Local Music + Servers), all 14 gaps (G7 was in the downloads worker's scope; it is listed here for completeness — see below).
+- G1 — picker on local, local-artist, and server pages (shared `MusicSongPicker(.list)`). Yingxia `App/MusicLocalViews.swift:29,60-62,107-108,132,183,197,204,216`; `App/MusicServerViews.swift:113,150-152,240,269,290`; `App/MusicView.swift:563-566`.
+- G2 — `MusicOwnTrackMenu` (long-press) on own song rows + Go to Artist route via `MusicOwnArtistPageDestination`. Yingxia `App/MusicView.swift:636-668,721-744`. One Go to Artist item (Aloha tracks carry a single artist string).
+- G3 — own collection/artist covers via `CachedCoverImage` (routes `yingxia-music://` through `MusicOwnArtwork.data(for:)`). Yingxia `App/MusicOwnViews.swift:199-219`.
+- G4 — a sync never unstars: `Plan.unstar` removed; `reconcile` matches HEAD; `syncStars` sends only `plan.star`. Yingxia `Sources/TVCore/MusicServers.swift:424-443`. `testServerStarsReconcile` updated.
+- G5 — missing-server error distinguishes removed vs password (`own.serverPasswordAgain`). Yingxia `App/MusicServerViews.swift:41-44,47,345`.
+- G6 — empty password stored (only `nil` removes). Yingxia `Sources/TVCore/MusicServerLibrary.swift:76-77`.
+- G7 — own lyric wins over keyword search: when a saved/own lyric exists, `LyricsStore.load` asks only the mirror and the online TTML source. Yingxia `App/MusicPlaybackSession.swift:1142`.
+- G8 — local header is `ViewThatFits` over titled/untitled action variants. Yingxia `App/MusicLocalViews.swift:103-121`.
+- G9 — `MusicHTTP` (browser UA, `reloadIgnoringLocalCacheData`, `+`→`%2B`) for Subsonic requests. Yingxia `Sources/TVCore/MusicNetwork.swift:63-86`.
+- G10 — idle-ending search (`IdleEndingSearch` + `onScrollByHand`) in the pre-iOS-26 branch; iOS 26+ bar untouched. Yingxia `App/GlassKit.swift:11-25,32-45,308-320`.
+- G11 — NEW `Sources/YTPlaylistPlugin/MusicOwnQA.swift` (`#if DEBUG`, verbatim port) + `setUp()` at launch and `destination(viewModel:)` from `AlohaRootView`. Yingxia `App/MusicOwnQA.swift`; `App/MusicView.swift:148-155`.
+- G12 — star sync uses absolute set (`isLikedSync` guard); sync failure recorded. Yingxia `App/MusicOwnViews.swift:86-104`. The `$favorites`-sink install stays (no `Favorites.musicToggled` equivalent in Aloha's `FavoritesStore`).
+- G13 — `MusicDiagnostics` (levels, 512-entry buffer, JSONL log, `snapshot()`/`failure()`, redaction) wired into `writeLater`, scrobble/star, and local indexing. Yingxia `Sources/TVCore/Diagnostics.swift`. Rotation/export/viewer omitted.
+- G14 — summarized server errors (`summarizeServerError`, Show details, Retry disabled while busy). Yingxia `Sources/TVCore/ErrorPresentation.swift:18-32`; `App/MusicServerViews.swift:140-142`.
+- New files registered: `MusicOwnQA.swift` in `scripts/gen-xcodeproj.py` `PLUGIN_FILES`; `project.pbxproj` regenerated.
+- Strings 536/536 per locale (+4 keys, both locales: `collection.released`, `home.tracksCount.singular`, `source.error.noSourceCouldPlay`, `own.serverPasswordAgain`).
+- Verification: swiftc -parse PARSE-OK on all 22 changed Swift files; swift build complete; swift test 660 / 12 skipped / 0 failures (test count unchanged); check-project.py all checks passed. Plugin-target SwiftUI cannot be type-checked on Linux — CI plugin-ios is the compile authority for these fixes.
+
 ## 1.0.99
 
 ### What changed
