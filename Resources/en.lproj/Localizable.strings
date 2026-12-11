@@ -70,6 +70,7 @@
 "playlist.error.unplayable" = "This track cannot be played right now — skipped to the next one.";
 
 "tracklist.sourceNote" = "Sourced playlist: each track resolves its audio through the source channels when it plays (see the Sources switches in Settings).";
+"tracklist.searchSongs" = "Search Songs";
 
 "music.platform.qq" = "QQ Music";
 "music.platform.netease" = "NetEase Cloud Music";
