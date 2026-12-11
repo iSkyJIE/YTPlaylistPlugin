@@ -12,6 +12,17 @@ import SwiftUI
 // all it is the caller's placeholder. A saved file that fails to
 // decode falls back to the network, never to a blank.
 
+/// Decoded saved covers by file stamp (path + size +
+/// mtime), so a rebuilt row seeds its saved cover
+/// synchronously instead of flashing the placeholder
+/// while the file re-reads (1.0.117; Yingxia's loader
+/// holds every cover it showed, `PosterLoader.cached`,
+/// `App/GlassKit.swift:1445`). NSCache evicts under
+/// pressure; a changed file stamps differently and
+/// misses. File scope: static stored properties are
+/// not supported in generic types (1.0.119).
+private let decodedLocals = NSCache<NSString, UIImage>()
+
 /// A cover image: the saved file when `local` is set, else the
 /// remote URL through `CachedCoverImage` (1.0.117: the
 /// synchronous-seeded cache path, Yingxia `PosterImage`
@@ -25,15 +36,6 @@ struct SavedCoverImage<Content: View, Placeholder: View>: View {
     let content: (Image) -> Content
     let placeholder: () -> Placeholder
     @State private var localImage: UIImage?
-    /// Decoded saved covers by file stamp (path + size +
-    /// mtime), so a rebuilt row seeds its saved cover
-    /// synchronously instead of flashing the placeholder
-    /// while the file re-reads (1.0.117; Yingxia's loader
-    /// holds every cover it showed, `PosterLoader.cached`,
-    /// `App/GlassKit.swift:1445`). NSCache evicts under
-    /// pressure; a changed file stamps differently and
-    /// misses.
-    private static let decodedLocals = NSCache<NSString, UIImage>()
 
     private static func localKey(_ url: URL) -> String? {
         guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
@@ -58,7 +60,7 @@ struct SavedCoverImage<Content: View, Placeholder: View>: View {
         self.content = content
         self.placeholder = placeholder
         if let local, let key = Self.localKey(local) {
-            _localImage = State(initialValue: Self.decodedLocals.object(forKey: key as NSString))
+            _localImage = State(initialValue: decodedLocals.object(forKey: key as NSString))
         }
     }
 
@@ -77,7 +79,7 @@ struct SavedCoverImage<Content: View, Placeholder: View>: View {
         .task(id: local) {
             guard let local else { localImage = nil; return }
             if let key = Self.localKey(local),
-               let cached = Self.decodedLocals.object(forKey: key as NSString) {
+               let cached = decodedLocals.object(forKey: key as NSString) {
                 localImage = cached
                 return
             }
@@ -85,7 +87,7 @@ struct SavedCoverImage<Content: View, Placeholder: View>: View {
             guard let data = try? Data(contentsOf: local),
                   let image = UIImage(data: data) else { return }
             if let key = Self.localKey(local) {
-                Self.decodedLocals.setObject(image, forKey: key as NSString)
+                decodedLocals.setObject(image, forKey: key as NSString)
             }
             localImage = image
         }
