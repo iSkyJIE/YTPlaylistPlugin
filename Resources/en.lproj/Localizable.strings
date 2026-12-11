@@ -179,6 +179,10 @@
 "favorites.noMatchingSongs" = "No Matching Songs";
 "favorites.noCollections" = "No Liked Albums or Playlists";
 "favorites.noCollectionsMessage" = "Like an album or playlist on its page, and it waits here.";
+"favorites.noArtists" = "No Liked Artists";
+"favorites.noArtistsMessage" = "Like an artist on their page, and they wait here.";
+"favorites.addArtist" = "Add %@ to favorites";
+"favorites.removeArtist" = "Remove %@ from favorites";
 "search.collectionsHeader" = "Albums & Playlists";
 "search.artistsHeader" = "Artists";
 "search.appleHeader" = "Apple Music (metadata only)";
@@ -316,6 +320,9 @@
 "home.likedSongsCount" = "%lld songs";
 "home.likedCollections" = "Liked Albums & Playlists";
 "home.likedCollectionsCount" = "%lld albums and playlists";
+"home.likedArtists" = "Liked Artists";
+"home.likedArtistsCount" = "%lld artists";
+"home.likedArtistCountOne" = "1 artist";
 "home.playlistsCount" = "%lld playlists";
 "home.downloads" = "Cached Songs";
 "home.emptyTitle" = "Search for a Song";
