@@ -354,6 +354,101 @@ public struct SavedPlaylist: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
+// MARK: - Playlist collage cover (1.0.112)
+//
+// Jack 2026-12-11: a playlist imported from YouTube / Spotify
+// gets a cover composed from its first four songs' covers (a
+// 2x2 collage), so the list reads at a glance instead of
+// wearing only its first song's picture. The pure half lives
+// here — which covers, in which order, laid out how — so tests
+// cover it on Linux; composing the JPEG and keeping it beside
+// the playlists is `MusicPlaylistArtwork` (plugin target,
+// UIKit), storing through the same `<id>.jpg` every surface
+// already draws.
+
+public enum PlaylistCollage {
+    /// One tile of the collage, in unit-square coordinates
+    /// (0...1 on both axes, origin top-left). Plain doubles:
+    /// Core builds on Linux, where CoreGraphics does not exist.
+    public struct Tile: Equatable, Sendable {
+        public let x: Double
+        public let y: Double
+        public let width: Double
+        public let height: Double
+
+        public init(x: Double, y: Double, width: Double, height: Double) {
+            self.x = x
+            self.y = y
+            self.width = width
+            self.height = height
+        }
+    }
+
+    /// Whether this list gets a collage cover: imported from
+    /// YouTube or Spotify (Aloha's own import — those lists keep
+    /// their upstream id), never a local list (`local-…`, made
+    /// here or by the Yingxia-style import) and never a sourced
+    /// list, whose cover is the source's own picture.
+    public static func isCandidate(_ playlist: SavedPlaylist) -> Bool {
+        guard !playlist.playlistId.hasPrefix("local-") else { return false }
+        return playlist.effectiveSource == .youtube || playlist.effectiveSource == .spotify
+    }
+
+    /// The covers the collage is made of: the first four
+    /// distinct cover URLs in track order. Distinct, because
+    /// four songs off one album would otherwise tile the same
+    /// picture four times; scanning past repeats still starts
+    /// at the first song. Tracks without a cover are skipped.
+    public static func coverURLs(tracks: [PlaylistTrack]) -> [URL] {
+        var seen: Set<String> = []
+        var urls: [URL] = []
+        for track in tracks {
+            guard let url = track.coverURL, seen.insert(url.absoluteString).inserted else { continue }
+            urls.append(url)
+            if urls.count == 4 { break }
+        }
+        return urls
+    }
+
+    /// What a stored collage was made from, so a refresh that
+    /// changes the first songs re-makes it and one that does
+    /// not leaves it alone.
+    public static func fingerprint(urls: [URL]) -> String {
+        urls.map(\.absoluteString).joined(separator: "\n")
+    }
+
+    /// The tiles for `count` covers on the unit square: four
+    /// make the 2x2; three put the first tall on the left with
+    /// the other two stacked right; two sit side by side; one
+    /// fills the square. No covers, no tiles.
+    public static func layout(count: Int) -> [Tile] {
+        switch count {
+        case 1:
+            return [Tile(x: 0, y: 0, width: 1, height: 1)]
+        case 2:
+            return [
+                Tile(x: 0, y: 0, width: 0.5, height: 1),
+                Tile(x: 0.5, y: 0, width: 0.5, height: 1),
+            ]
+        case 3:
+            return [
+                Tile(x: 0, y: 0, width: 0.5, height: 1),
+                Tile(x: 0.5, y: 0, width: 0.5, height: 0.5),
+                Tile(x: 0.5, y: 0.5, width: 0.5, height: 0.5),
+            ]
+        case 4...:
+            return [
+                Tile(x: 0, y: 0, width: 0.5, height: 0.5),
+                Tile(x: 0.5, y: 0, width: 0.5, height: 0.5),
+                Tile(x: 0, y: 0.5, width: 0.5, height: 0.5),
+                Tile(x: 0.5, y: 0.5, width: 0.5, height: 0.5),
+            ]
+        default:
+            return []
+        }
+    }
+}
+
 // MARK: - Duration
 
 /// Parse a YouTube duration badge ("3:36", "1:02:03") into seconds.
