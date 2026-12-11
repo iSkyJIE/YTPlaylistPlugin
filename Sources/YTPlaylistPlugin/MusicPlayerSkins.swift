@@ -2021,7 +2021,7 @@ struct TurntableSkinView: View {
     private func captionText(track: PlaylistTrack, index: Int, playing: Bool, wide: Bool) -> some View {
         let titleSize: CGFloat = wide ? 15 : 14
         return VStack(spacing: 3) {
-            Text(track.displayTitle)
+            Text(track.title)
                 .font(.system(size: titleSize, weight: .semibold))
                 .lineLimit(1)
             Text(track.displayArtist ?? "")
