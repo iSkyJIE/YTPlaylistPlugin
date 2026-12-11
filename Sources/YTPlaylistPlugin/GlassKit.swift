@@ -283,6 +283,21 @@ struct ControlButtonLabel: View {
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
+                // (1.0.130) Never truncate: Yingxia protects the
+                // whole header row with `.fixedSize()`
+                // (`App/MusicPlaylistViews.swift:425`, HEAD
+                // 5b02de4), so "随机播放" keeps its full width
+                // even when the Duo side rail narrows the page.
+                // Aloha's playlist/artist pages are Lists, where
+                // row-level `.fixedSize()` broke glass-button
+                // measurement (1.0.44), so the protection lives
+                // in the label itself: the text always measures
+                // at ideal width and the row extends into the
+                // trailing inset instead of compressing it to
+                // "随…" (Jack 2026-12-11). Every
+                // `ControlButtonLabel` is a short pill title, so
+                // no caller wants truncation.
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
 }

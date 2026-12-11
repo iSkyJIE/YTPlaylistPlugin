@@ -79,8 +79,10 @@ struct MusicArtistView: View {
                 // `.fixedSize()` on the button row: Yingxia has
                 // it (`:1007`), but this page is a List and
                 // `.fixedSize()` in a List row breaks Glass
-                // button measurement (1.0.44); Play / Shuffle are
-                // short and fit the row.
+                // button measurement (1.0.44). Since 1.0.130 the
+                // label text itself is fixed-width
+                // (`ControlButtonLabel`), so Play / Shuffle never
+                // truncate in a narrow morphology either.
                 VStack(alignment: .leading, spacing: 14) {
                     Text(L.string("artist.kind"))
                         .font(.caption)

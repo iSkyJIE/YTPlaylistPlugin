@@ -3082,15 +3082,23 @@ struct TrackListView: View {
                 }
                 // NO `.fixedSize()` here (1.0.44): Yingxia's header
                 // (`MusicPlaylistView.header`,
-                // `MusicPlaylistViews.swift:263`) has it, but Yingxia's
-                // page is a ScrollView — its row proposes the full page
-                // width. This page is a List, and under `.fixedSize()`
-                // the Liquid Glass buttons measured their labels at
-                // ~zero width (see the liked page's header in
-                // FavoritesView.swift for the full story: text wrapped
-                // one character per line and vanished, leaving tall
-                // icon-only ovals). Without it the HStack takes its
-                // ideal width from the row's finite proposal.
+                // `App/MusicPlaylistViews.swift:373-425`, HEAD
+                // 5b02de4) has it, but Yingxia's page is a
+                // ScrollView — its row proposes the full page
+                // width. This page is a List, and under
+                // `.fixedSize()` the Liquid Glass buttons measured
+                // their labels at ~zero width (see the liked
+                // page's header in FavoritesView.swift for the
+                // full story: text wrapped one character per line
+                // and vanished, leaving tall icon-only ovals).
+                // Without it the HStack takes its ideal width from
+                // the row's finite proposal — and under the Duo
+                // side rail that proposal compressed Shuffle to
+                // "随…" (Jack 2026-12-11). Since 1.0.130 the
+                // label text itself is fixed-width
+                // (`ControlButtonLabel`), so Play / Shuffle never
+                // truncate and the row extends into the trailing
+                // inset, as Yingxia's fixed-size row does.
             }
             .padding(.bottom, 20)
             // (1.0.47) The header row's own insets are 0 vertical
