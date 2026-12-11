@@ -374,13 +374,13 @@ struct SettingsView: View {
                 // .js scripts, asked after the channels above when
                 // a track cannot be resolved.
                 if let lxSources {
-                    LXSourcesSection(store: lxSources, settingsStore: settingsStore)
+                    LXSourcesSection(settingsStore: settingsStore, store: lxSources)
                 }
 
                 // Extensions (Phase 4): the user's own imported
                 // .ext scripts, asked after the LX sources.
                 if let extSources {
-                    ExtSourcesSection(store: extSources, settingsStore: settingsStore)
+                    ExtSourcesSection(settingsStore: settingsStore, store: extSources)
                 }
 
                 // Music servers, then local music (1.0.93):
