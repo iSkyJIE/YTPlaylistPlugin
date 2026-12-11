@@ -8,8 +8,8 @@ import Foundation
 // which always renders (1.0.83, audit item 11; see below).
 //
 // Order (UI spec §1):
-//   resume → likedSongs → likedCollections → playlists → downloads
-//   → own → browse → history
+//   resume → likedSongs → likedCollections → likedArtists
+//   → playlists → downloads → own → browse → history
 // Empty state: when Yingxia's `empty` holds (see `sections()` —
 // no resume point, no history, downloads library empty, browse
 // settled with no shelves, no playlists, no own servers or local
@@ -46,6 +46,10 @@ public enum HomeSection: Equatable, Sendable {
     case likedSongs
     /// "Liked albums and playlists" link.
     case likedCollections
+    /// "Liked Artists" link (1.0.107, Yingxia #5389:
+    /// `App/MusicView.swift:462-463`, after liked collections,
+    /// before playlists).
+    case likedArtists
     /// "My playlists" link.
     case playlists
     /// Downloads entry (1.0.83: always shown, so the empty
@@ -78,6 +82,7 @@ public enum MusicHomeSections {
         hasResume: Bool,
         likedSongCount: Int,
         likedCollectionCount: Int,
+        likedArtistCount: Int = 0,
         playlistCount: Int,
         historyCount: Int,
         browseLoaded: Bool,
@@ -103,6 +108,7 @@ public enum MusicHomeSections {
         if hasResume { sections.append(.resume) }
         if likedSongCount > 0 { sections.append(.likedSongs) }
         if likedCollectionCount > 0 { sections.append(.likedCollections) }
+        if likedArtistCount > 0 { sections.append(.likedArtists) }
         if playlistCount > 0 { sections.append(.playlists) }
         // (1.0.83) Always present — see the header comment. The
         // `.empty` decision below ignores it: the link is not the

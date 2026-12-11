@@ -2,7 +2,8 @@ import Foundation
 
 // MARK: - Favorites ("喜欢")
 //
-// Liked songs and liked collections, persisted as one JSON file in
+// Liked songs, liked collections and liked artists, persisted as
+// one JSON file in
 // the module's data directory — the same pattern as PlaylistStore
 // (atomic write, ISO-8601 dates, a corrupt file reads as empty
 // rather than crashing the plugin). A liked track keeps its full
@@ -11,15 +12,32 @@ import Foundation
 // A liked collection keeps its MusicCollection, so the detail page
 // can reopen it without a new search.
 
-/// The liked set: songs and collections, each in liked order
-/// (newest first).
+/// The liked set: songs, collections and artists, each in liked
+/// order (newest first). Artists (1.0.107, Yingxia #5389) ride in
+/// the same file; a favorites file written before them has no
+/// `artists` key and must still read — hence the hand-written
+/// decoder below (the synthesized one would throw on the missing
+/// key and the whole liked set would read as empty).
 public struct Favorites: Codable, Sendable {
     public var tracks: [PlaylistTrack]
     public var collections: [MusicCollection]
+    public var artists: [MusicLikedArtist]
 
-    public init(tracks: [PlaylistTrack] = [], collections: [MusicCollection] = []) {
+    public init(tracks: [PlaylistTrack] = [], collections: [MusicCollection] = [], artists: [MusicLikedArtist] = []) {
         self.tracks = tracks
         self.collections = collections
+        self.artists = artists
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case tracks, collections, artists
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tracks = try container.decode([PlaylistTrack].self, forKey: .tracks)
+        collections = try container.decode([MusicCollection].self, forKey: .collections)
+        artists = try container.decodeIfPresent([MusicLikedArtist].self, forKey: .artists) ?? []
     }
 }
 
@@ -111,6 +129,51 @@ public actor FavoritesStore {
             return (try unlike(collection: collection), false)
         }
         return (try like(collection: collection), true)
+    }
+
+    // MARK: Liked artists (1.0.107, Yingxia #5389)
+    //
+    // Yingxia `Favorites.contains(artist:)` / `toggle(artist:)` /
+    // `setArtwork(_:forArtist:)` (`Sources/TVCore/Favorites.swift:476-496`,
+    // HEAD 1e1ac37), in this store's file-backed shape: each call
+    // loads, changes and saves, and returns the new set like the
+    // song/collection toggles above. Yingxia's `onArtistsChange`
+    // iCloud hook has no counterpart here (no sync in the plugin).
+
+    /// Whether an artist is liked, however the name is spelled.
+    public func isLiked(artist name: String) -> Bool {
+        let id = MusicLikedArtist.key(name)
+        return load().artists.contains { $0.id == id }
+    }
+
+    /// Like an artist, to the top, or unlike them. Returns the new
+    /// set plus whether the artist is liked now.
+    public func toggle(artist: MusicLikedArtist) throws -> (Favorites, Bool) {
+        var favorites = load()
+        let liked: Bool
+        if let index = favorites.artists.firstIndex(where: { $0.id == artist.id }) {
+            favorites.artists.remove(at: index)
+            liked = false
+        } else {
+            favorites.artists.insert(artist, at: 0)
+            liked = true
+        }
+        try save(favorites)
+        return (favorites, liked)
+    }
+
+    /// A liked artist's picture, once their page has found one.
+    /// Returns the new set; unchanged (and unsaved) when the artist
+    /// is not liked or already carries that picture.
+    @discardableResult
+    public func setArtwork(_ artwork: URL, forArtist name: String) throws -> Favorites {
+        var favorites = load()
+        let id = MusicLikedArtist.key(name)
+        guard let index = favorites.artists.firstIndex(where: { $0.id == id }),
+              favorites.artists[index].artwork != artwork else { return favorites }
+        favorites.artists[index].artwork = artwork
+        try save(favorites)
+        return favorites
     }
 
     /// Platform + song ID: the stable identity of a track across

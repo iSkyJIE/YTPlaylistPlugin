@@ -137,8 +137,8 @@ public struct MusicLyricsAppearance: Equatable, Sendable, Codable {
 /// The floating-lyrics toggles (Yingxia
 /// `MusicFloatingLyricsSettings`,
 /// `Sources/TVCore/MusicLyricsAppearance.swift:129-155`).
-/// Rows only in 1.0.102: the Picture in Picture subsystem itself
-/// is 1.0.107, so nothing consumes these yet — they only persist.
+/// Rows only in 1.0.102; the Picture in Picture subsystem
+/// consuming them is 1.0.107 (`MusicPictureLyrics`).
 public struct MusicFloatingLyricsSettings: Equatable, Sendable, Codable {
     public static let enabledKey = "aloha.musicFloatingLyrics"
     public static let twoLinesKey = "aloha.musicFloatingLyricsTwoLines"
