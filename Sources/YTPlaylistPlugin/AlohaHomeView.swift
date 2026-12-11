@@ -256,15 +256,58 @@ final class AlohaViewModel: ObservableObject {
     /// every 5 s of playback even when nothing moved. The 5 s
     /// save cadence is unchanged — only the pointless
     /// republication is gone.
+    ///
+    /// (1.0.115) The 1.0.87 guard compared the whole resume
+    /// point, whose `position` (and `savedAt`) change on every
+    /// 5 s save, so it never actually held during playback and
+    /// the home still recomputed every 5 s (Jack 2026-12-11:
+    /// shelves refreshing/disappearing around playback). A
+    /// point that differs only in position/savedAt while a
+    /// track is current now publishes nothing — the card that
+    /// reads the point is hidden then anyway
+    /// (`resumablePoint` guards on `currentTrack == nil`), and
+    /// the save on stop/close reloads with no current track
+    /// and publishes the fresh position. A history reorder
+    /// (first `.playing`) still publishes through the list
+    /// comparison. Aloha adaptation, stated: Yingxia has no
+    /// such guard — it observes per property
+    /// (`App/MusicView.swift:433` reads `library.resumePoint`
+    /// directly), so a position-only save never recomputes its
+    /// home; this guard is the cost of Aloha's forwarded
+    /// whole-model observation.
     func reloadHistory() async {
         let all = await historyStore.recent(limit: PlaybackHistoryStore.maxEntries)
         let newTotal = all.count
         let newRecent = Array(all.prefix(20))
         let newPoint = await historyStore.resumePoint()
-        guard newTotal != historyTotalCount || newRecent != recentHistory || newPoint != resumePoint else { return }
+        let listChanged = newTotal != historyTotalCount || newRecent != recentHistory
+        let pointChanged = !Self.samePoint(newPoint, resumePoint)
+        if !listChanged && !pointChanged {
+            // Only the saved position moved. While a track is
+            // current the point is not on screen; publishing it
+            // would recompute the whole home for nothing.
+            if player.currentTrack != nil { return }
+            if newPoint == resumePoint { return }
+        }
         historyTotalCount = newTotal
         recentHistory = newRecent
         resumePoint = newPoint
+    }
+
+    /// Two resume points are the same point when everything but
+    /// the saved position and its stamp matches.
+    private static func samePoint(_ a: PlaybackResumePoint?, _ b: PlaybackResumePoint?) -> Bool {
+        switch (a, b) {
+        case (nil, nil): return true
+        case let (a?, b?):
+            return a.tracks == b.tracks
+                && a.currentIndex == b.currentIndex
+                && a.isShuffling == b.isShuffling
+                && a.order == b.order
+                && a.source == b.source
+                && a.collection == b.collection
+        default: return false
+        }
     }
 
     /// The full recent list (for the "view all" page), newest first.

@@ -147,6 +147,108 @@ enum GlassPhoneScene {
     }
 }
 
+/// The lyrics as a skin shows them (Yingxia `MusicSkinLyrics`,
+/// `App/MusicPlayerSkins.swift:367-435` at 903fe33): a few
+/// lines around the one being sung, which is lit (with its
+/// translation under it), the others dimmed; tap a line to go
+/// to it. Lyrics without times show from the top, unlit. While
+/// they load, and when there are none, one quiet line says so.
+/// The listener's face, size, spacing and colours apply
+/// (`LyricsLook`, Yingxia `MusicLyricsLook.shared` read at
+/// `:384`): spacing `size * scale * 0.6 * lineSpacing`
+/// (`:395`), font scaled (`:417`), sung/upcoming colours
+/// (`:418`), Show Next Line moves the window to current+next
+/// (`:390-394`).
+///
+/// (1.0.115) Glass and studio each hand-copied this before
+/// (`glassLyrics` / `waveformLyrics`) without
+/// `.fixedSize(horizontal: false, vertical: true)`
+/// (Yingxia `:429`) and without the appearance: in the
+/// glass panel's often-shorter-than-4-lines box SwiftUI
+/// compressed each line vertically and the glyphs clipped at
+/// half height (Jack 2026-12-11: glass lyrics' lower half
+/// cut off). With `fixedSize` the lines keep full glyph
+/// height and the overflow fades at the foot, as Yingxia's
+/// container intends.
+///
+/// Stated gaps, not invented: Yingxia's romanization line and
+/// Show Translation toggle (`:372-373,420-425`) — Aloha's
+/// `LyricLine` has no romanization field, so translation
+/// stays always-shown as before and there is no romanization.
+/// Duet alignment and background-line scaling (`:389-393,410`)
+/// — no data fields, lines stay leading-aligned at full
+/// scale.
+struct MusicSkinLyrics: View {
+    let player: PlayerViewModel
+    /// Lines shown, counting the current one, and how many of
+    /// them come before it (Yingxia `:376-377`).
+    var lines = 4
+    var before = 1
+    var size: CGFloat = 15
+    var currentSize: CGFloat = 18
+    var lit: Color
+    var dim: Color
+    var empty: String? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // The listener's face, size, spacing and colours; each
+        // is the style's own by default (Yingxia `:383-384`).
+        let look = LyricsLook.shared
+        if let store = player.lyricsStore,
+           let lyrics = store.lyrics, !lyrics.lines.isEmpty {
+            // Unsynced lyrics have no current line to follow.
+            let current = lyrics.synced ? store.lineIndex(at: player.currentTime + store.timeOffset) : nil
+            // With Show Next Line on, the lines shown are the
+            // one being sung and the next, not the one before
+            // (Yingxia `:390-394`).
+            let beforeShown = look.showsNextLine ? 0 : before
+            let start = min(max(0, (current ?? 0) - (current == nil ? 0 : beforeShown)),
+                            max(0, lyrics.lines.count - lines))
+            VStack(alignment: .leading, spacing: size * look.scale * 0.6 * look.lineSpacing) {
+                ForEach(start..<min(start + lines, lyrics.lines.count), id: \.self) { index in
+                    line(store: store, lyrics.lines[index], now: index == current, synced: lyrics.synced)
+                        // The line leaving fades out quickly, so it never shows over the one taking its place
+                        // (Yingxia `:397-399`).
+                        .transition(reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 12)),
+                                                                         removal: .opacity.animation(.easeOut(duration: 0.12))))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: current)
+        } else if let note = (player.lyricsStore?.isLoading == true) || player.isResolving
+            ? L.string("lyrics.loadingShort") : empty {
+            Text(note)
+                .font(.system(size: size))
+                .foregroundStyle(look.upcoming(dim))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func line(store: LyricsStore, _ line: LyricLine, now: Bool, synced: Bool) -> some View {
+        let look = LyricsLook.shared
+        let dim = look.upcoming(dim)
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
+                .font(look.font(size: (now ? currentSize : size) * look.scale, weight: now ? .semibold : .regular))
+                .foregroundStyle(now ? look.sung(lit) : dim)
+                .lineLimit(2)
+            if now, let translation = line.translation, !translation.isEmpty {
+                Text(translation)
+                    .font(look.font(size: size * 0.9 * look.scale, weight: .regular))
+                    .foregroundStyle(dim)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .contentShape(.rect)
+        .onTapGesture {
+            if synced { player.seek(to: line.time - store.timeOffset) }
+        }
+    }
+}
+
 struct GlassSkinView: View {
     let player: PlayerViewModel
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
@@ -170,6 +272,11 @@ struct GlassSkinView: View {
     /// A tap's water ripples on the slab, and where the lyrics start in the dark panel (the dots fade out above them).
     @State private var ripples: [(point: CGPoint, start: Date)] = []
     @State private var lyricsTop = CGFloat.infinity
+    /// The system volume, read and set through a hidden volume
+    /// view (Yingxia `MusicGlassPhone`, `App/MusicPlayerSkins.swift:900-901`
+    /// at 903fe33).
+    @State private var system = MusicVolumeSlider.SystemSlider()
+    @State private var level = Double(AVAudioSession.sharedInstance().outputVolume)
 
     /// What the scene draw is keyed on (Yingxia `SceneKey`, `App/MusicPlayerSkins.swift:998`): a new cover or a
     /// new canvas size (rotate / fold) redraws the scene.
@@ -303,6 +410,11 @@ struct GlassSkinView: View {
             }
             .ignoresSafeArea()
         }
+        // The system's volume, read and set through a hidden
+        // volume view, as the standard player's slider does
+        // (Yingxia `App/MusicPlayerSkins.swift:950-952`).
+        .background { MusicVolumeSlider.HiddenVolumeView(system: system).frame(width: 1, height: 1).opacity(0.01) }
+        .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)) { level = Double($0) }
         .preferredColorScheme(.dark)
         .foregroundStyle(.white)
         .sheet(isPresented: $showsQueue) {
@@ -509,17 +621,30 @@ struct GlassSkinView: View {
                 .padding(.top, 4)
             transport
                 .padding(.top, 8)
+            // The system volume, as the side buttons set it
+            // (Yingxia `MusicGlassPhone.volume`,
+            // `App/MusicPlayerSkins.swift:1215-1222` at 903fe33).
+            // (1.0.115) This was Aloha's custom `VolumeBar`
+            // (40pt tall) until now; Yingxia's system `Slider`
+            // is ~31pt, and the ~9pt goes back to the lyrics
+            // box below. The shared `VolumeBar` itself is
+            // unchanged — the standard skin still uses it.
             HStack(spacing: 12) {
                 Image(systemName: "speaker.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.6))
-                VolumeBar(showIcons: false)
+                Slider(value: Binding(get: { level }, set: { level = $0; system.set($0) }), in: 0...1)
+                    .accessibilityLabel(L.string("player.volume"))
                 Image(systemName: "speaker.wave.3.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.6))
             }
             .padding(.top, 14)
-            glassLyrics
+            // The rest of the panel: the lyrics, fading out at
+            // the foot rather than cut (Yingxia
+            // `App/MusicPlayerSkins.swift:1130-1140`).
+            MusicSkinLyrics(player: player, lines: 4, before: 1, size: 15, currentSize: 18,
+                            lit: .white, dim: .white.opacity(0.68), empty: L.string("lyrics.none"))
                 .shadow(color: .black.opacity(0.7), radius: 4)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.paneSpace)).minY } action: { lyricsTop = $0 }
                 .padding(.top, 16)
@@ -654,55 +779,6 @@ struct GlassSkinView: View {
         }
     }
 
-    /// Four lyric lines around the current one (Yingxia
-    /// `MusicSkinLyrics` lines 4, before 1, size 15, current
-    /// 18); empty state when there is no lyric. Lines are
-    /// spaced size x 0.6, the current line takes two lines and
-    /// its translation sits under it (size x 0.9); tapping a
-    /// line seeks to it. Unsynced lyrics light no line
-    /// (`current` is nil then, as in Yingxia).
-    private var glassLyrics: some View {
-        Group {
-            if let store = player.lyricsStore,
-               let lyrics = store.lyrics, !lyrics.lines.isEmpty {
-                // Unsynced lyrics have no current line to follow.
-                let current = lyrics.synced ? store.lineIndex(at: player.currentTime + store.timeOffset) : nil
-                let start = min(max(0, (current ?? 0) - (current == nil ? 0 : 1)), max(0, lyrics.lines.count - 4))
-                VStack(alignment: .leading, spacing: 15 * 0.6) {
-                    ForEach(start..<min(start + 4, lyrics.lines.count), id: \.self) { index in
-                        let line = lyrics.lines[index]
-                        let now = index == current
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
-                                .font(.system(size: now ? 18 : 15, weight: now ? .semibold : .regular))
-                                .foregroundStyle(now ? .white : .white.opacity(0.68))
-                                .lineLimit(2)
-                            if now, let translation = line.translation, !translation.isEmpty {
-                                Text(translation)
-                                    .font(.system(size: 15 * 0.9))
-                                    .foregroundStyle(.white.opacity(0.68))
-                                    .lineLimit(1)
-                            }
-                        }
-                        .contentShape(.rect)
-                        .onTapGesture {
-                            if lyrics.synced { player.seek(to: line.time - store.timeOffset) }
-                        }
-                    }
-                }
-            } else if (player.lyricsStore?.isLoading == true) || player.isResolving {
-                // While they load, one quiet line says so (Yingxia `MusicSkinLyrics`,
-                // `App/MusicPlayerSkins.swift:367-435`: `lyricsLoading || busy` → "Loading…").
-                Text(L.string("lyrics.loadingShort"))
-                    .font(.system(size: 15))
-                    .foregroundStyle(.white.opacity(0.68))
-            } else {
-                Text(L.string("lyrics.none"))
-                    .font(.system(size: 15))
-                    .foregroundStyle(.white.opacity(0.68))
-            }
-        }
-    }
 }
 
 /// Like for the song playing, in Now Playing (Yingxia `MusicLikeCurrentButton`, `App/MusicLikeCurrentButton.swift:7-41`):
@@ -1253,7 +1329,14 @@ private struct StudioWaveformView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            waveformLyrics
+            // The line before and the one being sung, the
+            // current one taking two lines; the album when
+            // there is no lyric (Yingxia `StudioWaveform`,
+            // `App/MusicStudioSkin.swift:309-311` at 903fe33:
+            // lines 2, before 1, size 13, current 16).
+            MusicSkinLyrics(player: player, lines: 2, before: 1, size: 13, currentSize: 16,
+                            lit: Color(white: 0.07), dim: Color(white: 0.6),
+                            empty: player.currentTrack?.album ?? L.string("lyrics.none"))
                 .frame(height: 70, alignment: .top)
                 .clipped()
             GeometryReader { proxy in
@@ -1276,59 +1359,6 @@ private struct StudioWaveformView: View {
         }
         .padding(14)
         .background { StudioCardView(radius: 26) }
-    }
-
-    /// The line before and the one being sung, the current
-    /// one taking two lines; the album when there is no lyric.
-    /// Yingxia's `MusicSkinLyrics` (lines 2, before 1, size 13,
-    /// current 16): lines spaced size x 0.6, the current line's
-    /// translation under it, tap a line to seek. Unsynced
-    /// lyrics light no line.
-    private var waveformLyrics: some View {
-        Group {
-            if let store = player.lyricsStore,
-               let lyrics = store.lyrics, !lyrics.lines.isEmpty {
-                // Unsynced lyrics show from the top with no line
-                // lit (Yingxia `MusicSkinLyrics`: `current` is nil
-                // then); only no lyrics at all falls back to the album.
-                let current = lyrics.synced ? store.lineIndex(at: player.currentTime + store.timeOffset) : nil
-                let start = min(max(0, (current ?? 0) - (current == nil ? 0 : 1)), max(0, lyrics.lines.count - 2))
-                VStack(alignment: .leading, spacing: 13 * 0.6) {
-                    ForEach(start..<min(start + 2, lyrics.lines.count), id: \.self) { index in
-                        let line = lyrics.lines[index]
-                        let now = index == current
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
-                                .font(.system(size: now ? 16 : 13, weight: now ? .semibold : .regular))
-                                .foregroundStyle(now ? Color(white: 0.07) : Color(white: 0.6))
-                                .lineLimit(now ? 2 : 1)
-                            if now, let translation = line.translation, !translation.isEmpty {
-                                Text(translation)
-                                    .font(.system(size: 13 * 0.9))
-                                    .foregroundStyle(Color(white: 0.6))
-                                    .lineLimit(1)
-                            }
-                        }
-                        .contentShape(.rect)
-                        .onTapGesture {
-                            if lyrics.synced { player.seek(to: line.time - store.timeOffset) }
-                        }
-                    }
-                }
-            } else if (player.lyricsStore?.isLoading == true) || player.isResolving {
-                // While they load, one quiet line says so (Yingxia `MusicSkinLyrics`,
-                // `App/MusicPlayerSkins.swift:367-435`: `lyricsLoading || busy` → "Loading…").
-                Text(L.string("lyrics.loadingShort"))
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color(white: 0.6))
-                    .lineLimit(1)
-            } else {
-                Text(player.currentTrack?.album ?? L.string("lyrics.none"))
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color(white: 0.6))
-                    .lineLimit(1)
-            }
-        }
     }
 
     /// Dots in a band about the middle row, shaped by a
