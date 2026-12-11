@@ -84,8 +84,9 @@ struct MusicBrowseShelves: View, Equatable {
     // loading / incomplete / liked set and the body is skipped
     // instead of rebuilding the one ~700pt shelf block. The
     // shelves stay one VStack, exactly as Yingxia's
-    // (`App/MusicMacBrowse.swift:163-165`) — Jack declined
-    // splitting them (2026-12-11 01:52 HST).
+    // (`App/MusicMacBrowse.swift:163-165`); since 1.0.135
+    // the home block never unloads, so this Equatable is
+    // purely the recompute guard, still compatible.
     let sections: [MusicBrowseSection]
     let loading: Bool
     let incomplete: Bool
@@ -139,28 +140,24 @@ struct MusicBrowseShelves: View, Equatable {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(.isHeader)
                     ScrollStrip {
-                        // (1.0.121) Eager `HStack`, the same
-                        // construction as the home "My Playlists"
-                        // shelf (`AlohaHomeView.playlistsShelf`),
-                        // which never blanks on Jack's device.
-                        // This strip was `LazyHStack` (Yingxia
-                        // iOS, `MusicMacBrowse.swift`), but
-                        // Yingxia's whole home is one LazyVStack
-                        // child that never unloads, so its lazy
-                        // strip never re-materializes; Aloha's
-                        // shelf block is its own LazyVStack child
-                        // and rebuilds when the page shrinks on
-                        // tap (Continue card leaving, mini-bar
-                        // inset), and the inner lazy cards
-                        // materialized late — headers drawn,
-                        // strips blank (Jack's screenshot,
-                        // 2026-12-11 02:48 HST). Jack approved
-                        // this deviation 2026-12-11 02:52 HST;
-                        // Yingxia's Mac tiles are likewise eager
-                        // (`HStack` + `prefix(24)`), though no
-                        // cap is applied here, matching My
-                        // Playlists.
-                        HStack(alignment: .top, spacing: 14) {
+                        // (1.0.135) `LazyHStack`, Yingxia's
+                        // strip (`App/MusicMacBrowse.swift:173`,
+                        // HEAD 65973f8): only the visible cards
+                        // build, so scrolling the home past the
+                        // shelves no longer constructs ~180
+                        // cards in one frame (the hitch after
+                        // 1.0.121's eager strip). Lazy blanked
+                        // before only because the shelf block
+                        // was its own LazyVStack child that
+                        // unloaded and rebuilt on tap-shrink;
+                        // the home is now one block that never
+                        // unloads (see `homeContent`), so the
+                        // lazy strip never re-materializes —
+                        // the same reason Yingxia's never
+                        // blanks. Jack approved the restructure
+                        // 2026-12-11 05:21 HST, superseding the
+                        // 1.0.121 eager deviation.
+                        LazyHStack(alignment: .top, spacing: 14) {
                             ForEach(section.collections) { collection in
                                 NavigationLink {
                                     MusicCollectionView(collection: collection, viewModel: viewModel)
