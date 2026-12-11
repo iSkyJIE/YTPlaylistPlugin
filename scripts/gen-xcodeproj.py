@@ -180,7 +180,7 @@ PLIST_REF = "300000000000000000000024"
 # (1.0.87) Their ids moved from 080..085 to 0C0..0C5: the core
 # extended range (60..) reached 0x80 with the 42nd core file and
 # collided with them. (1.0.93) Under the three-hex scheme they are
-# 0xC00..0xC05; the core band (0x100..) and plugin band (0x800..)
+# 0xC00..0xC06; the core band (0x100..) and plugin band (0x800..)
 # can never reach them.
 RESOURCE_FILES = [
     ("VinylBase.png", "image.png"),
@@ -189,6 +189,7 @@ RESOURCE_FILES = [
     ("VinylSpindle.png", "image.png"),
     ("VinylNoise.png", "image.png"),
     ("turntable.glb", "file"),
+    ("turntable-walnut.glb", "file"),
 ]
 RESOURCE_IDS = ["300000000000000000000%03X" % (0xC00 + i) for i in range(len(RESOURCE_FILES))]
 RESOURCE_BUILDS = ["200000000000000000000%03X" % (0xC00 + i) for i in range(len(RESOURCE_FILES))]
