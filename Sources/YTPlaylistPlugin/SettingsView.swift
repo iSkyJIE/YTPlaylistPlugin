@@ -12,7 +12,9 @@ import GnoixPluginKit
 //      Yingxia `MusicSettingsView` has no such toggles,
 //      `MusicPlayerViews.swift:595-600`).
 //   2. 播放器样式 Picker (标准 / 玻璃 / 录音室 / 黑胶); glass
-//      adds a light/dark tint slider (0–100%); footnote +
+//      adds a light tint slider and a dark tint slider (0–150%,
+//      step 5%; 1.0.102, Yingxia `MusicPlayerSkins.swift:321-360`:
+//      the single 0–100% slider is split per theme); footnote +
 //      Pro note (free tries left, one line per Pro style).
 //   3. 自动同步 interval (kept — Yingxia has no such setting,
 //      but the plugin's saved YouTube/Spotify playlists
@@ -28,12 +30,20 @@ import GnoixPluginKit
 //      no refresh button in settings, and the home view
 //      already refreshes the subscription on launch.)
 //   4b. 锁屏/车载歌词行 (Yingxia order: after channels).
+//   4c. 歌词外观 (1.0.102, Yingxia `MusicPlayerViews.swift:698-714`):
+//      "Lyrics Appearance" 行 + 取值 (Default/Custom)，进歌词
+//      外观页（字体/字号/行距/三色/重置/显示下一行/悬浮歌词）。
 //   5. TTML 歌词: "在线 TTML 歌词" switch + "AMLL TTML DB
 //      地址" button (value "AMLL 官方服务" / "自定义镜像",
 //      opens the mirror editor) + "AMLL TTML DB" link; two
 //      footnote paragraphs. Mirror editor: TextField "镜像地址"
 //      (must be an HTTPS address containing %s, %p optional) +
 //      "保存" + "使用官方服务".
+//   5b. 我的歌词服务器 (1.0.102, Yingxia
+//      `MusicOnlineLyricsSettings.swift:124-168,170-229`):
+//      "Use My Lyrics Server" 开关 + "Server Address" 行，进编
+//      辑器（HTTPS 地址，{title}/{artist}/{album}/{duration}
+//      占位或查询项，返回 LRC/TTML/JSON）。
 //   6. 洛雪音乐自定义源 (LXSourcesSection).
 //   7. 音乐扩展 (ExtSourcesSection).
 //   8. 音乐服务器 (MusicServersSection, 1.0.93).
@@ -76,6 +86,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @State private var isShowingTTMLMirrorEditor = false
+    @State private var isShowingLyricsServerEditor = false
 
     init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil) {
         self.settingsStore = settingsStore
@@ -103,6 +114,9 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $isShowingTTMLMirrorEditor) {
                 TTMLMirrorEditorView(settingsStore: settingsStore)
+            }
+            .sheet(isPresented: $isShowingLyricsServerEditor) {
+                LyricsServerEditorView(settingsStore: settingsStore)
             }
         }
     }
@@ -132,8 +146,10 @@ struct SettingsView: View {
                 if !subscription.listing.channels.isEmpty {
                     channelsSection
                 }
+                lyricsAppearanceSection
                 lyricsInNowPlayingSection
                 ttmlSection
+                lyricsServerSection
 
                 // LX sources (Phase 2): the user's own imported
                 // .js scripts, asked after the channels above when
@@ -193,6 +209,37 @@ struct SettingsView: View {
         }
     }
 
+    /// "Lyrics Appearance" (1.0.102, Yingxia
+    /// `MusicPlayerViews.swift:698-714`): the row opens the
+    /// lyrics-appearance page; the value is Default while the
+    /// look is standard, Custom once anything changed (Yingxia
+    /// `lookValue`, `MusicPlayerViews.swift:761-763`).
+    private var lyricsAppearanceSection: some View {
+        Section {
+            NavigationLink {
+                LyricsAppearanceView()
+            } label: {
+                HStack {
+                    Text(L.string("lyrics.appearance"))
+                    Spacer()
+                    Text(lookValue).foregroundStyle(.secondary)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("music.lyricsLook.open")
+        } header: {
+            Text(L.string("lyrics.title"))
+        } footer: {
+            Text(L.string("lyrics.appearance.note"))
+        }
+    }
+
+    private var lookValue: String {
+        LyricsLook.shared.appearance.isStandard
+            ? L.string("lyrics.appearance.default") : L.string("lyrics.appearance.custom")
+    }
+
     /// "Lyrics in Now Playing" (Yingxia #5249): its own section
     /// with the footer, as in Yingxia's `MusicSettingsView` — the
     /// car's Now Playing screen has no lyrics of its own, so the
@@ -236,29 +283,32 @@ struct SettingsView: View {
             }
             .accessibilityIdentifier("music.playerSkin")
             if settingsStore.settings.playerStyle == .glass {
-                HStack {
-                    Text(L.string("settings.glassTint.light"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Slider(
-                        value: Binding(
-                            get: { settingsStore.settings.glassTint * 100 },
-                            set: { settingsStore.settings.glassTint = $0 / 100 }
-                        ),
-                        in: 0...100,
-                        step: 1
-                    )
-                    Text(L.string("settings.glassTint.dark"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Text("\(Int(settingsStore.settings.glassTint * 100))%")
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(minWidth: 36, alignment: .trailing)
-                }
+                // (1.0.102) Two sliders, one per theme (Yingxia
+                // `MusicPlayerStyleSection.tint`,
+                // `App/MusicPlayerSkins.swift:321-360`): range
+                // 0–1.5, step 0.05, 1 is the material as designed.
+                tintRow(L.string("settings.glassTint.lightMode"), value: $settingsStore.settings.glassTintLight)
+                tintRow(L.string("settings.glassTint.darkMode"), value: $settingsStore.settings.glassTintDark)
             }
         } footer: {
-            Text(L.string("settings.styleFootnote"))
+            if settingsStore.settings.playerStyle == .glass {
+                Text(L.string("settings.glassTint.note"))
+            } else {
+                Text(L.string("settings.styleFootnote"))
+            }
+        }
+    }
+
+    /// One glass-tint slider (Yingxia
+    /// `MusicPlayerStyleSection.tint`,
+    /// `App/MusicPlayerSkins.swift:355-362`): the slider plus the
+    /// percentage, 44pt wide, monospaced digits.
+    private func tintRow(_ title: String, value: Binding<Double>) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 10) {
+                Slider(value: value, in: LiquidGlass.tintRange, step: 0.05).frame(maxWidth: 200)
+                Text("\(Int((value.wrappedValue * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary).frame(width: 44, alignment: .trailing)
+            }
         }
     }
 
@@ -414,6 +464,42 @@ struct SettingsView: View {
             }
         }
     }
+
+    // MARK: - 5b. My Lyrics Server
+
+    /// The listener's own lyrics server (1.0.102, Yingxia
+    /// `MusicLyricsServerSection`,
+    /// `App/MusicOnlineLyricsSettings.swift:124-168`): the toggle
+    /// is disabled until an address is set; the address row shows
+    /// the server's host, or "Not Set".
+    private var lyricsServerSection: some View {
+        Section {
+            Toggle(L.string("lyrics.server.use"), isOn: $settingsStore.settings.lyricsAPIEnabled)
+                .tint(.green)
+                .disabled(settingsStore.settings.lyricsAPIAddress.isEmpty)
+                .accessibilityIdentifier("music.lyricsServer.enabled")
+            Button {
+                isShowingLyricsServerEditor = true
+            } label: {
+                HStack {
+                    Text(L.string("lyrics.server.address"))
+                    Spacer()
+                    Text(serverAddressValue)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .accessibilityIdentifier("music.lyricsServer.address")
+        } header: {
+            Text(L.string("lyrics.server"))
+        } footer: {
+            Text(L.string("lyrics.server.note"))
+        }
+    }
+
+    private var serverAddressValue: String {
+        URLComponents(string: settingsStore.settings.lyricsAPIAddress)?.host ?? L.string("lyrics.server.notSet")
+    }
 }
 
 // MARK: - TTML mirror editor
@@ -512,6 +598,74 @@ struct TTMLMirrorEditorView: View {
         guard isValid else { return }
         let trimmed = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
         settingsStore.settings.ttmlMirrorURL = trimmed.isEmpty ? nil : trimmed
+        dismiss()
+    }
+}
+
+// MARK: - My Lyrics Server editor
+
+/// The listener's own lyrics server address (1.0.102, Yingxia
+/// `MusicLyricsServerEditor`,
+/// `App/MusicOnlineLyricsSettings.swift:170-229`): an HTTPS
+/// address, such as https://example.com/lyrics; the song is sent
+/// as the title, artist, album and duration query items, or where
+/// {title}, {artist}, {album} and {duration} appear in the
+/// address. Empty is valid and clears the server. Saving a
+/// non-empty address switches the server on at once; clearing it
+/// switches it off.
+struct LyricsServerEditorView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = ""
+
+    private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var valid: Bool { trimmed.isEmpty || MusicLyricsAPISettings.isValidAddress(trimmed) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(L.string("lyrics.server.address"), text: $draft)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .accessibilityIdentifier("music.lyricsServer.field")
+                    if !valid {
+                        Text(L.string("lyrics.server.invalid"))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } footer: {
+                    Text(L.string("lyrics.server.addressNote"))
+                }
+                Section {
+                    Button(L.string("lyrics.save")) { save() }
+                        .disabled(!valid)
+                        .accessibilityIdentifier("music.lyricsServer.save")
+                }
+            }
+            .modifier(ThemeSettingsRows(settings: settingsStore.settings))
+            .tint(Color(uiColor: .systemBlue))
+            .scrollContentBackground(settingsStore.settings.tintsChrome ? .hidden : .automatic)
+            .background { ThemeBackdrop(settings: settingsStore.settings) }
+            .navigationTitle(L.string("lyrics.server"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L.string("settings.done")) { dismiss() }
+                }
+            }
+            .onAppear {
+                draft = settingsStore.settings.lyricsAPIAddress
+            }
+        }
+    }
+
+    private func save() {
+        guard valid else { return }
+        settingsStore.settings.lyricsAPIAddress = trimmed
+        // A server set for the first time is used at once; one removed stops being asked.
+        settingsStore.settings.lyricsAPIEnabled = !trimmed.isEmpty
         dismiss()
     }
 }

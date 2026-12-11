@@ -1098,6 +1098,47 @@ public struct TTMLLyricsSource: Sendable {
         guard let recordID = Self.searchMatchID(from: data, track: track) else { return .missing }
         return await fetchEnvelope(url: Self.officialGetByRecordID(recordID))
     }
+
+    /// The `/search` answer as a list of records (1.0.102, for
+    /// the Choose-Lyrics picker — Yingxia
+    /// `MusicTTMLSearchService.search`, called from
+    /// `MusicLyricsPicker.ttmlCandidates`): every item on the
+    /// page, in the service's order, with the names as the
+    /// service lists them. Throws on a network failure or a
+    /// non-2xx status so the picker can offer a retry; an empty
+    /// or unparsable page is an empty list. Not gated on
+    /// `enabled`: the picker searches on its own, independent
+    /// of the automatic online-TTML switch.
+    public func searchResults(query: String) async throws -> [MusicTTMLSearchResult] {
+        let request = URLRequest(url: Self.officialSearchURL(title: query), timeoutInterval: Self.timeout)
+        let (data, response) = try await session.fetchData(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              data.count <= Self.jsonLimit,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let payload = root.jsonDict("data"),
+              let items = payload.jsonArray("items") else {
+            return []
+        }
+        return items.compactMap { item -> MusicTTMLSearchResult? in
+            guard let id = Self.identifier(item["id"]), !id.isEmpty else { return nil }
+            let names = (item["musicNames"] as? [Any] ?? []).compactMap { $0 as? String }
+            let artists = (item["artistNames"] as? [Any] ?? []).compactMap { $0 as? String }
+            let albums = (item["albumNames"] as? [Any] ?? []).compactMap { $0 as? String }
+            guard let title = names.first, !title.isEmpty else { return nil }
+            return MusicTTMLSearchResult(id: id, title: title, artists: artists, album: albums.first)
+        }
+    }
+
+    /// The TTML lyric for one `/search` record (1.0.102, for the
+    /// picker's TTML rows — Yingxia
+    /// `MusicLyricsPicker.ttmlText`): one `/get?id=` fetch, nil
+    /// when the record has no usable TTML.
+    public func lyricsForRecord(id: String) async -> Lyrics? {
+        switch await fetchEnvelope(url: Self.officialGetByRecordID(id)) {
+        case .found(let lyrics): return lyrics
+        case .missing, .unavailable: return nil
+        }
+    }
 }
 
 // MARK: - Lyric loader
@@ -1106,14 +1147,16 @@ public struct TTMLLyricsSource: Sendable {
 /// lyric first, then the online TTML lyric when a TTML source is
 /// configured (see `TTMLLyricsSource` — only when the user enabled
 /// online TTML lyrics; any TTML failure silently falls through),
-/// then the online LRC lyric for each platform ID the track
-/// carries, in platform order, and finally a keyword-search
-/// fallback for tracks with no usable platform IDs at all
-/// (YouTube / Spotify-matched / sourced tracks whose IDs failed):
-/// search "title artist" on the catalogs and take the lyric of
-/// the first result that is the same recording — never a wrong
-/// song's lyric. Returns nil when no source has one — a track
-/// without lyrics simply shows no lyric panel, never an error.
+/// then the listener's own lyrics server when one is set and
+/// switched on (1.0.102; timed lyrics only), then the online LRC
+/// lyric for each platform ID the track carries, in platform
+/// order, and finally a keyword-search fallback for tracks with
+/// no usable platform IDs at all (YouTube / Spotify-matched /
+/// sourced tracks whose IDs failed): search "title artist" on the
+/// catalogs and take the lyric of the first result that is the
+/// same recording — never a wrong song's lyric. Returns nil when
+/// no source has one — a track without lyrics simply shows no
+/// lyric panel, never an error.
 public struct LyricsLoader {
     public let mirror: LyricsMirrorStore
     public let session: URLSession
@@ -1122,6 +1165,12 @@ public struct LyricsLoader {
     /// (`onlineTTMLLyrics` + `ttmlMirrorURL`); a nil source means
     /// the LRC path runs exactly as before.
     public let ttml: TTMLLyricsSource?
+    /// The listener's own lyrics server (1.0.102, Yingxia
+    /// `MusicLyricsAPISource`, `Sources/TVCore/MusicLyrics.swift:340-352`):
+    /// asked with the TTML source and ahead of the catalogs; only
+    /// its timed lyrics replace the catalogs'. Nil when no server
+    /// is set and switched on.
+    public let api: MusicLyricsAPISource?
     /// Keyword-search catalogs for the ID-less fallback. Defaults
     /// to NetEase + QQ built from `session`; tests pass stubs so
     /// no network runs.
@@ -1134,12 +1183,14 @@ public struct LyricsLoader {
         mirror: LyricsMirrorStore,
         session: URLSession = .shared,
         ttml: TTMLLyricsSource? = nil,
+        api: MusicLyricsAPISource? = nil,
         catalogs: [any MusicCatalogSource]? = nil,
         lyricFetch: (@Sendable (MusicPlatform, String) async throws -> Lyrics)? = nil
     ) {
         self.mirror = mirror
         self.session = session
         self.ttml = ttml
+        self.api = api
         self.catalogs = catalogs ?? [NeteaseMusicCatalog(session: session), QQMusicCatalog(session: session)]
         self.lyricFetch = lyricFetch ?? { [session] platform, songID in
             try await OnlineLyrics.fetch(platform: platform, songID: songID, session: session)
@@ -1152,6 +1203,15 @@ public struct LyricsLoader {
         }
         if let ttml, let lyrics = await ttml.lyrics(for: track) {
             return lyrics
+        }
+        // (1.0.102) The listener's own server, asked after TTML
+        // and ahead of the catalogs (Yingxia
+        // `MusicLyricsLoader.onlineLyrics`,
+        // `Sources/TVCore/MusicLyrics.swift:393-400`): its timed
+        // lyrics replace the catalogs'; untimed text from it
+        // never replaces timed lyrics, so it is left out here.
+        if let api, let found = await api.lyrics(for: track), found.synced {
+            return found
         }
         // The track's own platform first, then its other IDs.
         var platforms: [MusicPlatform] = []
@@ -1596,6 +1656,91 @@ public actor LyricsMirrorStore {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(mirrored)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: fileURL, options: .atomic)
+    }
+}
+
+// MARK: - Imported lyrics (Yingxia `MusicImportedLyricsStore`,
+// `Sources/TVCore/MusicLyricsChoice.swift:184-246`)
+//
+// TTML lyrics imported from a file for one song (the picker’s
+// “Import TTML…” row): the parsed lyric, kept as JSON in one
+// file in the module’s data directory — the same pattern as
+// `LyricsMirrorStore` (atomic write; a corrupt file reads as
+// empty rather than crashing the plugin). Kept apart from the
+// mirror: the mirror is hand-edited text, an import is a file’s
+// word timings, and the picker’s Automatic row clears the import
+// while “Restore online lyrics” clears the mirror. One file per
+// song would be a file per song; one JSON file keyed by track
+// keeps the store to a single file like the mirror’s.
+
+public struct ImportedLyrics: Codable, Sendable {
+    /// track key → the imported lyric, with its word timings.
+    public var entries: [String: Lyrics]
+
+    public init(entries: [String: Lyrics] = [:]) {
+        self.entries = entries
+    }
+}
+
+public actor LyricsImportedStore {
+    public let directory: URL
+    private var fileURL: URL { directory.appendingPathComponent("lyrics-imported.json") }
+    /// An import’s lyric as JSON stays well under this (Yingxia’s
+    /// `fileLimit` is 2,000,000).
+    public static let fileLimit = 2_000_000
+
+    public init(directory: URL) {
+        self.directory = directory
+    }
+
+    /// Track identity, same key as `LyricsMirrorStore.trackKey`.
+    public static func trackKey(_ track: PlaylistTrack) -> String {
+        LyricsMirrorStore.trackKey(track)
+    }
+
+    /// The imported lyric for a track, or nil.
+    public func lyrics(for track: PlaylistTrack) -> Lyrics? {
+        load().entries[Self.trackKey(track)]
+    }
+
+    /// Whether the track has an imported lyric (only a saved
+    /// per-song import selects the import row, not lyrics that
+    /// merely carry a file name — Yingxia
+    /// `MusicLyricsPreferences.hasImportedLyrics`).
+    public func contains(_ track: PlaylistTrack) -> Bool {
+        load().entries[Self.trackKey(track)] != nil
+    }
+
+    /// Keeps `lyrics` for the song in place of any lyrics picked
+    /// from the catalogs; nil forgets them. False when the lyric
+    /// is too big to keep or can’t be written (Yingxia
+    /// `MusicLyricsPreferences.setImportedLyrics`).
+    @discardableResult public func save(_ lyrics: Lyrics?, for track: PlaylistTrack) -> Bool {
+        var imported = load()
+        let key = Self.trackKey(track)
+        guard let lyrics else {
+            imported.entries.removeValue(forKey: key)
+            return (try? save(imported)) != nil
+        }
+        guard let data = try? JSONEncoder().encode(lyrics), data.count <= Self.fileLimit else { return false }
+        imported.entries[key] = lyrics
+        return (try? save(imported)) != nil
+    }
+
+    public func load() -> ImportedLyrics {
+        guard let data = try? Data(contentsOf: fileURL) else { return ImportedLyrics() }
+        guard let imported = try? JSONDecoder().decode(ImportedLyrics.self, from: data) else {
+            return ImportedLyrics()
+        }
+        return imported
+    }
+
+    private func save(_ imported: ImportedLyrics) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(imported)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: fileURL, options: .atomic)
     }

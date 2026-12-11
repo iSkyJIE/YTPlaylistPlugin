@@ -49,10 +49,23 @@ public struct PluginSettings: Codable, Equatable, Sendable {
     /// the Lock Screen / CarPlay, with the song title under it.
     /// Default false — off unless switched on.
     public var lyricsInNowPlaying: Bool
-    /// Glass skin tint (0...1, 0 = light, 1 = dark). Shown as a
-    /// 0–100% slider when the glass player style is picked.
-    /// Default 0.5.
-    public var glassTint: Double
+    /// Glass skin tint in light mode (0...1.5, 1 = the material
+    /// as designed; Yingxia `LiquidGlass.lightTintKey`, default
+    /// 1.0). 1.0.102: the single `glassTint` (0...1, default
+    /// 0.5) is split per theme — see `glassTintDark`. An old
+    /// save's `glassTint` migrates into both (see the decoder).
+    public var glassTintLight: Double
+    /// Glass skin tint in dark mode (0...1.5; Yingxia
+    /// `LiquidGlass.darkTintKey`, default 1.0).
+    public var glassTintDark: Double
+    /// Whether the listener's own lyrics server is used (1.0.102,
+    /// Yingxia `MusicLyricsAPISettings.enabledKey`). Default false.
+    public var lyricsAPIEnabled: Bool
+    /// The listener's own lyrics server address (1.0.102, Yingxia
+    /// `MusicLyricsAPISettings.addressKey`): an HTTPS address with
+    /// optional `{title}` / `{artist}` / `{album}` / `{duration}`
+    /// placeholders. Empty = no server.
+    public var lyricsAPIAddress: String
     /// Whether online TTML (word-timed) lyrics are fetched from
     /// AMLL TTML DB. Default false; when off, no song ID or title
     /// is ever sent to the lyric provider.
@@ -86,7 +99,10 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         lyricsEnabled: true,
         resumePlayback: true,
         lyricsInNowPlaying: false,
-        glassTint: 0.5,
+        glassTintLight: 1.0,
+        glassTintDark: 1.0,
+        lyricsAPIEnabled: false,
+        lyricsAPIAddress: "",
         onlineTTMLLyrics: false,
         ttmlMirrorURL: nil,
         colorTheme: "Classic",
@@ -103,7 +119,10 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         lyricsEnabled: Bool = true,
         resumePlayback: Bool = true,
         lyricsInNowPlaying: Bool = false,
-        glassTint: Double = 0.5,
+        glassTintLight: Double = 1.0,
+        glassTintDark: Double = 1.0,
+        lyricsAPIEnabled: Bool = false,
+        lyricsAPIAddress: String = "",
         onlineTTMLLyrics: Bool = false,
         ttmlMirrorURL: String? = nil,
         colorTheme: String = "Classic",
@@ -118,7 +137,10 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         self.lyricsEnabled = lyricsEnabled
         self.resumePlayback = resumePlayback
         self.lyricsInNowPlaying = lyricsInNowPlaying
-        self.glassTint = min(1, max(0, glassTint))
+        self.glassTintLight = Self.clampTint(glassTintLight)
+        self.glassTintDark = Self.clampTint(glassTintDark)
+        self.lyricsAPIEnabled = lyricsAPIEnabled
+        self.lyricsAPIAddress = lyricsAPIAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         self.onlineTTMLLyrics = onlineTTMLLyrics
         if let url = ttmlMirrorURL?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty {
             self.ttmlMirrorURL = url
@@ -127,6 +149,19 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         }
         self.colorTheme = colorTheme
         self.customThemeColors = customThemeColors
+    }
+
+    /// The glass tint clamped to Yingxia's range (0...1.5).
+    public static func clampTint(_ value: Double) -> Double {
+        value.isFinite ? min(1.5, max(0, value)) : 1.0
+    }
+
+    /// The glass tint for an appearance: the dark value in dark
+    /// mode, the light value otherwise (Yingxia's glass skins
+    /// read `scheme == .dark ? darkTint : lightTint`,
+    /// `App/MusicPlayerSkins.swift:509,915,1318`).
+    public func glassTint(dark: Bool) -> Double {
+        dark ? glassTintDark : glassTintLight
     }
 
     /// The key for a channel id: the per-channel key first,
@@ -179,6 +214,17 @@ public struct PluginSettings: Codable, Equatable, Sendable {
     /// The old `"auto"` audio-quality raw value no longer exists as
     /// a case; it falls back to the default, which is the same tier
     /// (`losslessFirst`).
+    /// Keys are explicit so the decoder can still read the legacy
+    /// `glassTint` (1.0.102 migration, below) although no property
+    /// carries that name any more.
+    private enum CodingKeys: String, CodingKey {
+        case audioQuality, playerStyle, autoSyncMinutes, disabledChannels, hywKey, channelKeys
+        case lyricsEnabled, resumePlayback, lyricsInNowPlaying
+        case glassTintLight, glassTintDark, glassTint
+        case lyricsAPIEnabled, lyricsAPIAddress
+        case onlineTTMLLyrics, ttmlMirrorURL, colorTheme, customThemeColors
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         if let raw = try? container.decode(String.self, forKey: .audioQuality),
@@ -200,11 +246,24 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         lyricsEnabled = (try? container.decode(Bool.self, forKey: .lyricsEnabled)) ?? true
         resumePlayback = (try? container.decode(Bool.self, forKey: .resumePlayback)) ?? true
         lyricsInNowPlaying = (try? container.decode(Bool.self, forKey: .lyricsInNowPlaying)) ?? false
-        if let tint = try? container.decode(Double.self, forKey: .glassTint) {
-            glassTint = min(1, max(0, tint))
+        // (1.0.102) The glass tint is split per theme. An old
+        // save's single `glassTint` (0...1) migrates into both
+        // values, scaled into the 0...1.5 range — the old default
+        // 0.5 becomes 0.75 on each side, so an existing user's
+        // glass looks the same after the split.
+        let legacyTint = (try? container.decode(Double.self, forKey: .glassTint)).map { Self.clampTint($0 * 1.5) }
+        if let light = try? container.decode(Double.self, forKey: .glassTintLight) {
+            glassTintLight = Self.clampTint(light)
         } else {
-            glassTint = 0.5
+            glassTintLight = legacyTint ?? 1.0
         }
+        if let dark = try? container.decode(Double.self, forKey: .glassTintDark) {
+            glassTintDark = Self.clampTint(dark)
+        } else {
+            glassTintDark = legacyTint ?? 1.0
+        }
+        lyricsAPIEnabled = (try? container.decode(Bool.self, forKey: .lyricsAPIEnabled)) ?? false
+        lyricsAPIAddress = (try? container.decode(String.self, forKey: .lyricsAPIAddress)) ?? ""
         onlineTTMLLyrics = (try? container.decode(Bool.self, forKey: .onlineTTMLLyrics)) ?? false
         let rawMirror: String? = (try? container.decodeIfPresent(String.self, forKey: .ttmlMirrorURL)) ?? nil
         if let url = rawMirror?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty {
@@ -214,5 +273,29 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         }
         colorTheme = (try? container.decode(String.self, forKey: .colorTheme)) ?? "Classic"
         customThemeColors = (try? container.decode([String: String].self, forKey: .customThemeColors)) ?? [:]
+    }
+
+    /// Encodes every field the decoder reads (the legacy
+    /// `glassTint` is never written back — it exists only so an
+    /// old save still migrates on decode).
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(audioQuality.rawValue, forKey: .audioQuality)
+        try container.encode(playerStyle.rawValue, forKey: .playerStyle)
+        try container.encodeIfPresent(autoSyncMinutes, forKey: .autoSyncMinutes)
+        try container.encode(disabledChannels, forKey: .disabledChannels)
+        try container.encode(hywKey, forKey: .hywKey)
+        try container.encode(channelKeys, forKey: .channelKeys)
+        try container.encode(lyricsEnabled, forKey: .lyricsEnabled)
+        try container.encode(resumePlayback, forKey: .resumePlayback)
+        try container.encode(lyricsInNowPlaying, forKey: .lyricsInNowPlaying)
+        try container.encode(glassTintLight, forKey: .glassTintLight)
+        try container.encode(glassTintDark, forKey: .glassTintDark)
+        try container.encode(lyricsAPIEnabled, forKey: .lyricsAPIEnabled)
+        try container.encode(lyricsAPIAddress, forKey: .lyricsAPIAddress)
+        try container.encode(onlineTTMLLyrics, forKey: .onlineTTMLLyrics)
+        try container.encodeIfPresent(ttmlMirrorURL, forKey: .ttmlMirrorURL)
+        try container.encode(colorTheme, forKey: .colorTheme)
+        try container.encode(customThemeColors, forKey: .customThemeColors)
     }
 }

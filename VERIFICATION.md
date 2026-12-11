@@ -1371,6 +1371,33 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.102
+
+### What changed
+
+- Version bumped to 1.0.102 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.101 remains in those places.
+- Part 1 — Build #383 fix kept: `LyricsView.swift:122` uses the literal key `"aloha.musicLyricsScript"`.
+- Area 6 of the full-project audit (Settings + Themes + Lyrics), 6 of 7 gaps; G1 (Sound row) is NOT done — deferred to 1.0.106. All Yingxia citations are HEAD 1e1ac37 unless noted.
+- G2 — Lyrics Appearance: `MusicLyricsAppearance` model + `LyricsAppearanceView` page (font face/size, line spacing, sung/other/word-highlight colours, Reset, Show Next Line) in settings; the look is applied in the lyrics panel, the lyrics sheet, and the home panel lyric line (current + next line). Yingxia `App/MusicLyricsSettings.swift:41-100`; `App/MusicPlayerViews.swift:698-714,278-285,145-176`; `Sources/TVCore/MusicLyricsAppearance.swift:64-72`. Only Default + Rounded faces (no source for Songti/Kaiti/My Font); preview is static (no word-timing canvas).
+- G3 — My Lyrics Server: settings row + editor (toggle + HTTPS address with `{title}`/`{artist}`/`{album}`/`{duration}`), `MusicLyricsAPISource` (LRC/TTML/JSON, first-synced-wins), loader asks it after TTML, synced-only. Yingxia `App/MusicOnlineLyricsSettings.swift:124-168,170-229`; `Sources/TVCore/MusicLyricsAPI.swift:5-30`; `Sources/TVCore/MusicLyrics.swift:393-400`.
+- G4 — Choose-Lyrics picker: `MusicLyricsSearch` (catalog candidates ranked against the song, TTML search via `TTMLLyricsSource`), `LyricsPickerView` (Automatic / Import TTML / per-platform candidates with checkmark / TTML search / source picker), imported-TTML store + saved per-song choice, wired to the More menu as "Choose Lyrics…" and "Lyrics Settings…". Yingxia `App/MusicLyricsPicker.swift:35-100,162-184`; `App/MusicPlayerViews.swift:389-396`; `App/MusicNowPlayingScreen.swift:340-341`. The hand-edit editor entry is kept (Aloha's own feature — Yingxia has none).
+- G5 — Floating Lyrics + Two Lines toggles in settings only; they persist, nothing consumes them yet — the PiP subsystem is 1.0.107. Yingxia `App/MusicLyricsSettings.swift:196-235`.
+- G6 — Script 3-way picker: already done in 1.0.101, verified only (no `useSimplifiedChinese` remains). Yingxia `App/MusicPlayerViews.swift:418-437,285`.
+- G7 — Glass tint split Light/Dark: two sliders (0–1.5, step 0.05) with legacy single-value migration (×1.5); rendering reads the matching value per appearance. Yingxia `App/MusicPlayerSkins.swift:321-360,509`; `App/LiquidGlass.swift:14-16`.
+- Verification fixes in this version: `MusicLyricsChoice.swift` FoundationNetworking import + `MusicVersionTag.tags(in:)`; explicit `PluginSettings.encode(to:)` (the custom decoder had suppressed the synthesized encoder).
+- New files: `Sources/YTPlaylistCore/MusicLyricsAppearance.swift`, `MusicLyricsAPI.swift`, `MusicLyricsChoice.swift`; `Sources/YTPlaylistPlugin/LyricsAppearanceView.swift`, `LyricsPickerView.swift`. All registered in `scripts/gen-xcodeproj.py` + `project.pbxproj` regenerated.
+- Strings 602/602 per locale (+59 keys, both locales; 2 unused old glass keys removed).
+
+### Verification
+
+- `swiftc -parse` (arm64-apple-ios17.0) PARSE-OK on all 15 changed Swift files: `MusicLyricsAppearance.swift`, `MusicLyricsAPI.swift`, `MusicLyricsChoice.swift`, `MusicLyrics.swift`, `PluginSettings.swift`, `LyricsAppearanceView.swift`, `LyricsPickerView.swift`, `LyricsView.swift`, `SettingsView.swift`, `NowPlayingView.swift`, `PlayerViewModel.swift`, `MusicPlayerSkins.swift`, `AlohaHomeView.swift`, `AlohaModule.swift`, `PluginSettingsStore.swift`.
+- `swift build` complete.
+- `swift test`: 693 tests / 12 skipped / 0 failures (660 baseline + 33 new: settings +1, appearance 8, API 13, choice 7, imported store 4). Two failures during verification were wrong expectations in the new tests, not source bugs (plain assignment does not clamp — only init/decoder do; plain-text server answers parse to unsynced lyrics, which the loader rejects at `MusicLyrics.swift:1213`) — fixed in the tests.
+- `python3 scripts/check-project.py`: all checks passed.
+- Strings: 602 en / 602 zh-Hans; all 59 new keys present in both locales.
+- Plugin-target SwiftUI cannot be type-checked on Linux — CI `plugin-ios` is the compile authority.
+- Not unit-testable on Linux: the `LyricsLoader` API precedence and `MusicLyricsSearch` network path (no URLSession stubbing); only the pure `parse`/`url` parts are covered. The floating-lyrics toggles have no consumer until the PiP subsystem in 1.0.107.
+
 ## 1.0.101
 
 ### What changed

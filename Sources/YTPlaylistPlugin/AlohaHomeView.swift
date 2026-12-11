@@ -3378,25 +3378,50 @@ struct NowPlayingPanel: View {
 
     /// The line being sung, shown as it changes (Yingxia's
     /// `lyricLine`): only when the loaded lyric has timings.
+    /// (1.0.102) With Show Next Line on, the line coming under
+    /// it shows too (Yingxia `MusicPlayerViews.swift:155-176`,
+    /// `#4848`): the current line at 15pt medium in the look's
+    /// sung colour (or `.subheadline` medium at the standard
+    /// look), the next at 13pt regular in the look's other-lines
+    /// colour (or secondary), `2 * lineSpacing` apart.
     @ViewBuilder private var lyricLine: some View {
         if let store = player.lyricsStore,
            let lyrics = store.lyrics,
-           lyrics.lines.contains(where: { $0.time > 0 }),
-           let index = store.lineIndex(at: player.currentTime + store.timeOffset),
-           !lyrics.lines[index].text.isEmpty {
-            // (1.0.48) Yingxia `MusicNowPlaying.lyricLine`
-            // (`MusicPlayerViews.swift:157`): the lyric line
-            // opens the lyrics sheet too, not Now Playing.
-            Button { showsLyrics = true } label: {
-                Text(store.displayText(lyrics.lines[index].text))
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .id(index)
-                    .transition(.opacity)
+           lyrics.lines.contains(where: { $0.time > 0 }) {
+            let look = LyricsLook.shared
+            let shown = lyrics.preview(current: store.lineIndex(at: player.currentTime + store.timeOffset),
+                                       showsNext: look.showsNextLine)
+            if shown.current != nil || shown.next != nil {
+                // (1.0.48) Yingxia `MusicNowPlaying.lyricLine`
+                // (`MusicPlayerViews.swift:157`): the lyric line
+                // opens the lyrics sheet too, not Now Playing.
+                Button { showsLyrics = true } label: {
+                    VStack(alignment: .leading, spacing: 2 * look.lineSpacing) {
+                        if let index = shown.current {
+                            Text(store.displayText(lyrics.lines[index].text))
+                                .font(look.face == .standard && look.scale == 1
+                                      ? .subheadline.weight(.medium)
+                                      : look.font(size: 15 * look.scale, weight: .medium))
+                                .foregroundStyle(look.sung(.primary))
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id(index)
+                                .transition(.opacity)
+                        }
+                        if let next = shown.next {
+                            Text(store.displayText(lyrics.lines[next].text))
+                                .font(look.font(size: 13 * look.scale, weight: .regular))
+                                .foregroundStyle(look.upcomingOverride.map { Color($0) } ?? .secondary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id("next-\(next)")
+                                .transition(.opacity)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .animation(.easeInOut(duration: 0.25), value: shown.current)
             }
-            .buttonStyle(.plain)
-            .animation(.easeInOut(duration: 0.25), value: index)
         }
     }
 
