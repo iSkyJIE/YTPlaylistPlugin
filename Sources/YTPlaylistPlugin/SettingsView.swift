@@ -2,6 +2,161 @@ import SwiftUI
 import UIKit
 import GnoixPluginKit
 
+// MARK: - Glass card settings (1.0.118, Yingxia SettingsDashboard)
+//
+// Jack 2026-12-11: the music settings page takes Yingxia's
+// app-settings frame style — glass cards on the colour theme's
+// canvas, under EVERY theme including Classic (Classic's own
+// palette paints the canvas; no plain unthemed page). Yingxia
+// keeps the grouped Form and makes each section read as one
+// frosted card: rows get a glass background and the list rounds
+// the section's first/last rows (`SettingsCardSection` /
+// `settingsRows(glass:)`, `App/SettingsView.swift`), cards sit
+// 20pt apart (`.listSectionSpacing(20)`) over the theme canvas
+// plus a slow glow (`SettingsGlow`, `App/SettingsDashboard.swift`).
+// Adaptations: the glow's blooms take the theme's decor/accent
+// colours instead of Yingxia's fixed app-icon colours, so the
+// colouring follows the picked theme (Jack: "配色也要应用配色
+// 主题"); Classic's canvas is its palette backdrop (pale in
+// light, navy in dark). The theme travels in the environment
+// from the settings page, so pushed pages and sheets recolour
+// live when the theme changes; pages opened outside Settings
+// (Now Playing's Sound/Lyrics sheets, forced dark) get no theme
+// and keep their plain form.
+
+private struct SettingsThemeKey: EnvironmentKey {
+    static let defaultValue: PluginSettings? = nil
+}
+
+private struct SettingsGlowKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The colour theme the settings pages paint with; nil outside Settings.
+    var settingsTheme: PluginSettings? {
+        get { self[SettingsThemeKey.self] }
+        set { self[SettingsThemeKey.self] = newValue }
+    }
+    /// Whether the rows sit over the main settings page's glow (Yingxia `settingsGlow`).
+    var settingsGlow: Bool {
+        get { self[SettingsGlowKey.self] }
+        set { self[SettingsGlowKey.self] = newValue }
+    }
+}
+
+/// Light behind the settings page (Yingxia `SettingsGlow`,
+/// `App/SettingsDashboard.swift`): three slow radial blooms over
+/// the theme canvas, drifting on a 16-second autoreversing ease.
+/// Bloom colours are the theme's decor/accent (see above);
+/// opacities, radii and drift positions are Yingxia's.
+struct SettingsGlowView: View {
+    let settings: PluginSettings
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var drift = false
+
+    var body: some View {
+        GeometryReader { proxy in
+            let w = proxy.size.width, h = proxy.size.height
+            let strength = scheme == .dark ? 1.0 : 0.6
+            let decor = settings.themePalette.regions?.decor ?? ThemeRegions.standardDecor
+            ZStack {
+                bloom(decor[1], radius: w * 0.95, opacity: 0.5 * strength)
+                    .position(x: drift ? w * 0.12 : w * 0.3, y: drift ? h * 0.02 : h * 0.08)
+                bloom(decor[0], radius: w * 0.8, opacity: 0.34 * strength)
+                    .position(x: drift ? w * 0.95 : w * 0.8, y: drift ? h * 0.26 : h * 0.18)
+                bloom(settings.themePalette.accent, radius: w * 0.85, opacity: 0.2 * strength)
+                    .position(x: drift ? w * 0.25 : w * 0.4, y: drift ? h * 0.72 : h * 0.62)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 16).repeatForever(autoreverses: true)) { drift = true }
+        }
+    }
+
+    private func bloom(_ color: Color, radius: CGFloat, opacity: Double) -> some View {
+        Circle()
+            .fill(RadialGradient(colors: [color.opacity(opacity), color.opacity(opacity * 0.35), color.opacity(0)],
+                                 center: .center, startRadius: 0, endRadius: radius))
+            .frame(width: radius * 2, height: radius * 2)
+    }
+}
+
+/// A row of a frosted card, edge to edge (Yingxia
+/// `SettingsGlassRow`, `App/SettingsDashboard.swift`): over the
+/// glow a white veil that keeps the glow's colour; elsewhere a
+/// near-white frost. Material rather than glass, which would
+/// light every row's edge.
+struct SettingsGlassRowView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.settingsGlow) private var onGlow
+
+    var body: some View {
+        if onGlow {
+            Rectangle().fill(.white.opacity(colorScheme == .dark ? 0.1 : 0.45))
+        } else {
+            Rectangle().fill(.white.opacity(colorScheme == .dark ? 0.05 : 0.75)).frostedSurface(in: Rectangle())
+        }
+    }
+}
+
+extension View {
+    /// Section rows as one frosted card (Yingxia
+    /// `settingsRows(glass: true)`): apply to the Form's content
+    /// Group. No theme in the environment (outside Settings):
+    /// rows stay plain.
+    @ViewBuilder func settingsGlassRows() -> some View {
+        modifier(SettingsGlassRowsModifier())
+    }
+
+    /// The glass settings page chrome (Yingxia `settingsForm`
+    /// with `glow` on the main page): theme canvas for every
+    /// theme including Classic, glow on the main page, cards
+    /// 20pt apart, 14pt above the first card. No theme in the
+    /// environment: the plain form, unchanged.
+    @ViewBuilder func settingsGlassPage(glow: Bool = false) -> some View {
+        modifier(SettingsGlassPageModifier(glow: glow))
+    }
+}
+
+private struct SettingsGlassRowsModifier: ViewModifier {
+    @Environment(\.settingsTheme) private var theme
+    func body(content: Content) -> some View {
+        if theme != nil {
+            content.listRowBackground(SettingsGlassRowView())
+        } else {
+            content
+        }
+    }
+}
+
+private struct SettingsGlassPageModifier: ViewModifier {
+    var glow: Bool
+    @Environment(\.settingsTheme) private var theme
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        if let theme {
+            content
+                .scrollContentBackground(.hidden)
+                .listSectionSpacing(20)
+                .contentMargins(.top, 14, for: .scrollContent)
+                .environment(\.settingsGlow, glow)
+                .background {
+                    ThemeCanvas(palette: theme.themePalette, dark: scheme == .dark)
+                        .ignoresSafeArea()
+                    if glow { SettingsGlowView(settings: theme) }
+                }
+        } else {
+            content
+        }
+    }
+}
+
 // MARK: - Settings page (1.0.9 rewrite, Yingxia §4)
 //
 // Outer shell: NavigationStack, title "设置", .inline, "完成"
@@ -118,6 +273,7 @@ struct SettingsView: View {
             .sheet(isPresented: $isShowingLyricsServerEditor) {
                 LyricsServerEditorView(settingsStore: settingsStore)
             }
+            .environment(\.settingsTheme, settingsStore.settings)
         }
     }
 
@@ -126,13 +282,12 @@ struct SettingsView: View {
     /// not the theme's (1.0.35 — the 1.0.34 theme tint is gone);
     /// every switch is iOS's own green (a switch tinted with
     /// the theme accent turned black under Classic, white in
-    /// dark mode). Under a colour theme the form sits on the
-    /// theme canvas with rows in the theme's row fill (Yingxia
-    /// `settingsForm` / `settingsRows`, `SettingsView.swift:964-999`);
-    /// Classic keeps the plain iOS system look — no theme canvas,
-    /// no theme row fill (Jack 2026-12-08 15:07 HST, Classic
-    /// only: "经典时设置页不上主题色"). The picker page inherits
-    /// this tint through the navigation stack.
+    /// dark mode). (1.0.118) Glass card sections on the theme
+    /// canvas + glow under every theme including Classic
+    /// (Yingxia `settingsForm(glow:)` / `settingsRows(glass:)`;
+    /// Jack 2026-12-11, superseding the 2026-12-08 Classic-plain
+    /// rule). The picker page inherits this tint through the
+    /// navigation stack.
     private var settingsForm: some View {
         Form {
             Group {
@@ -175,7 +330,7 @@ struct SettingsView: View {
                     MusicLocalFoldersSection(own: ownModel)
                 }
             }
-            .modifier(ThemeSettingsRows(settings: settingsStore.settings))
+            .settingsGlassRows()
         }
         // Yingxia `systemAccent` (`SettingsView.swift:217-222`):
         // the system's blue, NOT the app's — `Color.accentColor`
@@ -184,8 +339,10 @@ struct SettingsView: View {
         // `.tint(Color.accentColor)` tinted the form with the
         // theme under a colour theme instead of system blue.
         .tint(Color(uiColor: .systemBlue))
-        .scrollContentBackground(settingsStore.settings.tintsChrome ? .hidden : .automatic)
-        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        // (1.0.118) Glass cards on the theme canvas + glow, every
+        // theme including Classic (Jack 2026-12-11; supersedes
+        // the 2026-12-08 Classic-plain rule for this page).
+        .settingsGlassPage(glow: true)
     }
 
     // MARK: - 1. Audio quality
@@ -596,18 +753,16 @@ struct TTMLMirrorEditorView: View {
                         .accessibilityIdentifier("music.lyrics.official")
                     }
                 }
-                .modifier(ThemeSettingsRows(settings: settingsStore.settings))
+                .settingsGlassRows()
             }
             // Same settings styling as the settings page:
             // Yingxia `systemAccent` (`SettingsView.swift:217-222`),
             // the system's blue — `Color.accentColor` follows the
             // app-wide tint, so it tinted this form with the theme
-            // under a colour theme. Canvas + row fill under a
-            // colour theme, plain iOS system look in Classic —
-            // see `settingsForm` above.
+            // under a colour theme. Glass cards on the theme
+            // canvas, every theme — see `settingsForm` above.
             .tint(Color(uiColor: .systemBlue))
-            .scrollContentBackground(settingsStore.settings.tintsChrome ? .hidden : .automatic)
-            .background { ThemeBackdrop(settings: settingsStore.settings) }
+            .settingsGlassPage()
             .navigationTitle(L.string("settings.ttml.address"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -651,6 +806,7 @@ struct LyricsServerEditorView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     TextField(L.string("lyrics.server.address"), text: $draft)
                         .textInputAutocapitalization(.never)
@@ -670,11 +826,11 @@ struct LyricsServerEditorView: View {
                         .disabled(!valid)
                         .accessibilityIdentifier("music.lyricsServer.save")
                 }
+                }
+                .settingsGlassRows()
             }
-            .modifier(ThemeSettingsRows(settings: settingsStore.settings))
             .tint(Color(uiColor: .systemBlue))
-            .scrollContentBackground(settingsStore.settings.tintsChrome ? .hidden : .automatic)
-            .background { ThemeBackdrop(settings: settingsStore.settings) }
+            .settingsGlassPage()
             .navigationTitle(L.string("lyrics.server"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

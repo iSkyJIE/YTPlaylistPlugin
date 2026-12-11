@@ -152,6 +152,7 @@ struct MusicServerEditor: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     field(L.string("own.serverAddress"), text: $draft.address, prompt: "http://192.168.1.2:4533", url: true)
                     field(L.string("own.username"), text: $draft.username, prompt: "")
@@ -195,7 +196,12 @@ struct MusicServerEditor: View {
                         }
                     }
                 }
+                }
+                .settingsGlassRows()
             }
+            // (1.0.118) Glass cards on the theme canvas (theme
+            // arrives in the environment from Settings).
+            .settingsGlassPage()
             .navigationTitle(draft.editing == nil ? L.string("own.addServerTitle") : draft.editing?.displayName ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

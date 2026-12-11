@@ -143,6 +143,7 @@ struct LyricsAppearanceView: View {
     var body: some View {
         let look = LyricsLook.shared
         Form {
+            Group {
             Section {
                 LyricsLookPreview()
                     .frame(height: 210)
@@ -203,7 +204,13 @@ struct LyricsAppearanceView: View {
                 Text(L.string("lyrics.showNextLine.note"))
             }
             LyricsFloatingSection()
+            }
+            .settingsGlassRows()
         }
+        // (1.0.118) Glass cards on the theme canvas when opened
+        // from Settings; plain from Now Playing (no theme in the
+        // environment there, forced dark).
+        .settingsGlassPage()
         .navigationTitle(L.string("lyrics.title"))
         .navigationBarTitleDisplayMode(.inline)
     }

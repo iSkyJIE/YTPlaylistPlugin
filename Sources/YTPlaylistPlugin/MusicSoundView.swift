@@ -160,6 +160,7 @@ struct MusicSoundForm: View {
     var body: some View {
         let sound = MusicSoundController.shared
         Form {
+            Group {
             Section {
                 Toggle(L.string("sound.equalizer"), isOn: binding(\.equalizer)).tint(.green)
                     .accessibilityIdentifier("music.sound.equalizer")
@@ -217,7 +218,13 @@ struct MusicSoundForm: View {
                     Label(MusicSoundText.unreachableNote, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(amber)
                 }
             }
+            }
+            .settingsGlassRows()
         }
+        // (1.0.118) Glass cards on the theme canvas when opened
+        // from Settings; plain from Now Playing (no theme in the
+        // environment there, forced dark).
+        .settingsGlassPage()
         .alert(L.string("sound.preset.save"), isPresented: $naming) {
             TextField(L.string("sound.preset.name"), text: $draftName)
             Button(L.string("sound.save")) { sound.savePreset(named: draftName) }
