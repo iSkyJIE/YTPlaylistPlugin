@@ -171,7 +171,13 @@ final class AlohaViewModel: ObservableObject {
         // the views observe this view model — without this, a
         // theme pick redraws the picker page only, never the
         // home or the pushed pages.
-        settingsStore.objectWillChange.sink { [weak self] in
+        // (1.0.122) `$settings`, not `objectWillChange`: the
+        // latter fires in the @Published willSet, before the
+        // new theme is stored, so a redraw it triggers can
+        // still read the previous palette and nothing
+        // invalidates the page again until navigation — the
+        // same lag the player fixed in 1.0.69.
+        settingsStore.$settings.sink { [weak self] _ in
             self?.objectWillChange.send()
         }.store(in: &cancellables)
         // Forward the player's current track (1.0.36): the
