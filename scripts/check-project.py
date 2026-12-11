@@ -248,6 +248,17 @@ if referenced != disk_swift:
 sources_phase = set(re.findall(r"(\S+\.swift) in Sources", pbxproj))
 check(sources_phase == disk_swift, "all Swift files are in the Sources build phase")
 
+# 1b. The sound engine's C kernel (1.0.106): the .c must be in
+# Sources and the header + module map referenced, or the plugin
+# links without the DSP / Swift cannot import AlohaSoundC — both
+# silent in the Swift-only checks above.
+for c_name in ("MusicSound.c", "MusicSound.h", "module.modulemap"):
+    check(os.path.exists(os.path.join(ROOT, "Sources/AlohaSoundC", c_name if c_name.endswith(".c") else "include/" + c_name)),
+          f"{c_name} exists on disk")
+    check(c_name in pbxproj, f"{c_name} is referenced in project.pbxproj")
+check("MusicSound.c in Sources" in pbxproj, "MusicSound.c is in the Sources build phase")
+check("Sources/AlohaSoundC/include" in pbxproj, "AlohaSoundC include path is on the header/swift search paths")
+
 # 2. localization keys
 # `L.string` keys are found by scanning to the call's matching
 # close paren, so a key chosen by a ternary

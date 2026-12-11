@@ -1,0 +1,4 @@
+module AlohaSoundC {
+    header "MusicSound.h"
+    export *
+}
