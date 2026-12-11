@@ -21,7 +21,9 @@ import UIKit
 //
 // Searches the four song catalogs in parallel — always all four, as
 // Yingxia does (`MusicSearchModel.defaultCatalogs`,
-// `MusicSearchModel.swift:66-70`); there are no platform chips —
+// `MusicSearchModel.swift:66-70`); a 平台 (platform) filter menu
+// right of 语言 (1.0.139, Jack's addition) narrows the merged
+// results by platform without re-querying —
 // and plays a result through the channel chain — the same
 // `playCurrent` branch as a saved sourced playlist. The same query
 // also searches albums and playlists (QQ + NetEase collections),
@@ -127,6 +129,25 @@ extension MusicLanguage {
     }
 }
 
+/// Platform filter values (1.0.139, Jack): the four catalogs and
+/// extension sources (merged rows keep every platform's ID in
+/// `catalogIDs`, unioned by `MusicMatching.merge`, so a row
+/// matches each platform that contributed it), plus the YouTube
+/// and Apple Music sections.
+private enum SearchPlatformFilter: Hashable {
+    case catalog(MusicPlatform)
+    case youtube
+    case apple
+
+    func title() -> String {
+        switch self {
+        case .catalog(let platform): return L.platformName(platform)
+        case .youtube: return L.string("search.youtubeHeader")
+        case .apple: return "Apple Music"
+        }
+    }
+}
+
 struct MusicSearchView: View {
     @ObservedObject var viewModel: AlohaViewModel
     /// The home page's search field (Yingxia `MusicView.query`,
@@ -166,6 +187,7 @@ struct MusicSearchView: View {
     @State private var decadeFilter: Int?
     @State private var genreFilter: MusicGenre?
     @State private var languageFilter: MusicLanguage?
+    @State private var platformFilter: SearchPlatformFilter?
     @State private var isSearching = false
     @State private var hasSearched = false
     @State private var debounceTask: Task<Void, Never>?
@@ -216,18 +238,18 @@ struct MusicSearchView: View {
     /// catalogs' songs drop out while a filter is on, and the
     /// filtered-out state says why.
     private var filteredTracks: [PlaylistTrack] {
-        results.filter { matchesDecade($0) && matchesGenre($0) && matchesLanguage($0) }
+        results.filter { matchesDecade($0) && matchesGenre($0) && matchesLanguage($0) && matchesPlatform($0) }
     }
 
     /// YouTube rows carry no year/genre/language label, so a
     /// filter that needs one hides them — the same rule as the
     /// unlabelled catalog songs (`MusicSearchFilter.swift:9-10`).
     private var filteredYouTubeTracks: [PlaylistTrack] {
-        youtubeTracks.filter { matchesDecade($0) && matchesGenre($0) && matchesLanguage($0) }
+        youtubeTracks.filter { matchesDecade($0) && matchesGenre($0) && matchesLanguage($0) && matchesYouTubePlatform() }
     }
 
     private var filteredAppleSongs: [AppleMusicMetadata] {
-        appleSongs.filter { matchesDecade($0) && matchesGenre($0) && matchesLanguage($0) }
+        appleSongs.filter { matchesDecade($0) && matchesGenre($0) && matchesLanguage($0) && matchesApplePlatform() }
     }
 
     /// Yingxia `MusicSearchFilter.admits(collection)`
@@ -235,16 +257,16 @@ struct MusicSearchView: View {
     /// year, and playlists none — the decade menu narrows
     /// albums, and playlists pass through untouched.
     private var filteredCollections: [MusicCollection] {
-        collections.filter { $0.kind == .album ? matchesDecade($0) : true }
+        collections.filter { ($0.kind == .album ? matchesDecade($0) : true) && matchesPlatform($0) }
     }
 
     private var filteredAppleAlbums: [AppleMusicMetadata] {
-        appleAlbums.filter { matchesDecade($0) }
+        appleAlbums.filter { matchesDecade($0) && matchesApplePlatform() }
     }
 
     /// Whether any filter is active right now.
     private var hasActiveFilters: Bool {
-        decadeFilter != nil || genreFilter != nil || languageFilter != nil
+        decadeFilter != nil || genreFilter != nil || languageFilter != nil || platformFilter != nil
     }
 
     /// Whether the current kind shows anything after filtering
@@ -335,14 +357,19 @@ struct MusicSearchView: View {
     /// while a filter is on rather than hiding the menu.
     private var filterFacets: [SearchFacet] {
         switch selectedKind {
-        case .songs, .artists: [.decade, .genre, .language]
+        // 平台 follows 语言's visibility (1.0.139): songs and
+        // artists only. A platform picked there still narrows
+        // albums/playlists when switching kinds (collections
+        // carry their platform; Apple albums are Apple), the
+        // same way the other filters persist across kinds.
+        case .songs, .artists: [.decade, .genre, .language, .platform]
         case .albums: [.decade]
         case .playlists: []
         }
     }
 
     private enum SearchFacet {
-        case decade, genre, language
+        case decade, genre, language, platform
     }
 
     /// Yingxia `MusicSearchFilter.admits`
@@ -404,6 +431,34 @@ struct MusicSearchView: View {
         languageFilter == nil
     }
 
+    /// Platform filter (1.0.139, Jack): a merged catalog row
+    /// matches every platform that contributed it — `merge`
+    /// unions the per-platform IDs into `catalogIDs`
+    /// (`MusicMatching.union`), and the row's own source counts
+    /// too (`MusicMatching.effectiveIDs`). YouTube/Apple picks
+    /// hide the catalog rows entirely (their own sections show
+    /// instead), and vice versa.
+    private func matchesPlatform(_ track: PlaylistTrack) -> Bool {
+        guard let platformFilter else { return true }
+        guard case .catalog(let platform) = platformFilter else { return false }
+        if track.catalogIDs?[platform] != nil { return true }
+        return track.source?.rawValue == platform.rawValue
+    }
+
+    private func matchesPlatform(_ collection: MusicCollection) -> Bool {
+        guard let platformFilter else { return true }
+        guard case .catalog(let platform) = platformFilter else { return false }
+        return collection.platform == platform
+    }
+
+    private func matchesYouTubePlatform() -> Bool {
+        platformFilter == nil || platformFilter == .youtube
+    }
+
+    private func matchesApplePlatform() -> Bool {
+        platformFilter == nil || platformFilter == .apple
+    }
+
     /// Decade options, newest first (Yingxia
     /// `MusicDecade.allCases`, `MusicSearchFilter.swift:45-46`):
     /// all six, always — 2020 down to 1980, then everything
@@ -432,6 +487,7 @@ struct MusicSearchView: View {
         decadeFilter = nil
         genreFilter = nil
         languageFilter = nil
+        platformFilter = nil
     }
 
     /// Yingxia `MusicSearchModel.setFilter`
@@ -460,6 +516,15 @@ struct MusicSearchView: View {
         guard language != languageFilter else { return }
         let wasDeep = hasActiveFilters || selectedKind == .artists
         languageFilter = language
+        if !wasDeep { Task { await runSearch() } }
+    }
+
+    /// Same first-filter deep re-search as the other menus, so a
+    /// platform pick also gets page 2 of that catalog.
+    private func setPlatformFilter(_ platform: SearchPlatformFilter?) {
+        guard platform != platformFilter else { return }
+        let wasDeep = hasActiveFilters || selectedKind == .artists
+        platformFilter = platform
         if !wasDeep { Task { await runSearch() } }
     }
 
@@ -961,10 +1026,11 @@ struct MusicSearchView: View {
     /// renders only when the kind has a facet at all, as Yingxia's
     /// `filters` does (`MusicView.swift:269-275`) — the playlists
     /// kind shows no filters row. There is no section header:
-    /// Yingxia's filters row has none. There are no platform
-    /// chips: Yingxia always searches all four catalogs
-    /// (`MusicSearchModel.swift:66-70`), so this row holds the
-    /// filter menus only.
+    /// Yingxia's filters row has none. 平台 (1.0.139, Jack) sits
+    /// right of 语言 in the same menu form; Yingxia has no such
+    /// menu (it always searches all four catalogs,
+    /// `MusicSearchModel.swift:66-70`), and neither does the
+    /// filtering re-query — every platform is already searched.
     @ViewBuilder
     private var filterSection: some View {
         if !filterFacets.isEmpty {
@@ -1025,6 +1091,35 @@ struct MusicSearchView: View {
                                     filterMenuLabel(
                                         title: L.string("search.filter.language"),
                                         selected: languageFilter.map { $0.title() }
+                                    )
+                                }
+                                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                            }
+                            if filterFacets.contains(.platform) {
+                                Menu {
+                                    filterCheckedItem(L.string("search.filter.platform.all"), on: platformFilter == nil) {
+                                        setPlatformFilter(nil)
+                                    }
+                                    ForEach([MusicPlatform.qq, .netease, .migu, .kuwo], id: \.self) { platform in
+                                        filterCheckedItem(L.platformName(platform), on: platformFilter == .catalog(platform)) {
+                                            setPlatformFilter(.catalog(platform))
+                                        }
+                                    }
+                                    if !viewModel.extSources.catalogs().isEmpty {
+                                        filterCheckedItem(L.platformName(.ext), on: platformFilter == .catalog(.ext)) {
+                                            setPlatformFilter(.catalog(.ext))
+                                        }
+                                    }
+                                    filterCheckedItem(SearchPlatformFilter.youtube.title(), on: platformFilter == .youtube) {
+                                        setPlatformFilter(.youtube)
+                                    }
+                                    filterCheckedItem(SearchPlatformFilter.apple.title(), on: platformFilter == .apple) {
+                                        setPlatformFilter(.apple)
+                                    }
+                                } label: {
+                                    filterMenuLabel(
+                                        title: L.string("search.filter.platform"),
+                                        selected: platformFilter.map { $0.title() }
                                     )
                                 }
                                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
@@ -1541,6 +1636,10 @@ struct MusicSearchView: View {
         }
         let merged = SourcedSearch.merge(mergedLists, query: text)
         results = merged
+        // Land YouTube with the catalogs (1.0.139): it used to wait
+        // for collections + Apple below, so its section appeared
+        // late (or never, if those hung).
+        youtubeTracks = await youtube
         failures = failed
         failureDetails = details
         // A catalog that failed this search is recorded in the
@@ -1582,7 +1681,6 @@ struct MusicSearchView: View {
         let ranked = MusicCollections.rank(
             (await albumLists).flatMap { $0 } + (await playlistLists).flatMap { $0 }, query: text)
         collections = ranked
-        youtubeTracks = await youtube
         self.appleSongs = await appleSongs
         self.appleAlbums = await appleAlbums
     }

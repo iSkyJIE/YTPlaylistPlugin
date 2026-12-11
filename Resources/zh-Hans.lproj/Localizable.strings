@@ -367,6 +367,8 @@
 "search.filter.genre.soundtrack" = "原声带";
 "search.filter.genre.newage" = "新世纪/轻音乐";
 "search.filter.language" = "语言";
+"search.filter.platform" = "平台";
+"search.filter.platform.all" = "全部平台";
 "search.filter.any" = "不限";
 "search.filter.language.mandarin" = "国语";
 "search.filter.language.cantonese" = "粤语";

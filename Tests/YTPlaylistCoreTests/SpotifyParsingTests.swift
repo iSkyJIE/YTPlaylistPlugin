@@ -138,18 +138,24 @@ final class SpotifyParsingTests: XCTestCase {
 
     // MARK: - Search-result picker
 
+    // Real live WEB shape (verified 2026-12-11): the section list
+    // nests under twoColumnSearchResultsRenderer.primaryContents.
     private var searchJSON: [String: Any] {
         [
             "contents": [
-                "sectionListRenderer": [
-                    "contents": [
-                        [
-                            "itemSectionRenderer": [
-                                "contents": [
-                                    ["channelRenderer": ["channelId": "UC123"]],
-                                    ["playlistRenderer": ["playlistId": "PL123"]],
-                                    ["videoRenderer": ["videoId": "TESTVIDEOID01", "title": ["runs": [["text": "Test Song"]]]]],
-                                    ["videoRenderer": ["videoId": "TESTVIDEOID02"]],
+                "twoColumnSearchResultsRenderer": [
+                    "primaryContents": [
+                        "sectionListRenderer": [
+                            "contents": [
+                                [
+                                    "itemSectionRenderer": [
+                                        "contents": [
+                                            ["channelRenderer": ["channelId": "UC123"]],
+                                            ["playlistRenderer": ["playlistId": "PL123"]],
+                                            ["videoRenderer": ["videoId": "TESTVIDEOID01", "title": ["runs": [["text": "Test Song"]]]]],
+                                            ["videoRenderer": ["videoId": "TESTVIDEOID02"]],
+                                        ]
+                                    ]
                                 ]
                             ]
                         ]
@@ -181,12 +187,16 @@ final class SpotifyParsingTests: XCTestCase {
     func testVideoCandidatesParseDuration() {
         let json: [String: Any] = [
             "contents": [
-                "sectionListRenderer": [
-                    "contents": [
-                        [
-                            "itemSectionRenderer": [
-                                "contents": [
-                                    ["videoRenderer": ["videoId": "VIDEODUR0001", "title": ["simpleText": "Song"], "lengthText": ["simpleText": "3:45"], "longBylineText": ["runs": [["text": "Artist"]]]]],
+                "twoColumnSearchResultsRenderer": [
+                    "primaryContents": [
+                        "sectionListRenderer": [
+                            "contents": [
+                                [
+                                    "itemSectionRenderer": [
+                                        "contents": [
+                                            ["videoRenderer": ["videoId": "VIDEODUR0001", "title": ["simpleText": "Song"], "lengthText": ["simpleText": "3:45"], "longBylineText": ["runs": [["text": "Artist"]]]]],
+                                        ]
+                                    ]
                                 ]
                             ]
                         ]
@@ -202,8 +212,12 @@ final class SpotifyParsingTests: XCTestCase {
 }
 
 // YouTube search-page results (1.0.138): playable filtering,
-// music-shelf traversal, cover, dedup and cap. Fixture shape is a
-// trimmed WEB search response (synthetic ids).
+// music-shelf traversal, cover, dedup and cap. Fixture shape is
+// the real live WEB search response (verified 2026-12-11:
+// contents.twoColumnSearchResultsRenderer.primaryContents
+// .sectionListRenderer; synthetic ids). The flat
+// contents.sectionListRenderer fixture used before never occurs
+// live and hid the zero-results bug (1.0.139).
 final class YouTubeSearchParsingTests: XCTestCase {
 
     private func video(_ id: String, _ title: String, length: String? = "3:45",
@@ -223,9 +237,20 @@ final class YouTubeSearchParsingTests: XCTestCase {
     }
 
     private func response(_ items: [[String: Any]]) -> [String: Any] {
-        ["contents": ["sectionListRenderer": ["contents": [
-            ["itemSectionRenderer": ["contents": items]],
+        ["contents": ["twoColumnSearchResultsRenderer": ["primaryContents": [
+            "sectionListRenderer": ["contents": [
+                ["itemSectionRenderer": ["contents": items]],
+                ["continuationItemRenderer": [:]],
+            ]],
         ]]]]
+    }
+
+    func testLegacyFlatShapeStillParses() {
+        let flat: [String: Any] = ["contents": ["sectionListRenderer": ["contents": [
+            ["itemSectionRenderer": ["contents": [video("VID00000009", "Legacy Song")]]],
+        ]]]]
+        XCTAssertEqual(InnerTubeClient.searchResults(in: flat).map(\.videoId), ["VID00000009"])
+        XCTAssertEqual(InnerTubeClient.videoCandidates(in: flat).map(\.videoId), ["VID00000009"])
     }
 
     func testPlayableResultsParseCoverArtistDuration() {
