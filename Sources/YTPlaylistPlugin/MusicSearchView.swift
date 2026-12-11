@@ -24,8 +24,10 @@ import UIKit
 // `MusicSearchModel.swift:66-70`); there are no platform chips —
 // and plays a result through the channel chain — the same
 // `playCurrent` branch as a saved sourced playlist. The same query
-// also searches albums and playlists (QQ + NetEase collections) and
-// Apple Music metadata (songs/albums — metadata only, no playback).
+// also searches albums and playlists (QQ + NetEase collections),
+// YouTube videos/songs (1.0.138, Jack's addition — playable,
+// above the Apple section) and Apple Music metadata (songs/albums
+// — metadata only, no playback).
 // The artists kind shows the named artist's songs, as Yingxia's
 // does (`MusicSearchModel` searches songs `byArtist`, and `content`
 // lists track rows for `.songs` and `.artists` alike —
@@ -139,6 +141,12 @@ struct MusicSearchView: View {
     @State private var selectedKind: SearchKind = .songs
     @State private var results: [PlaylistTrack] = []
     @State private var collections: [MusicCollection] = []
+    /// YouTube videos/songs (1.0.138, Jack's addition — Yingxia
+    /// has no YouTube search): playable tracks from the keyless
+    /// InnerTube search, shown above the Apple Music metadata
+    /// section in the songs kind. One list: the response does not
+    /// label songs vs videos.
+    @State private var youtubeTracks: [PlaylistTrack] = []
     @State private var appleSongs: [AppleMusicMetadata] = []
     @State private var appleAlbums: [AppleMusicMetadata] = []
     @State private var failures: [MusicPlatform] = []
@@ -211,6 +219,13 @@ struct MusicSearchView: View {
         results.filter { matchesDecade($0) && matchesGenre($0) && matchesLanguage($0) }
     }
 
+    /// YouTube rows carry no year/genre/language label, so a
+    /// filter that needs one hides them — the same rule as the
+    /// unlabelled catalog songs (`MusicSearchFilter.swift:9-10`).
+    private var filteredYouTubeTracks: [PlaylistTrack] {
+        youtubeTracks.filter { matchesDecade($0) && matchesGenre($0) && matchesLanguage($0) }
+    }
+
     private var filteredAppleSongs: [AppleMusicMetadata] {
         appleSongs.filter { matchesDecade($0) && matchesGenre($0) && matchesLanguage($0) }
     }
@@ -239,7 +254,7 @@ struct MusicSearchView: View {
         guard hasActiveFilters, hasSearched, !isSearching else { return false }
         switch selectedKind {
         case .songs:
-            return !results.isEmpty && filteredTracks.isEmpty && filteredAppleSongs.isEmpty
+            return (!results.isEmpty || !youtubeTracks.isEmpty) && filteredTracks.isEmpty && filteredYouTubeTracks.isEmpty && filteredAppleSongs.isEmpty
         case .artists:
             return !artistTracksBase.isEmpty && artistTracks.isEmpty
         case .albums:
@@ -289,7 +304,7 @@ struct MusicSearchView: View {
     /// failed platforms while the albums kind is showing (Yingxia `content`,
     /// `MusicView.swift:311-313`).
     private var hasAnyResults: Bool {
-        !results.isEmpty || !collections.isEmpty || !appleSongs.isEmpty || !appleAlbums.isEmpty
+        !results.isEmpty || !youtubeTracks.isEmpty || !collections.isEmpty || !appleSongs.isEmpty || !appleAlbums.isEmpty
     }
 
     /// The songs the picker acts on: the current kind's shown song list (Yingxia
@@ -298,7 +313,7 @@ struct MusicSearchView: View {
     /// lists, and the album/playlist kinds show no songs at all).
     private var pickerTracks: [PlaylistTrack] {
         switch selectedKind {
-        case .songs: filteredTracks
+        case .songs: filteredTracks + filteredYouTubeTracks
         case .artists: artistTracks
         case .albums, .playlists: []
         }
@@ -588,7 +603,7 @@ struct MusicSearchView: View {
             // Yingxia `content` (`MusicView.swift:280-281`): the spinner
             // only while busy with nothing found yet — a bare
             // ProgressView, full width, 80pt of vertical room.
-            if isSearching, results.isEmpty, collections.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty {
+            if isSearching, results.isEmpty, youtubeTracks.isEmpty, collections.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty {
                 Section {
                     ProgressView()
                         .frame(maxWidth: .infinity)
@@ -623,7 +638,7 @@ struct MusicSearchView: View {
                                    actionPerform: { clearFilters() },
                                    settings: viewModel.settingsStore.settings)
                     }
-                } else if results.isEmpty, collections.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty {
+                } else if results.isEmpty, youtubeTracks.isEmpty, collections.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty {
                     if allCatalogsFailed {
                         // Every catalog failed: Yingxia's `ErrorState` with the
                         // per-platform failure details (`MusicView.swift:299-302`,
@@ -725,6 +740,7 @@ struct MusicSearchView: View {
             let text = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else {
                 results = []
+                youtubeTracks = []
                 collections = []
                 appleSongs = []
                 appleAlbums = []
@@ -1091,6 +1107,23 @@ struct MusicSearchView: View {
                 .listRowSeparator(.hidden)
             }
         }
+        // YouTube (1.0.138) above Apple Music, as Jack asked:
+        // same section header form as Apple's, same track rows
+        // (tap plays the YouTube list as the queue, heart/menu/
+        // picker included via `searchTrackRows`).
+        if !filteredYouTubeTracks.isEmpty {
+            Section {
+                if filteredTracks.isEmpty {
+                    selectButtonRow(tracks: filteredYouTubeTracks)
+                }
+                searchTrackRows(filteredYouTubeTracks)
+                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            } header: {
+                Text(L.string("search.youtubeHeader"))
+            }
+        }
         if !filteredAppleSongs.isEmpty {
             Section {
                 ForEach(filteredAppleSongs) { song in
@@ -1451,6 +1484,12 @@ struct MusicSearchView: View {
         // artists kind is always deep in Yingxia (same lines):
         // an artist's songs fill more than one page.
         let extCatalogs = viewModel.extSources.catalogs()
+        // YouTube runs alongside the catalogs (1.0.138) and is
+        // best-effort like Apple: a failure (bot-check included)
+        // leaves its section empty, never blocks the rest. The
+        // debounce task's cancellation reaches it through the
+        // structured `async let` when a new query supersedes.
+        async let youtube = (try? await InnerTubeClient().searchTracks(query: text)) ?? []
         let deep = hasActiveFilters || selectedKind == .artists
         let perPlatform = await withTaskGroup(of: (MusicPlatform, Result<[PlaylistTrack], Error>).self) { group in
             group.addTask { (.qq, await Self.searchDeep(QQMusicCatalog(), text, deep: deep)) }
@@ -1543,6 +1582,7 @@ struct MusicSearchView: View {
         let ranked = MusicCollections.rank(
             (await albumLists).flatMap { $0 } + (await playlistLists).flatMap { $0 }, query: text)
         collections = ranked
+        youtubeTracks = await youtube
         self.appleSongs = await appleSongs
         self.appleAlbums = await appleAlbums
     }
