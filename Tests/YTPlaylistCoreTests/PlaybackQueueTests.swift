@@ -139,4 +139,21 @@ final class PlaybackQueueTests: XCTestCase {
         XCTAssertEqual(restored.order, [0, 1, 2, 3])
         XCTAssertEqual(restored.currentTrack?.title, "Track 1")
     }
+
+    // MARK: - End stall (1.0.104, wave 2, G16)
+
+    func testEndStallAtEnd() {
+        XCTAssertTrue(MusicEndStall.isAtEnd(position: 258, duration: 260))
+        XCTAssertTrue(MusicEndStall.isAtEnd(position: 257, duration: 260))
+        XCTAssertFalse(MusicEndStall.isAtEnd(position: 256, duration: 260))
+        XCTAssertFalse(MusicEndStall.isAtEnd(position: 2, duration: 2), "a song shorter than the margin never counts as at its end")
+        XCTAssertFalse(MusicEndStall.isAtEnd(position: 100, duration: nil))
+    }
+
+    func testEndStallPastEnd() {
+        XCTAssertTrue(MusicEndStall.isPastEnd(position: 263, duration: 260))
+        XCTAssertFalse(MusicEndStall.isPastEnd(position: 262, duration: 260))
+        XCTAssertFalse(MusicEndStall.isPastEnd(position: 260, duration: 260), "exactly at the end is not past it")
+        XCTAssertFalse(MusicEndStall.isPastEnd(position: 100, duration: nil))
+    }
 }

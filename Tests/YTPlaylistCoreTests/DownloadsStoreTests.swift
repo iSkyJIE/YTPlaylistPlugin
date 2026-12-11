@@ -774,4 +774,64 @@ final class DownloadsStoreTests: XCTestCase {
             try FileManager.default.contentsOfDirectory(atPath: prepared.url.deletingLastPathComponent().path),
             ["Song One.m4a"])
     }
+
+    // MARK: - Full probe record + local selection (1.0.104, wave 2, G17/G18)
+
+    func testDownloadProbeRoundTripFromProbeResult() throws {
+        let probe = MusicProbeResult(
+            format: MusicAudioFormat(codec: .flac, sampleRate: 44100, bitDepth: 16),
+            duration: 200, byteLength: 12345, completeness: .complete, evidence: [.header, .decoder])
+        let recorded = DownloadProbe(probe: probe, container: .flac, isHLS: false, byteLength: 12345)
+        XCTAssertEqual(recorded.codec, .flac)
+        XCTAssertEqual(recorded.sampleRate, 44100)
+        XCTAssertEqual(recorded.duration, 200)
+        XCTAssertEqual(recorded.completeness, .complete)
+        XCTAssertTrue(recorded.isLossless)
+        let back = try XCTUnwrap(recorded.probeResult())
+        XCTAssertEqual(back.format.codec, .flac)
+        XCTAssertEqual(back.duration, 200)
+        // JSON round-trip: the full record survives the store.
+        let data = try JSONEncoder().encode(recorded)
+        let decoded = try JSONDecoder().decode(DownloadProbe.self, from: data)
+        XCTAssertEqual(decoded, recorded)
+        // Old JSON (container only) still decodes: the new fields stay nil.
+        let oldJSON = "{\"container\":\"mp3\",\"isHLS\":false,\"probedAt\":777000000}".data(using: .utf8)!
+        let old = try JSONDecoder().decode(DownloadProbe.self, from: oldJSON)
+        XCTAssertEqual(old.container, .mp3)
+        XCTAssertNil(old.codec)
+        XCTAssertNil(old.duration)
+        XCTAssertEqual(old.probeResult()?.format.codec, .mp3, "the container implies the codec when no probe recorded one")
+        XCTAssertFalse(old.isLossless)
+    }
+
+    func testLocalSelectionNeedsCandidateProbeAndFile() async throws {
+        let directory = tempDirectory()
+        let store = DownloadsStore(directory: directory)
+        let track = PlaylistTrack(videoId: "song-1", title: "Song One", artist: "Artist",
+                                  durationSeconds: 180, source: .qq)
+        XCTAssertNil(store.localSelection(for: track), "never saved")
+        let source = try writeSource("song.mp3", bytes: [0xFF, 0xFB, 0x90, 0x00])
+        // Saved without candidate+probe: not selectable (the 1.0.90 rule).
+        _ = try await store.save(track: track, from: source)
+        XCTAssertNil(store.localSelection(for: track))
+        // Saved with both: selectable, with the recorded probe.
+        let candidate = DownloadCandidate(platform: .qq, songID: "1", provider: "vkeys")
+        let probe = DownloadProbe(container: .mp3, isHLS: false, byteLength: 4)
+        _ = try await store.save(track: track, from: source, candidate: candidate, probe: probe)
+        let selected = try XCTUnwrap(store.localSelection(for: track))
+        XCTAssertEqual(selected.candidate, candidate)
+        // Field-wise: the store writes ISO8601 dates (whole
+        // seconds), so the reloaded probedAt differs from the
+        // saved one by a fraction of a second.
+        XCTAssertEqual(selected.probe.container, probe.container)
+        XCTAssertEqual(selected.probe.isHLS, probe.isHLS)
+        XCTAssertEqual(selected.probe.byteLength, probe.byteLength)
+        XCTAssertEqual(selected.probe.codec, probe.codec)
+        XCTAssertLessThan(abs(selected.probe.probedAt.timeIntervalSince(probe.probedAt)), 2)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: selected.url.path))
+        XCTAssertEqual(store.localFileURL(for: track), selected.url)
+        // A deleted file is not selectable.
+        try FileManager.default.removeItem(at: selected.url)
+        XCTAssertNil(store.localSelection(for: track))
+    }
 }
