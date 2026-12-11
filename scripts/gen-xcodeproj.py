@@ -79,6 +79,9 @@ CORE_FILES = [
     "MusicPlaylistImport.swift",
     "MusicPlaylistReaders.swift",
     "MusicPlaylistMatching.swift",
+    "MusicSound.swift",
+    "MusicLevelling.swift",
+    "LookupDatabase.swift",
 ]
 PLUGIN_FILES = [
     "AlohaPluginEntry.swift",
@@ -132,6 +135,10 @@ PLUGIN_FILES = [
     "MusicPlaylistPrompt.swift",
     "HeroDots.swift",
     "LiquidGlass.swift",
+    "MusicAudioTap.swift",
+    "MusicLevellingMedia.swift",
+    "MusicSoundController.swift",
+    "MusicSoundView.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
@@ -194,6 +201,21 @@ RESOURCE_FILES = [
 RESOURCE_IDS = ["300000000000000000000%03X" % (0xC00 + i) for i in range(len(RESOURCE_FILES))]
 RESOURCE_BUILDS = ["200000000000000000000%03X" % (0xC00 + i) for i in range(len(RESOURCE_FILES))]
 
+# The sound engine's C kernel (1.0.106): Yingxia's
+# `MusicSound.c/.h`, in Sources/AlohaSoundC with a clang module
+# map in include/ so Swift can `import AlohaSoundC` in this one
+# target (HEADER_SEARCH_PATHS + SWIFT_INCLUDE_PATHS below point
+# at include/). The .c compiles in Sources; the header and the
+# module map are file references only. Ids in the 0x400 band,
+# clear of core (0x100), plugin (0x800) and resources (0xC00).
+C_FILES = [
+    ("MusicSound.c", "sourcecode.c.c", True),
+    ("MusicSound.h", "sourcecode.c.h", False),
+    ("module.modulemap", "text", False),
+]
+C_IDS = ["300000000000000000000%03X" % (0x400 + i) for i in range(len(C_FILES))]
+C_BUILDS = ["200000000000000000000%03X" % (0x400 + i) for i in range(len(C_FILES))]
+
 # Every generated id must be unique and exactly 24 hex chars: a
 # duplicate makes Xcode silently drop a file from the build (see the
 # 30../40.. collision above), and an overflowed id corrupts the
@@ -202,7 +224,7 @@ _all_ids = (
     list(core_refs.values()) + list(plugin_refs.values())
     + list(core_builds.values()) + list(plugin_builds.values())
     + [KIT_REF, KIT_BUILD, STRINGS_VARIANT, STRINGS_ZH, STRINGS_EN, PLIST_REF]
-    + RESOURCE_IDS + RESOURCE_BUILDS
+    + RESOURCE_IDS + RESOURCE_BUILDS + C_IDS + C_BUILDS
 )
 assert len(_all_ids) == len(set(_all_ids)), \
     "duplicate xcodeproj id: %s" % sorted({i for i in _all_ids if _all_ids.count(i) > 1})
@@ -236,6 +258,9 @@ build_files += (
 build_files += "\n" + "\n".join(
     "\t\t%s /* %s in Resources */ = {isa = PBXBuildFile; fileRef = %s /* %s */; };"
     % (RESOURCE_BUILDS[i], name, RESOURCE_IDS[i], name) for i, (name, _) in enumerate(RESOURCE_FILES))
+build_files += "\n" + "\n".join(
+    "\t\t%s /* %s in Sources */ = {isa = PBXBuildFile; fileRef = %s /* %s */; };"
+    % (C_BUILDS[i], name, C_IDS[i], name) for i, (name, _, compiled) in enumerate(C_FILES) if compiled)
 
 file_refs = "\n".join(
     "\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = %s; sourceTree = \"<group>\"; };"
@@ -255,6 +280,10 @@ file_refs += (
 file_refs += "\n" + "\n".join(
     "\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = %s; path = %s; sourceTree = \"<group>\"; };"
     % (RESOURCE_IDS[i], name, kind, name) for i, (name, kind) in enumerate(RESOURCE_FILES))
+file_refs += "\n" + "\n".join(
+    "\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = %s; path = \"%s\"; sourceTree = \"<group>\"; };"
+    % (C_IDS[i], name, kind, name if compiled else "include/" + name)
+    for i, (name, kind, compiled) in enumerate(C_FILES))
 
 # NOTE: items carry NO trailing comma — ",\n".join() supplies the
 # separators. A trailing comma here produced `,,` between items, which
@@ -264,8 +293,12 @@ core_children = ",\n".join(
     "\t\t\t\t%s /* %s */" % (ref(f), f) for f in CORE_FILES)
 plugin_children = ",\n".join(
     "\t\t\t\t%s /* %s */" % (ref(f), f) for f in PLUGIN_FILES)
+c_children = ",\n".join(
+    "\t\t\t\t%s /* %s */" % (C_IDS[i], name) for i, (name, _, _) in enumerate(C_FILES))
 sources_files = ",\n".join(
-    "\t\t\t\t%s /* %s in Sources */" % (build(f), f) for f in ALL_SWIFT)
+    ["\t\t\t\t%s /* %s in Sources */" % (build(f), f) for f in ALL_SWIFT] +
+    ["\t\t\t\t%s /* %s in Sources */" % (C_BUILDS[i], name)
+     for i, (name, _, compiled) in enumerate(C_FILES) if compiled])
 
 # The Resources group children and the Resources build phase
 # files: the strings variant first, then the six loose resources.
@@ -323,6 +356,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\tchildren = (
 \t\t\t\t100000000000000000000008 /* AlohaCore */,
 \t\t\t\t100000000000000000000009 /* AlohaPlugin */,
+\t\t\t\t10000000000000000000000F /* AlohaSoundC */,
 \t\t\t);
 \t\t\tpath = Sources;
 \t\t\tsourceTree = "<group>";
@@ -341,6 +375,14 @@ pbxproj = """// !$*UTF8*$!
 %s
 \t\t\t);
 \t\t\tpath = YTPlaylistPlugin;
+\t\t\tsourceTree = "<group>";
+\t\t};
+\t\t10000000000000000000000F /* AlohaSoundC */ = {
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+%s
+\t\t\t);
+\t\t\tpath = AlohaSoundC;
 \t\t\tsourceTree = "<group>";
 \t\t};
 \t\t10000000000000000000000A /* Resources */ = {
@@ -509,6 +551,10 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t\t"$(GNOIX_PATH)",
 \t\t\t\t\t"$(GNOIX_PATH)/Kingfisher",
 \t\t\t\t);
+\t\t\t\tHEADER_SEARCH_PATHS = (
+\t\t\t\t\t"$(inherited)",
+\t\t\t\t\t"$(SRCROOT)/Sources/AlohaSoundC/include",
+\t\t\t\t);
 \t\t\t\tINFOPLIST_FILE = "GnoixPlugin-Info.plist";
 \t\t\t\tINSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
 \t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -521,6 +567,10 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.gnoix.plugin.aloha;
 \t\t\t\tPRODUCT_NAME = "$(TARGET_NAME)";
 \t\t\t\tSDKROOT = iphoneos;
+\t\t\t\tSWIFT_INCLUDE_PATHS = (
+\t\t\t\t\t"$(inherited)",
+\t\t\t\t\t"$(SRCROOT)/Sources/AlohaSoundC/include",
+\t\t\t\t);
 \t\t\t\tSKIP_INSTALL = YES;
 \t\t\t\tSUPPORTS_MACCATALYST = NO;
 \t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -550,6 +600,10 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t\t"$(GNOIX_PATH)",
 \t\t\t\t\t"$(GNOIX_PATH)/Kingfisher",
 \t\t\t\t);
+\t\t\t\tHEADER_SEARCH_PATHS = (
+\t\t\t\t\t"$(inherited)",
+\t\t\t\t\t"$(SRCROOT)/Sources/AlohaSoundC/include",
+\t\t\t\t);
 \t\t\t\tINFOPLIST_FILE = "GnoixPlugin-Info.plist";
 \t\t\t\tINFOPLIST_KEY_NSHumanReadableCopyright = "";
 \t\t\t\tINSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
@@ -563,6 +617,10 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.gnoix.plugin.aloha;
 \t\t\t\tPRODUCT_NAME = "$(TARGET_NAME)";
 \t\t\t\tSDKROOT = iphoneos;
+\t\t\t\tSWIFT_INCLUDE_PATHS = (
+\t\t\t\t\t"$(inherited)",
+\t\t\t\t\t"$(SRCROOT)/Sources/AlohaSoundC/include",
+\t\t\t\t);
 \t\t\t\tSKIP_INSTALL = YES;
 \t\t\t\tSUPPORTS_MACCATALYST = NO;
 \t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-O";
@@ -603,6 +661,7 @@ pbxproj = """// !$*UTF8*$!
     PLIST_REF,
     core_children,
     plugin_children,
+    c_children,
     resources_group_children,
     KIT_REF,
     FRAMEWORK_PRODUCT,
