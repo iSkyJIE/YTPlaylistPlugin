@@ -537,14 +537,12 @@ struct ColorThemeSettingsView: View {
                     }
                 }
             }
-            .modifier(ThemeSettingsRows(settings: settingsStore.settings))
+            .settingsGlassRows()
         }
-        // Yingxia `settingsForm` (`SettingsView.swift:964-986`):
-        // the theme canvas behind the Form, rows in the theme's
-        // row fill — Classic keeps the system's Form (see
-        // `ThemeSettingsRows` / `ThemeBackdrop`).
-        .scrollContentBackground(settingsStore.settings.tintsChrome ? .hidden : .automatic)
-        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        // (1.0.118) Glass cards on the theme canvas, every theme
+        // including Classic — switching theme here recolours the
+        // page live through the settings environment.
+        .settingsGlassPage()
         .navigationTitle(L.string("Color Theme"))
         .navigationBarTitleDisplayMode(.inline)
     }
