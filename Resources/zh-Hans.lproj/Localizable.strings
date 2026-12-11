@@ -43,6 +43,8 @@
 "play.quality.unavailable" = "没有渠道能以这个音质播放这首歌。";
 "play.quality.same" = "已经是这个音质了。";
 "play.budgetWait" = "音乐渠道正忙，%d 秒后重试。";
+"play.mediaServicesStopped" = "播放已停止，没有其他频道可以继续。";
+"play.differentRecording" = "另一个频道是不同版本。请选择一个频道继续。";
 "player.resolving" = "正在寻找最佳渠道…";
 "player.stop" = "停止";
 "player.more" = "更多";
@@ -448,6 +450,7 @@
 "nowplaying.resolving" = "正在寻找最佳渠道…";
 "nowplaying.qualityToBeConfirmed" = "音质待确认";
 "nowplaying.lengthUnconfirmed" = "完整性未确认";
+"nowplaying.lossyQuality" = "有损音质";
 "nowplaying.upNext" = "待播清单";
 "nowplaying.upNext.remaining" = "%d 首待播";
 "nowplaying.upNext.empty" = "没有待播歌曲";
