@@ -122,6 +122,8 @@ PLUGIN_FILES = [
     "MusicSongPicker.swift",
     "MusicPlaylistArtwork.swift",
     "MusicPlaylistPrompt.swift",
+    "HeroDots.swift",
+    "LiquidGlass.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
