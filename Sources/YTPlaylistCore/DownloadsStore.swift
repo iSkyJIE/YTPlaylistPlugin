@@ -141,20 +141,13 @@ public struct DownloadCandidate: Codable, Equatable, Hashable, Sendable {
 /// What probing the downloaded bytes established — Yingxia
 /// `MusicProbeResult` (`Sources/TVCore/MusicModels.swift:154-169`,
 /// 36053c0): the format, the byte length and when it was
-/// probed. Aloha's probe carries only what its head sniff can
-/// place: the container (`MusicProber.sniff`), or nil when the
-/// head matched no known container, and whether the media is
-/// an HLS playlist (a playlist head has no audio container to
-/// sniff). What it does NOT carry is the gap, stated plainly:
-/// Yingxia's probe also has a codec-level format (sample rate,
-/// bit depth, bitrate, lossless flag), a duration, a
-/// completeness verdict and the evidence (header vs decoder),
-/// from its deep AVFoundation inspector
-/// (`MusicResolution.swift:8-80`) — Aloha has no such
-/// inspector, so a recorded probe says "these bytes are this
-/// container" and nothing finer. The local-play check only
-/// needs that much: a probe is playable when it placed a
-/// container, or when the media is HLS.
+/// probed. (1.0.104) The full record is kept when the download
+/// path had a probe: codec, sample rate, bit depth, bitrate,
+/// duration, completeness and evidence, from the resolver's
+/// `MusicProbeResult` at download time. Older entries (and
+/// entries whose download had no probe) carry only the
+/// container from the head sniff, and those fields stay nil;
+/// the synthesized `decodeIfPresent` reads them back.
 public struct DownloadProbe: Codable, Equatable, Hashable, Sendable {
     /// The audio container the head sniff placed, nil when the
     /// head matched no known container.
@@ -166,12 +159,87 @@ public struct DownloadProbe: Codable, Equatable, Hashable, Sendable {
     /// file's size; nil for HLS, whose size is a folder).
     public var byteLength: Int64?
     public var probedAt: Date
+    /// The codec the resolver's probe read, when the download
+    /// path had one (1.0.104).
+    public var codec: MusicOwnCodec?
+    /// Hz, from the resolver's probe.
+    public var sampleRate: Int?
+    public var bitDepth: Int?
+    /// kbps, from the resolver's probe.
+    public var bitrate: Int?
+    /// Seconds, from the resolver's probe.
+    public var duration: Double?
+    public var completeness: MusicCompleteness?
+    public var evidence: Set<MusicProbeResult.Evidence>?
 
-    public init(container: AudioContainer?, isHLS: Bool, byteLength: Int64? = nil, probedAt: Date = Date()) {
+    public init(container: AudioContainer?, isHLS: Bool, byteLength: Int64? = nil, probedAt: Date = Date(),
+                codec: MusicOwnCodec? = nil, sampleRate: Int? = nil, bitDepth: Int? = nil, bitrate: Int? = nil,
+                duration: Double? = nil, completeness: MusicCompleteness? = nil,
+                evidence: Set<MusicProbeResult.Evidence>? = nil) {
         self.container = container
         self.isHLS = isHLS
         self.byteLength = byteLength
         self.probedAt = probedAt
+        self.codec = codec
+        self.sampleRate = sampleRate
+        self.bitDepth = bitDepth
+        self.bitrate = bitrate
+        self.duration = duration
+        self.completeness = completeness
+        self.evidence = evidence
+    }
+
+    /// Record a resolver probe alongside the head sniff: the
+    /// container still comes from the sniff (the probe's codec
+    /// alone does not name the container), the rest from the
+    /// probe. (1.0.104, wave 2, G18.)
+    public init(probe: MusicProbeResult, container: AudioContainer?, isHLS: Bool, byteLength: Int64? = nil) {
+        self.container = container
+        self.isHLS = isHLS
+        self.byteLength = byteLength
+        self.probedAt = probe.probedAt
+        self.codec = probe.format.codec
+        self.sampleRate = probe.format.sampleRate
+        self.bitDepth = probe.format.bitDepth
+        self.bitrate = probe.format.bitrate
+        self.duration = probe.duration
+        self.completeness = probe.completeness
+        self.evidence = probe.evidence
+    }
+
+    /// The codec the container alone implies, when no probe
+    /// recorded one: MP4 can hold ALAC or AAC, so it says
+    /// unknown rather than guessing.
+    public var containerCodec: MusicOwnCodec? {
+        switch container {
+        case .mp3: return .mp3
+        case .flac: return .flac
+        case .wav: return .wav
+        case .aac: return .aac
+        case .ogg: return .vorbis
+        case .mp4, nil: return nil
+        }
+    }
+
+    /// Whether the recorded probe says lossless: the probe's
+    /// codec first, else the container's implied codec.
+    public var isLossless: Bool {
+        (codec ?? containerCodec)?.isLossless ?? false
+    }
+
+    /// The full probe record, when the download recorded
+    /// enough to rebuild one: the stored codec, else the
+    /// container's implied codec. Nil when neither names a
+    /// codec (an unplaced head with no resolver probe).
+    public func probeResult() -> MusicProbeResult? {
+        guard let codec = codec ?? containerCodec else { return nil }
+        return MusicProbeResult(
+            format: MusicAudioFormat(codec: codec, sampleRate: sampleRate, bitDepth: bitDepth, bitrate: bitrate),
+            duration: duration,
+            byteLength: byteLength.map(Int.init),
+            completeness: completeness ?? .unknown,
+            evidence: evidence ?? [],
+            probedAt: probedAt)
     }
 
     /// Whether the recorded probe lets the song mount for
@@ -478,12 +546,37 @@ public final class DownloadsStore {
     /// it again. A dead file stays listed until the user
     /// deletes it.
     public func localFileURL(for track: PlaylistTrack) -> URL? {
+        localSelection(for: track)?.url
+    }
+
+    /// The full local selection for a track (1.0.104, wave 2,
+    /// G17): the saved file plus the candidate and probe
+    /// recorded at download time. Yingxia
+    /// `MusicDownloadLibrary.localSelection(for:)`
+    /// (`Sources/TVCore/MusicDownloads.swift:299-306`): the
+    /// item must be completed, have media, and carry the
+    /// candidate+probe recorded at download time (`resolve`,
+    /// `:247`), and the file must exist. A missing file plays
+    /// from the network again (`forgetMissing`, `:157-162`).
+    /// Nil when the track was never saved, its file is gone, or
+    /// its record carries no playable probe — that last case is
+    /// the 1.0.90 redo: 1.0.89 probed the saved file's head at
+    /// playback time, an adaptation; the recorded probe is the
+    /// only check now. Entries saved before 1.0.90 record no
+    /// candidate+probe, so they play from the network — the
+    /// strict Yingxia behaviour, no backfill is invented for
+    /// them. They are listed as Cached and `download(track:)`
+    /// will not re-download them (1.0.100 G8); the way to a
+    /// playable local copy is to delete the entry and download
+    /// it again. A dead file stays listed until the user
+    /// deletes it.
+    public func localSelection(for track: PlaylistTrack) -> (url: URL, candidate: DownloadCandidate, probe: DownloadProbe)? {
         guard let saved = tracks.first(where: { $0.id == track.videoId }),
-              saved.candidate != nil,
+              let candidate = saved.candidate,
               let probe = saved.probe, probe.isPlayable else { return nil }
         let url = fileURL(for: saved)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url
+        return (url, candidate, probe)
     }
 
     // MARK: - Lyrics and cover saved with the song (1.0.81)

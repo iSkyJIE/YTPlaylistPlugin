@@ -164,11 +164,29 @@ public struct MusicCompanionFinder: Sendable {
     }
 }
 
-/// Whether playback may continue where it was on another
-/// stream. Only the two pure helpers are here (1.0.103): the
-/// recovery Step machine that uses them is wave 2 (1.0.104).
+/// What to do when playback of a selection fails: re-resolve
+/// the same channel once (its address may have expired), then
+/// move to a channel not tried yet, with at most two
+/// resolutions per recovery; then stop and offer Retry.
 /// Yingxia `MusicRecovery` (`MusicResolution.swift:803-840`).
-public enum MusicRecovery {
+public struct MusicRecovery: Sendable {
+    public enum Step: Equatable, Sendable {
+        case refresh(MusicCandidate)
+        case switchTo(MusicCandidate)
+        case giveUp
+    }
+    public private(set) var resolvesLeft: Int
+    private var refreshed: Set<String> = []
+    public init(resolves: Int = 2) { resolvesLeft = resolves }
+
+    public mutating func next(failed: MusicCandidate, untried: [MusicCandidate]) -> Step {
+        guard resolvesLeft > 0 else { return .giveUp }
+        resolvesLeft -= 1
+        if !refreshed.contains(failed.id) { refreshed.insert(failed.id); return .refresh(failed) }
+        if let next = untried.first(where: { !refreshed.contains($0.id) }) { refreshed.insert(next.id); return .switchTo(next) }
+        return .giveUp
+    }
+
     /// Whether playback may continue where it was on another
     /// stream: only when both are the same length within
     /// tolerance, since a different version must not take over
@@ -254,12 +272,62 @@ public struct ResolvedSource: Sendable {
     /// Routes never asked (the queue that was left when the
     /// selection ended). Recovery (1.0.104) tries these first.
     public let untried: [MusicCandidate]
+    /// Whether the stream is lossy while the preference wanted
+    /// lossless (Yingxia `MusicPlaybackSelection.degraded`,
+    /// `MusicResolution.swift:499`): the Now Playing status
+    /// shows "Lossy quality" for it. False when the preference
+    /// did not ask for lossless, or the probe says lossless.
+    public let degraded: Bool
 
-    public init(stream: ResolvedSourceStream, candidate: DownloadCandidate, probe: MusicProbeResult? = nil, untried: [MusicCandidate] = []) {
+    public init(stream: ResolvedSourceStream, candidate: DownloadCandidate, probe: MusicProbeResult? = nil, untried: [MusicCandidate] = [], degraded: Bool = false) {
         self.stream = stream
         self.candidate = candidate
         self.probe = probe
         self.untried = untried
+        self.degraded = degraded
+    }
+}
+
+/// A prepared next track (1.0.104, wave 2): the next song
+/// resolved early, while the current one still plays, so the
+/// handover does not wait on the network. Yingxia
+/// `MusicPreparedSelection` (`MusicResolution.swift:245-274`).
+public struct MusicPreparedSelection: Sendable {
+    /// How close to the end preparation starts (seconds).
+    public static let lead: TimeInterval = 25
+    /// How long a prepared selection stays usable (seconds).
+    public static let lifetime: TimeInterval = 120
+
+    public let trackID: String
+    public let source: ResolvedSource?
+    public let media: ResolvedMedia?
+    public let cache: MusicStreamCache?
+    public let preparedAt: Date
+
+    public init(trackID: String, source: ResolvedSource?, media: ResolvedMedia?, cache: MusicStreamCache?, preparedAt: Date = Date()) {
+        self.trackID = trackID
+        self.source = source
+        self.media = media
+        self.cache = cache
+        self.preparedAt = preparedAt
+    }
+
+    /// Whether preparation is due: within `lead` seconds of
+    /// the track's end.
+    public static func isDue(position: Double, duration: Double?, lead: TimeInterval = lead) -> Bool {
+        guard let duration, duration > 0, position.isFinite else { return false }
+        return duration - position <= lead
+    }
+
+    /// Whether this prepared selection may still serve the
+    /// track: the same song, prepared less than `lifetime`
+    /// ago, whose stream address still has at least 30 seconds
+    /// of life (the stream cache's own expiry margin).
+    public func usable(for trackID: String, now: Date = Date()) -> Bool {
+        guard self.trackID == trackID, now.timeIntervalSince(preparedAt) < Self.lifetime else { return false }
+        guard let stream = source?.stream else { return media != nil }
+        if let expires = stream.expiresAt { return expires.timeIntervalSince(now) >= 30 }
+        return true
     }
 }
 
@@ -630,10 +698,10 @@ public actor SourceResolver {
                     // for recovery.
                     let known = await pending(candidates(for: alternateTrack.allSongIDs, disabledProviders: disabledProviders), asked: asked).queue
                     let untried = await companionChannels(after: known, lookup: lookup, done: looked.isDone, track: alternateTrack, asked: asked)
-                    return selection(winner, untried: untried)
+                    return selection(winner, untried: untried, preference: preference)
                 }
                 let untried = await companionChannels(after: queue, lookup: lookup, done: looked.isDone, track: currentTrack, asked: asked)
-                return selection(winner, untried: untried)
+                return selection(winner, untried: untried, preference: preference)
             }
             if Task.isCancelled { throw SourceError.cancelled }
             // Nothing wanted yet: once the lookup is back, or when
@@ -666,7 +734,7 @@ public actor SourceResolver {
             throw Self.summary(failures, budgetSpent: !queue.isEmpty)
         }
         let untried = await companionChannels(after: queue, lookup: widened ? nil : wider, done: looked.isDone, track: currentTrack, asked: askedIDs)
-        return selection(best, untried: untried)
+        return selection(best, untried: untried, preference: preference)
     }
 
     /// The old quality + requiresLossless signature, kept for the
@@ -924,12 +992,46 @@ public actor SourceResolver {
         return probe
     }
 
-    private func selection(_ found: Found, untried: [MusicCandidate]) -> ResolvedSource {
+    private func selection(_ found: Found, untried: [MusicCandidate], preference: MusicQualityPreference) -> ResolvedSource {
         ResolvedSource(
             stream: found.stream,
             candidate: DownloadCandidate(platform: found.candidate.platform, songID: found.candidate.songID, provider: found.candidate.provider),
             probe: found.probe,
-            untried: untried)
+            untried: untried,
+            degraded: preference.wantsLossless && !found.probe.format.isLossless)
+    }
+
+    /// Re-resolve one candidate — the recovery refresh
+    /// (1.0.104, wave 2): the same channel asked again for a
+    /// fresh address, or an untried candidate tried for the
+    /// first time. Yingxia `MusicResolver.refresh`
+    /// (`MusicResolution.swift:589-603`).
+    public func refresh(
+        candidate: MusicCandidate, track: PlaylistTrack?,
+        preference: MusicQualityPreference, key: String,
+        cache: MusicStreamCache? = nil,
+        requireCompleteLossless: Bool = false
+    ) async throws -> ResolvedSource {
+        let cache = cache ?? MusicStreamCache()
+        let (_, result, _) = await attempt(
+            candidate, track: track, quality: preference.requested,
+            timeout: Self.selectionTimeout, cache: cache,
+            requireCompleteLossless: requireCompleteLossless, key: key)
+        switch result {
+        case .success(let (stream, probe)):
+            recordAttempt(provider: candidate.provider, platform: candidate.platform, songID: candidate.songID,
+                          outcome: .succeeded(format: stream.claimedQuality))
+            return ResolvedSource(
+                stream: stream,
+                candidate: DownloadCandidate(platform: candidate.platform, songID: candidate.songID, provider: candidate.provider),
+                probe: probe,
+                untried: [],
+                degraded: preference.wantsLossless && !probe.format.isLossless)
+        case .failure(let error):
+            recordAttempt(provider: candidate.provider, platform: candidate.platform, songID: candidate.songID,
+                          outcome: .failed(error))
+            throw error
+        }
     }
 
     // MARK: - Parallel-catalog hedge (lossless only)

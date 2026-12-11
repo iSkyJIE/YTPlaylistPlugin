@@ -231,3 +231,37 @@ public struct PlaybackQueue: Sendable {
         }
     }
 }
+
+/// The end-of-track stall watch (1.0.104, wave 2): when the
+/// player is still waiting within 3 seconds of the end, it
+/// gets 3 more seconds before the song is declared ended.
+/// Yingxia `MusicQueue` (`MusicQueue.swift:129-133`).
+public enum MusicEndStall {
+    /// How long the player may wait at the end before the
+    /// song is declared ended.
+    public static let endStallWait: TimeInterval = 3
+    /// How close to the end the wait applies.
+    public static let endStallMargin: TimeInterval = 3
+    /// How far ahead of the end the clock reports the track
+    /// as ended (the tick's early-end lead).
+    public static let clockLead: TimeInterval = 3
+
+    /// Whether playback is within the margin of the end.
+    /// (`MusicQueue.isAtEnd`: the duration must clear the
+    /// margin, so a song shorter than it never counts as
+    /// at its end.)
+    public static func isAtEnd(position: Double, duration: Double?) -> Bool {
+        guard let duration, duration > endStallMargin, position.isFinite else { return false }
+        return position >= duration - endStallMargin
+    }
+
+    /// Whether playback has run past the end: after a seek, a
+    /// FLAC stream opened without exact timing runs its clock
+    /// up to 3 s ahead of the sound, past the song's length,
+    /// and never posts its end. A clock that far past the
+    /// length means the sound is over.
+    public static func isPastEnd(position: Double, duration: Double?) -> Bool {
+        guard let duration, duration > 0, position.isFinite else { return false }
+        return position >= duration + clockLead
+    }
+}
