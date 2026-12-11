@@ -186,6 +186,7 @@
 "favorites.removeArtist" = "Remove %@ from favorites";
 "search.collectionsHeader" = "Albums & Playlists";
 "search.artistsHeader" = "Artists";
+"search.youtubeHeader" = "YouTube";
 "search.appleHeader" = "Apple Music (metadata only)";
 "search.appleMusic" = "Apple Music";
 "apple.metadataOnlyNote" = "Apple Music shows track info only — it cannot play.";
