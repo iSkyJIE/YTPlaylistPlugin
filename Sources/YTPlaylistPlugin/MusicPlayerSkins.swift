@@ -1739,6 +1739,18 @@ private struct StudioTurntableView: View {
 /// (Yingxia's `TurntableSync`, adapted: the player is the plugin's `PlayerViewModel`, the
 /// queue ids are the director's `"offset:videoId"` ids, and the panel is the skin's
 /// `music.turntable.panel` value read as browsing/lyrics.)
+extension TurntableDeck {
+    /// The deck's name in the Record Player menu.
+    /// (Yingxia `MusicTurntableSkin.swift:639-648`.)
+    var name: String {
+        switch self {
+        case .classic: L.string("turntable.deck.classic")
+        case .walnut: L.string("turntable.deck.walnut")
+        case .graphite: L.string("turntable.deck.graphite")
+        }
+    }
+}
+
 private struct TurntableSync: Equatable {
     let queue: [String]
     let index: Int?
@@ -1749,10 +1761,11 @@ private struct TurntableSync: Equatable {
     let bottom: CGFloat
     let browsing: Bool
     let lyrics: Bool
-    /// The stage has been built.
-    let ready: Bool
+    /// The deck on the stage, once it has been built; another deck is another stage, to be told everything again.
+    /// (Yingxia `TurntableSync.deck`, `MusicTurntableSkin.swift:662`.)
+    let deck: TurntableDeck?
 
-    @MainActor init(player: PlayerViewModel, size: CGSize, top: CGFloat, bottom: CGFloat, browsing: Bool, lyrics: Bool, ready: Bool) {
+    @MainActor init(player: PlayerViewModel, size: CGSize, top: CGFloat, bottom: CGFloat, browsing: Bool, lyrics: Bool, deck: TurntableDeck?) {
         queue = player.queue?.tracks.enumerated().map { TurntableStageDirector.id($0.offset, $0.element) } ?? []
         index = player.queue?.currentIndex
         playing = player.isPlaying
@@ -1765,7 +1778,7 @@ private struct TurntableSync: Equatable {
         self.bottom = bottom
         self.browsing = browsing
         self.lyrics = lyrics
-        self.ready = ready
+        self.deck = deck
     }
 }
 
@@ -1781,13 +1794,23 @@ struct TurntableSkinView: View {
     /// lyrics are mutually exclusive, both off = deck only.
     /// Default records (Yingxia: `browsing = true`).
     @AppStorage("music.turntable.panel") private var panelState = "records"
+    /// The viewer's deck pick, persisted under Yingxia's key with Yingxia's
+    /// standard (walnut) until picked (`TurntableDeck.key` / `.standard`,
+    /// `TurntableStage.swift:42-46`; Yingxia reads it with `@StoredSetting`,
+    /// `MusicTurntableSkin.swift:250` — `@AppStorage` on the raw value is the
+    /// plugin's equivalent).
+    @AppStorage(TurntableDeck.key) private var deckRaw = TurntableDeck.standard.rawValue
+    private var deck: TurntableDeck { TurntableDeck(rawValue: deckRaw) ?? .standard }
+    private var deckBinding: Binding<TurntableDeck> {
+        Binding(get: { deck }, set: { deckRaw = $0.rawValue })
+    }
     /// The cover's average colour, for the backdrop tint
     /// (Yingxia: `PosterPalette.average`, animated 0.8s).
     @StateObject private var averageColor = CoverAverageColor()
     /// Yingxia's `TurntableDirector`, owned by the skin (Yingxia's `MusicTurntableNowPlaying`
-    /// holds it in `@State`): the stage is built once the skin appears, and gone with it.
-    /// The 3D view is mounted only once the stage exists — the view never owns a director,
-    /// never starts a load, and never feeds the stage from its own update path (1.0.33).
+    /// holds it in `@State`): the stage is built for the picked deck once the
+    /// skin appears, rebuilt when the pick changes, and gone with the skin.
+    /// The 3D view is mounted only once a stage exists.
     @StateObject private var director = TurntableStageDirector()
     /// The header/footer heights, measured from the chrome
     /// itself (Yingxia's `measure`): the lyrics panel's
@@ -1820,7 +1843,7 @@ struct TurntableSkinView: View {
                 // line of text says so — never a substitute
                 // disc, never a crash.
                 if let stage = director.stage {
-                    TurntableStageView(stage: stage, active: true, pace: director.pace,
+                    TurntableStageView(director: director, stage: stage, active: true, pace: director.pace,
                                        browsing: panelState == "records",
                                        recordsPerPoint: 1.0 / Double(max(40, size.height * (wide ? 0.11 : 0.08))),
                                        scroll: { director.scroll(by: $0) },
@@ -1863,12 +1886,12 @@ struct TurntableSkinView: View {
             // — never from the representable's own update path (1.0.33).
             .onChange(of: TurntableSync(player: player, size: screen, top: topInset, bottom: bottomInset,
                                         browsing: panelState == "records", lyrics: panelState == "lyrics",
-                                        ready: director.stage != nil)) { _ in
+                                        deck: director.stage?.kind)) { _ in
                 director.sync(player, size: screen, top: topInset, bottom: bottomInset, panel: panelState)
             }
             // `.onChange(of:initial:)` is iOS 17 and the deployment target is iOS 16, so
             // the first sync runs here instead; `sync` no-ops while the stage is nil, and
-            // the `ready` flip above re-syncs the moment the stage lands.
+            // the `deck` flip above re-syncs the moment a stage lands.
             .onAppear {
                 director.sync(player, size: screen, top: topInset, bottom: bottomInset, panel: panelState)
             }
@@ -1877,7 +1900,7 @@ struct TurntableSkinView: View {
         .tint(.white)
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
-        .task { await director.load() }
+        .task(id: deck) { await director.load(deck) }
         .onAppear {
             averageColor.load(url: player.currentCoverURL)
         }
@@ -1970,10 +1993,10 @@ struct TurntableSkinView: View {
 
     // MARK: Header
 
-    /// Yingxia's `phoneHeader`: close, lyrics + records
-    /// toggles, menu — 40pt glass circles (the toggle glyphs
-    /// sit in 32pt frames). Padding horizontal wide ? 12 : 18,
-    /// top wide ? 4 : 8.
+    /// Yingxia's `phoneHeader` (`MusicTurntableSkin.swift:514-535`): close,
+    /// lyrics + records toggles, the deck menu, menu — 40pt glass circles
+    /// (the toggle glyphs sit in 32pt frames). Padding horizontal
+    /// wide ? 12 : 18, top wide ? 4 : 8.
     private func phoneHeader(wide: Bool) -> some View {
         HStack(spacing: 12) {
             Button { player.closeNowPlaying() } label: {
@@ -1992,6 +2015,7 @@ struct TurntableSkinView: View {
             headerToggleButton(symbol: panelState == "records" ? "square.stack.3d.down.forward.fill" : "square.stack.3d.down.forward", label: L.string("turntable.panel.rack"), isSelected: panelState == "records") {
                 withAnimation { panelState = panelState == "records" ? "deck" : "records" }
             }
+            deckButton(size: 16).frame(width: 40, height: 40).glassSurface(.regular, in: Circle())
             // The passed-in menu (Yingxia's `moreMenu`),
             // built once by the parent.
             menu
@@ -2016,6 +2040,27 @@ struct TurntableSkinView: View {
         .glassSurface(.regular, in: Circle())
         .accessibilityLabel(label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// Which record player stands on the stage: a menu of the decks, beside
+    /// Lyrics and Records. (Yingxia `deckButton`,
+    /// `MusicTurntableSkin.swift:468-489`; `Menu` there is the view's own
+    /// parameter, here the passed-in menu is a concrete type, so plain
+    /// `Menu` is already SwiftUI's.)
+    private func deckButton(size: CGFloat) -> some View {
+        Menu {
+            Picker(L.string("turntable.deck"), selection: deckBinding) {
+                ForEach(TurntableDeck.allCases, id: \.self) { Text($0.name).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "record.circle")
+                .font(.system(size: size, weight: .medium)).frame(width: size * 2, height: size * 2).contentShape(.rect)
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .accessibilityLabel(L.string("turntable.deck"))
+        .accessibilityValue(deck.name)
+        .accessibilityIdentifier("music.turntable.deck")
     }
 
     // MARK: Stage (2D)

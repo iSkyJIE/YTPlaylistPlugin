@@ -122,6 +122,7 @@
 		200000000000000000000C03 /* VinylSpindle.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C03 /* VinylSpindle.png */; };
 		200000000000000000000C04 /* VinylNoise.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C04 /* VinylNoise.png */; };
 		200000000000000000000C05 /* turntable.glb in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C05 /* turntable.glb */; };
+		200000000000000000000C06 /* turntable-walnut.glb in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C06 /* turntable-walnut.glb */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -243,6 +244,7 @@
 		300000000000000000000C03 /* VinylSpindle.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylSpindle.png; sourceTree = "<group>"; };
 		300000000000000000000C04 /* VinylNoise.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylNoise.png; sourceTree = "<group>"; };
 		300000000000000000000C05 /* turntable.glb */ = {isa = PBXFileReference; lastKnownFileType = file; path = turntable.glb; sourceTree = "<group>"; };
+		300000000000000000000C06 /* turntable-walnut.glb */ = {isa = PBXFileReference; lastKnownFileType = file; path = turntable-walnut.glb; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -408,6 +410,7 @@
 				300000000000000000000C03 /* VinylSpindle.png */,
 				300000000000000000000C04 /* VinylNoise.png */,
 				300000000000000000000C05 /* turntable.glb */,
+				300000000000000000000C06 /* turntable-walnut.glb */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -493,6 +496,7 @@
 				200000000000000000000C03 /* VinylSpindle.png in Resources */,
 				200000000000000000000C04 /* VinylNoise.png in Resources */,
 				200000000000000000000C05 /* turntable.glb in Resources */,
+				200000000000000000000C06 /* turntable-walnut.glb in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

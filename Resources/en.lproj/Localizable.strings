@@ -516,6 +516,10 @@
 "turntable.caption.position" = "%lld of %lld";
 "turntable.caption.tapToPlay" = "Tap to play";
 "turntable.load.failed" = "The turntable couldn't be loaded.";
+"turntable.deck" = "Record Player";
+"turntable.deck.classic" = "Classic";
+"turntable.deck.walnut" = "Walnut";
+"turntable.deck.graphite" = "Graphite";
 
 /* Color themes (1.0.31, Yingxia ColorThemes) */
 "Classic" = "Classic";

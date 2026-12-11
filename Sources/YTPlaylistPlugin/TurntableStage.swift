@@ -1,12 +1,12 @@
 // TurntableStage.swift — Aloha (Gnoix plugin) port of Yingxia's 3D turntable stage.
 //
-// VERBATIM PORT (GPL-3.0, Yingxia /app Turntable/): `GLBModel` (+ `GLBClip` / `GLBColor`),
-// `TurntableRecord`, `TurntableInputs` and `TurntableStage` below are Yingxia's code as-is —
-// same structure, same numbers, same behaviour — copied from
-// /tmp/yx-src/App/Turntable/GLBModel.swift (339 lines) and TurntableStage.swift (1319 lines).
-// Only their `import` lines were consolidated into the single block at the top of this file
-// (one file, one import block), and exactly one hunk was changed, marked `Aloha A1` in place:
-// `report()`'s `MainActor.assumeIsolated` (iOS 17+) became a `Task { @MainActor in }` hop (iOS 16).
+// VERBATIM PORT (GPL-3.0, Yingxia App/Turntable/, HEAD 1e1ac37): `GLBModel`
+// (+ `GLBClip` / `GLBColor`), `TurntableRecord`, `TurntableInputs`, `TurntableDeck`
+// and `TurntableStage` below are Yingxia's code as-is — same structure, same
+// numbers, same behaviour — copied from App/Turntable/GLBModel.swift (339 lines)
+// and App/Turntable/TurntableStage.swift (1585 lines), re-pulled for 1.0.105.
+// Only their `import` lines were consolidated into the single block at the top
+// of this file (one file, one import block).
 //
 // The Aloha wiring at the bottom of this file (`TurntableStageDirector`, `TurntableStageView`,
 // `TurntableSceneView`, `TurntableGestures`, `TurntableSCNView`) is adapted from Yingxia's
@@ -16,13 +16,16 @@
 // `PosterPalette`/`MusicCovers` cover loading -> plain URLSession + downscale. Every such
 // adaptation is marked `Aloha A<n>` in place; see the report that delivered this file.
 //
-// FALLBACK (1.0.33, Yingxia's structure): the .glb is loaded at runtime from the plugin
-// framework bundle (`Bundle(for: AlohaPluginEntry.self)`, resource `turntable.glb`). If it
-// is missing or corrupt, the stage is never built, `TurntableStageDirector.failed` is set,
-// and the skin shows one line of text instead of the stage — `TurntableStageView` is never
-// even mounted without a built stage, so there is no empty SCNView at all. It never crashes
-// and never draws a substitute disc. The parent must bundle `turntable.glb` as a loose
-// resource in the target's Resources phase; this file does not embed it.
+// FALLBACK (1.0.33, Yingxia's structure): the .glb models are loaded at runtime
+// from the plugin framework bundle (`Bundle(for: AlohaPluginEntry.self)`,
+// resources `turntable.glb` and `turntable-walnut.glb`). If the base model is
+// missing or corrupt, the stage is never built, `TurntableStageDirector.failed`
+// is set, and the skin shows one line of text instead of the stage —
+// `TurntableStageView` is never even mounted without a built stage, so there
+// is no empty SCNView at all. A deck whose own model can't be read leaves the
+// deck already on the stage where it is (Yingxia `TurntableDirector.load`).
+// It never crashes and never draws a substitute disc. Both models are loose
+// resources in the target's Resources phase; this file does not embed them.
 //
 // PLACEMENT (Yingxia's layout): the stage fills the WHOLE screen under the chrome
 // (`.ignoresSafeArea()`), and keeps clear of the header/footer through the `top`/`bottom`
@@ -415,6 +418,60 @@ struct TurntableInputs: Equatable, Sendable {
     var bottom: Double = 0.2
 }
 
+/// The record player on the stage. Classic: the belt-drive deck under a smoked lid (turntable.glb). Walnut: an open deck
+/// in walnut wood with a turned-metal platter (turntable-walnut.glb, built by Design/turntable/walnut.py). Both play
+/// the same records from the same shelf; the viewer picks one in the player.
+enum TurntableDeck: String, CaseIterable, Sendable {
+    case classic, walnut, graphite
+
+    /// The viewer's pick (UserDefaults).
+    static let key = "music.turntable.deck"
+
+    /// The deck on the stage until the viewer picks another: the wooden one.
+    static let standard = TurntableDeck.walnut
+
+    /// The deck's own model in the app; nil for the one in turntable.glb, which also holds the record and the sleeve.
+    var resource: String? {
+        switch self {
+        case .classic: nil
+        case .walnut, .graphite: "turntable-walnut"
+        }
+    }
+
+    /// Where a deck's moving parts turn, from its build (Design/turntable/motion.py, walnut.py), in metres and degrees.
+    struct Shape: Sendable {
+        /// The record's place on the platter.
+        var discCenter: SIMD3<Float>
+        /// The tonearm lifted to cue, and resting in the groove (degrees about X; parked, it's at 0).
+        var armRaised: Float
+        var armLowered: Float
+        /// The arm's swing at the lead-in groove (degrees about Y), and about how much further the run-out is.
+        var leadInYaw: Float
+        var runOutSwing: Float
+        /// How far round the arm's swing is measured (degrees).
+        var reach: Int
+        /// The deck's box, its lid apart, for the framing.
+        var low: SIMD3<Float>
+        var high: SIMD3<Float>
+        /// How briskly the arm lifts, swings and lowers, against the classic deck's 1.
+        var armPace: Float = 1
+    }
+
+    var shape: Shape {
+        switch self {
+        case .classic:
+            Shape(discCenter: SIMD3(-0.00831, 0.06398, 0.0074), armRaised: -4.5, armLowered: -0.511, leadInYaw: -10.502, runOutSwing: 16,
+                  reach: 40, low: SIMD3(-0.205, 0, -0.2), high: SIMD3(0.205, 0.12, 0.19))
+        case .walnut, .graphite:
+            // Its pivot stands further from the platter, so the arm swings further round to reach the record: three
+            // times as far to the lead-in. With no lid to wait for either, the arm moves that much more briskly, or the
+            // needle would be slow to the record.
+            Shape(discCenter: SIMD3(-0.05, 0.07913, 0), armRaised: -3.874, armLowered: 0.037, leadInYaw: -30.329, runOutSwing: 20.2,
+                  reach: 62, low: SIMD3(-0.23, 0, -0.18), high: SIMD3(0.23, 0.118, 0.18), armPace: 3)
+        }
+    }
+}
+
 /// The Turntable player style's 3D stage: the turntable (Design/turntable/turntable.glb) on the right, the queue as a column of
 /// record sleeves on the left. Picking a sleeve sends its record out of the sleeve onto the platter; the lid closes, the arm
 /// swings in and the platter spins while the song plays; the arm follows the song from the lead-in to the run-out. When another
@@ -422,13 +479,7 @@ struct TurntableInputs: Equatable, Sendable {
 ///
 /// Everything moves in `advance(by:)`, called once a frame by SceneKit (or directly, to render stills).
 final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Sendable {
-    // Where the model's moving parts turn, from its build (Design/turntable/motion.py), in metres.
-    private static let discCenter = SIMD3<Float>(-0.00831, 0.06398, 0.0074)
-    /// The tonearm at rest, lifted to cue, and resting in the groove (degrees about X).
-    private static let armRaised: Float = -4.5
-    private static let armLowered: Float = -0.511
-    /// The arm's swing at the lead-in groove (degrees about Y; the Play clip's end).
-    private static let leadInYaw: Float = -10.502
+    // The classic deck's lid and stylus guard (Design/turntable/motion.py), in degrees.
     private static let lidClosed: Float = 54
     /// The lid pushed back past where it rests, nearly upright, while a record goes on or comes off: at rest it leans out
     /// over the platter, and a record lifted there would go through it.
@@ -482,9 +533,15 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         var orbitPitch: Float = 0
         /// The front sleeve's foot on screen (MusicTurntableNowPlaying's caption).
         var caption: (x: Double, y: Double, width: Double, alpha: Double) = (0.22, 0.7, 0.25, 0)
+        /// The record on the platter and whether the arm is over it, as of the last frame (for `take(from:)`).
+        var seated: String?
+        var armOut = false
     }
 
     // The model.
+    /// Which deck stands on the stage, and where its parts turn.
+    let kind: TurntableDeck
+    private let shape: TurntableDeck.Shape
     private let deck: SCNNode
     private let lid: SCNNode?
     private let tonearm: SCNNode?
@@ -498,6 +555,9 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
     private let ground = SCNNode()
     private let key = SCNNode()
     private let glow = SCNNode()
+    /// The Walnut deck's turned metal (platter, arm base, buttons): its sheen is a picture that keeps to the light.
+    private var turned: [SCNMaterial] = []
+    private var sheenTurn: Float = .nan
     /// Where the lights stand with the deck unturned; the viewer's turn takes them round with the camera (layoutCamera).
     private var keyRest = matrix_identity_float4x4
     private var glowRest = matrix_identity_float4x4
@@ -592,18 +652,33 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         return low.x <= high.x ? (low, high) : (.zero, SIMD3(0.31, 0.003, 0.31))
     }
 
-    init(model: GLBModel, light: Bool = false) {
+    /// `model`: turntable.glb, the classic deck with the record and the sleeve. `body`: another deck's own model, to stand
+    /// in the classic one's place.
+    init(model: GLBModel, deck kind: TurntableDeck = .classic, body: GLBModel? = nil, light: Bool = false) {
         self.light = light
+        self.kind = kind
+        shape = kind.shape
         let root = model.root
-        func find(_ name: String) -> SCNNode? { root.childNode(withName: name, recursively: true) }
+        // The record moves between the shelf and the deck, so it hangs from the scene, not the deck.
+        disc = root.childNode(withName: "Record", recursively: true) ?? SCNNode()
+        disc.removeFromParentNode()
+        let sleeve = root.childNode(withName: "Record sleeve", recursively: true) ?? SCNNode()
+        sleeve.removeFromParentNode()
+        // Another deck takes the classic one's place: its parts are looked up in its own model.
+        let stand: SCNNode
+        if let body {
+            root.childNode(withName: "Turntable", recursively: true)?.removeFromParentNode()
+            root.addChildNode(body.root)
+            stand = body.root
+        } else {
+            stand = root
+        }
+        func find(_ name: String) -> SCNNode? { stand.childNode(withName: name, recursively: true) }
         deck = find("Turntable") ?? SCNNode()
         lid = find("Dust cover")
         tonearm = find("Tonearm")
         stylusGuard = find("Stylus guard")
         platter = find("Platter")
-        // The record moves between the shelf and the deck, so it hangs from the scene, not the deck.
-        disc = find("Record") ?? SCNNode()
-        disc.removeFromParentNode()
         var print: SCNMaterial?
         disc.enumerateHierarchy { item, _ in
             if let material = item.geometry?.firstMaterial, material.name == "Record label print" { print = material }
@@ -612,8 +687,6 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         // The sleeve lies flat with its print facing up, modelled at an angle on the table: turned square (spine along the
         // depth, open side right), the template holds it centred on the origin. Its size comes from its points, as a box
         // around the turned sleeve's own box would be too big.
-        let sleeve = find("Record sleeve") ?? SCNNode()
-        sleeve.removeFromParentNode()
         sleeve.simdOrientation = simd_quatf(angle: Self.sleeveTurn, axis: [0, 1, 0]) * sleeve.simdOrientation
         let (low, high) = Self.extent(of: sleeve)
         sleeveSize = high - low
@@ -647,6 +720,11 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
             }
         }
         sleeveTemplate.enumerateHierarchy { item, _ in item.castsShadow = false }
+        if kind != .classic {
+            dressWalnut()
+            // No smoked lid over the record here: its label, lit directly, is toned down so a pale cover doesn't glare.
+            label?.multiply.contents = CGColor(gray: 0.5, alpha: 1)
+        }
         buildLights()
         buildCamera()
         measureSwing()
@@ -696,10 +774,9 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
 
     /// Tells the view the pace it has now (read again on the main thread, as a wake may have come since).
     private func report() {
-        // Aloha A1: Yingxia called MainActor.assumeIsolated here, which needs iOS 17.
-        // A Task { @MainActor in } hop reads the pace on the main actor the same way, on iOS 16.
-        Task { @MainActor [self] in
-            onPace?(lock.withLock { $0.pace })
+        DispatchQueue.main.async { [self] in
+            let pace = lock.withLock { $0.pace }
+            MainActor.assumeIsolated { onPace?(pace) }
         }
     }
 
@@ -831,7 +908,13 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         placeDisc(index: index, inputs: inputs, covers: state.covers)
         poseDeck()
         let caption = measureCaption(aspect: Float(max(0.3, min(3, inputs.aspect))))
-        lock.withLock { $0.caption = caption }
+        let seated: String? = if case .seated(let id) = phase { id } else { nil }
+        let armOut = armYaw < -2
+        lock.withLock {
+            $0.caption = caption
+            $0.seated = seated
+            $0.armOut = armOut
+        }
         let moving = deckMoves || armMoves || viewMoves || newCovers || state.dragging || state.scroll != state.scrollTarget
             || turnHold > 0 || turnFade < 1
         found = moving ? .moving : platterVelocity != 0 ? .spinning : .still
@@ -847,7 +930,7 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
     /// Moves the record, the lid and the platter on; whether the record or the lid is moving (the platter's turn is apart).
     private func stepDeck(_ dt: Float, wanted: String?, inputs: TurntableInputs) -> Bool {
         // A record goes on or comes off only with the arm parked and the lid all the way up.
-        let lidUp = lidAngle < Self.lidWide + 3, armHome = armYaw > -0.6 && armPitch > -0.6
+        let lidUp = lid == nil || lidAngle < Self.lidWide + 3, armHome = armYaw > -0.6 && armPitch > -0.6
         switch phase {
         case .empty:
             if let wanted, lidUp, armHome { phase = .loading(wanted, 0) }
@@ -871,14 +954,15 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
 
         // The lid closes over a record that plays, once the needle is down; it opens for everything else.
         let seated: Bool = if case .seated(let id) = phase { id == wanted } else { false }
-        let needleDown = abs(armPitch - Self.armLowered) < 0.25 && armYaw < -2
+        let needleDown = abs(armPitch - shape.armLowered) < 0.25 && armYaw < -2
         let closeLid = seated && inputs.playing && needleDown
         let swapping: Bool = switch phase {
         case .empty: wanted != nil
         case .loading, .unloading: true
         case .seated(let id): id != wanted
         }
-        let lidTarget = closeLid ? Self.lidClosed : swapping ? Self.lidWide : 0
+        // An open deck has no lid to wait for.
+        let lidTarget = lid == nil ? 0 : closeLid ? Self.lidClosed : swapping ? Self.lidWide : 0
         // Eased like a damped hinge: quick to start, settling softly.
         lidAngle += (lidTarget - lidAngle) * (1 - exp(-dt * 5.5))
         if abs(lidTarget - lidAngle) < 0.05 { lidAngle = lidTarget }
@@ -899,12 +983,13 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         let yawTarget = playingHere ? yaw(for: Float(inputs.progress)) : 0
         let atYaw = abs(armYaw - yawTarget) < 0.35
         // Lift, swing, then lower: the arm only swings while raised.
-        let pitchTarget: Float = if !atYaw { Self.armRaised } else if playingHere { inputs.playing ? Self.armLowered : Self.armRaised } else { 0 }
-        armPitch = approach(armPitch, pitchTarget, rate: 9, dt: dt)
-        if abs(armPitch - Self.armRaised) < 0.4 || atYaw {
+        let pitchTarget: Float = if !atYaw { shape.armRaised } else if playingHere { inputs.playing ? shape.armLowered : shape.armRaised } else { 0 }
+        let pace = shape.armPace
+        armPitch = approach(armPitch, pitchTarget, rate: 9 * min(pace, 2), dt: dt)
+        if abs(armPitch - shape.armRaised) < 0.4 || atYaw {
             // Eased: fast across the record, slow near where it's going.
             let distance = yawTarget - armYaw
-            let speed = min(22, max(1.5, abs(distance) * 4))
+            let speed = min(22 * pace, max(1.5 * pace, abs(distance) * 4 * min(pace, 2)))
             armYaw = approach(armYaw, yawTarget, rate: speed, dt: dt)
         }
         let guardTarget = armYaw < -1.5 ? Self.guardOpen : 0
@@ -918,7 +1003,15 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         lid?.simdOrientation = simd_quatf(angle: radians(lidAngle), axis: [1, 0, 0])
         tonearm?.simdOrientation = simd_quatf(angle: radians(armYaw), axis: [0, 1, 0]) * simd_quatf(angle: radians(armPitch), axis: [1, 0, 0])
         stylusGuard?.simdOrientation = simd_quatf(angle: radians(guardAngle), axis: [1, 0, 0])
-        platter?.simdOrientation = simd_quatf(angle: platterAngle, axis: [0, 1, 0])
+        if turned.isEmpty {
+            platter?.simdOrientation = simd_quatf(angle: platterAngle, axis: [0, 1, 0])
+        } else if sheenTurn != shownOrbit.x {
+            // The light goes round with the camera (layoutCamera), and so does the sheen it draws on turned metal.
+            sheenTurn = shownOrbit.x
+            let turn = SCNMatrix4Mult(SCNMatrix4Mult(SCNMatrix4MakeTranslation(-0.5, -0.5, 0), SCNMatrix4MakeRotation(SCNFloat(radians(Self.sheenSign * sheenTurn)), 0, 0, 1)),
+                                      SCNMatrix4MakeTranslation(0.5, 0.5, 0))
+            for material in turned { material.diffuse.contentsTransform = turn }
+        }
     }
 
     /// The record's place: in its sleeve, on its way, or on the platter turning with it.
@@ -931,12 +1024,12 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         // The label shows the cover, once it has loaded.
         if labelFor != id || (!labelHasCover && covers[id] != nil) {
             let record = inputs.records.first { $0.id == id }
-            label?.diffuse.contents = Self.labelPrint(Self.squareCrop(covers[id] ?? Self.placeholder(record)))
+            label?.diffuse.contents = Self.labelPrint(covers[id] ?? Self.placeholder(record))
             rimColor = (covers[id] ?? Self.placeholder(record)).flatMap(Self.edgeColor)
             labelFor = id
             labelHasCover = covers[id] != nil
         }
-        let onPlatter = deck.simdWorldTransform * Self.translation(Self.discCenter)
+        let onPlatter = deck.simdWorldTransform * Self.translation(shape.discCenter)
         let platterPose = Pose(onPlatter * Self.rotationY(platterAngle), scale: 1)
         let home = index.flatMap { sleevePose(index: $0) }
 
@@ -1083,23 +1176,14 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
             posed[index] = pose
             node.simdTransform = shelfTransform(d, lean: lean[record.id] ?? 0)
             // The cover print is unlit (dress): a little dimmer as it folds away. The card is lit by the shelf's lights.
-            // Split into explicit Float steps: the one-line nested min/max/abs with mixed
-            // literals timed out the type checker (Xcode: "unable to type-check this
-            // expression in reasonable time", Build #224).
-            let fold: Float = min(1, abs(d))
-            let foldBeyond: Float = max(0, abs(d) - 1)
-            let brightness: Float = 1 - 0.16 * fold - 0.03 * foldBeyond
-            let face = CGColor(gray: CGFloat(brightness), alpha: 1)
+            let face = CGColor(gray: CGFloat(1 - 0.16 * min(1, abs(d)) - 0.03 * max(0, abs(d) - 1)), alpha: 1)
             node.enumerateHierarchy { item, _ in
                 if let material = item.geometry?.firstMaterial, material.name == "Sleeve front print" {
                     material.multiply.contents = face
                 }
             }
-            // Far sleeves fade into the dark. Same split as above: the nested
-            // min/max with mixed literals timed out the type checker.
-            let fadeDistance: Float = abs(d) / Float(window) * 1.5
-            let fade: Float = max(0, min(1, 1.4 - fadeDistance))
-            node.opacity = CGFloat(fade)
+            // Far sleeves fade into the dark.
+            node.opacity = CGFloat(max(0, min(1, 1.4 - abs(d) / Float(window) * 1.5)))
         }
         appliedCovers = coversVersion
     }
@@ -1177,11 +1261,8 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
     }
 
     private func dress(_ node: SCNNode, record: TurntableRecord, cover: CGImage?) {
-        // The sleeve front is square: centre-crop the cover to a square first (see `squareCrop`),
-        // or a 16:9 thumbnail is stretched onto it. The spine colour still comes from the full cover.
-        let source = cover ?? Self.placeholder(record)
-        let picture = Self.squareCrop(source)
-        let spine = source.flatMap(Self.edgeColor) ?? CGColor(gray: 0.12, alpha: 1)
+        let picture = cover ?? Self.placeholder(record)
+        let spine = picture.flatMap(Self.edgeColor) ?? CGColor(gray: 0.12, alpha: 1)
         node.enumerateHierarchy { item, _ in
             guard let material = item.geometry?.firstMaterial else { return }
             if material.name == "Sleeve front print" {
@@ -1212,6 +1293,181 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
             }
         }
     }
+
+    // MARK: The Walnut deck's finish
+
+    /// Which way the sheen's picture turns for a turn of the camera.
+    private static let sheenSign: Float = 1
+
+    /// What the model's plain colours can't say: the lacquer's low, cool reflection, and the turned metal's sheen.
+    private func dressWalnut() {
+        let sheen = Self.turnedSheen()
+        deck.enumerateHierarchy { item, _ in
+            for material in item.geometry?.materials ?? [] {
+                switch material.name {
+                case "Walnut veneer":
+                    // One model, two finishes: oiled dark walnut, or smooth satin graphite metal.
+                    if kind == .walnut, let grain = Self.woodGrain() {
+                        material.diffuse.contents = grain
+                        material.diffuse.wrapS = .repeat
+                        material.diffuse.wrapT = .repeat
+                        material.diffuse.mipFilter = .linear
+                        material.diffuse.maxAnisotropy = 8
+                        // Oiled, not lacquered: a soft reflection, and the grain as faint relief (a grey picture is read as heights).
+                        material.roughness.contents = NSNumber(value: 0.55)
+                        material.normal.contents = grain
+                        material.normal.intensity = 0.3
+                        material.normal.wrapS = .repeat
+                        material.normal.wrapT = .repeat
+                        material.normal.mipFilter = .linear
+                        // A top this broad and bare mirrors the softbox overhead, which washes it pale. A PBR material has
+                        // no dial for how much it reflects, so the whole of it is toned down after the lighting.
+                        material.multiply.contents = CGColor(srgbRed: 0.52, green: 0.50, blue: 0.48, alpha: 1)
+                    } else if kind == .graphite, let body = Self.graphiteBody() {
+                        material.diffuse.contents = body
+                        material.diffuse.wrapS = .repeat
+                        material.diffuse.wrapT = .repeat
+                        material.roughness.contents = NSNumber(value: 0.34)
+                        material.metalness.contents = NSNumber(value: 0.9)
+                        material.multiply.contents = CGColor(srgbRed: 0.78, green: 0.80, blue: 0.84, alpha: 1)
+                    }
+                case "Turned platter", "Turned base", "Turned button":
+                    guard let sheen else { continue }
+                    material.diffuse.contents = sheen
+                    material.diffuse.wrapS = .clamp
+                    material.diffuse.wrapT = .clamp
+                    material.diffuse.mipFilter = .linear
+                    material.roughness.contents = NSNumber(value: 0.34)
+                    if !turned.contains(where: { $0 === material }) { turned.append(material) }
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    /// Oiled walnut: brown boards with fine dark grain running along the picture (the model's UVs lay it along each
+    /// face), in slow waves the lines share so they stay side by side, and a few broader bands of lighter and darker wood.
+    /// It repeats across its width.
+    static func woodGrain() -> CGImage? {
+        let side = 1024
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        // The same wood every time: its own small generator.
+        var seed: UInt64 = 0x57A1_7E57
+        func random() -> CGFloat {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return CGFloat((seed >> 33) & 0xFFFF) / 65535
+        }
+        let s = CGFloat(side)
+        context.setFillColor(CGColor(srgbRed: 0.22, green: 0.12, blue: 0.065, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: s, height: s))
+        func wave(_ x: CGFloat) -> CGFloat {
+            let t = x / s * 2 * .pi
+            return 9 * sin(t + 0.7) + 4 * sin(2 * t + 2.1) + 1.5 * sin(5 * t + 4.0)
+        }
+        func line(at y: CGFloat, width: CGFloat, color: CGColor, sway: CGFloat) {
+            let path = CGMutablePath()
+            for step in 0...64 {
+                let x = s * CGFloat(step) / 64
+                let point = CGPoint(x: x, y: y + wave(x) * sway)
+                if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            context.addPath(path)
+            context.setStrokeColor(color)
+            context.setLineWidth(width)
+            context.strokePath()
+        }
+        // Broad bands first, then the grain over them, then the pores.
+        for _ in 0..<26 {
+            let light = random() > 0.5
+            line(at: random() * s, width: 14 + random() * 46,
+                 color: light ? CGColor(srgbRed: 0.31, green: 0.18, blue: 0.09, alpha: 0.08 + random() * 0.12)
+                              : CGColor(srgbRed: 0.11, green: 0.055, blue: 0.025, alpha: 0.09 + random() * 0.14), sway: 1)
+        }
+        for _ in 0..<520 {
+            let dark = random() > 0.3
+            line(at: random() * s, width: 0.6 + random() * 2.2,
+                 color: dark ? CGColor(srgbRed: 0.06, green: 0.03, blue: 0.013, alpha: 0.10 + random() * 0.24)
+                             : CGColor(srgbRed: 0.36, green: 0.22, blue: 0.12, alpha: 0.05 + random() * 0.13), sway: 0.85 + random() * 0.3)
+        }
+        context.setFillColor(CGColor(srgbRed: 0.48, green: 0.29, blue: 0.13, alpha: 0.28))
+        for _ in 0..<2600 {
+            let x = random() * s, y = random() * s
+            context.fill(CGRect(x: x, y: y + wave(x), width: 5 + random() * 16, height: 0.8))
+        }
+        return context.makeImage()
+    }
+
+    /// Satin graphite metal, as smooth as the vinyl-deck model's: one soft grey with the faintest drift in tone, so the
+    /// reflections carry the shape and nothing reads as a printed pattern.
+    static func graphiteBody() -> CGImage? {
+        let side = 256
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.setFillColor(CGColor(srgbRed: 0.50, green: 0.51, blue: 0.53, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        return context.makeImage()
+    }
+
+    /// Metal turned on a lathe carries fine rings, which spread a light into two bright fans across the middle, with two
+    /// fainter ones square to them. SceneKit's materials have no such grain, so the fans are painted: a picture laid over
+    /// each turned part from its axis (the model's UVs), turned with the light (poseDeck).
+    static func turnedSheen() -> CGImage? {
+        let side = 256
+        var pixels = [UInt8](repeating: 255, count: side * side * 4)
+        for y in 0..<side {
+            for x in 0..<side {
+                let angle = atan2(Double(y) - Double(side - 1) / 2, Double(x) - Double(side - 1) / 2) - sheenAxis
+                let fan = pow(abs(cos(angle)), 7) + 0.22 * pow(abs(sin(angle)), 12)
+                let level = UInt8(max(0, min(255, (0.2 + 0.6 * fan) * 255)))
+                let at = (y * side + x) * 4
+                pixels[at] = level
+                pixels[at + 1] = level
+                pixels[at + 2] = UInt8(min(255, Double(level) * 1.03))
+            }
+        }
+        return pixels.withUnsafeMutableBytes { bytes in
+            CGContext(data: bytes.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+        }
+    }
+
+    /// The bright fans' line across the picture (radians).
+    private static let sheenAxis = 0.6
+
+    /// A deck put on the stage in another's place carries on where that one was, before its first frame: the same
+    /// records and covers, the shelf and the view where the viewer left them, the record already on the platter and the
+    /// arm where the song is (no second flight from the sleeve). It fades in.
+    func take(from old: TurntableStage) {
+        let was = old.lock.withLock { $0 }
+        lock.withLock { state in
+            state.inputs = was.inputs
+            state.covers = was.covers
+            state.coversVersion = was.coversVersion + 1
+            state.scroll = was.scroll
+            state.scrollTarget = was.scrollTarget
+            state.followsCurrent = was.followsCurrent
+            state.orbitYaw = was.orbitYaw
+            state.orbitPitch = was.orbitPitch
+        }
+        if let id = was.seated {
+            phase = .seated(id)
+            if was.armOut {
+                armYaw = yaw(for: Float(was.inputs.progress))
+                armPitch = was.inputs.playing ? shape.armLowered : shape.armRaised
+                guardAngle = Self.guardOpen
+                if was.inputs.playing { platterVelocity = Self.platterSpeed }
+            }
+        }
+        turnFade = 0
+    }
+
+    /// The records whose covers the stage holds.
+    var coverIDs: Set<String> { lock.withLock { Set($0.covers.keys) } }
 
     // MARK: Camera and light
 
@@ -1347,7 +1603,7 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         let forward = look.act([0, 0, -1]), right = look.act([1, 0, 0]), upward = look.act([0, 1, 0])
         let base = deck.simdWorldPosition
         var corners: [SIMD3<Float>] = []
-        for x: Float in [-0.205, 0.205] { for y: Float in [0, 0.12] { for z: Float in [-0.2, 0.19] { corners.append(base + SIMD3(x, y, z)) } } }
+        for x in [shape.low.x, shape.high.x] { for y in [shape.low.y, shape.high.y] { for z in [shape.low.z, shape.high.z] { corners.append(base + SIMD3(x, y, z)) } } }
         // The lid, raised, stands up over the deck: the framing makes room for it as it opens.
         if let lid {
             if lidBox == nil || abs(lidBox!.angle - lidAngle) > 1 {
@@ -1478,11 +1734,11 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         guard let tonearm, let stylus = tonearm.childNode(withName: "stylus", recursively: true) else { return }
         let (low, high) = stylus.boundingBox
         let tip = SCNVector3((low.x + high.x) / 2, low.y, (low.z + high.z) / 2)
-        let spindle = Self.discCenter
+        let spindle = shape.discCenter
         var table: [(Float, Float)] = []
-        for step in 0...80 {
+        for step in 0...(shape.reach * 2) {
             let yaw = -Float(step) * 0.5
-            tonearm.simdOrientation = simd_quatf(angle: radians(yaw), axis: [0, 1, 0]) * simd_quatf(angle: radians(Self.armLowered), axis: [1, 0, 0])
+            tonearm.simdOrientation = simd_quatf(angle: radians(yaw), axis: [0, 1, 0]) * simd_quatf(angle: radians(shape.armLowered), axis: [1, 0, 0])
             let point = stylus.convertPosition(tip, to: deck)
             table.append((yaw, simd_length(SIMD2(Float(point.x) - spindle.x, Float(point.z) - spindle.z))))
         }
@@ -1492,14 +1748,14 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
 
     /// The swing that puts the stylus where the song is: from the lead-in groove to just outside the label.
     private func yaw(for progress: Float) -> Float {
-        guard swingTable.count > 1 else { return Self.leadInYaw - progress * 16 }
-        let start = radius(at: Self.leadInYaw)
+        guard swingTable.count > 1 else { return shape.leadInYaw - progress * shape.runOutSwing }
+        let start = radius(at: shape.leadInYaw)
         let end: Float = 0.064
         let wanted = start + (end - start) * max(0, min(1, progress))
         for (a, b) in zip(swingTable, swingTable.dropFirst()) where (a.radius - wanted) * (b.radius - wanted) <= 0 && a.radius != b.radius {
             return a.yaw + (b.yaw - a.yaw) * (wanted - a.radius) / (b.radius - a.radius)
         }
-        return Self.leadInYaw - progress * 16
+        return shape.leadInYaw - progress * shape.runOutSwing
     }
 
     private func radius(at yaw: Float) -> Float {
@@ -1540,21 +1796,6 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
     private static func rotationY(_ angle: Float) -> simd_float4x4 { simd_float4x4(simd_quatf(angle: angle, axis: [0, 1, 0])) }
 
     /// The record's label: the cover in a circle, a thin ring at its edge and the spindle hole.
-    /// The middle of the image at the frame's shape, as a fill would show it — Yingxia `PosterImage.cover`
-    /// (`App/GlassKit.swift:1624-1635`), here with a square frame. The label and the sleeve front are square,
-    /// so a 16:9 YouTube thumbnail is centre-cropped to a square before it is printed: `labelPrint` and the
-    /// sleeve draw the image stretched into their square, and Yingxia never feeds them 16:9. Square covers
-    /// (and the square `placeholder`) pass through untouched. `labelPrint` itself is Yingxia verbatim and
-    /// is not changed.
-    static func squareCrop(_ image: CGImage?) -> CGImage? {
-        guard let image else { return nil }
-        let width = CGFloat(image.width), height = CGFloat(image.height)
-        guard width > 0, height > 0, width != height else { return image }
-        let side = min(width, height)
-        let rect = CGRect(x: (width - side) / 2, y: (height - side) / 2, width: side, height: side)
-        return image.cropping(to: rect.integral) ?? image
-    }
-
     static func labelPrint(_ cover: CGImage?) -> CGImage? {
         let side = 512
         guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
@@ -1730,18 +1971,18 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
 
 // MARK: - Aloha wiring (adapted from Yingxia App/Turntable/MusicTurntableSkin.swift, iOS branch only)
 //
-// `TurntableStageDirector` is Yingxia's `TurntableDirector` with Aloha adaptations A2–A7;
-// `TurntableStageView` is Yingxia's `TurntableSceneView` (iOS `UIViewRepresentable` branch)
-// (1.0.33): it takes the built stage and is mounted by the skin only once the stage exists,
-// so the parent writes `TurntableStageView(stage:stage, active:pace:browsing:recordsPerPoint:
-// scroll:endScroll:tap:)` and the director lives in the skin (`TurntableSkinView`), not in
-// the view. `TurntableGestures` and `TurntableSCNView` are Yingxia's iOS versions verbatim
-// except the `degreesPerPoint` owner rename (A10). NOT ported from MusicTurntableSkin.swift:
-// the caption, lyrics panel, transport/header controls, `TurntableDots` backdrop,
-// `TurntableRoutePicker`, the tvOS/macOS views and the DEBUG qa script — the caption, lyrics
-// and controls already live in `TurntableSkinView`; the dots need Yingxia's HeroDotGrid (gap
-// G2). `TurntableSync` IS ported (1.0.33, in `MusicPlayerSkins.swift`, driving the director
-// from the skin).
+// `TurntableStageDirector` is Yingxia's `TurntableDirector`
+// (`App/Turntable/MusicTurntableSkin.swift:13-235`, HEAD 1e1ac37) with Aloha
+// adaptations A2–A7; `TurntableStageView` is Yingxia's `TurntableSceneView`
+// (iOS `UIViewRepresentable` branch, `:755-836,950-978`): it takes the built
+// stage and the director (for the next deck's warm-up) and is mounted by the
+// skin only once a stage exists. `TurntableGestures` and `TurntableSCNView`
+// are Yingxia's iOS versions verbatim except the `degreesPerPoint` owner
+// rename (A10). NOT ported from MusicTurntableSkin.swift: the tvOS/macOS
+// views and the DEBUG qa script — the caption, lyrics, controls, dots and
+// route picker already live in `TurntableSkinView` / `HeroDots.swift`.
+// `TurntableSync` is ported in `MusicPlayerSkins.swift`, driving the director
+// from the skin.
 
 /// Aloha A2: Yingxia's director was `@MainActor @Observable` (Observation needs iOS 17).
 /// This one is `@MainActor ObservableObject` with `@Published`, the plugin's existing pattern.
@@ -1765,6 +2006,16 @@ final class TurntableStageDirector: ObservableObject {
     @Published private(set) var focused = 0
     private var tracks: [PlaylistTrack] = []
     private var requested: Set<String> = []
+    /// The deck being built, while it is (Yingxia `TurntableDirector.loading`).
+    private var loading: TurntableDeck?
+    /// The other deck, built and ready to draw, waiting for the viewer to pick it.
+    private var spare: TurntableStage?
+    private var building: (deck: TurntableDeck, task: Task<TurntableStage?, Never>)?
+    private var standingBy: Task<Void, Never>?
+    /// Has the view that draws the stage get another stage ready to draw
+    /// (shaders, meshes, textures), off the main thread: shown cold, a new
+    /// deck's first frame held everything up. Set by the scene view.
+    var warm: ((TurntableStage) async -> Void)?
     /// The shelf state, derived from the panel on every sync (the panel is the source of truth).
     private var browsing = true
     private var aside = false
@@ -1773,25 +2024,84 @@ final class TurntableStageDirector: ObservableObject {
     /// Yingxia: `"\(offset):\(track.id)"`; a `PlaylistTrack`'s `id` is its `videoId`.
     static func id(_ offset: Int, _ track: PlaylistTrack) -> String { "\(offset):\(track.videoId)" }
 
-    /// Reads the model and builds the stage on another thread.
-    /// Aloha A6: `Bundle.main` -> the plugin framework bundle, resolved here on the main
-    /// actor before the detached task (the .glb is a loose `turntable.glb` resource in the
-    /// target's Resources phase, added by the parent — not by this file).
-    /// Aloha A7: Yingxia used `light = true` on iOS (lighter bloom/SSAO/shadow passes for a
-    /// phone's battery); this file is iOS-only, so `light: true` is a constant. The DEBUG
-    /// `-qaTurntableFull` override is dropped.
-    func load() async {
-        guard stage == nil, !failed else { return }
-        let bundle = Bundle(for: AlohaPluginEntry.self)
-        let built = await Task.detached(priority: .userInitiated) {
-            bundle.url(forResource: "turntable", withExtension: "glb")
-                .flatMap { try? Data(contentsOf: $0) }
-                .flatMap { try? GLBModel(data: $0) }
-                .map { TurntableStage(model: $0, light: true) }
-        }.value
-        guard let built else { failed = true; return }
+    /// Reads the models and builds the stage with a deck on another thread:
+    /// when the player opens, and when the viewer picks the other deck, which
+    /// then takes the first one's place with the same records on the shelf.
+    /// (Yingxia `TurntableDirector.load`, `MusicTurntableSkin.swift:59-90`.)
+    func load(_ deck: TurntableDeck) async {
+        // Back to the deck on the stage while the other is still being made ready: that one is dropped.
+        if stage?.kind == deck { loading = nil; return }
+        guard loading != deck, !failed else { return }
+        loading = deck
+        var built = spare?.kind == deck ? spare : nil
+        if built == nil {
+            built = await build(deck).value
+            // The viewer picked again meanwhile: that load has the last word.
+            guard loading == deck else { return }
+            // A deck that can't be read leaves the one on the stage where it is.
+            guard let built else { loading = nil; failed = stage == nil; return }
+            if stage != nil {
+                await warm?(built)
+                guard loading == deck else { return }
+            }
+        }
+        guard let built else { return }
+        loading = nil
+        spare = nil
         built.onPace = { [weak self] pace in self?.pace = pace }
+        if let old = stage {
+            built.take(from: old)
+            // A cover still on its way goes to the old stage: it's asked for again.
+            requested = built.coverIDs
+        }
+        pace = .moving
         stage = built
+        standBy()
+    }
+
+    /// One build of a deck at a time: a pick during the stand-by build waits
+    /// for that one. (Yingxia `TurntableDirector.build`, `:92-116`.)
+    /// Aloha A6: `Bundle.main` -> the plugin framework bundle, resolved here
+    /// on the main actor before the detached task (the .glb models are loose
+    /// resources in the target's Resources phase).
+    /// Aloha A7: Yingxia used `light = true` on iOS (lighter bloom/SSAO/shadow
+    /// passes for a phone's battery); this file is iOS-only, so `light: true`
+    /// is a constant. The DEBUG `-qaTurntableFull` override is dropped.
+    private func build(_ deck: TurntableDeck) -> Task<TurntableStage?, Never> {
+        if let building, building.deck == deck { return building.task }
+        let bundle = Bundle(for: AlohaPluginEntry.self)
+        let task = Task.detached(priority: .userInitiated) { () -> TurntableStage? in
+            func model(_ name: String) -> GLBModel? {
+                bundle.url(forResource: name, withExtension: "glb").flatMap { try? Data(contentsOf: $0) }.flatMap { try? GLBModel(data: $0) }
+            }
+            // turntable.glb always: the record and the sleeves are its own, whichever deck they go to.
+            guard let base = model("turntable") else { return nil }
+            guard let resource = deck.resource else { return TurntableStage(model: base, deck: deck, light: true) }
+            return model(resource).map { TurntableStage(model: base, deck: deck, body: $0, light: true) }
+        }
+        building = (deck, task)
+        Task { _ = await task.value; if building?.task == task { building = nil } }
+        return task
+    }
+
+    /// Builds the other deck and has it made ready to draw a moment after one
+    /// is on the stage, so that picking it in the menu changes the deck at
+    /// once: built on the pick, it came a second or two after the tap.
+    /// (Yingxia `TurntableDirector.standBy`, `:118-133`. With three decks the
+    /// stand-by is the first other deck, exactly as Yingxia's `first` reads.)
+    private func standBy() {
+        standingBy?.cancel()
+        standingBy = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled, let self, let shown = self.stage?.kind,
+                  let other = TurntableDeck.allCases.first(where: { $0 != shown }), self.loading == nil else { return }
+            guard let built = await self.build(other).value, !Task.isCancelled, self.stage?.kind == shown else { return }
+            // A pick while it was being built took it for itself.
+            guard self.loading == nil else { return }
+            await self.warm?(built)
+            guard !Task.isCancelled, self.stage?.kind == shown, self.loading == nil else { return }
+            self.spare = built
+        }
     }
 
     /// Feeds the player into the stage. `panel` is the `music.turntable.panel` value
@@ -1927,13 +2237,18 @@ final class TurntableStageDirector: ObservableObject {
 }
 
 /// The stage in a SceneKit view, clear so the backdrop shows through. It draws only while
-/// Now Playing is open. The stage is passed in built (Yingxia's `TurntableSceneView`): the
-/// skin mounts this view only once `director.stage` exists, loads the stage from `.task`,
-/// and feeds the director from `TurntableSync` on the skin — nothing here starts a load,
-/// owns a director, or syncs the stage. Place it full-screen with `.ignoresSafeArea()`
-/// behind the header/bottom chrome (see the file header): its aspect/height come from its
-/// own bounds, and the deck framing assumes those bounds are the full screen.
+/// Now Playing is open. The stage is passed in built (Yingxia's `TurntableSceneView`,
+/// `MusicTurntableSkin.swift:755-836`): the skin mounts this view only once
+/// `director.stage` exists, loads decks from `.task(id: deck)`, and feeds the
+/// director from `TurntableSync` on the skin. Another deck is another stage:
+/// `update` swaps the scene and sets the director's warm-up. Place it
+/// full-screen with `.ignoresSafeArea()` behind the header/bottom chrome (see
+/// the file header): its aspect/height come from its own bounds, and the deck
+/// framing assumes those bounds are the full screen.
 struct TurntableStageView: UIViewRepresentable {
+    /// The director, for the next deck's warm-up (Yingxia's `TurntableSceneView.director`,
+    /// `MusicTurntableSkin.swift:755-756`).
+    let director: TurntableStageDirector
     /// The built stage (Yingxia's `TurntableSceneView.stage`).
     let stage: TurntableStage
     /// False while Now Playing is closed: the view stops drawing (Yingxia's `active`).
@@ -1972,8 +2287,6 @@ struct TurntableStageView: UIViewRepresentable {
     }
 
     @MainActor private func configure(_ view: SCNView) {
-        // The stage is fixed for this view's life: scene, pointOfView and delegate are set
-        // here, in `configure` (Yingxia), not in `update`.
         view.scene = stage.scene
         view.pointOfView = stage.cameraNode
         view.delegate = stage
@@ -1988,6 +2301,23 @@ struct TurntableStageView: UIViewRepresentable {
 
     @MainActor private func update(_ view: TurntableSCNView) {
         let stage = stage, browsing = browsing, tap = tap
+        // Another deck is another stage: the view shows its scene from here on.
+        // (Yingxia `TurntableSceneView.update`, `MusicTurntableSkin.swift:788-808`.)
+        if view.scene !== stage.scene {
+            view.scene = stage.scene
+            view.pointOfView = stage.cameraNode
+            view.delegate = stage
+        }
+        // The next deck is made ready by this view's own renderer, away from the main thread; two seconds at most.
+        director.warm = { [weak view] next in
+            guard let view else { return }
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                var open = true
+                let finish = { @MainActor in if open { open = false; done.resume() } }
+                view.prepare([next.scene]) { _ in Task { @MainActor in finish() } }
+                Task { @MainActor in try? await Task.sleep(for: .seconds(2)); finish() }
+            }
+        }
         // The view keeps these: holding the view back weakly, or it never went away (with the
         // stage and its textures, the whole player) and every opening of the player added another.
         func hit(_ point: CGPoint, in view: SCNView) -> TurntableStage.Target? {
