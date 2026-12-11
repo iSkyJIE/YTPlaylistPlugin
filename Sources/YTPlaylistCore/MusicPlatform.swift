@@ -102,6 +102,48 @@ public enum AudioQualityPreference: String, Codable, Sendable, CaseIterable {
     }
 }
 
+/// The quality a selection is asked for (Yingxia
+/// `MusicQualityPreference`, `MusicModels.swift:238-258`):
+/// lossless first, lossless only, or a lossy tier. The settings
+/// type `AudioQualityPreference` stays the persisted one; the
+/// resolver maps it to this at the call site.
+public enum MusicQualityPreference: String, Codable, Sendable, CaseIterable {
+    /// Lossless when any channel has it within the budget,
+    /// otherwise the best lossy stream, marked.
+    case losslessPreferred
+    case losslessOnly
+    /// 320 kbps audio, lossy.
+    case high
+    /// 128 kbps audio, lossy and the lightest on data.
+    case standard
+
+    /// The tier every channel is asked for (Yingxia
+    /// `MusicQualityPreference.requested`).
+    public var requested: MusicAudioQuality {
+        switch self {
+        case .losslessPreferred, .losslessOnly: return .lossless
+        case .high: return .high
+        case .standard: return .standard
+        }
+    }
+
+    /// Whether the preference wants lossless audio (Yingxia
+    /// `MusicQualityPreference.wantsLossless`).
+    public var wantsLossless: Bool { requested == .lossless }
+
+    /// From the persisted settings preference: `losslessFirst`
+    /// asks lossless first (`losslessPreferred`), `losslessOnly`
+    /// refuses lossy, `high` / `standard` pin the lossy tier.
+    public static func from(_ settings: AudioQualityPreference) -> MusicQualityPreference {
+        switch settings {
+        case .losslessFirst: return .losslessPreferred
+        case .losslessOnly: return .losslessOnly
+        case .high: return .high
+        case .standard: return .standard
+        }
+    }
+}
+
 /// How Now Playing looks. `standard` is the 1.0.4 look (blurred cover
 /// + dark gradient); `glass` is a heavier Liquid Glass treatment of
 /// the same layout. `studio` is Yingxia's studio skin (console

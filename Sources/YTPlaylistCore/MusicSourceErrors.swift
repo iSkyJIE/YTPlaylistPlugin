@@ -40,6 +40,21 @@ public enum SourceError: Error, LocalizedError, Equatable, Sendable {
     /// to ask, they just had nothing. Thrown by the download
     /// resolve (1.0.100), not by the resolver itself.
     case noSourceCouldPlay
+    /// The stream's audio, read by the prober, is clearly shorter
+    /// than the recording: a 30 or 60 second sample (Yingxia
+    /// `MusicProviderError.preview`). Loses to a complete stream;
+    /// never wins (audit Area 7 G2, 1.0.103).
+    case preview(Double)
+    /// The address plays a different recording of the same song
+    /// (Yingxia `MusicProviderError.differentRecording`).
+    case differentRecording(Double)
+    /// Nothing at this quality is lossless, and the selection
+    /// asked for lossless only (Yingxia
+    /// `MusicProviderError.notLossless`).
+    case notLossless
+    /// The audio's format could not be read, or no player can
+    /// play it (Yingxia `MusicProviderError.unsupportedFormat`).
+    case unsupportedFormat(String)
 
     /// Whether this failure is the channel's own fault and should
     /// count against its health (Phase 3 cooling). A missing song,
@@ -48,7 +63,8 @@ public enum SourceError: Error, LocalizedError, Equatable, Sendable {
         switch self {
         case .rateLimited, .upstreamRisk, .authRequired, .timeout, .invalidResponse:
             return true
-        case .noResource, .network, .cancelled, .noChannels, .noSourceCouldPlay:
+        case .noResource, .network, .cancelled, .noChannels, .noSourceCouldPlay,
+             .preview, .differentRecording, .notLossless, .unsupportedFormat:
             return false
         }
     }
@@ -67,6 +83,10 @@ public enum SourceError: Error, LocalizedError, Equatable, Sendable {
         case .cancelled: return "Cancelled"
         case .noChannels: return "No music source is available"
         case .noSourceCouldPlay: return "No LX Music source could play it."
+        case .preview: return "Only a preview of this song is available"
+        case .differentRecording: return "A different recording of this song"
+        case .notLossless: return "No lossless audio for this song"
+        case .unsupportedFormat(let detail): return "Unsupported audio format: \(detail)"
         }
     }
 
@@ -83,6 +103,10 @@ public enum SourceError: Error, LocalizedError, Equatable, Sendable {
         case .cancelled: return "source.error.cancelled"
         case .noChannels: return "source.error.noChannels"
         case .noSourceCouldPlay: return "source.error.noSourceCouldPlay"
+        case .preview: return "source.error.preview"
+        case .differentRecording: return "source.error.differentRecording"
+        case .notLossless: return "source.error.notLossless"
+        case .unsupportedFormat: return "source.error.unsupportedFormat"
         }
     }
 }

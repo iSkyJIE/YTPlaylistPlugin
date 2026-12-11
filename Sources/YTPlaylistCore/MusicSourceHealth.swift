@@ -27,9 +27,12 @@ import FoundationNetworking
 // A "source" here is keyed by a plain string so catalogs,
 // channels, LX sources and extensions share one store:
 //   - catalog platform: "catalog:qq" / "catalog:netease" / ...
-//   - channel: "channel:vkeys" / "channel:gdstudio" / ...
+//   - resolve: "provider|platform|resolve" (Yingxia
+//     `MusicHealth.key`, `MusicSourceHealth.swift:55` — the
+//     resolver's keys, 1.0.103; the old flat "channel:<id>" /
+//     "lx:<id>" / "ext:<id>" keys go stale in the persisted file
+//     and are ignored)
 //   - LX source: "lx:<source id>"
-//   - extension: "ext:<extension id>"
 
 /// One source's health record.
 public struct SourceHealthRecord: Codable, Sendable, Equatable {
@@ -92,6 +95,30 @@ public actor SourceHealthStore {
         load().records[key] ?? SourceHealthRecord()
     }
 
+    /// Whether `key` is cooling down (Yingxia
+    /// `MusicSourceHealth.failing`, `MusicSourceHealth.swift:93-99`).
+    /// Used by the resolver to split ready routes from cooling
+    /// ones — a cooling route is asked only when nothing ready
+    /// could play the song.
+    public func failing(_ key: String, now: Date = Date()) -> Bool {
+        guard let until = load().records[key]?.cooldownUntil else { return false }
+        return now < until
+    }
+
+    /// When the earliest route whose key starts with `prefix`
+    /// may be asked again (Yingxia
+    /// `MusicSourceHealth.coolingUntil`,
+    /// `MusicSourceHealth.swift:101-106`). The resolver uses it
+    /// for the "try again in …" wait (1.0.103, audit Area 7 G9).
+    public func coolingUntil(prefix: String, now: Date = Date()) -> Date? {
+        let records = load().records
+        return records.keys
+            .filter { $0.hasPrefix(prefix) }
+            .compactMap { records[$0]?.cooldownUntil }
+            .filter { $0 > now }
+            .min()
+    }
+
     /// Record a success: clears the failure streak and the
     /// cooldown, stamps the check time.
     public func recordSuccess(_ key: String, now: Date = Date()) throws {
@@ -129,6 +156,14 @@ public actor SourceHealthStore {
                 }
                 record.cooldownUntil = now.addingTimeInterval(seconds)
             }
+        }
+        // A rate limit carries its own "ask again at" (Yingxia
+        // `MusicSourceHealth.swift:80-91`): the cooldown is at
+        // least the server's `until`, and at least 60 s even on
+        // the first failure — a 429 is a fact, not a streak.
+        if case .rateLimited(let until) = error {
+            let limit = max(until ?? now.addingTimeInterval(SourceHealthRecord.cooldown(forFailures: max(record.consecutiveFailures, 1))), now.addingTimeInterval(60))
+            record.cooldownUntil = max(record.cooldownUntil ?? .distantPast, limit)
         }
         health.records[key] = record
         try save(health)
