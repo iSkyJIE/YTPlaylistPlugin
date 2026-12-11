@@ -351,6 +351,7 @@ struct LikedCollectionsView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(collection.title)
                                         .font(.headline)
+                                        .foregroundStyle(.primary)
                                         .lineLimit(1)
                                     Text(detailsText(collection))
                                         .font(.subheadline)
@@ -363,6 +364,13 @@ struct LikedCollectionsView: View {
                                     .foregroundStyle(.tertiary)
                             }
                             .padding(.vertical, 6)
+                            // (1.0.116) Same class as the My
+                            // Playlists row: Yingxia's collection
+                            // row label carries
+                            // `.contentShape(Rectangle())`
+                            // (`App/MusicView.swift:857`, MusicCollectionRow),
+                            // so the Spacer gap opens the page too.
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
