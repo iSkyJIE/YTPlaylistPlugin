@@ -43,6 +43,8 @@
 "play.quality.unavailable" = "No channel has this song in that quality.";
 "play.quality.same" = "Already playing in that quality.";
 "play.budgetWait" = "Music channels are busy. Trying again in %d seconds.";
+"play.mediaServicesStopped" = "Playback stopped, and no other channel could continue it.";
+"play.differentRecording" = "The other channel has a different version. Choose a channel to continue.";
 "player.resolving" = "Finding the best channel…";
 "player.stop" = "Stop";
 "player.more" = "More";
@@ -448,6 +450,7 @@
 "nowplaying.resolving" = "Finding the best channel…";
 "nowplaying.qualityToBeConfirmed" = "Quality to be confirmed";
 "nowplaying.lengthUnconfirmed" = "Length unconfirmed";
+"nowplaying.lossyQuality" = "Lossy quality";
 "nowplaying.upNext" = "Up Next";
 "nowplaying.upNext.remaining" = "%d up next";
 "nowplaying.upNext.empty" = "Nothing Up Next";

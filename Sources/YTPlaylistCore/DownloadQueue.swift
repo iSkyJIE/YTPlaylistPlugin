@@ -136,6 +136,12 @@ public struct PendingDownload: Identifiable, Codable, Hashable, Sendable {
     /// (`resolve`, `:247`) so the finisher can store it with the
     /// song. Nil until a run resolves; a renewal replaces it.
     public var candidate: DownloadCandidate? = nil
+    /// The probe the last resolve won (1.0.104, wave 2, G18):
+    /// the finisher records it with the song alongside the
+    /// candidate, so local play knows the format, duration and
+    /// completeness without probing again. Nil until a run
+    /// resolves; a renewal replaces it.
+    public var probe: MusicProbeResult? = nil
 
     public init(track: PlaylistTrack, created: Date) {
         self.track = track
@@ -215,6 +221,14 @@ private final class DownloadMeter {
     /// (`MusicDownloads.swift:247`). A renewal replaces it.
     public func setCandidate(_ candidate: DownloadCandidate, for id: String) {
         update(id) { $0.candidate = candidate }
+        save()
+    }
+
+    /// Remembers the probe the last resolve won, so the
+    /// finisher can record it with the song alongside the
+    /// candidate (1.0.104, wave 2, G18). A renewal replaces it.
+    public func setProbe(_ probe: MusicProbeResult, for id: String) {
+        update(id) { $0.probe = probe }
         save()
     }
 

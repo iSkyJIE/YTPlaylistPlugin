@@ -3511,9 +3511,13 @@ struct NowPlayingPanel: View {
                 .foregroundStyle(.secondary)
         } else {
             // Yingxia `MusicPlayerViews.status` (`App/MusicPlayerViews.swift:185-205`): the format label, then
-            // "· Lossy quality" (amber — waits for probe data at play time, 1.0.103) and "· Length unconfirmed".
+            // "· Lossy quality" (amber) and "· Length unconfirmed".
             HStack(spacing: 6) {
                 Text(player.audioSourceLabel ?? L.string("nowplaying.qualityToBeConfirmed"))
+                if player.currentDegraded {
+                    Text("· " + L.string("nowplaying.lossyQuality"))
+                        .foregroundStyle(player.themeAmber)
+                }
                 if player.isLengthUnconfirmed {
                     Text("· " + L.string("nowplaying.lengthUnconfirmed"))
                 }

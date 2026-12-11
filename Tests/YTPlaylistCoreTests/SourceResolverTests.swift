@@ -1214,4 +1214,89 @@ final class SourceResolverTests: XCTestCase {
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/gd.mp3")
         XCTAssertEqual(catalog.seenQuery, "晴天 周杰伦")
     }
+
+    // MARK: - Recovery + prepared-next (1.0.104, wave 2)
+
+    func testRecoveryRefreshThenSwitchThenGiveUp() {
+        var recovery = MusicRecovery()
+        let a = MusicCandidate(route: MusicRoutes.Route(.qq, "vkeys"), songID: "1")
+        let b = MusicCandidate(route: MusicRoutes.Route(.netease, "gdstudio"), songID: "1")
+        // First failure refreshes the same channel.
+        XCTAssertEqual(recovery.next(failed: a, untried: [b]), .refresh(a))
+        XCTAssertEqual(recovery.resolvesLeft, 1)
+        // The refresh failed too: switch to the untried channel.
+        XCTAssertEqual(recovery.next(failed: a, untried: [b]), .switchTo(b))
+        XCTAssertEqual(recovery.resolvesLeft, 0)
+        // Nothing left: give up.
+        XCTAssertEqual(recovery.next(failed: b, untried: []), .giveUp)
+    }
+
+    func testRecoveryGivesUpWithNoUntried() {
+        var recovery = MusicRecovery()
+        let a = MusicCandidate(route: MusicRoutes.Route(.qq, "vkeys"), songID: "1")
+        XCTAssertEqual(recovery.next(failed: a, untried: []), .refresh(a))
+        XCTAssertEqual(recovery.next(failed: a, untried: []), .giveUp)
+    }
+
+    func testPreparedSelectionDueAndUsable() {
+        XCTAssertTrue(MusicPreparedSelection.isDue(position: 240, duration: 260))
+        XCTAssertFalse(MusicPreparedSelection.isDue(position: 100, duration: 260))
+        XCTAssertFalse(MusicPreparedSelection.isDue(position: 240, duration: nil))
+        let source = ResolvedSource(
+            stream: Self.stream("https://example.com/a.mp3", provider: "vkeys"),
+            candidate: DownloadCandidate(platform: .qq, songID: "1", provider: "vkeys"))
+        let prepared = MusicPreparedSelection(trackID: "1", source: source, media: nil, cache: nil)
+        XCTAssertTrue(prepared.usable(for: "1"))
+        XCTAssertFalse(prepared.usable(for: "2"))
+        // An expiring stream stops being usable 30 s before its end.
+        let expiring = ResolvedSourceStream(
+            url: URL(string: "https://example.com/a.mp3")!, upstream: "vkeys",
+            expiresAt: Date().addingTimeInterval(20))
+        let expiringSource = ResolvedSource(
+            stream: expiring, candidate: DownloadCandidate(platform: .qq, songID: "1", provider: "vkeys"))
+        XCTAssertFalse(MusicPreparedSelection(trackID: "1", source: expiringSource, media: nil, cache: nil).usable(for: "1"))
+        // Older than the 120 s lifetime: unusable.
+        let stale = MusicPreparedSelection(trackID: "1", source: source, media: nil, cache: nil,
+                                           preparedAt: Date().addingTimeInterval(-121))
+        XCTAssertFalse(stale.usable(for: "1"))
+    }
+
+    func testRefreshResolvesOneCandidate() async throws {
+        let candidate = MusicCandidate(route: MusicRoutes.Route(.qq, "vkeys"), songID: "1")
+        let lossless = SourceResolver(
+            providers: [FakeProvider(id: "vkeys", platforms: [.qq],
+                                     result: .success(Self.stream("https://example.com/a.flac", provider: "vkeys")))],
+            order: [MusicRoutes.Route(.qq, "vkeys")],
+            prober: { _, _ in MusicProbeResult(
+                format: MusicAudioFormat(codec: .flac, sampleRate: 44100, bitDepth: 16),
+                duration: 200, completeness: .complete, evidence: [.header]) }
+        )
+        let refreshed = try await lossless.refresh(
+            candidate: candidate, track: nil, preference: .losslessPreferred, key: "")
+        XCTAssertEqual(refreshed.stream.url.absoluteString, "https://example.com/a.flac")
+        XCTAssertEqual(refreshed.probe?.format.codec, .flac)
+        XCTAssertEqual(refreshed.probe?.duration, 200)
+        XCTAssertTrue(refreshed.untried.isEmpty)
+        XCTAssertFalse(refreshed.degraded, "a lossless probe under a lossless preference is not degraded")
+        // The attempt is recorded for the Channels sheet.
+        let attempts = await lossless.lastResolveAttempts()
+        XCTAssertEqual(attempts.count, 1)
+        XCTAssertEqual(attempts.first?.provider, "vkeys")
+        // The same stream under a lossy probe is degraded — unless
+        // the preference did not ask for lossless.
+        let lossy = SourceResolver(
+            providers: [FakeProvider(id: "vkeys", platforms: [.qq],
+                                     result: .success(Self.stream("https://example.com/a.mp3", provider: "vkeys")))],
+            order: [MusicRoutes.Route(.qq, "vkeys")],
+            prober: { _, _ in MusicProbeResult(
+                format: MusicAudioFormat(codec: .mp3, bitrate: 320),
+                duration: 200, completeness: .complete, evidence: [.header]) }
+        )
+        let lossyRefreshed = try await lossy.refresh(
+            candidate: candidate, track: nil, preference: .losslessPreferred, key: "")
+        XCTAssertTrue(lossyRefreshed.degraded)
+        let lossyLoose = try await lossy.refresh(
+            candidate: candidate, track: nil, preference: .high, key: "")
+        XCTAssertFalse(lossyLoose.degraded, "a lossy preference never marks degraded")
+    }
 }

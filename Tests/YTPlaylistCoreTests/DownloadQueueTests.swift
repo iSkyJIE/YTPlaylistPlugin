@@ -518,6 +518,23 @@ final class DownloadQueueTests: XCTestCase {
         XCTAssertEqual(reloaded?.hlsPlaylist, "#EXTM3U\n#EXT-X-VERSION:3\n")
         XCTAssertEqual(reloaded?.status, .paused)
     }
+    func testSetProbePersistsAcrossRelaunch() async {
+        let directory = tempDirectory()
+        let fake = FakeTransfer()
+        var queue: DownloadQueue? = makeQueue(directory: directory, fake: fake)
+        queue?.enqueue(track("a"))
+        await waitFor { await fake.startedCount() == 1 }
+        let probe = MusicProbeResult(
+            format: MusicAudioFormat(codec: .flac, sampleRate: 44100, bitDepth: 16),
+            duration: 200, completeness: .complete, evidence: [.header])
+        queue?.setProbe(probe, for: "a")
+        XCTAssertEqual(queue?.item(id: "a")?.probe, probe)
+        queue?.pauseAll()
+        queue = nil
+        let queue2 = makeQueue(directory: directory, fake: fake)
+        XCTAssertEqual(queue2.item(id: "a")?.probe, probe)
+    }
+
 }
 
 /// A plain box for `onStart` counts — the queue calls `onStart` on

@@ -1371,6 +1371,41 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.104
+
+### What changed
+
+- Version bumped to 1.0.104 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.103 remains in those places.
+- Part 1 — Build #387 fix (run head 2a3b23e, plugin-ios red, exactly 3 Swift errors): `PlayerViewModel.swift:2817` now passes `settings.audioQuality` to `MusicQualityPreference.from` (was `settings.qualityTier`, a `MusicAudioQuality`); `:3187` appends `!= nil` to the `sameRecording` evidence check; `CloudMusicSubscription.swift:142` types the probe closure as a local (`MusicStreamProbe`) before the ternary. Same-pattern audits done for all three error classes (one `from(` site, one Bool-context `sameRecording` use, no other ternary-closure assignment).
+- Area 7 wave 2 of the full-project audit (Playback Engine + Sources), 8 gaps (G11–G18), completing Area 7 (24 of 24). All Yingxia citations are HEAD 1e1ac37, re-read from the local `yx-head/` tree during this version.
+- G11 — Recovery Step machine: `MusicRecovery` is Yingxia's struct verbatim (`SourceResolver.swift:172`); new `SourceResolver.refresh` (`:1009`); `handleDeadItem` (`PlayerViewModel.swift:1604`) refreshes the same channel once, then switches to an untried one, then gives up; different-version switch fails with `play.differentRecording` and keeps the selection for the Channels sheet. The 1.0.86 one-time stall retry is removed.
+- G12 — `chooseChannel` (`PlayerViewModel.swift:2980`) re-resolves the picked candidate and resumes at the same second when the probe says it is the same recording; `resumeIfNeeded` (`:3457`) applies the length−5 guard.
+- G13 — Prepared-next: `MusicPreparedSelection` (`SourceResolver.swift:295`, lead 25, lifetime 120); `prepareNextIfDue` (`PlayerViewModel.swift:3290`) replaces `prefetchNext`, tick-driven on `.playing`; `clearPrefetch` renamed `dropPrepared`.
+- G14 — History only on first `.playing` per track (`recordedPlay`, tick `:819`); the 5 mount-time `recordStartedPlaying()` calls are removed.
+- G15 — -11819: `player` is a `var`; `configurePlayer()` (`:771`), `replacePlayer` (`:1513`, 60 s guard), `mediaServicesStillDown` (`:1574`); the tick body was extracted into async `tick(_:)` (`:788`).
+- G16 — `BackgroundGrace` (held in `playCurrent`, released on play/pause/stop/give-up) and Task-based `watchForStallAtEnd` (`:912`); `MusicEndStall` (`PlaybackQueue.swift:239`) ports Yingxia's `isAtEnd` / `isPastEnd` verbatim.
+- G17 — `DownloadsStore.localSelection` (`DownloadsStore.swift:573`); `ResolvedSource.degraded` (`SourceResolver.swift:280`); `startLocalFile` takes the full selection (`PlayerViewModel.swift:2515`); the status text shows "· Lossy quality" in amber when degraded (`AlohaHomeView.swift:3518`).
+- G18 — `DownloadProbe` carries the full record (codec, sample rate, bit depth, bitrate, duration, completeness, evidence); `DownloadQueue.setProbe` (`DownloadQueue.swift:230`); `downloadSource` threads the probe through and the finisher records it.
+- `scripts/check-project.py` updated for the new `startLocalFile(selection:...)` signature. No new files.
+
+### Verification
+
+- `swiftc -parse` on all 12 changed Swift files: clean.
+- `swift build`: complete (one pre-existing warning: unused `catalog` in `SourceResolver.swift:158`, from 1.0.103).
+- `swift test`: 733 tests / 12 skipped / 0 failures (724 baseline + 9 new: recovery 2, prepared 1, refresh 1, end-stall 2, probe round-trip 1, local selection 1, setProbe 1). First run had 2 failures in the new tests, both fixed in the tests (ISO8601 date precision in the local-selection assertion; a wrong past-end boundary in the end-stall test).
+- `python3 scripts/check-project.py`: all project checks passed (one first-run failure on the pinned `startLocalFile` signature, updated to the new signature).
+- Strings: 618 → 621 in both locales (3 new keys: `play.differentRecording`, `play.mediaServicesStopped`, `nowplaying.lossyQuality`).
+- Plugin-layer files are syntax-checked only on Linux; CI `plugin-ios` is the compile authority.
+
+### Device checks for Jack
+
+- Kill a channel stream mid-song (or play a song whose address is dead): does it refresh the same channel and keep playing from the same second, and after two failures stop with "Playback stopped, and no other channel could continue it."?
+- Pick another channel from the Channels sheet mid-song: does it continue from the same second instead of restarting?
+- Play a song to its last 25 seconds: does the next song start without a pause when this one ends?
+- Play a song that never sounds (bad address, no network): does Recently Played stay unchanged?
+- With Lossless First on, play a lossy channel stream: does Now Playing show "· Lossy quality" in amber?
+- Download a song, then play it from the cache: does it play with the probed duration (not the catalog one)?
+
 ## 1.0.103
 
 ### What changed
