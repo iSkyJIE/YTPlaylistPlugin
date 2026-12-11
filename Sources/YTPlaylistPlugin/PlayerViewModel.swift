@@ -120,7 +120,7 @@ public final class PlayerViewModel {
     /// The theme's highlight and failure amber for the player
     /// views (1.0.35): they observe this view model, not the
     /// settings store, so the colours are read through here.
-    /// Classic falls back to the system accent, as everywhere.
+    /// Classic takes its palette accent, as everywhere (1.0.125).
     /// (1.0.45) Read from the tracked `themeSettings` below,
     /// not from the settings store directly: the store is an
     /// `ObservableObject`, and Observation does not track

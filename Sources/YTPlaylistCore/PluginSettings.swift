@@ -78,8 +78,8 @@ public struct PluginSettings: Codable, Equatable, Sendable {
     /// The colour theme in use (Yingxia `ColorTheme`, 1.0.31):
     /// the raw value of the theme ("Classic", "Violet", ...,
     /// "Custom"). Default "Classic" — the app's original look,
-    /// which keeps the system's backgrounds (see `tintsChrome`
-    /// in the plugin layer). Unknown values decode to Classic.
+    /// which follows the colour theme like every other theme
+    /// (plugin layer, 1.0.125). Unknown values decode to Classic.
     public var colorTheme: String
     /// Custom theme colours (Yingxia `ColorTheme.custom`), one
     /// "r g b" string per element ("highlight", "canvasTop",

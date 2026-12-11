@@ -157,7 +157,7 @@ struct NowPlayingView: View {
                 }
             case .lyricsPicker:
                 if let track = player.currentTrack, let store = player.lyricsStore {
-                    LyricsPickerView(store: store, track: track)
+                    LyricsPickerView(store: store, track: track, accent: player.themeAccent)
                 }
             case .lyricsAppearance:
                 NavigationStack {

@@ -826,8 +826,10 @@ struct MusicSearchView: View {
                 }
             }
             .modifier(ThemeSettingsRows(settings: viewModel.settingsStore.settings))
-            .tint(Color(uiColor: .systemBlue))
-            .scrollContentBackground(viewModel.settingsStore.settings.tintsChrome ? .hidden : .automatic)
+            // (1.0.125) The theme's accent, Classic included —
+            // no system-blue form tint (Jack 2026-12-11).
+            .tint(viewModel.settingsStore.settings.themeAccent)
+            .scrollContentBackground(.hidden)
             .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
             .navigationTitle(L.string("home.importPlaylist"))
             .navigationBarTitleDisplayMode(.inline)
