@@ -375,21 +375,36 @@ public final class InnerTubeClient: Sendable {
         )
     }
 
+    /// The `sectionListRenderer.contents` of a search response.
+    /// Live WEB responses (verified 2026-12-11, three queries)
+    /// nest it under
+    /// `contents.twoColumnSearchResultsRenderer.primaryContents`;
+    /// the flatter `contents.sectionListRenderer` shape the code
+    /// originally read does not occur there, so every search
+    /// parsed to zero results (Jack: no YouTube section on
+    /// device, 1.0.138). Both shapes are accepted.
+    static func searchSections(in root: [String: Any]) -> [[String: Any]] {
+        let contents = root["contents"] as? [String: Any]
+        let primary = ((contents?["twoColumnSearchResultsRenderer"] as? [String: Any])?["primaryContents"] as? [String: Any])
+        let sectionList = (primary?["sectionListRenderer"] as? [String: Any])
+            ?? (contents?["sectionListRenderer"] as? [String: Any])
+        return (sectionList?["contents"] as? [[String: Any]]) ?? []
+    }
+
     /// Every `videoRenderer` in a search response, in order
     /// (first 10): title + channel + duration, as tracks.
     /// Pure, so tests can cover it without network.
     static func videoCandidates(in root: Any) -> [PlaylistTrack] {
         guard let root = root as? [String: Any] else { return [] }
         var out: [PlaylistTrack] = []
-        if let sections = ((root["contents"] as? [String: Any])?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
-            for section in sections {
-                if let items = (section["itemSectionRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
-                    for item in items {
-                        if let renderer = item["videoRenderer"] as? [String: Any],
-                           let track = Self.parseSearchRenderer(renderer) {
-                            out.append(track)
-                            if out.count >= 10 { return out }
-                        }
+        let sections = searchSections(in: root)
+        for section in sections {
+            if let items = (section["itemSectionRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
+                for item in items {
+                    if let renderer = item["videoRenderer"] as? [String: Any],
+                       let track = Self.parseSearchRenderer(renderer) {
+                        out.append(track)
+                        if out.count >= 10 { return out }
                     }
                 }
             }
@@ -413,25 +428,24 @@ public final class InnerTubeClient: Sendable {
                   seen.insert(track.videoId).inserted else { return }
             out.append(track)
         }
-        if let sections = ((root["contents"] as? [String: Any])?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
-            for section in sections {
-                if let items = (section["itemSectionRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
-                    for item in items {
-                        if out.count >= limit { return out }
-                        if let renderer = item["videoRenderer"] as? [String: Any] {
+        let sections = searchSections(in: root)
+        for section in sections {
+            if let items = (section["itemSectionRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
+                for item in items {
+                    if out.count >= limit { return out }
+                    if let renderer = item["videoRenderer"] as? [String: Any] {
+                        if Self.isPlayableSearchRenderer(renderer) {
+                            take(Self.parseSearchRenderer(renderer))
+                        }
+                    } else if let shelf = item["shelfRenderer"] as? [String: Any] {
+                        for renderer in Self.shelfVideoRenderers(shelf) {
+                            if out.count >= limit { return out }
                             if Self.isPlayableSearchRenderer(renderer) {
                                 take(Self.parseSearchRenderer(renderer))
                             }
-                        } else if let shelf = item["shelfRenderer"] as? [String: Any] {
-                            for renderer in Self.shelfVideoRenderers(shelf) {
-                                if out.count >= limit { return out }
-                                if Self.isPlayableSearchRenderer(renderer) {
-                                    take(Self.parseSearchRenderer(renderer))
-                                }
-                            }
-                        } else if item["lockupViewModel"] != nil {
-                            take(Self.parseTrack(from: item))
                         }
+                    } else if item["lockupViewModel"] != nil {
+                        take(Self.parseTrack(from: item))
                     }
                 }
             }
@@ -492,21 +506,20 @@ public final class InnerTubeClient: Sendable {
     }
 
     /// The first video result of a search response: the structured
-    /// path (contents -> sectionListRenderer -> itemSectionRenderer
-    /// -> contents -> videoRenderer), with a document-order scan as
+    /// path (searchSections -> itemSectionRenderer -> contents ->
+    /// videoRenderer), with a document-order scan as
     /// fallback for reshaped responses. Skips channels, playlists,
     /// shelves and did-you-mean renderers — only `videoRenderer`
     /// counts. Pure, so tests can cover it without network.
     static func firstVideoId(in root: Any) -> String? {
         guard let root = root as? [String: Any] else { return nil }
-        if let sections = ((root["contents"] as? [String: Any])?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
-            for section in sections {
-                if let items = (section["itemSectionRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
-                    for item in items {
-                        if let videoId = (item["videoRenderer"] as? [String: Any])?["videoId"] as? String,
-                           !videoId.isEmpty {
-                            return videoId
-                        }
+        let sections = searchSections(in: root)
+        for section in sections {
+            if let items = (section["itemSectionRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
+                for item in items {
+                    if let videoId = (item["videoRenderer"] as? [String: Any])?["videoId"] as? String,
+                       !videoId.isEmpty {
+                        return videoId
                     }
                 }
             }
