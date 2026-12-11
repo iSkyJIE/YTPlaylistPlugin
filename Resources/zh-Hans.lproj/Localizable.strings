@@ -516,6 +516,10 @@
 "turntable.caption.position" = "%1$lld/%2$lld";
 "turntable.caption.tapToPlay" = "轻点播放";
 "turntable.load.failed" = "黑胶唱机无法加载。";
+"turntable.deck" = "唱机";
+"turntable.deck.classic" = "经典";
+"turntable.deck.walnut" = "胡桃木";
+"turntable.deck.graphite" = "石墨";
 
 /* 配色主题 (1.0.31，映匣 ColorThemes) */
 "Classic" = "经典";
