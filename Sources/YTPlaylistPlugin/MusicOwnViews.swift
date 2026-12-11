@@ -286,6 +286,10 @@ struct MusicOwnChips<Section: Hashable>: View {
     let sections: [Section]
     let name: (Section) -> String
     @Binding var selection: Section
+    /// The theme's accent for the selected chip (1.0.125: the
+    /// style's default is not the system accent any more, and
+    /// Classic follows the theme like every other theme).
+    let accent: Color
 
     var body: some View {
         ScrollStrip {
@@ -293,7 +297,7 @@ struct MusicOwnChips<Section: Hashable>: View {
                 HStack(spacing: 8) {
                     ForEach(sections, id: \.self) { section in
                         Button { selection = section } label: { Text(name(section)) }
-                            .buttonStyle(GlassChipStyle(selected: selection == section))
+                            .buttonStyle(GlassChipStyle(selected: selection == section, tint: accent))
                     }
                 }
             }

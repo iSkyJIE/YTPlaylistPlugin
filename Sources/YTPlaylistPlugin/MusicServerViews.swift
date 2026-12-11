@@ -172,7 +172,7 @@ struct MusicServerView: View {
             LazyVStack(alignment: .leading, spacing: 2) {
                 header(title).padding(.bottom, 16)
                 if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    MusicOwnChips(sections: MusicServerSection.allCases, name: \.name, selection: $model.section)
+                    MusicOwnChips(sections: MusicServerSection.allCases, name: \.name, selection: $model.section, accent: viewModel.settingsStore.settings.themeAccent)
                     content
                 } else {
                     searchResults

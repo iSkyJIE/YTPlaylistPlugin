@@ -26,6 +26,9 @@ struct LyricsPickerView: View {
 
     @ObservedObject var store: LyricsStore
     let track: PlaylistTrack
+    /// The theme's accent for the picked row's checkmark
+    /// (1.0.125: no system accent, Classic included).
+    let accent: Color
     @Environment(\.dismiss) private var dismiss
     @State private var source = Source.platforms
     @State private var query = ""
@@ -242,7 +245,7 @@ struct LyricsPickerView: View {
                     .accessibilityIdentifier("music.lyricsPicker.loading")
                     .frame(width: 22)
             } else {
-                Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.accentColor).opacity(checked ? 1 : 0)
+                Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(accent).opacity(checked ? 1 : 0)
                     .frame(width: 22)
             }
         }

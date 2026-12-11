@@ -63,7 +63,7 @@ struct MusicLocalView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
                 header.padding(.bottom, 16)
-                MusicOwnChips(sections: MusicLocalSection.allCases, name: \.name, selection: $section)
+                MusicOwnChips(sections: MusicLocalSection.allCases, name: \.name, selection: $section, accent: viewModel.settingsStore.settings.themeAccent)
                 if let songs {
                     content(songs)
                 } else {

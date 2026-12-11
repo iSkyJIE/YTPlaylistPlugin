@@ -4,11 +4,15 @@ import UIKit
 // MARK: - Colour themes (Yingxia `App/ColorThemes.swift`, GPL-3.0, adapted)
 //
 // Settings › Color Theme. A theme sets the plugin's own colours
-// (the accent/tint, the page canvas, the panels on it); artwork,
-// the player skins' own looks and the system's accent stay as they
-// are. Classic is the plugin's original look, navy canvases with a
-// neutral highlight. Custom takes a colour the user picks for each
-// part of the window.
+// (the accent/tint, the page canvas, the panels on it); artwork and
+// the player skins' own looks stay as they are. Classic is the
+// plugin's original look, navy canvases with a neutral
+// highlight (near-black in light, mid grey in dark), and it follows the colour theme
+// on every page like every other theme (Jack 2026-12-11: Classic
+// applying iOS-native colours anywhere is wrong — overriding
+// Yingxia, where Classic does not tint chrome,
+// `tintsChrome: current != .classic`, App/ColorThemes.swift:434).
+// Custom takes a colour the user picks for each part of the window.
 //
 // Adaptations (the palette numbers are Yingxia's, verbatim):
 // - iOS only: no macOS / tvOS branches, no TV surfaces in use.
@@ -190,11 +194,13 @@ struct ThemePalette: Sendable {
         // settingsSwitch/systemAccent, App/SettingsView.swift:1011-1017,217-224), so the
         // grey never tints a switch; here Classic follows the colour theme like every
         // other theme (Jack 2026-12-11), and near-white on a switch hid on/off in dark
-        // mode. The dark highlight is therefore the canvas's own navy blue (hue 224°,
-        // the backdrop/surface hue) at the strength the hued themes use on dark pages —
-        // not grey, not system blue.
+        // mode. The dark highlight therefore stays Classic's neutral grey, just darkened
+        // (Jack 2026-12-11: not navy blue, not system blue — darken the near-white a
+        // bit): white 0.55 gives the white switch thumb ~3.4:1 contrast and stands
+        // clearly off the dark navy canvas/surface, while still reading as the neutral
+        // highlight. onAccentDark near-black keeps ~4.4:1 on it.
         .classic: ThemePalette(accentLight: Color(white: 0.12),
-                               accentDark: Color(hue: 224 / 360, saturation: 0.55, brightness: 1.0),
+                               accentDark: Color(white: 0.55),
                                onAccentLight: .white, onAccentDark: Color(white: 0.06),
                                backdropLight: Color(red: 0.955, green: 0.965, blue: 0.985), backdropDark: Color(red: 0.020, green: 0.035, blue: 0.090),
                                surfaceLight: Color(red: 0.915, green: 0.935, blue: 0.965), surfaceDark: Color(red: 0.075, green: 0.105, blue: 0.19),
@@ -389,16 +395,16 @@ extension PluginSettings {
     }
     /// The theme's palette: Custom's whenever its colours change.
     var themePalette: ThemePalette { theme == .custom ? ThemePalette.custom(customThemeElements) : theme.palette }
-    /// The theme's highlight: the app's tint. Classic is iOS's
-    /// original colours (Jack 2026-12-08 13:49 HST: Classic is
-    /// not black-and-white) — Yingxia's Classic palette accent
-    /// is grey only because Yingxia's own pre-theme accent was
-    /// grey; this plugin's pre-theme accent is the system/host
-    /// accent, so Classic keeps `Color.accentColor` and changes
-    /// nothing. The Classic tile preview still shows Yingxia's
-    /// palette numbers (dark navy / pale grey), as in Yingxia's
-    /// own picker.
-    var themeAccent: Color { theme == .classic ? Color.accentColor : themePalette.accent }
+    /// The theme's highlight: the app's tint, from the palette
+    /// for every theme including Classic (1.0.125, Jack
+    /// 2026-12-11: Classic is not iOS-native on any page; it
+    /// follows the colour theme like the other themes). This
+    /// overrides Yingxia, where Classic keeps the system accent
+    /// (`tintsChrome`, App/ColorThemes.swift:434). Classic's
+    /// light accent is Yingxia's neutral near-black (correct,
+    /// unchanged); its dark accent is the neutral grey darkened to
+    /// white 0.55 (1.0.126, Jack: not navy — darken the near-white).
+    var themeAccent: Color { themePalette.accent }
     /// The theme's page canvas.
     var themeCanvas: Color { themePalette.canvas }
     /// The theme's panel colour.
@@ -439,9 +445,6 @@ extension PluginSettings {
     /// `SettingsStyle.rowFill`): white on light pages, the
     /// theme's panel in dark mode.
     var themeRowFill: Color { themePalette.rowFill }
-    /// Whether the plugin's own chrome (home, settings pages)
-    /// takes the theme; Classic keeps the system's, as before.
-    var tintsChrome: Bool { theme != .classic }
     /// Custom's colours are the same in light and dark mode, so
     /// the plugin takes the appearance whose text reads on its
     /// page background; every other theme follows the system.
@@ -578,33 +581,29 @@ struct ThemeCanvas: View {
 /// canvas behind the NavigationStack itself is hidden by the
 /// stack's opaque background — that is why the home page
 /// showed no theme at all (Jack 2026-12-08 14:44 HST).
-/// Classic draws nothing: the system's background stays.
+/// Every theme paints its canvas, Classic included
+/// (1.0.125, Jack 2026-12-11 — overriding Yingxia's
+/// `tintsChrome: current != .classic`,
+/// App/ColorThemes.swift:434).
 struct ThemeBackdrop: View {
     let settings: PluginSettings
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        if settings.tintsChrome {
-            ThemeCanvas(palette: settings.themePalette, dark: scheme == .dark)
-                .ignoresSafeArea()
-        }
+        ThemeCanvas(palette: settings.themePalette, dark: scheme == .dark)
+            .ignoresSafeArea()
     }
 }
 
 /// Settings rows in the theme's row fill (Yingxia
 /// `settingsRows`, `SettingsView.swift:988-999`: rows in the
-/// app's fill on iPhone and iPad). Classic keeps the system's
-/// rows (Jack 2026-12-08: Classic settings take no theme
-/// colours), so this is a no-op there — apply it to the
+/// app's fill on iPhone and iPad), every theme including
+/// Classic (1.0.125, Jack 2026-12-11). Apply it to the
 /// Form's content Group, as Yingxia does
 /// (`Form { Group { content }.settingsRows() }`).
 struct ThemeSettingsRows: ViewModifier {
     let settings: PluginSettings
     func body(content: Content) -> some View {
-        if settings.tintsChrome {
-            content.listRowBackground(settings.themeRowFill)
-        } else {
-            content
-        }
+        content.listRowBackground(settings.themeRowFill)
     }
 }
 
@@ -681,8 +680,8 @@ private struct ColorThemeTile: View {
                     // accent (Jack 2026-12-11), not Yingxia's
                     // system blue (`systemAccent`,
                     // `App/SettingsView.swift:217-224`) —
-                    // Classic included (1.0.124: its dark accent
-                    // is its navy highlight, no longer near-white).
+                    // Classic included (1.0.126: its dark accent
+                    // is the neutral grey darkened, no longer near-white).
                     .strokeBorder(selected ? palette.accent : .clear, lineWidth: 2.5)
             }
             Text(theme.title).font(.caption).foregroundStyle(selected ? .primary : .secondary).lineLimit(1).minimumScaleFactor(0.8)

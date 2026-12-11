@@ -834,8 +834,9 @@ struct AlohaRootView: View {
             .id(language.tick)
             // The colour theme (1.0.31, Yingxia ColorThemes):
             // the accent tints the home's controls and the mini
-            // player (Classic keeps the system's accent, as in
-            // Yingxia). The canvas is NOT painted here any more
+            // player (Classic included, 1.0.125 — Jack
+            // 2026-12-11, overriding Yingxia's Classic system
+            // accent). The canvas is NOT painted here any more
             // (1.0.35): a background behind the NavigationStack
             // is hidden by the stack's opaque background, so the
             // home showed no theme at all — each page paints its

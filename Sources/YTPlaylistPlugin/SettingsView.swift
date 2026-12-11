@@ -214,8 +214,8 @@ private struct SettingsGlassPageContent<Content: View>: View {
             // links and checkmarks take the theme's accent
             // (Jack 2026-12-11), overriding Yingxia's iOS-green
             // switches and system-blue form tint — Classic
-            // included (1.0.124: its dark accent is its navy
-            // highlight, no longer near-white).
+            // included (1.0.126: its dark accent is the neutral
+            // grey darkened, no longer near-white).
             .tint(theme.themePalette.accent)
             .environment(\.settingsGlow, glow)
             .background {
