@@ -22,6 +22,19 @@ import FoundationNetworking
 //   before it). The disk TTL is Yingxia's 30 days; the disk cap
 //   (200 MB, oldest first) is an Aloha choice — no `MediaCache`
 //   cap was found in the 36053c0 checkout.
+// - (1.0.115) The memory layer is readable synchronously from
+//   any thread (`peek`), as Yingxia's is: its cache is a
+//   `nonisolated(unsafe)` `NSCache` and `cached()` is
+//   `nonisolated` (`App/GlassKit.swift:1427,1445` at 903fe33),
+//   so `PosterImage.shown` seeds from it in the first frame
+//   (`:1558`). Aloha keeps its own LRU/byte accounting, so the
+//   memory store is a lock-guarded dictionary instead of an
+//   `NSCache` — same synchronous read, same limits. Before
+//   this, the actor offered no synchronous read and a rebuilt
+//   shelf card flashed its placeholder until the load answered
+//   (Jack 2026-12-11: home shelves "refresh or disappear" when
+//   a Recently Played song is tapped and the shelf block is
+//   rebuilt).
 // - The "saved file" step is skipped for these covers: browse and
 //   playlist-shelf covers are catalog artwork, never saved songs,
 //   and a downloaded song's cover already lives in the downloads
@@ -53,16 +66,53 @@ public actor CoverImageCache {
     private let directory: URL
     private let fetch: Fetcher
     private let now: @Sendable () -> Date
-    private let memoryByteLimit: Int
     private let diskByteLimit: Int
 
-    private struct MemoryEntry {
-        var data: Data
-        var lastAccess: Date
+    /// The memory layer, readable synchronously from any thread
+    /// (Yingxia `PosterLoader.cache` / `cached`,
+    /// `App/GlassKit.swift:1427,1445` at 903fe33): a rebuilt
+    /// card draws its cover in its first frame instead of the
+    /// placeholder until the load answers. Lock-guarded, with
+    /// the same count/byte limits and oldest-first eviction the
+    /// actor kept before.
+    private final class MemoryStore: @unchecked Sendable {
+        private struct Entry {
+            var data: Data
+            var lastAccess: Date
+        }
+
+        private let lock = NSLock()
+        private var entries: [String: Entry] = [:]
+        private var bytes = 0
+        private let byteLimit: Int
+
+        init(byteLimit: Int) { self.byteLimit = byteLimit }
+
+        var count: Int { lock.withLock { entries.count } }
+
+        func get(key: String, now: Date) -> Data? {
+            lock.withLock {
+                guard let entry = entries[key] else { return nil }
+                entries[key]?.lastAccess = now
+                return entry.data
+            }
+        }
+
+        func set(key: String, data: Data, now: Date) {
+            lock.withLock {
+                if let old = entries[key] { bytes -= old.data.count }
+                entries[key] = Entry(data: data, lastAccess: now)
+                bytes += data.count
+                while entries.count > CoverImageCache.memoryCountLimit || bytes > byteLimit {
+                    guard let oldest = entries.min(by: { $0.value.lastAccess < $1.value.lastAccess }) else { break }
+                    bytes -= oldest.value.data.count
+                    entries.removeValue(forKey: oldest.key)
+                }
+            }
+        }
     }
 
-    private var memory: [String: MemoryEntry] = [:]
-    private var memoryBytes = 0
+    private nonisolated let memory: MemoryStore
     private var pending: [String: Task<Data, Error>] = [:]
 
     public static let shared = CoverImageCache()
@@ -85,7 +135,7 @@ public actor CoverImageCache {
         // closure literal, so the fallback is wrapped: the
         // literal captures nothing and is `@Sendable`.
         self.fetch = fetcher ?? { url in try await Self.defaultFetch(url) }
-        self.memoryByteLimit = memoryByteLimit ?? Self.memoryByteLimit
+        self.memory = MemoryStore(byteLimit: memoryByteLimit ?? Self.memoryByteLimit)
         self.diskByteLimit = diskByteLimit ?? Self.diskByteLimit
         self.now = now
     }
@@ -105,17 +155,24 @@ public actor CoverImageCache {
     /// memory eviction (a miss there still hits the disk).
     var memoryEntryCount: Int { memory.count }
 
+    /// The cover bytes already in memory for `url`, read at
+    /// once from any thread: a view made again for a cover it
+    /// showed before draws it in its first frame, instead of
+    /// the placeholder until `data(for:)` answers (Yingxia
+    /// `PosterLoader.cached`, `App/GlassKit.swift:1445` at
+    /// 903fe33; `PosterImage.shown`, `:1558`). Memory only —
+    /// the disk layer stays behind the actor.
+    public nonisolated func peek(for url: URL) -> Data? {
+        memory.get(key: Self.key(url), now: now())
+    }
+
     /// The cached bytes for `url` without touching the network:
     /// memory first, then disk (dropping expired files). Nil when
-    /// nothing is cached. The view reads the full `data(for:)` for
-    /// its first frame instead (Yingxia `PosterImage.shown`,
-    /// `App/GlassKit.swift:2912` — a synchronous memory read the
-    /// actor cannot offer); this is the no-network half of it.
+    /// nothing is cached.
     public func cachedData(for url: URL) -> Data? {
         let key = Self.key(url)
-        if let entry = memory[key] {
-            memory[key]?.lastAccess = now()
-            return entry.data
+        if let data = memory.get(key: key, now: now()) {
+            return data
         }
         let file = fileURL(forKey: key)
         guard let data = try? Data(contentsOf: file), isFresh(file) else {
@@ -165,14 +222,7 @@ public actor CoverImageCache {
     }
 
     private func storeInMemory(key: String, data: Data) {
-        if let old = memory[key] { memoryBytes -= old.data.count }
-        memory[key] = MemoryEntry(data: data, lastAccess: now())
-        memoryBytes += data.count
-        while memory.count > Self.memoryCountLimit || memoryBytes > memoryByteLimit {
-            guard let oldest = memory.min(by: { $0.value.lastAccess < $1.value.lastAccess }) else { break }
-            memoryBytes -= oldest.value.data.count
-            memory.removeValue(forKey: oldest.key)
-        }
+        memory.set(key: key, data: data, now: now())
     }
 
     private func storeOnDisk(key: String, data: Data) {
