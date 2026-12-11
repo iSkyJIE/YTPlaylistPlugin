@@ -84,6 +84,23 @@ public struct MusicCandidate: Hashable, Sendable {
         self.route = route
         self.songID = songID
     }
+
+    /// The same candidate in the shape a download records
+    /// (Yingxia has one `MusicCandidate` for both jobs,
+    /// `MusicModels.swift:192-202`).
+    public var downloadCandidate: DownloadCandidate {
+        DownloadCandidate(platform: platform, songID: songID, provider: provider)
+    }
+}
+
+extension DownloadCandidate {
+    /// The same candidate as a route to ask again, when it
+    /// came from a catalog route. A direct YouTube/Spotify
+    /// download records no platform, so it has no route and
+    /// this is nil.
+    public var musicCandidate: MusicCandidate? {
+        platform.map { MusicCandidate(route: MusicRoutes.Route($0, provider), songID: songID) }
+    }
 }
 
 /// The probe closure the resolver asks to verify a stream: the
@@ -995,7 +1012,7 @@ public actor SourceResolver {
     private func selection(_ found: Found, untried: [MusicCandidate], preference: MusicQualityPreference) -> ResolvedSource {
         ResolvedSource(
             stream: found.stream,
-            candidate: DownloadCandidate(platform: found.candidate.platform, songID: found.candidate.songID, provider: found.candidate.provider),
+            candidate: found.candidate.downloadCandidate,
             probe: found.probe,
             untried: untried,
             degraded: preference.wantsLossless && !found.probe.format.isLossless)
@@ -1023,7 +1040,7 @@ public actor SourceResolver {
                           outcome: .succeeded(format: stream.claimedQuality))
             return ResolvedSource(
                 stream: stream,
-                candidate: DownloadCandidate(platform: candidate.platform, songID: candidate.songID, provider: candidate.provider),
+                candidate: candidate.downloadCandidate,
                 probe: probe,
                 untried: [],
                 degraded: preference.wantsLossless && !probe.format.isLossless)
