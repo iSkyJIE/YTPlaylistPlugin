@@ -87,7 +87,7 @@ struct SavedCoverImage<Content: View, Placeholder: View>: View {
             // (1.0.133) File read + decode detached, bounded
             // (see CoverDecode): this ran on the main actor
             // per row while scrolling.
-            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            let image = await Task.detached(priority: .utility) { () -> UIImage? in
                 guard let data = try? Data(contentsOf: local) else { return nil }
                 return CoverDecode.image(from: data)
             }.value
@@ -103,7 +103,7 @@ struct SavedCoverImage<Content: View, Placeholder: View>: View {
             guard let remote, MusicOwnArtwork.handles(remote),
                   let data = await MusicOwnArtwork.data(for: remote),
                   !Task.isCancelled else { return }
-            let image = await Task.detached(priority: .userInitiated) {
+            let image = await Task.detached(priority: .utility) {
                 CoverDecode.image(from: data)
             }.value
             guard let image, !Task.isCancelled else { return }
