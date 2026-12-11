@@ -1070,49 +1070,29 @@ struct AlohaHomeView: View {
                        !viewModel.recentSearches.queries.isEmpty {
                         WhileSearching { recentSearchChips }
                     }
-                    ForEach(homeSections, id: \.self) { section in
-                        if section == .history {
-                            // (1.0.66) The history section is NOT one
-                            // view: its title row, each history row
-                            // and the See All row are direct children
-                            // of this LazyVStack, exactly like
-                            // Yingxia's home history (`MusicView.swift:401-421`
-                            // in the 36053c0 checkout — title row,
-                            // `ForEach(library.history.prefix(20))`,
-                            // See All, all inside the home
-                            // `LazyVStack`). Aloha used to wrap the
-                            // whole section in one VStack, so the
-                            // stack saw ~1300pt as ONE item: when a
-                            // song tap shrank the content (the
-                            // Continue card leaving) and the
-                            // framework clamped the offset down, the
-                            // viewport could pass the end of that one
-                            // item and the whole section unloaded at
-                            // once, collapsing the content height to
-                            // a full blank page. As direct children,
-                            // only the 1-2 rows past the viewport
-                            // unload. The stack spacing (2) matches
-                            // the old VStack's `spacing: 2`, and the
-                            // title's `.padding(.bottom, 8)` travels
-                            // with it, so the layout is unchanged.
-                            // (1.0.65) Jack: no longer directly
-                            // blank — the page slides down, then
-                            // blanks; sometimes the tapped song
-                            // jumps up and it does NOT blank.
-                            if !viewModel.recentHistory.isEmpty {
-                                recentSectionHeader
-                                ForEach(viewModel.recentHistory, id: \.id) { entry in
-                                    historyEntryRow(entry)
-                                }
-                                if viewModel.historyTotalCount > 20 {
-                                    historySeeAllRow
-                                }
-                            }
-                        } else {
-                            sectionView(section)
-                                .padding(.bottom, sectionBottomPadding(section))
-                        }
-                    }
+                    // (1.0.135) The whole home is ONE child of
+                    // this LazyVStack, Yingxia's construction:
+                    // `MusicHome` is a single view inside the
+                    // page stack (`App/MusicView.swift:76-77`
+                    // LazyVStack, `content` returns `MusicHome`
+                    // at `:295-297`, sections are conditional
+                    // views inside it `:427-524`, HEAD
+                    // 65973f8). The block spans the full
+                    // content height, so it never unloads or
+                    // re-materializes while the page shows —
+                    // which is why Yingxia's lazy shelf strips
+                    // never blank and never hitch. Aloha used
+                    // to give each section its own lazy child:
+                    // the ~700pt shelf block unloaded and
+                    // rebuilt on tap-shrink (strips blank,
+                    // 2026-12-11), and the eager-strip cure
+                    // (1.0.121) built ~180 cards at once on
+                    // scroll (the hitch Jack reported after
+                    // it). Jack approved this restructure
+                    // 2026-12-11 05:21 HST. Recent-search chips
+                    // stay a sibling above, as in Yingxia
+                    // (`recentSearches` beside `content`).
+                    homeContent
                 }
                 // Yingxia `pageContainer` (App/GlassKit.swift:735):
                 // `Layout.gutter` (16 on iOS) on all sides, content
@@ -1367,6 +1347,78 @@ struct AlohaHomeView: View {
 
     // MARK: Sections
 
+    /// The home as one block (1.0.135, Yingxia `MusicHome`,
+    /// `App/MusicView.swift:427-524`, HEAD 65973f8): every
+    /// section a conditional view inside a single VStack, in
+    /// `MusicHomeSections` order — resume → likedSongs →
+    /// likedCollections → likedArtists → downloads →
+    /// playlists → own → browse → history (→ empty). Gating
+    /// stays the model's (`homeSections`); this only renders
+    /// what it returns, each section with its own bottom
+    /// padding (20, shelves 28) and the stack's 2pt spacing,
+    /// exactly the layout the per-section lazy children had.
+    /// History rows are a conditional ForEach inside the
+    /// block, as Yingxia's (`:495-516`: header, rows, See
+    /// All) — no longer direct LazyVStack children (1.0.66).
+    /// That split cured the tap blank when the history
+    /// VStack was one ~1300pt lazy item that could unload
+    /// whole; the whole-home block cannot unload while any
+    /// of the page shows, so the mechanism does not return
+    /// (device check still required — see the version
+    /// report). "My Playlists" keeps its eager shelf inside
+    /// the block, unchanged (Jack's own shelf).
+    private var homeContent: some View {
+        let sections = homeSections
+        return VStack(alignment: .leading, spacing: 2) {
+            if sections.contains(.resume) {
+                sectionView(.resume)
+                    .padding(.bottom, sectionBottomPadding(.resume))
+            }
+            if sections.contains(.likedSongs) {
+                sectionView(.likedSongs)
+                    .padding(.bottom, sectionBottomPadding(.likedSongs))
+            }
+            if sections.contains(.likedCollections) {
+                sectionView(.likedCollections)
+                    .padding(.bottom, sectionBottomPadding(.likedCollections))
+            }
+            if sections.contains(.likedArtists) {
+                sectionView(.likedArtists)
+                    .padding(.bottom, sectionBottomPadding(.likedArtists))
+            }
+            if sections.contains(.downloads) {
+                sectionView(.downloads)
+                    .padding(.bottom, sectionBottomPadding(.downloads))
+            }
+            if sections.contains(.playlists) {
+                sectionView(.playlists)
+                    .padding(.bottom, sectionBottomPadding(.playlists))
+            }
+            if sections.contains(.own) {
+                sectionView(.own)
+                    .padding(.bottom, sectionBottomPadding(.own))
+            }
+            if sections.contains(.browse) {
+                sectionView(.browse)
+                    .padding(.bottom, sectionBottomPadding(.browse))
+            }
+            if sections.contains(.history), !viewModel.recentHistory.isEmpty {
+                recentSectionHeader
+                ForEach(viewModel.recentHistory, id: \.id) { entry in
+                    historyEntryRow(entry)
+                }
+                if viewModel.historyTotalCount > 20 {
+                    historySeeAllRow
+                }
+            }
+            if sections.contains(.empty) {
+                sectionView(.empty)
+                    .padding(.bottom, sectionBottomPadding(.empty))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     @ViewBuilder
     private func sectionView(_ section: HomeSection) -> some View {
         switch section {
@@ -1468,12 +1520,11 @@ struct AlohaHomeView: View {
                 onToggleLike: { collection in Task { await viewModel.toggleLike(collection: collection) } })
             .equatable()
         case .history:
-            // `.history` never reaches here: its title row, rows and See All
-            // are direct children of the home LazyVStack (see the
-            // section loop, 1.0.66) — one VStack holding ~1300pt as a
-            // single lazy item was what let a tap blank the page.
-            // This case exists only so the switch stays exhaustive
-            // (1.0.67: a comment alone does not satisfy exhaustiveness).
+            // `.history` never reaches here: its title row, rows
+            // and See All render in `homeContent` (1.0.135),
+            // conditional views inside the one home block.
+            // This case exists only so the switch stays
+            // exhaustive (1.0.67).
             EmptyView()
         case .empty:
             emptyState
@@ -1704,21 +1755,17 @@ struct AlohaHomeView: View {
         }
     }
 
-    /// "最近播放" title row with a Clear button. (1.0.66) Yingxia's
-    /// home history (`MusicView.swift:401-405` in the 36053c0
-    /// checkout): the title row, each history row and the See All
-    /// row are direct children of the home `LazyVStack` — not one
-    /// VStack holding them all. The old single-VStack form made
-    /// the stack see ~1300pt as ONE lazy item, so when a tap
-    /// shrank the content and the framework clamped the offset
-    /// down, the viewport could pass the end of that one item and
-    /// the whole section unloaded at once, collapsing the content
-    /// height to a full blank page. As direct children, only the
-    /// 1-2 rows past the viewport unload. The `LazyVStack`
-    /// spacing (2) matches the old VStack's `spacing: 2`, and
-    /// the title's `.padding(.bottom, 8)` travels with it, so
-    /// the layout is unchanged. No scroll anchor (1.0.61/1.0.62
-    /// died in a timing race), no inset change, no tail filler.
+    /// "最近播放" title row with a Clear button. (1.0.66)
+    /// Yingxia's home history: title row, each history row
+    /// and the See All row, the title's `.padding(.bottom,
+    /// 8)` travelling with it. (1.0.135) They now sit inside
+    /// the one home block (`homeContent`), as Yingxia's sit
+    /// inside `MusicHome` (`App/MusicView.swift:495-516`,
+    /// HEAD 65973f8) — the 1.0.66 direct-children split is
+    /// superseded by the whole-home single child, which
+    /// cannot unload while the page shows. No scroll anchor
+    /// (1.0.61/1.0.62 died in a timing race), no inset
+    /// change, no tail filler.
     private var recentSectionHeader: some View {
         HStack {
             Text(L.string("history.title"))
@@ -1732,10 +1779,9 @@ struct AlohaHomeView: View {
         .padding(.bottom, 8)
     }
 
-    /// One history entry as a row: a collection row when the entry
-    /// has a collection, a track row when it has a track. (1.0.66)
-    /// Split out of the old `recentSection` VStack so each row is
-    /// a direct child of the home `LazyVStack` — see
+    /// One history entry as a row: a collection row when the
+    /// entry has a collection, a track row when it has a
+    /// track. Rendered inside `homeContent` (1.0.135) — see
     /// `recentSectionHeader`.
     @ViewBuilder
     private func historyEntryRow(_ entry: PlaybackHistoryEntry) -> some View {
