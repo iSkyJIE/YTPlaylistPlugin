@@ -108,20 +108,20 @@
 "search.importSuggestion" = "%@ playlist";
 "search.recentTitle" = "Recent Searches";
 
-"source.error.noResource" = "This source has no audio for the track — trying the next channel.";
-"source.error.rateLimited" = "Too many requests — trying the next channel.";
-"source.error.upstreamRisk" = "Upstream risk control flagged the request — trying the next channel.";
+"source.error.noResource" = "This channel has no audio for the song.";
+"source.error.rateLimited" = "The channel is limiting requests. Try again in a few minutes.";
+"source.error.upstreamRisk" = "The channel's music account is blocked for now.";
 "source.error.authRequired" = "The channel needs a valid key.";
-"source.error.timeout" = "The source timed out — trying the next channel.";
-"source.error.invalidResponse" = "The source answered unexpectedly — trying the next channel.";
+"source.error.timeout" = "The channel took too long to answer.";
+"source.error.invalidResponse" = "The channel sent an answer the app can't read.";
 "source.error.network" = "No internet connection. Check your network and try again.";
 "source.error.cancelled" = "Cancelled.";
 "source.error.noChannels" = "No source channels are available — check the Sources switches in Settings.";
 "source.error.noSourceCouldPlay" = "No LX Music source could play it.";
-"source.error.preview" = "This is only a short preview, not the full song — trying the next channel.";
-"source.error.differentRecording" = "This is a different recording of the song — trying the next channel.";
+"source.error.preview" = "This channel only has a preview.";
+"source.error.differentRecording" = "This channel has a different version of the song.";
 "source.error.notLossless" = "This channel has no lossless audio for the song.";
-"source.error.unsupportedFormat" = "The audio format is not supported — trying the next channel.";
+"source.error.unsupportedFormat" = "This device can't play the channel's audio format.";
 
 "lx.title" = "LX Sources";
 "lx.footer" = "LX sources are community-written .js scripts. The plugin ships with none — only scripts you explicitly add here ever run. A script only fetches audio addresses over the network; it never touches your files. Only add scripts from sources you trust.";
