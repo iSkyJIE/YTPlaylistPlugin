@@ -1938,57 +1938,115 @@ struct TurntableSkinView: View {
     /// `screen`: the scene's whole size; `insets`: how far the safe area this is laid out in sits inside it.
     /// (Yingxia `MusicTurntableSkin.caption`, `App/Turntable/MusicTurntableSkin.swift:327-372`.)
     @ViewBuilder private func caption(screen: CGSize, insets: EdgeInsets, wide: Bool) -> some View {
-        let index = director.focused
+        let index: Int = director.focused
         if let track = director.record(index), let stage = director.stage {
-            // Read every frame from the scene, so it slides and fades with the shelf.
-            TimelineView(.animation(minimumInterval: 1 / 60, paused: director.pace != .moving)) { _ in
-                let place = stage.captionPoint()
-                let width = min(screen.width * 0.4, max(120, CGFloat(place.width) * screen.width))
-                let playing = index == player.queue?.currentIndex
-                VStack(spacing: 3) {
-                    Text(track.displayTitle)
-                        .font(.system(size: wide ? 15 : 14, weight: .semibold))
-                        .lineLimit(1)
-                    Text(track.displayArtist ?? "")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.65))
-                        .lineLimit(1)
-                    HStack(spacing: 5) {
-                        if playing {
-                            Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
-                                .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
-                            Text(L.string("nowplaying.playingNow"))
-                        } else {
-                            Text(String(format: L.string("turntable.caption.position"), index + 1, director.count))
-                            Text("·")
-                            Text(L.string("turntable.caption.tapToPlay"))
-                        }
-                    }
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.5))
-                    .padding(.top, 2)
-                }
-                .multilineTextAlignment(.center)
-                .frame(width: width)
-                .contentShape(.rect)
-                .onTapGesture { director.play(index, player: player) }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(L.string("turntable.caption.records"))
-                .accessibilityValue("\(track.title), \(track.displayArtist ?? "")")
-                .accessibilityHint(L.string(playing ? "nowplaying.playingNow" : "turntable.caption.tapToPlay"))
-                .accessibilityAdjustableAction { direction in
-                    director.focus(index + (direction == .increment ? 1 : -1))
-                }
-                .accessibilityAction { director.play(index, player: player) }
-                // Centred on its point, in a frame the size of the view: never wider than the view, whatever it holds.
-                .offset(x: CGFloat(place.x) * screen.width - insets.leading - width / 2, y: CGFloat(place.y) * screen.height - insets.top + 6)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .opacity(place.alpha)
-                // Yingxia: `.allowsHitTesting(director.browsing)` — the director's flag is private here, so the
-                // panel state stands in for it (records out = browsing).
-                .allowsHitTesting(panelState == "records")
+            captionTimeline(track: track, index: index, stage: stage, screen: screen, insets: insets, wide: wide)
+        }
+    }
+
+    private func captionTimeline(
+        track: PlaylistTrack,
+        index: Int,
+        stage: TurntableStage,
+        screen: CGSize,
+        insets: EdgeInsets,
+        wide: Bool
+    ) -> some View {
+        // Read every frame from the scene, so it slides and fades with the shelf.
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: director.pace != .moving)) { _ in
+            captionFrame(track: track, index: index, stage: stage, screen: screen, insets: insets, wide: wide)
+        }
+    }
+
+    private func captionFrame(
+        track: PlaylistTrack,
+        index: Int,
+        stage: TurntableStage,
+        screen: CGSize,
+        insets: EdgeInsets,
+        wide: Bool
+    ) -> some View {
+        let place: (x: Double, y: Double, width: Double, alpha: Double) = stage.captionPoint()
+        let placeWidth: CGFloat = CGFloat(place.width)
+        let scaledWidth: CGFloat = placeWidth * screen.width
+        let minimumWidth: CGFloat = max(120, scaledWidth)
+        let width: CGFloat = min(screen.width * 0.4, minimumWidth)
+        let playing: Bool = index == player.queue?.currentIndex
+        let offsetX: CGFloat = CGFloat(place.x) * screen.width - insets.leading - width / 2
+        let offsetY: CGFloat = CGFloat(place.y) * screen.height - insets.top + 6
+        return captionCard(
+            track: track,
+            index: index,
+            playing: playing,
+            wide: wide,
+            width: width,
+            offsetX: offsetX,
+            offsetY: offsetY,
+            alpha: place.alpha
+        )
+    }
+
+    private func captionCard(
+        track: PlaylistTrack,
+        index: Int,
+        playing: Bool,
+        wide: Bool,
+        width: CGFloat,
+        offsetX: CGFloat,
+        offsetY: CGFloat,
+        alpha: Double
+    ) -> some View {
+        captionText(track: track, index: index, playing: playing, wide: wide)
+            .multilineTextAlignment(.center)
+            .frame(width: width)
+            .contentShape(.rect)
+            .onTapGesture { director.play(index, player: player) }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(L.string("turntable.caption.records"))
+            .accessibilityValue("\(track.title), \(track.displayArtist ?? "")")
+            .accessibilityHint(L.string(playing ? "nowplaying.playingNow" : "turntable.caption.tapToPlay"))
+            .accessibilityAdjustableAction { direction in
+                director.focus(index + (direction == .increment ? 1 : -1))
+            }
+            .accessibilityAction { director.play(index, player: player) }
+            // Centred on its point, in a frame the size of the view: never wider than the view, whatever it holds.
+            .offset(x: offsetX, y: offsetY)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .opacity(alpha)
+            // Yingxia: `.allowsHitTesting(director.browsing)` — the director's flag is private here, so the
+            // panel state stands in for it (records out = browsing).
+            .allowsHitTesting(panelState == "records")
+    }
+
+    private func captionText(track: PlaylistTrack, index: Int, playing: Bool, wide: Bool) -> some View {
+        let titleSize: CGFloat = wide ? 15 : 14
+        return VStack(spacing: 3) {
+            Text(track.displayTitle)
+                .font(.system(size: titleSize, weight: .semibold))
+                .lineLimit(1)
+            Text(track.displayArtist ?? "")
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.65))
+                .lineLimit(1)
+            captionStatus(index: index, playing: playing)
+        }
+    }
+
+    private func captionStatus(index: Int, playing: Bool) -> some View {
+        HStack(spacing: 5) {
+            if playing {
+                Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                    .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                Text(L.string("nowplaying.playingNow"))
+            } else {
+                Text(String(format: L.string("turntable.caption.position"), index + 1, director.count))
+                Text("·")
+                Text(L.string("turntable.caption.tapToPlay"))
             }
         }
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(.white.opacity(0.5))
+        .padding(.top, 2)
     }
 
     // MARK: Header
