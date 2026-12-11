@@ -111,9 +111,16 @@ struct MusicServersSection: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("music.settings.server.\(server.id)")
             }
+            // The sheet hangs off this one row: a Form spreads a
+            // Section's modifiers over every row in it, so a sheet
+            // on the Section is presented by every row at once and
+            // dismisses itself (Yingxia `MusicServersSection`,
+            // `MusicOwnSettings.swift:110-116`, HEAD 903fe33;
+            // Jack 2026-12-10 saw Add Server flash and vanish).
             Button(L.string("own.addServer")) { editing = MusicServerDraft() }
                 .accessibilityIdentifier("music.settings.addServer")
                 .id("music.settings.addServer")
+                .sheet(item: $editing) { MusicServerEditor(draft: $0) }
                 #if DEBUG
                 .task {
                     // After Music Settings has come up, and the QA server is in (the home's own task adds it).
@@ -128,7 +135,6 @@ struct MusicServersSection: View {
         } footer: {
             Text(MusicServerDraft.note)
         }
-        .sheet(item: $editing) { MusicServerEditor(draft: $0) }
     }
 }
 
@@ -217,6 +223,26 @@ struct MusicLocalFoldersSection: View {
 
     var body: some View {
         Section {
+            // (1.0.111) How many local songs there are in all, at
+            // the top of the section (Jack 2026-12-10: the row was
+            // missing). Yingxia's settings section has no total
+            // row (`MusicOwnSettings.swift:210-256`, HEAD 903fe33)
+            // — its count wording is the home row's / local page
+            // header's (`MusicOwnViews.swift:161-163`,
+            // `MusicLocalViews.swift:90`): indexing progress while
+            // scanning, else the song count, singular included.
+            // The count is the shared model's `localSongs`, kept
+            // current by its refresh/scan paths; no new store.
+            HStack {
+                Text(L.string("music.platform.local"))
+                Spacer(minLength: 8)
+                Text(own.scan.map { String(format: L.string("own.indexing"), $0.found) }
+                     ?? (own.localSongs == 1 ? L.string("home.tracksCount.singular")
+                         : String(format: L.string("home.tracksCount"), own.localSongs)))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("music.settings.localCount")
             ForEach(own.folders) { folder in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -231,9 +257,21 @@ struct MusicLocalFoldersSection: View {
                     }
                 }
             }
+            // The importer hangs off this one row, as the server
+            // sheet hangs off Add Server: a Form spreads a
+            // Section's modifiers over every row in it (Yingxia
+            // `MusicLocalFoldersSection`,
+            // `MusicOwnSettings.swift:228-239`, HEAD 903fe33).
             Button(L.string("own.addFolder")) { picking = true }
                 .accessibilityIdentifier("music.settings.addFolder")
                 .id("music.settings.addFolder")
+                .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
+                    switch result {
+                    case .success(let url):
+                        do { try own.addFolder(url); failure = nil } catch { failure = error.localizedDescription }
+                    case .failure(let error): failure = error.localizedDescription
+                    }
+                }
             HStack {
                 Button(L.string("own.rescan")) { Task { await own.scanLocal(force: true) } }.disabled(own.scan != nil)
                 if let scan = own.scan {
@@ -246,13 +284,6 @@ struct MusicLocalFoldersSection: View {
             Text(L.string("music.platform.local"))
         } footer: {
             Text(MusicLocalView.emptyMessage)
-        }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
-            switch result {
-            case .success(let url):
-                do { try own.addFolder(url); failure = nil } catch { failure = error.localizedDescription }
-            case .failure(let error): failure = error.localizedDescription
-            }
         }
     }
 }

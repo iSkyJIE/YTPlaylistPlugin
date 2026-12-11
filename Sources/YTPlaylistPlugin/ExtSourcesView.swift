@@ -51,10 +51,23 @@ struct ExtSourcesSection: View {
                     .disabled(urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+            // The importer hangs off this one row: a Form spreads
+            // a Section's modifiers over every row in it, so a
+            // presenter on the Section is presented by every row
+            // at once and dismisses itself (the Add Server bug,
+            // 1.0.111; Yingxia `MusicOwnSettings.swift:110-116`,
+            // HEAD 903fe33).
             Button(L.string("ext.addFromFile109")) {
                 isShowingFileImporter = true
             }
             .disabled(isBusy)
+            .fileImporter(
+                isPresented: $isShowingFileImporter,
+                allowedContentTypes: [.javaScript, .plainText, .data],
+                allowsMultipleSelection: false
+            ) { result in
+                Task { await addFromFile(result) }
+            }
             if let statusMessage {
                 Text(statusMessage)
                     .font(.caption)
@@ -67,13 +80,6 @@ struct ExtSourcesSection: View {
             Text(L.string("ext.title"))
         } footer: {
             Text(L.string("ext.footer109"))
-        }
-        .fileImporter(
-            isPresented: $isShowingFileImporter,
-            allowedContentTypes: [.javaScript, .plainText, .data],
-            allowsMultipleSelection: false
-        ) { result in
-            Task { await addFromFile(result) }
         }
     }
 

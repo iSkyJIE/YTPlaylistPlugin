@@ -51,10 +51,23 @@ struct LXSourcesSection: View {
                     .disabled(urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+            // The importer hangs off this one row: a Form spreads
+            // a Section's modifiers over every row in it, so a
+            // presenter on the Section is presented by every row
+            // at once and dismisses itself (the Add Server bug,
+            // 1.0.111; Yingxia `MusicOwnSettings.swift:110-116`,
+            // HEAD 903fe33).
             Button(L.string("lx.addFromFile109")) {
                 isShowingFileImporter = true
             }
             .disabled(isBusy)
+            .fileImporter(
+                isPresented: $isShowingFileImporter,
+                allowedContentTypes: [.javaScript, .plainText, .data],
+                allowsMultipleSelection: false
+            ) { result in
+                Task { await addFromFile(result) }
+            }
             Button(L.string("lx.updateAll")) {
                 Task { await updateAll() }
             }
@@ -82,13 +95,6 @@ struct LXSourcesSection: View {
                     Text(L.string("lx.footerOrder109"))
                 }
             }
-        }
-        .fileImporter(
-            isPresented: $isShowingFileImporter,
-            allowedContentTypes: [.javaScript, .plainText, .data],
-            allowsMultipleSelection: false
-        ) { result in
-            Task { await addFromFile(result) }
         }
     }
 
