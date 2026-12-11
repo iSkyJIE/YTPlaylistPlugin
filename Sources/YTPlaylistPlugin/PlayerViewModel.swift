@@ -196,9 +196,12 @@ public final class PlayerViewModel {
     /// Playing's "more" menu shows "View Artist" / "View Album" /
     /// "Add to Playlist" only when the corresponding hook is set —
     /// the player itself owns no navigation.
-    @ObservationIgnored public var onViewArtist: ((PlaylistTrack) -> Void)?
+    /// The artist name to open (1.0.114): the menu lists each
+    /// artist of a multi-artist song separately (Yingxia
+    /// `MusicArtistMenu`, `App/MusicView.swift:722-748`), so the
+    /// hook carries the chosen name, not the whole track.
+    @ObservationIgnored public var onViewArtist: ((String) -> Void)?
     @ObservationIgnored public var onViewAlbum: ((PlaylistTrack) -> Void)?
-    @ObservationIgnored public var onAddToPlaylist: ((PlaylistTrack) -> Void)?
     /// The style actually shown this presentation: the settings
     /// style. All four styles are free (1.0.10: the Yingxia Pro
     /// trial is removed — this plugin has no Pro membership, so
@@ -213,6 +216,18 @@ public final class PlayerViewModel {
     /// `SleepTimer.swift:22-23, 128-175`). Mutually exclusive
     /// with `sleepTimerRemaining`.
     public private(set) var sleepEndsWithItem = false
+    /// The minutes picked for the running countdown (1.0.114),
+    /// so the menu ticks the choice that was made while it runs
+    /// (Yingxia `SleepTimer.minutes`, `App/SleepTimer.swift:31-32`);
+    /// nil when no countdown is armed. The remaining seconds
+    /// alone cannot say which choice it was once some have run.
+    public private(set) var sleepTimerMinutes: Int?
+    /// When the running countdown stops playback (1.0.114), for
+    /// the menu's "Until …" subtitle (Yingxia
+    /// `SleepTimer.status`, `App/SleepTimer.swift:102-108`): a
+    /// fixed moment, so the menu label does not re-render every
+    /// second the way reading `sleepTimerRemaining` would.
+    public private(set) var sleepTimerDeadline: Date?
     /// A download is in progress (1.0.9).
     public private(set) var isDownloading = false
     private var sleepTimerTask: Task<Void, Never>?
@@ -259,6 +274,16 @@ public final class PlayerViewModel {
     /// the audio item to swap back to when it closes.
     private var mvMedia: ResolvedMedia?
     private var audioItemBeforeVideo: AVPlayerItem?
+    /// The current track's music video, once the lookup has
+    /// found one (1.0.114): Now Playing's menu shows Play MV
+    /// only then (Yingxia `MusicVideoLookup` +
+    /// `MusicVideoButton`, `App/MusicVideoViews.swift:25-51`;
+    /// the item is `if let video` in the menu,
+    /// `App/MusicNowPlayingScreen.swift:309`). The track id is
+    /// the observable half the menu reads; the media rides
+    /// beside it so tapping opens the found video at once.
+    public private(set) var foundMusicVideoTrackId: String?
+    private var foundMusicVideoMedia: ResolvedMedia?
     /// Whether the current track is liked (for Now Playing's more
     /// menu). Refreshed on track change and after a toggle.
     public private(set) var isCurrentTrackLiked = false
@@ -1321,6 +1346,8 @@ public final class PlayerViewModel {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimerRemaining = nil
+        sleepTimerMinutes = nil
+        sleepTimerDeadline = nil
         sleepEndsWithItem = false
         // (1.0.106) Yingxia `stop`: tear the item down (the
         // sound tap finishes, keeping a nearly-heard measure)
@@ -1351,6 +1378,8 @@ public final class PlayerViewModel {
         qualityTask = nil
         notice = nil
         mvMedia = nil
+        foundMusicVideoTrackId = nil
+        foundMusicVideoMedia = nil
         audioItemBeforeVideo = nil
         dropPrepared()
         clearNowPlaying()
@@ -1380,6 +1409,8 @@ public final class PlayerViewModel {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimerRemaining = nil
+        sleepTimerMinutes = nil
+        sleepTimerDeadline = nil
         endTail(quick: true)
         dropIncoming()
         sound.finish(player.currentItem)
@@ -1403,6 +1434,8 @@ public final class PlayerViewModel {
         qualityTask = nil
         notice = nil
         mvMedia = nil
+        foundMusicVideoTrackId = nil
+        foundMusicVideoMedia = nil
         audioItemBeforeVideo = nil
         dropPrepared()
         clearNowPlaying()
@@ -2434,6 +2467,8 @@ public final class PlayerViewModel {
         videoOpenGeneration += 1
         videoPresented = false
         mvMedia = nil
+        foundMusicVideoTrackId = nil
+        foundMusicVideoMedia = nil
         audioItemBeforeVideo = nil
         Task { await lyricsStore?.load(for: track) }
         Task { await refreshLikedState() }
@@ -2629,9 +2664,13 @@ public final class PlayerViewModel {
         sleepEndsWithItem = false
         guard let minutes, minutes > 0 else {
             sleepTimerRemaining = nil
+            sleepTimerMinutes = nil
+            sleepTimerDeadline = nil
             return
         }
         sleepTimerRemaining = minutes * 60
+        sleepTimerMinutes = minutes
+        sleepTimerDeadline = Date().addingTimeInterval(Double(minutes) * 60)
         sleepTimerTask = Task {
             while let remaining = sleepTimerRemaining, remaining > 0 {
                 try? await Task.sleep(for: .seconds(1))
@@ -2653,6 +2692,8 @@ public final class PlayerViewModel {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimerRemaining = nil
+        sleepTimerMinutes = nil
+        sleepTimerDeadline = nil
         sleepEndsWithItem = true
     }
 
@@ -2813,6 +2854,8 @@ public final class PlayerViewModel {
         videoOpenGeneration += 1
         videoPresented = false
         mvMedia = nil
+        foundMusicVideoTrackId = nil
+        foundMusicVideoMedia = nil
         audioItemBeforeVideo = nil
         // (1.0.58) Only this run clears the spinner: a stale load
         // returning at a guard below must not clear a newer load's
@@ -4206,13 +4249,50 @@ public final class PlayerViewModel {
         openVideoPlayer(with: media)
     }
 
-    /// Play the music video for a sourced track: search YouTube
-    /// for "<title> <artist> MV", resolve its HLS master, and
-    /// open it through the same delayed-open path. Closing swaps
-    /// back to the saved audio item.
+    /// Look up the current track's music video (1.0.114), as
+    /// Yingxia's `MusicVideoLookup` does whenever the track
+    /// changes (`App/MusicVideoViews.swift:25-40`): nil while
+    /// looking and when there is none, so the menu item appears
+    /// only once a video is found. Aloha's finder is the same
+    /// search + resolve `openMusicVideo` always did — "<title>
+    /// <artist> MV" on YouTube, then its HLS master — run
+    /// ahead of the tap instead of after it; a video whose
+    /// media will not resolve counts as not found, so the item
+    /// never promises a video that then fails to open. Run
+    /// from Now Playing's `.task(id:)`, so a track change or
+    /// the page closing cancels the lookup.
+    public func lookupMusicVideoForCurrentTrack() async {
+        guard let track = currentTrack, showsMVAction else {
+            foundMusicVideoTrackId = nil
+            foundMusicVideoMedia = nil
+            return
+        }
+        if foundMusicVideoTrackId == track.videoId { return }
+        foundMusicVideoTrackId = nil
+        foundMusicVideoMedia = nil
+        let query = [track.title, track.artist, "MV"].compactMap { $0 }.joined(separator: " ")
+        guard let videoId = try? await client.searchVideo(query: query),
+              !Task.isCancelled, currentTrack?.videoId == track.videoId,
+              let media = try? await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality),
+              !Task.isCancelled, currentTrack?.videoId == track.videoId else { return }
+        foundMusicVideoMedia = media
+        foundMusicVideoTrackId = track.videoId
+    }
+
+    /// Play the music video for a sourced track: the one the
+    /// lookup found, opened through the same delayed-open
+    /// path; with none found yet (a row menu starting the song
+    /// first, where no lookup has run), search YouTube for
+    /// "<title> <artist> MV" and resolve its HLS master as
+    /// before. Closing swaps back to the saved audio item.
     public func openMusicVideo() {
         guard let track = currentTrack, showsMVAction else { return }
         videoErrorKey = nil
+        if foundMusicVideoTrackId == track.videoId, let media = foundMusicVideoMedia {
+            mvMedia = media
+            openVideoPlayer(with: media)
+            return
+        }
         let query = [track.title, track.artist, "MV"].compactMap { $0 }.joined(separator: " ")
         Task {
             guard let videoId = try? await client.searchVideo(query: query) else {
@@ -4223,6 +4303,8 @@ public final class PlayerViewModel {
                 videoErrorKey = "nowplaying.videoUnavailable"
                 return
             }
+            foundMusicVideoMedia = media
+            foundMusicVideoTrackId = track.videoId
             mvMedia = media
             openVideoPlayer(with: media)
         }
