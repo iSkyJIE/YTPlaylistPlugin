@@ -110,4 +110,57 @@ final class PlaylistStoreTests: XCTestCase {
         XCTAssertEqual(merged.customTitle, "My Renamed List")
         try FileManager.default.removeItem(at: dir)
     }
+
+    // MARK: Collage cover (1.0.112)
+
+    private func collageTrack(_ id: String, cover: String?) -> PlaylistTrack {
+        PlaylistTrack(videoId: id, title: id, coverURLString: cover)
+    }
+
+    func testCollageCoverURLsFirstFourDistinct() {
+        let tracks = [
+            collageTrack("a", cover: "https://img/a.jpg"),
+            collageTrack("b", cover: nil),
+            collageTrack("c", cover: "https://img/a.jpg"),
+            collageTrack("d", cover: "https://img/d.jpg"),
+            collageTrack("e", cover: "https://img/e.jpg"),
+            collageTrack("f", cover: "https://img/f.jpg"),
+            collageTrack("g", cover: "https://img/g.jpg"),
+        ]
+        XCTAssertEqual(
+            PlaylistCollage.coverURLs(tracks: tracks).map(\.absoluteString),
+            ["https://img/a.jpg", "https://img/d.jpg", "https://img/e.jpg", "https://img/f.jpg"])
+        XCTAssertTrue(PlaylistCollage.coverURLs(tracks: [collageTrack("x", cover: nil)]).isEmpty)
+    }
+
+    func testCollageCandidateOnlyYouTubeSpotifyImports() {
+        func list(id: String, source: PlaylistSource?) -> SavedPlaylist {
+            SavedPlaylist(playlistId: id, title: "T", sourceInput: "", isComplete: true, tracks: [], source: source)
+        }
+        XCTAssertTrue(PlaylistCollage.isCandidate(list(id: "PL123", source: nil)))
+        XCTAssertTrue(PlaylistCollage.isCandidate(list(id: "PL123", source: .youtube)))
+        XCTAssertTrue(PlaylistCollage.isCandidate(list(id: "37i9dQ", source: .spotify)))
+        XCTAssertFalse(PlaylistCollage.isCandidate(list(id: "local-abc", source: .youtube)))
+        XCTAssertFalse(PlaylistCollage.isCandidate(list(id: "local-imported-abc", source: .qq)))
+        XCTAssertFalse(PlaylistCollage.isCandidate(list(id: "123", source: .netease)))
+    }
+
+    func testCollageLayoutTilesCoverUnitSquare() {
+        XCTAssertTrue(PlaylistCollage.layout(count: 0).isEmpty)
+        for count in 1...4 {
+            let tiles = PlaylistCollage.layout(count: count)
+            XCTAssertEqual(tiles.count, count)
+            let area = tiles.reduce(0) { $0 + $1.width * $1.height }
+            XCTAssertEqual(area, 1, accuracy: 0.0001, "count \(count)")
+            for tile in tiles {
+                XCTAssertGreaterThanOrEqual(tile.x, 0)
+                XCTAssertGreaterThanOrEqual(tile.y, 0)
+                XCTAssertLessThanOrEqual(tile.x + tile.width, 1.0001)
+                XCTAssertLessThanOrEqual(tile.y + tile.height, 1.0001)
+            }
+        }
+        // Four is the 2x2 Jack asked for, in reading order.
+        XCTAssertEqual(PlaylistCollage.layout(count: 4).map { [$0.x, $0.y] },
+                       [[0, 0], [0.5, 0], [0, 0.5], [0.5, 0.5]])
+    }
 }
