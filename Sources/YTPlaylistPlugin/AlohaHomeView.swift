@@ -80,6 +80,17 @@ final class AlohaViewModel: ObservableObject {
     @Published var errorKey: String?
     @Published var playlists: [SavedPlaylist] = []
     @Published var refreshingPlaylistId: String?
+    /// Bumped whenever a playlist's picture file changes under
+    /// the views (a collage made, a photo chosen or removed):
+    /// `PlaylistArtwork` redraws on it, so a cover that lands
+    /// after its row is already on screen still appears.
+    @Published var artworkRevision = 0
+    /// Collages already attempted this launch, by list + the
+    /// covers they would be made from: a list whose covers
+    /// cannot be fetched is not retried on every reload, but a
+    /// refresh that changes its first songs tries again.
+    private var collageAttempted: Set<String> = []
+    private var collageBackfillRunning = false
     /// Recently played tracks (Phase 4), newest first, at most 20
     /// (the home list's cap). Reloaded whenever the player
     /// records a position.
@@ -201,6 +212,34 @@ final class AlohaViewModel: ObservableObject {
 
     func reload() async {
         playlists = await store.loadAll()
+        // Lists imported before collage covers existed (or
+        // whose covers could not be fetched then) get theirs
+        // now, in the background — one at a time, each row
+        // redrawn as its cover lands.
+        Task { await backfillCollages() }
+    }
+
+    /// Make one list's collage cover if it needs one (1.0.112,
+    /// Jack: YouTube / Spotify imports wear their first four
+    /// songs' covers composed into one). A chosen photo and a
+    /// removed picture are never touched — that rule lives in
+    /// `MusicPlaylistArtwork.ensureCollage`.
+    func ensureCollage(for playlist: SavedPlaylist) async {
+        if await MusicPlaylistArtwork.ensureCollage(for: playlist, directory: context.storage.dataDirectory) {
+            artworkRevision += 1
+        }
+    }
+
+    private func backfillCollages() async {
+        guard !collageBackfillRunning else { return }
+        collageBackfillRunning = true
+        defer { collageBackfillRunning = false }
+        for playlist in playlists where PlaylistCollage.isCandidate(playlist) {
+            let attempt = playlist.playlistId + "#" + PlaylistCollage.fingerprint(
+                urls: PlaylistCollage.coverURLs(tracks: playlist.tracks))
+            guard collageAttempted.insert(attempt).inserted else { continue }
+            await ensureCollage(for: playlist)
+        }
     }
 
     func reloadFavorites() async {
@@ -557,6 +596,11 @@ final class AlohaViewModel: ObservableObject {
                 playlist = try await client.fetchPlaylist(playlistId: parsed.id, sourceInput: input)
             }
             playlists = try await store.add(playlist)
+            // The collage cover (1.0.112), made in the background
+            // so the import is done when the list is saved; the
+            // row redraws when the cover lands. Re-importing a
+            // list with a chosen photo keeps the photo.
+            Task { await ensureCollage(for: playlist) }
             urlText = ""
             context.logger.log(
                 "Added playlist \(playlist.playlistId): \(playlist.tracks.count) tracks",
@@ -629,6 +673,9 @@ final class AlohaViewModel: ObservableObject {
             let merged = playlist.merged(with: fresh)
             playlists = try await store.update(merged)
             player.syncQueue(playlistId: playlist.playlistId, tracks: merged.tracks)
+            // First songs changed upstream: the collage is
+            // re-made from the new ones (a chosen photo is not).
+            Task { await ensureCollage(for: merged) }
         } catch let error as PlaylistError {
             if manual {
                 errorKey = error.localizationKey
@@ -647,8 +694,9 @@ final class AlohaViewModel: ObservableObject {
     /// Delete one playlist (the shelf card's context menu).
     func delete(_ playlist: SavedPlaylist) {
         // Yingxia `MusicPlaylists.delete` (`MusicPlaylists.swift:142-145`, HEAD 1e1ac37): deleting
-        // a playlist also removes its own photo (G1).
-        MusicPlaylistArtwork.remove(id: playlist.playlistId, directory: context.storage.dataDirectory)
+        // a playlist also removes its own photo (G1). `removeAll`, not `remove`: the
+        // removed-picture memory goes too, so importing the list again gets its collage.
+        MusicPlaylistArtwork.removeAll(id: playlist.playlistId, directory: context.storage.dataDirectory)
         Task {
             playlists = try await store.remove(playlistId: playlist.playlistId)
         }
@@ -1396,7 +1444,7 @@ struct AlohaHomeView: View {
                         NavigationLink {
                             TrackListView(playlist: playlist, viewModel: viewModel)
                         } label: {
-                            PlaylistShelfCard(playlist: playlist, directory: viewModel.context.storage.dataDirectory)
+                            PlaylistShelfCard(playlist: playlist, directory: viewModel.context.storage.dataDirectory, revision: viewModel.artworkRevision)
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
@@ -1659,7 +1707,7 @@ struct AlohaHomeView: View {
             NavigationLink {
                 TrackListView(playlist: playlist, viewModel: viewModel)
             } label: {
-                HistorySavedPlaylistRow(playlist: playlist, directory: viewModel.context.storage.dataDirectory)
+                HistorySavedPlaylistRow(playlist: playlist, directory: viewModel.context.storage.dataDirectory, revision: viewModel.artworkRevision)
             }
             .buttonStyle(.plain)
             .contextMenu {
@@ -1830,13 +1878,14 @@ private struct WhileSearching<Content: View>: View {
 private struct PlaylistShelfCard: View {
     let playlist: SavedPlaylist
     let directory: URL
+    var revision = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             // (1.0.99) Yingxia `PlaylistArtwork` (G1): the photo the list was given,
             // else the first song's cover, as before. The shadow stays on the artwork
             // itself, so a custom photo lifts off the canvas like a cover does.
-            PlaylistArtwork(playlistId: playlist.playlistId, directory: directory, size: 148) {
+            PlaylistArtwork(playlistId: playlist.playlistId, directory: directory, size: 148, revision: revision) {
                 if let cover = playlist.tracks.first?.coverURL {
                     // (1.0.87) The cover goes through the shared cache
                     // (Yingxia `PosterImage`, `App/GlassKit.swift:2862`),
@@ -1999,7 +2048,7 @@ struct MyPlaylistsView: View {
                         HStack(spacing: 14) {
                             // (1.0.99) Yingxia `PlaylistArtwork` (G1): the photo the list was given,
                             // else the first song's cover, as before.
-                            PlaylistArtwork(playlistId: playlist.playlistId, directory: viewModel.context.storage.dataDirectory, size: 48) {
+                            PlaylistArtwork(playlistId: playlist.playlistId, directory: viewModel.context.storage.dataDirectory, size: 48, revision: viewModel.artworkRevision) {
                                 if let cover = playlist.tracks.first?.coverURL {
                                     AsyncImage(url: cover) { image in
                                         image.resizable().scaledToFill()
@@ -2204,12 +2253,13 @@ private struct HistoryCollectionRow: View {
 private struct HistorySavedPlaylistRow: View {
     let playlist: SavedPlaylist
     let directory: URL
+    var revision = 0
 
     var body: some View {
         HStack(spacing: 14) {
             // (1.0.99) Yingxia `PlaylistArtwork` (G1): the photo the list was given,
             // else the first song's cover, as before.
-            PlaylistArtwork(playlistId: playlist.playlistId, directory: directory, size: 48) {
+            PlaylistArtwork(playlistId: playlist.playlistId, directory: directory, size: 48, revision: revision) {
                 if let cover = playlist.tracks.first?.coverURL {
                     AsyncImage(url: cover) { image in
                         image.resizable().scaledToFill()
@@ -2342,7 +2392,7 @@ struct HistoryAllView: View {
                     NavigationLink {
                         TrackListView(playlist: playlist, viewModel: viewModel)
                     } label: {
-                        HistorySavedPlaylistRow(playlist: playlist, directory: viewModel.context.storage.dataDirectory)
+                        HistorySavedPlaylistRow(playlist: playlist, directory: viewModel.context.storage.dataDirectory, revision: viewModel.artworkRevision)
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
@@ -2758,6 +2808,7 @@ struct TrackListView: View {
                    let jpeg = MusicPlaylistArtwork.prepare(data) {
                     try? MusicPlaylistArtwork.save(jpeg, id: currentPlaylist.playlistId, directory: viewModel.context.storage.dataDirectory)
                     artworkRevision += 1
+                    viewModel.artworkRevision += 1
                 }
                 pickedPhoto = nil
             }
@@ -2771,7 +2822,7 @@ struct TrackListView: View {
     @ViewBuilder private var artworkSection: some View {
         if MusicPlaylistArtwork.exists(id: currentPlaylist.playlistId, directory: viewModel.context.storage.dataDirectory) {
             Section {
-                PlaylistArtwork(playlistId: currentPlaylist.playlistId, directory: viewModel.context.storage.dataDirectory, size: 72, revision: artworkRevision) {
+                PlaylistArtwork(playlistId: currentPlaylist.playlistId, directory: viewModel.context.storage.dataDirectory, size: 72, revision: artworkRevision + viewModel.artworkRevision) {
                     if let cover = currentPlaylist.tracks.first?.coverURL {
                         CachedCoverImage(url: cover) { image in
                             image.resizable().scaledToFill()
@@ -2869,6 +2920,7 @@ struct TrackListView: View {
                             Button(role: .destructive) {
                                 MusicPlaylistArtwork.remove(id: currentPlaylist.playlistId, directory: viewModel.context.storage.dataDirectory)
                                 artworkRevision += 1
+                                viewModel.artworkRevision += 1
                             } label: {
                                 Label(L.string("playlist.removeImage"), systemImage: "trash")
                             }
