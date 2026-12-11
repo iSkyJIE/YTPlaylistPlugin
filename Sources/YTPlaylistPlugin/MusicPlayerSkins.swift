@@ -11,7 +11,8 @@
 //     quality / failure / channel line + next-up line), near-
 //     black panel below (big red time 40pt + thin scrubber +
 //     transport + volume + 4 lyric lines). Close top-left,
-//     AirPlay top-right. Tint follows settings.glassTint.
+//     AirPlay top-right. Tint follows the per-theme settings
+//     glassTintLight / glassTintDark (1.0.102).
 //     Ripple: Metal ripple is not available in the plugin, so a
 //     tap does a small spring scale on the panel instead — see
 //     the report; the gap is recorded there.
@@ -378,10 +379,20 @@ struct GlassSkinView: View {
         .environment(\.colorScheme, .dark)
     }
 
-    /// The lens tint from settings (0 = light, 1 = dark), as a
-    /// faint wash on the glass (Yingxia `LiquidGlass` tint).
+    /// The lens tint from settings, as a faint wash on the glass
+    /// (Yingxia `LiquidGlass` tint). (1.0.102) The value now comes
+    /// per appearance — `scheme == .dark ? darkTint : lightTint`
+    /// (Yingxia `App/MusicPlayerSkins.swift:509`) — from the two
+    /// sliders, 0...1.5. The wash keeps Aloha's light↔dark axis
+    /// (0 = white 0.15, 0.75 = clear, 1.5 = black 0.25), rescaled
+    /// from the new range, so an old 0.5 (migrated to 0.75 on both
+    /// sides) still reads clear. Note: Now Playing forces dark,
+    /// so in the player the scheme reads dark and the dark slider
+    /// is the live one; the light slider is read by the same
+    /// mechanism and applies wherever the scheme is light.
+    @Environment(\.colorScheme) private var scheme
     private var lensTint: GlassStyle {
-        let tint = player.glassTint
+        let tint = player.glassTint(for: scheme) / 1.5
         if tint < 0.5 {
             return .regular.tint(Color.white.opacity((0.5 - tint) * 0.3))
         }

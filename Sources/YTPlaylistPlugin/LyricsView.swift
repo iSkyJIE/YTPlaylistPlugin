@@ -119,7 +119,10 @@ final class LyricsStore: ObservableObject {
     /// Which Chinese script lyrics display in (Yingxia `NovelScript`, persisted under `musicLyricsScript`,
     /// namespaced here under `aloha.`). Automatic follows the app language — Simplified under a Chinese UI —
     /// so the effective script is resolved in `displayText`. Display-only — the stored lyric is untouched.
-    @Published var script: LyricsScript = LyricsScript(rawValue: UserDefaults.standard.string(forKey: Self.lyricsScriptKey) ?? "") ?? .automatic {
+    @Published var script: LyricsScript = LyricsScript(rawValue: UserDefaults.standard.string(forKey: "aloha.musicLyricsScript") ?? "") ?? .automatic {
+        // (1.0.102) Literal key here, not `Self.lyricsScriptKey`: a covariant
+        // `Self` cannot be referenced from a stored property initializer
+        // (Build #383). The `didSet` below still uses `Self.lyricsScriptKey`.
         didSet {
             UserDefaults.standard.set(script.rawValue, forKey: Self.lyricsScriptKey)
         }
@@ -129,6 +132,21 @@ final class LyricsStore: ObservableObject {
     /// Settings for the online-TTML switch + mirror URL (1.0.9).
     /// Set by PlayerViewModel, which owns both stores.
     var settingsStore: PluginSettingsStore?
+
+    /// Imported TTML lyrics (1.0.102). Set by the module, which
+    /// owns the store — the same threading as `settingsStore`.
+    var importedStore: LyricsImportedStore?
+
+    /// The lyrics picked for the loaded track, if any (Yingxia
+    /// `MusicPlaybackSession.lyricsChoice`,
+    /// `App/MusicPlaybackSession.swift:341`). Persisted per track
+    /// (see `lyricsChoicesKey`); the picker reads it for its
+    /// checkmark.
+    @Published private(set) var pickedCandidate: MusicLyricsCandidate?
+    /// Whether the loaded track has an imported TTML lyric
+    /// (Yingxia `usesImportedLyrics`,
+    /// `App/MusicPlaybackSession.swift:344-346`).
+    @Published private(set) var hasImportedLyrics = false
 
     /// The lyric saved with a cached song, if it has one — set by
     /// PlayerViewModel from the downloads store (1.0.81). (1.0.100)
@@ -145,9 +163,15 @@ final class LyricsStore: ObservableObject {
     /// Per-track lyric-time offsets, persisted in UserDefaults
     /// (Yingxia `musicLyricsOffsets`, namespaced under `aloha.`).
     private static let lyricsOffsetsKey = "aloha.lyricsOffsets"
+    /// Per-track lyric picks, persisted in UserDefaults as one
+    /// JSON blob per track (Yingxia `MusicLyricsPreferences`,
+    /// `choicesKey = "musicLyricsChoices"`, namespaced here
+    /// under `aloha.`).
+    private static let lyricsChoicesKey = "aloha.lyricsChoices"
 
-    init(mirror: LyricsMirrorStore, session: URLSession = .shared) {
+    init(mirror: LyricsMirrorStore, imported: LyricsImportedStore? = nil, session: URLSession = .shared) {
         self.mirror = mirror
+        self.importedStore = imported
         self.session = session
     }
 
@@ -155,7 +179,9 @@ final class LyricsStore: ObservableObject {
     /// so toggling the TTML switch or mirror URL takes effect
     /// without a restart. The TTML source is nil-safe: with the
     /// switch off it never fetches, and the LRC path runs
-    /// exactly as before.
+    /// exactly as before. (1.0.102) The listener's own lyrics
+    /// server is built the same way: only when it is switched on
+    /// with a valid address does the loader ask it.
     private func loader() -> LyricsLoader {
         let settings = settingsStore?.settings
         let ttml = TTMLLyricsSource(
@@ -163,7 +189,12 @@ final class LyricsStore: ObservableObject {
             mirrorTemplate: settings?.ttmlMirrorURL,
             session: session
         )
-        return LyricsLoader(mirror: mirror, session: session, ttml: ttml)
+        let apiSettings = MusicLyricsAPISettings(
+            enabled: settings?.lyricsAPIEnabled ?? false,
+            address: settings?.lyricsAPIAddress ?? ""
+        )
+        let api = apiSettings.isActive ? MusicLyricsAPISource(settings: apiSettings, session: session) : nil
+        return LyricsLoader(mirror: mirror, session: session, ttml: ttml, api: api)
     }
 
     /// Fetch the lyric for a track without touching the loaded
@@ -186,8 +217,37 @@ final class LyricsStore: ObservableObject {
         guard key != loadedTrackKey else { return }
         loadedTrackKey = key
         timeOffset = key.map { Self.savedTimeOffset(for: $0) } ?? 0
+        pickedCandidate = nil
+        hasImportedLyrics = false
         lyrics = nil
         guard let track else { return }
+        // (1.0.102) A picked or imported lyric comes first, even
+        // before a saved song's own — Yingxia `loadLyrics`
+        // (`App/MusicPlaybackSession.swift:1126-1130`): the chosen
+        // lyrics are tried before the saved/catalog ones. A saved
+        // choice that no longer loads falls through to the
+        // automatic lyric (`chosenLyrics` returns nil).
+        let loader = loader()
+        if let mirrored = loader.mirror.lyrics(for: track) {
+            lyrics = mirrored
+            isLoading = false
+            return
+        }
+        if let importedStore, let imported = await importedStore.lyrics(for: track) {
+            hasImportedLyrics = true
+            lyrics = imported
+            isLoading = false
+            return
+        }
+        if let choice = choice(for: track) {
+            pickedCandidate = choice
+            if let picked = try? await loader.lyricFetch(choice.platform, choice.songID) {
+                lyrics = picked
+                isLoading = false
+                return
+            }
+            pickedCandidate = nil
+        }
         // (1.0.81) A cached song's own lyric shows at once —
         // Yingxia `loadLyrics`
         // (`App/MusicPlaybackSession.swift:1126-1148`): the saved
@@ -204,7 +264,6 @@ final class LyricsStore: ObservableObject {
         // screen.
         if let saved = savedLyrics?(track) {
             lyrics = saved
-            let loader = loader()
             if let mirrored = loader.mirror.lyrics(for: track) {
                 lyrics = mirrored
             } else if let ttml = loader.ttml, let online = await ttml.lyrics(for: track) {
@@ -214,10 +273,90 @@ final class LyricsStore: ObservableObject {
             return
         }
         isLoading = true
-        if let loaded = await loader().load(track: track), loaded != lyrics {
+        if let loaded = await loader.load(track: track), loaded != lyrics {
             lyrics = loaded
         }
         isLoading = false
+    }
+
+    /// Whether `track` is the track this store loaded — a pick or
+    /// import only applies to it (Yingxia's pick methods guard
+    /// `track?.id == songID`, `App/MusicPlaybackSession.swift:393,447`).
+    func isLoaded(_ track: PlaylistTrack) -> Bool {
+        guard let key = loadedTrackKey else { return false }
+        return key == LyricsMirrorStore.trackKey(track)
+    }
+
+    /// The lyric picked for a track, if any (Yingxia
+    /// `MusicLyricsPreferences.choice(for:)`,
+    /// `Sources/TVCore/MusicLyricsChoice.swift:153-156`).
+    func choice(for track: PlaylistTrack) -> MusicLyricsCandidate? {
+        guard let data = (UserDefaults.standard.dictionary(forKey: Self.lyricsChoicesKey) as? [String: Data])?[LyricsMirrorStore.trackKey(track)] else { return nil }
+        return try? JSONDecoder().decode(MusicLyricsCandidate.self, from: data)
+    }
+
+    /// Keeps a pick for a track; nil goes back to the lyrics
+    /// found by themselves — and forgets any import too
+    /// (Yingxia `MusicLyricsPreferences.setChoice`,
+    /// `Sources/TVCore/MusicLyricsChoice.swift:159-164`).
+    func setChoice(_ candidate: MusicLyricsCandidate?, for track: PlaylistTrack) {
+        var choices = UserDefaults.standard.dictionary(forKey: Self.lyricsChoicesKey) as? [String: Data] ?? [:]
+        let key = LyricsMirrorStore.trackKey(track)
+        if let candidate, let data = try? JSONEncoder().encode(candidate) {
+            choices[key] = data
+        } else {
+            choices.removeValue(forKey: key)
+        }
+        UserDefaults.standard.set(choices, forKey: Self.lyricsChoicesKey)
+    }
+
+    /// Shows `candidate`'s lyrics for this song from now on
+    /// (Yingxia `useLyrics`,
+    /// `App/MusicPlaybackSession.swift:392-415`). False, and
+    /// nothing changes, when that entry has no lyrics or its
+    /// catalog doesn't answer.
+    func useLyrics(_ candidate: MusicLyricsCandidate, for track: PlaylistTrack) async -> Bool {
+        guard isLoaded(track), !Task.isCancelled else { return false }
+        guard let found = try? await loader().lyricFetch(candidate.platform, candidate.songID) else { return false }
+        guard isLoaded(track), !Task.isCancelled else { return false }
+        setChoice(candidate, for: track)
+        await importedStore?.save(nil, for: track)
+        pickedCandidate = candidate
+        hasImportedLyrics = false
+        lyrics = found
+        isLoading = false
+        return true
+    }
+
+    /// Back to the lyrics found by themselves (Yingxia
+    /// `useFoundLyrics`, `App/MusicPlaybackSession.swift:421-430`).
+    func useFoundLyrics(for track: PlaylistTrack) async {
+        guard isLoaded(track) else { return }
+        setChoice(nil, for: track)
+        await importedStore?.save(nil, for: track)
+        pickedCandidate = nil
+        hasImportedLyrics = false
+        invalidate()
+        await load(for: track)
+    }
+
+    /// Keeps an imported TTML lyric for the song (Yingxia
+    /// `importLyrics`, `App/MusicPlaybackSession.swift:446-483`).
+    /// False, and nothing changes, when the lyric can't be kept
+    /// or the song changed. The lyric's `sourceLabel` becomes the
+    /// file or service name it came from.
+    func importLyrics(_ lyrics: Lyrics, name: String, for track: PlaylistTrack) async -> Bool {
+        guard isLoaded(track), !Task.isCancelled else { return false }
+        var found = lyrics
+        found.sourceLabel = name
+        guard let importedStore, await importedStore.save(found, for: track) else { return false }
+        guard isLoaded(track), !Task.isCancelled else { return false }
+        setChoice(nil, for: track)
+        pickedCandidate = nil
+        hasImportedLyrics = true
+        self.lyrics = found
+        isLoading = false
+        return true
     }
 
     /// Forget the loaded track (after a mirror save / delete, so
@@ -356,10 +495,16 @@ struct LyricsPanelView: View {
     /// The translation size for this panel size (Yingxia
     /// `MusicNowPlayingPanels.swift:24-25`: 17pt under a 28pt
     /// line; `MusicPlayerViews.swift:341-342`: 15pt under a 22pt
-    /// line).
-    private var translationSize: CGFloat { fontSize >= 28 ? 17 : 15 }
+    /// line), scaled by the listener's lyrics look (1.0.102).
+    private var translationSize: CGFloat { (fontSize >= 28 ? 17 : 15) * LyricsLook.shared.scale }
+
+    /// The line size, scaled by the listener's lyrics look
+    /// (1.0.102, Yingxia `MusicLyricsLook.scale` — the look
+    /// scales each view's own sizes).
+    private var scaledFontSize: CGFloat { fontSize * LyricsLook.shared.scale }
 
     var body: some View {
+        let look = LyricsLook.shared
         VStack(spacing: 0) {
             if store.isLoading {
                 // Yingxia (`MusicNowPlayingPanels.swift:64-65`): a
@@ -369,7 +514,7 @@ struct LyricsPanelView: View {
             } else if let lyrics = store.lyrics {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 24) {
+                        LazyVStack(alignment: .leading, spacing: 24 * look.lineSpacing) {
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
                                 lyricLine(line, index: index)
                                     .id(index)
@@ -430,17 +575,22 @@ struct LyricsPanelView: View {
         let synced = store.lyrics?.synced ?? true
         let isCurrent = synced && store.lineIndex(at: player.currentTime + store.timeOffset) == index
         let lit = isCurrent || !synced
-        // Yingxia: every line the same size and bold; only the
-        // opacity separates the line being sung (1) from the
-        // rest (0.32). Word-timed lines use the same bold font
-        // in the canvas (`CTFontCreateUIFontForLanguage
-        // (.emphasizedSystem, ...)`), dimmed the same way.
-        let dimmed = Color.white.opacity(0.32)
+        // (1.0.102) The look's colours: the listener's sung colour
+        // or the style's own bright white, the listener's other-lines
+        // colour or the style's own dimmed white; the word being sung
+        // takes the highlight colour when one is set, else the sung
+        // colour (Yingxia `MusicLyricsLook.sung` / `upcoming` /
+        // `highlight`, `App/MusicLyricsLook.swift:138-146`).
+        let look = LyricsLook.shared
+        let size = scaledFontSize
+        let sung = look.sung(.white)
+        let dimmed = look.upcoming(.white.opacity(0.32))
+        let wordLit = look.highlight ?? sung
         VStack(alignment: .leading, spacing: 4) {
             if line.words.isEmpty {
                 Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
-                    .font(.system(size: fontSize, weight: .bold))
-                    .foregroundStyle(lit ? .white : dimmed)
+                    .font(look.font(size: size, weight: .bold))
+                    .foregroundStyle(lit ? sung : dimmed)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -451,16 +601,16 @@ struct LyricsPanelView: View {
                     ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
                         let isWordCurrent = isCurrent && currentWordIndex == wordIndex
                         Text(store.displayText(word.text))
-                            .font(.system(size: fontSize, weight: .bold))
-                            .foregroundStyle(isWordCurrent ? .white : dimmed)
+                            .font(look.font(size: size, weight: .bold))
+                            .foregroundStyle(isWordCurrent ? wordLit : dimmed)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let translation = line.translation, !translation.isEmpty {
                 Text(store.displayText(translation))
-                    .font(.system(size: translationSize, weight: .semibold))
-                    .foregroundStyle(lit ? .white : dimmed)
+                    .font(look.font(size: translationSize, weight: .semibold))
+                    .foregroundStyle(lit ? sung : dimmed)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -482,8 +632,9 @@ struct LyricsPanelView: View {
 /// translation (`:363-366`); the current line is bold primary,
 /// the rest secondary (0.6 when synced — Yingxia
 /// `MusicLyricSheetRow`, `MusicWordLyrics.swift:92-129`).
-/// The "Choose Lyrics…" picker is not here: Yingxia's
-/// `MusicLyricsPicker` is still unported (1.0.42 gap note).
+/// The "Choose Lyrics…" picker lives in `LyricsPickerView`
+/// (1.0.102, Yingxia `MusicLyricsPicker`); the hand-edit editor
+/// stays reachable from the Now Playing "…" menu.
 struct LyricsSheetView: View {
     let player: PlayerViewModel
     @Environment(\.dismiss) private var dismiss
@@ -532,8 +683,10 @@ private struct LyricsSheetContent: View {
     let player: PlayerViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let size: CGFloat = 22
-    private var translationSize: CGFloat { 15 }
+    /// The sheet's line size (22pt), scaled by the listener's
+    /// lyrics look (1.0.102, Yingxia `MusicLyricsLook.scale`).
+    private var size: CGFloat { 22 * LyricsLook.shared.scale }
+    private var translationSize: CGFloat { 15 * LyricsLook.shared.scale }
 
     /// The line playing now (Yingxia's `currentLyric`).
     private var currentIndex: Int? {
@@ -552,7 +705,7 @@ private struct LyricsSheetContent: View {
                 } else if let lyrics = store.lyrics {
                     ScrollViewReader { proxy in
                         ScrollView {
-                            LazyVStack(alignment: .leading, spacing: size * 0.8) {
+                            LazyVStack(alignment: .leading, spacing: size * 0.8 * LyricsLook.shared.lineSpacing) {
                                 ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
                                     sheetLine(line, index: index, synced: lyrics.synced)
                                         .id(index)
@@ -601,31 +754,38 @@ private struct LyricsSheetContent: View {
     /// primary, the rest semibold secondary (0.6 when synced);
     /// a translation under it in 15pt regular secondary; a
     /// word-timed current line highlights its current word.
+    /// (1.0.102) The look's face, scale and colours apply here
+    /// too: the sung colour for the current line, the
+    /// other-lines colour for the rest, the highlight colour for
+    /// the word being sung.
     @ViewBuilder
     private func sheetLine(_ line: LyricLine, index: Int, synced: Bool) -> some View {
         let isCurrent = currentIndex == index
-        let dimmed = Color.secondary.opacity(synced ? 0.6 : 1)
+        let look = LyricsLook.shared
+        let sung = look.sung(.primary)
+        let dimmed = look.upcoming(.secondary.opacity(synced ? 0.6 : 1))
+        let wordLit = look.highlight ?? sung
         VStack(alignment: .leading, spacing: 4) {
             if isCurrent, !line.words.isEmpty {
                 HStack(spacing: 0) {
                     ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
                         let isWordCurrent = line.words.lastIndex(where: { $0.time <= player.currentTime + store.timeOffset }) == wordIndex
                         Text(store.displayText(word.text))
-                            .font(.system(size: size, weight: isWordCurrent ? .bold : .semibold))
-                            .foregroundStyle(isWordCurrent ? .primary : dimmed)
+                            .font(look.font(size: size, weight: isWordCurrent ? .bold : .semibold))
+                            .foregroundStyle(isWordCurrent ? wordLit : dimmed)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
-                    .font(.system(size: size, weight: isCurrent ? .bold : .semibold))
-                    .foregroundStyle(isCurrent ? .primary : dimmed)
+                    .font(look.font(size: size, weight: isCurrent ? .bold : .semibold))
+                    .foregroundStyle(isCurrent ? sung : dimmed)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let translation = line.translation, !translation.isEmpty {
                 Text(store.displayText(translation))
-                    .font(.system(size: translationSize, weight: .regular))
+                    .font(look.font(size: translationSize, weight: .regular))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -640,8 +800,9 @@ private struct LyricsSheetContent: View {
 // (Yingxia `MusicLyricsPicker` is still unported — see the 1.0.42 gap note). The editor stays
 // reachable from the Now Playing "…" menu.
 // (1.0.48) Restored as `LyricsSheetView` above: the large panel's lyrics button opens this sheet
-// (Yingxia `MusicLyricsView`), not Now Playing. The "Choose Lyrics…" button is still absent —
-// the picker remains unported.
+// (Yingxia `MusicLyricsView`), not Now Playing.
+// (1.0.102) The picker is ported now (`LyricsPickerView`, Yingxia `MusicLyricsPicker`) and the
+// "Choose Lyrics…" entry in the "…" menu opens it; the editor keeps its own menu entry.
 
 // MARK: - Lyric time adjust
 

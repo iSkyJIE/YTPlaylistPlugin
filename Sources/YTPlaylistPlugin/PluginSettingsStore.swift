@@ -26,9 +26,20 @@ final class PluginSettingsStore: ObservableObject {
     /// 1.0.9: glass tint (0...1), online TTML switch, TTML
     /// mirror template. Persisted like the rest so a restart
     /// never resets them.
+    /// 1.0.102: the glass tint is split per theme
+    /// (`glassTintLight` / `glassTintDark`, 0...1.5, Yingxia
+    /// `LiquidGlass.lightTintKey` / `darkTintKey`). The old
+    /// `aloha.glassTint` key is still read for migration (an old
+    /// value fills both sides) but no longer written.
+    static let glassTintLightKey = "aloha.glassTintLight"
+    static let glassTintDarkKey = "aloha.glassTintDark"
     static let glassTintKey = "aloha.glassTint"
     static let onlineTTMLLyricsKey = "aloha.onlineTTMLLyrics"
     static let ttmlMirrorURLKey = "aloha.ttmlMirrorURL"
+    /// 1.0.102: the listener's own lyrics server (Yingxia
+    /// `MusicLyricsAPISettings`).
+    static let lyricsAPIEnabledKey = "aloha.lyricsAPIEnabled"
+    static let lyricsAPIAddressKey = "aloha.lyricsAPIAddress"
     /// 1.0.42: "Lyrics in Now Playing" (Yingxia
     /// `MusicRemoteControl.lyricLineKey`, #5249).
     static let lyricsInNowPlayingKey = "aloha.lyricsInNowPlaying"
@@ -79,8 +90,26 @@ final class PluginSettingsStore: ObservableObject {
         if settings.channelKeys["hyw"] == nil, !settings.hywKey.isEmpty {
             settings.channelKeys["hyw"] = settings.hywKey
         }
-        if let tint = preferences.object(forKey: glassTintKey) as? NSNumber {
-            settings.glassTint = min(1, max(0, tint.doubleValue))
+        // (1.0.102) The glass tint is split per theme. An old
+        // save's single `aloha.glassTint` (0...1) migrates into
+        // both sides, scaled into the 0...1.5 range; a side that
+        // already has its own value keeps it.
+        let legacyTint = (preferences.object(forKey: glassTintKey) as? NSNumber).map { PluginSettings.clampTint($0.doubleValue * 1.5) }
+        if let light = preferences.object(forKey: glassTintLightKey) as? NSNumber {
+            settings.glassTintLight = PluginSettings.clampTint(light.doubleValue)
+        } else if let legacy = legacyTint {
+            settings.glassTintLight = legacy
+        }
+        if let dark = preferences.object(forKey: glassTintDarkKey) as? NSNumber {
+            settings.glassTintDark = PluginSettings.clampTint(dark.doubleValue)
+        } else if let legacy = legacyTint {
+            settings.glassTintDark = legacy
+        }
+        if let apiEnabled = preferences.object(forKey: lyricsAPIEnabledKey) as? NSNumber {
+            settings.lyricsAPIEnabled = apiEnabled.boolValue
+        }
+        if let apiAddress = preferences.string(forKey: lyricsAPIAddressKey), !apiAddress.isEmpty {
+            settings.lyricsAPIAddress = apiAddress
         }
         if let ttml = preferences.object(forKey: onlineTTMLLyricsKey) as? NSNumber {
             settings.onlineTTMLLyrics = ttml.boolValue
@@ -123,7 +152,14 @@ final class PluginSettingsStore: ObservableObject {
         } else {
             preferences.set(settings.channelKeys, forKey: Self.channelKeysKey)
         }
-        preferences.set(NSNumber(value: settings.glassTint), forKey: Self.glassTintKey)
+        preferences.set(NSNumber(value: settings.glassTintLight), forKey: Self.glassTintLightKey)
+        preferences.set(NSNumber(value: settings.glassTintDark), forKey: Self.glassTintDarkKey)
+        preferences.set(NSNumber(value: settings.lyricsAPIEnabled), forKey: Self.lyricsAPIEnabledKey)
+        if settings.lyricsAPIAddress.isEmpty {
+            preferences.removeObject(forKey: Self.lyricsAPIAddressKey)
+        } else {
+            preferences.set(settings.lyricsAPIAddress, forKey: Self.lyricsAPIAddressKey)
+        }
         preferences.set(NSNumber(value: settings.lyricsInNowPlaying), forKey: Self.lyricsInNowPlayingKey)
         preferences.set(NSNumber(value: settings.onlineTTMLLyrics), forKey: Self.onlineTTMLLyricsKey)
         if let mirror = settings.ttmlMirrorURL, !mirror.isEmpty {

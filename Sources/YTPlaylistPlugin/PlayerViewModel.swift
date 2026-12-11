@@ -2671,10 +2671,13 @@ public final class PlayerViewModel {
         settingsStore?.settings.playerStyle ?? .standard
     }
 
-    /// The glass tint from settings (0 = light, 1 = dark, default
-    /// 0.5): the glass skin tints its panel with it.
-    public var glassTint: Double {
-        settingsStore?.settings.glassTint ?? 0.5
+    /// The glass tint from settings, for an appearance (1.0.102,
+    /// Yingxia `LiquidGlass`: the skins read `scheme == .dark ?
+    /// darkTint : lightTint`, `App/MusicPlayerSkins.swift:509`):
+    /// the glass skin tints its panel with it. Default 1.0 (the
+    /// material as designed).
+    public func glassTint(for scheme: ColorScheme) -> Double {
+        settingsStore?.settings.glassTint(dark: scheme == .dark) ?? 1.0
     }
 
     /// Open the full-screen Now Playing view. All four styles

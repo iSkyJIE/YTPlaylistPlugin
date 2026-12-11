@@ -150,6 +150,19 @@ struct NowPlayingView: View {
                 if let track = player.currentTrack, let store = player.lyricsStore {
                     LyricsEditorView(store: store, track: track)
                 }
+            case .lyricsPicker:
+                if let track = player.currentTrack, let store = player.lyricsStore {
+                    LyricsPickerView(store: store, track: track)
+                }
+            case .lyricsAppearance:
+                NavigationStack {
+                    LyricsAppearanceView()
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(L.string("settings.done")) { menuSheet = nil }
+                            }
+                        }
+                }
             case .channels:
                 ChannelsSheet(player: player)
             }
@@ -1700,6 +1713,8 @@ struct PlayerLayerView: UIViewRepresentable {
 enum MoreMenuSheet: Identifiable {
     case songInfo
     case lyricsEditor
+    case lyricsPicker
+    case lyricsAppearance
     case channels
 
     var id: Self { self }
@@ -1823,11 +1838,12 @@ struct NowPlayingMoreMenu: View {
     }
 
     /// The "..." menu (Yingxia `MusicNowPlayingScreen.moreMenu`, `App/MusicNowPlayingScreen.swift:292-360`):
-    /// like, song info, add to playlist, view artist / album, play MV, lyrics editor, lyric timing (synced
-    /// lyrics only — it switches to the lyrics panel and puts the timing bar over it), Chinese script submenu
-    /// (Chinese lyrics only), then — with or without a track — video or channels, download, repeat, style,
-    /// sleep, stop. "Choose Lyrics…" stays the editor (1.0.40 gap, 1.0.102); "Lyrics Settings…" waits for
-    /// 1.0.102; Quality / Sound wait for their engine versions (1.0.103 / 1.0.106).
+    /// like, song info, add to playlist, view artist / album, play MV, choose lyrics, lyrics editor,
+    /// lyric timing (synced lyrics only — it switches to the lyrics panel and puts the timing bar over it),
+    /// Chinese script submenu (Chinese lyrics only), lyrics settings, then — with or without a track —
+    /// video or channels, download, repeat, style, sleep, stop. "Choose Lyrics…" is the candidate picker
+    /// (1.0.102); the hand-edit editor keeps its own entry (Aloha's own feature — Yingxia has no hand-edit
+    /// editor). Quality / Sound wait for their engine versions (1.0.103 / 1.0.106).
     @ViewBuilder
     private var content: some View {
         if let track = player.currentTrack {
@@ -1873,9 +1889,19 @@ struct NowPlayingMoreMenu: View {
                 .disabled(player.isResolving)
             }
             if player.lyricsStore != nil {
-                // (1.0.40) This opens the per-track lyric editor, not Yingxia's "Choose Lyrics…"
-                // candidate picker (`MusicLyricsPicker`) — the plugin has no candidate picker (see the
-                // 1.0.40 gap note), so the item carries the editor's own title, not the picker's label.
+                // (1.0.102) "Choose Lyrics…" is Yingxia's candidate
+                // picker (`MusicLyricsPicker`,
+                // `MusicNowPlayingScreen.swift:311-313`), not the
+                // editor — the picker lives in `LyricsPickerView`.
+                Button {
+                    menuSheet = .lyricsPicker
+                } label: {
+                    Label(L.string("lyrics.choose"), systemImage: "text.magnifyingglass")
+                }
+                // The hand-edit editor keeps its own entry:
+                // Yingxia has no hand-edit editor, so this row has
+                // no Yingxia source — it is Aloha's own feature,
+                // kept rather than removed.
                 Button {
                     menuSheet = .lyricsEditor
                 } label: {
@@ -1891,6 +1917,15 @@ struct NowPlayingMoreMenu: View {
                 if player.lyricsStore?.lyricsContainChinese == true, let store = player.lyricsStore {
                     LyricsScriptMenu(store: store)
                 }
+                // (1.0.102) "Lyrics Settings…" opens the
+                // lyrics-appearance page (Yingxia
+                // `MusicNowPlayingScreen.swift:330`).
+                Button {
+                    menuSheet = .lyricsAppearance
+                } label: {
+                    Label(L.string("lyrics.settings"), systemImage: "paintpalette")
+                }
+                .accessibilityIdentifier("music.lyricsLook.open")
             }
             // Yingxia's Divider sits here — after the track
             // actions, before the player controls
