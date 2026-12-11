@@ -63,6 +63,24 @@ final class CoverImageCacheTests: XCTestCase {
         XCTAssertEqual(fetcherCalls, 1)
     }
 
+    /// (1.0.115) `peek` reads the memory layer synchronously —
+    /// nil before the cover is fetched, the bytes after, with no
+    /// await and no second fetch (Yingxia `PosterLoader.cached`,
+    /// `App/GlassKit.swift:1445` at 903fe33).
+    func testPeekReadsMemorySynchronously() async {
+        let dir = tempDir()
+        defer { remove(dir) }
+        let fetcher = CountingFetcher(result: .success(cover(7, count: 60)))
+        let cache = CoverImageCache(directory: dir, fetcher: { url in try await fetcher.fetch(url) })
+        let url = URL(string: "https://example.com/peek.jpg")!
+        XCTAssertNil(cache.peek(for: url))
+        let fetched = await cache.data(for: url)
+        XCTAssertEqual(fetched, cover(7, count: 60))
+        XCTAssertEqual(cache.peek(for: url), cover(7, count: 60))
+        let fetcherCalls = await fetcher.calls
+        XCTAssertEqual(fetcherCalls, 1)
+    }
+
     /// A cover fetched once survives a new cache instance through
     /// the disk layer — no second download.
     func testDiskHitAcrossInstances() async {
