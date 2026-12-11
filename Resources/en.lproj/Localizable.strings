@@ -171,10 +171,14 @@
 "music.platform.ext" = "Extension";
 "lyrics.title" = "Lyrics";
 "lyrics.loading" = "Loading lyrics…";
+"lyrics.loadingShort" = "Loading…";
 "lyrics.none" = "No Lyrics";
 "lyrics.inSync" = "Lyrics in sync";
 "lyrics.later" = "Lyrics Later";
 "lyrics.earlier" = "Lyrics Earlier";
+"lyrics.script.automatic" = "Automatic";
+"lyrics.script.traditional" = "Traditional";
+"lyrics.script.simplified" = "Simplified";
 "lyrics.noneMessage" = "None of the catalogs has lyrics for this song.";
 "lyrics.noneMessageSheet" = "Neither catalog has lyrics for this song.";
 "lyrics.editorTitle" = "Edit Lyrics";
@@ -371,6 +375,7 @@
 "nowplaying.sleep.off" = "Turn Off Sleep Timer";
 "nowplaying.resolving" = "Finding the best channel…";
 "nowplaying.qualityToBeConfirmed" = "Quality to be confirmed";
+"nowplaying.lengthUnconfirmed" = "Length unconfirmed";
 "nowplaying.upNext" = "Up Next";
 "nowplaying.upNext.remaining" = "%d up next";
 "nowplaying.upNext.empty" = "Nothing Up Next";
@@ -381,7 +386,7 @@
 "nowplaying.repeat.all" = "Repeat All";
 "nowplaying.repeat.one" = "Repeat One";
 "nowplaying.lyricsTime" = "Lyrics Timing…";
-"nowplaying.convertScript" = "Script";
+"nowplaying.convertScript" = "Chinese Script";
 "nowplaying.playingNow" = "Now Playing";
 "nowplaying.glass.nextUp" = "Next: %@";
 "nowplaying.info.title" = "Title";
@@ -401,6 +406,7 @@
 "studio.nextSong" = "Next song in %@";
 "lyrics.source" = "Lyrics from %@";
 "lyrics.timeReset" = "Reset";
+"lyrics.timing.title" = "Lyrics Timing";
 "settings.done" = "Done";
 "settings.audioQuality.losslessFirst" = "Lossless first";
 "settings.audioQuality.losslessOnly" = "Lossless only";
@@ -430,6 +436,9 @@
 "turntable.panel.rack" = "Record Rack";
 "turntable.panel.lyrics" = "Lyrics";
 "turntable.panel.none" = "Hidden";
+"turntable.caption.records" = "Records";
+"turntable.caption.position" = "%lld of %lld";
+"turntable.caption.tapToPlay" = "Tap to play";
 "turntable.load.failed" = "The turntable couldn't be loaded.";
 
 /* Color themes (1.0.31, Yingxia ColorThemes) */
