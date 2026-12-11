@@ -20,7 +20,12 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.qualityTier, .lossless)
         XCTAssertFalse(settings.requiresLossless)
         XCTAssertTrue(settings.preferHighQuality)
-        XCTAssertEqual(settings.glassTint, 0.5)
+        XCTAssertEqual(settings.glassTintLight, 1.0)
+        XCTAssertEqual(settings.glassTintDark, 1.0)
+        XCTAssertEqual(settings.glassTint(dark: false), 1.0)
+        XCTAssertEqual(settings.glassTint(dark: true), 1.0)
+        XCTAssertFalse(settings.lyricsAPIEnabled)
+        XCTAssertEqual(settings.lyricsAPIAddress, "")
         XCTAssertFalse(settings.onlineTTMLLyrics)
         XCTAssertNil(settings.ttmlMirrorURL)
         // Colour theme (1.0.31): Classic by default, no Custom
@@ -52,9 +57,39 @@ final class SettingsTests: XCTestCase {
     }
 
     func testGlassTintClamped() {
-        XCTAssertEqual(PluginSettings(glassTint: 1.5).glassTint, 1.0)
-        XCTAssertEqual(PluginSettings(glassTint: -0.2).glassTint, 0.0)
-        XCTAssertEqual(PluginSettings(glassTint: 0.25).glassTint, 0.25)
+        // (1.0.102) Two tints, Light and Dark, each 0...1.5.
+        XCTAssertEqual(PluginSettings(glassTintLight: 2.0).glassTintLight, 1.5)
+        XCTAssertEqual(PluginSettings(glassTintDark: -0.2).glassTintDark, 0.0)
+        XCTAssertEqual(PluginSettings(glassTintLight: 0.25).glassTintLight, 0.25)
+        var settings = PluginSettings(glassTintLight: 0.3, glassTintDark: 1.2)
+        XCTAssertEqual(settings.glassTint(dark: false), 0.3)
+        XCTAssertEqual(settings.glassTint(dark: true), 1.2)
+    }
+
+    func testLegacyGlassTintMigrates() throws {
+        // (1.0.102) A save's single `glassTint` (0...1) migrates
+        // into both sides, scaled to the new 0...1.5 range: an old
+        // 0.5 reads as 0.75 on both, so the look does not change.
+        let decoded = try JSONDecoder().decode(
+            PluginSettings.self,
+            from: "{\"glassTint\": 0.5}".data(using: .utf8)!
+        )
+        XCTAssertEqual(decoded.glassTintLight, 0.75)
+        XCTAssertEqual(decoded.glassTintDark, 0.75)
+        // Out of range still clamps after scaling.
+        let over = try JSONDecoder().decode(
+            PluginSettings.self,
+            from: "{\"glassTint\": 2.5}".data(using: .utf8)!
+        )
+        XCTAssertEqual(over.glassTintLight, 1.5)
+        XCTAssertEqual(over.glassTintDark, 1.5)
+        // New keys win over a legacy one in the same save.
+        let both = try JSONDecoder().decode(
+            PluginSettings.self,
+            from: "{\"glassTint\": 0.5, \"glassTintLight\": 0.2, \"glassTintDark\": 1.4}".data(using: .utf8)!
+        )
+        XCTAssertEqual(both.glassTintLight, 0.2)
+        XCTAssertEqual(both.glassTintDark, 1.4)
     }
 
     func testMirrorURLEmptyBecomesNil() {
@@ -77,7 +112,10 @@ final class SettingsTests: XCTestCase {
         settings.autoSyncMinutes = 15
         settings.disabledChannels = ["xinghai", "hyw"]
         settings.hywKey = "test-key"
-        settings.glassTint = 0.75
+        settings.glassTintLight = 0.75
+        settings.glassTintDark = 1.25
+        settings.lyricsAPIEnabled = true
+        settings.lyricsAPIAddress = "https://lyrics.example.com/lyrics?title={title}"
         settings.onlineTTMLLyrics = true
         settings.ttmlMirrorURL = "https://mirror.example.com/%s?platform=%p"
         settings.colorTheme = "Ocean"
@@ -89,7 +127,10 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(decoded.autoSyncMinutes, 15)
         XCTAssertEqual(decoded.disabledChannels, ["xinghai", "hyw"])
         XCTAssertEqual(decoded.hywKey, "test-key")
-        XCTAssertEqual(decoded.glassTint, 0.75)
+        XCTAssertEqual(decoded.glassTintLight, 0.75)
+        XCTAssertEqual(decoded.glassTintDark, 1.25)
+        XCTAssertTrue(decoded.lyricsAPIEnabled)
+        XCTAssertEqual(decoded.lyricsAPIAddress, "https://lyrics.example.com/lyrics?title={title}")
         XCTAssertTrue(decoded.onlineTTMLLyrics)
         XCTAssertEqual(decoded.ttmlMirrorURL, "https://mirror.example.com/%s?platform=%p")
         XCTAssertTrue(decoded.requiresLossless)
@@ -149,13 +190,17 @@ final class SettingsTests: XCTestCase {
             PluginSettings.self,
             from: """
             {"audioQuality": "auto", "glassTint": 2.5,
-             "onlineTTMLLyrics": "yes", "ttmlMirrorURL": 42}
+             "onlineTTMLLyrics": "yes", "ttmlMirrorURL": 42,
+             "lyricsAPIEnabled": "yes", "lyricsAPIAddress": 42}
             """.data(using: .utf8)!
         )
         XCTAssertEqual(decoded.audioQuality, .losslessFirst)
-        XCTAssertEqual(decoded.glassTint, 1.0) // Out-of-range clamps, it does not reset.
+        XCTAssertEqual(decoded.glassTintLight, 1.5) // Out-of-range clamps, it does not reset.
+        XCTAssertEqual(decoded.glassTintDark, 1.5)
         XCTAssertFalse(decoded.onlineTTMLLyrics)
         XCTAssertNil(decoded.ttmlMirrorURL)
+        XCTAssertFalse(decoded.lyricsAPIEnabled)
+        XCTAssertEqual(decoded.lyricsAPIAddress, "")
     }
 
     func testPlaylistTrackCatalogIDs() {
