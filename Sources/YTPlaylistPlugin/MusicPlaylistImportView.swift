@@ -83,15 +83,16 @@ struct MusicPlaylistImportView: View {
 
     // MARK: Aloha's own import (second, independent block)
     //
-    // The same page also carries Aloha's own import
-    // (`AlohaHomeView.importSheet`, `AlohaHomeView.swift:1153+`):
-    // paste a YouTube/Spotify link, read it directly, save it —
-    // no name matching, no review. It reuses the sheet's path
-    // (`viewModel.addPlaylist()`, `AlohaHomeView.swift:461+`)
-    // instead of duplicating fetch logic, and keeps its own
-    // input, button, error and saved state — it never touches
-    // the Yingxia session above. `importSheet` itself is
-    // untouched (it lives in `AlohaHomeView.swift`).
+    // The same page also carries Aloha's own import: paste a
+    // YouTube/Spotify link, read it directly, save it — no name
+    // matching, no review. It reuses the own-import path
+    // (`viewModel.addPlaylist()`) instead of duplicating fetch
+    // logic, and keeps its own input, button, error and saved
+    // state — it never touches the Yingxia session above.
+    // (1.0.110) This block is the own-import's home now: the
+    // home page's import row and sheet are gone (Jack
+    // 2026-12-10 23:14 HST); the search suggestion still opens
+    // its own copy of the form.
     @State private var ownText = ""
     @State private var ownErrorKey: String?
     @State private var ownSaved: SavedPlaylist?
@@ -920,21 +921,34 @@ struct MusicImportChoiceView: View {
     }
 }
 
-/// "Import Playlist", a button that opens the page
-/// (`MusicImportPlaylistLink`, `:549-556`). Its INSERTION beside
-/// "New Playlist…" on the My Playlists page
-/// (`AlohaHomeView.swift` ~:1863-1870) is Wave 4's job.
+/// "Import Playlist", a button that opens the page (Yingxia
+/// `MusicImportPlaylistLink`, `App/MusicPlaylistImportView.swift:549-556`,
+/// HEAD 903fe33: RouteLink + `Label(title, square.and.arrow.down)`
+/// + `.controlButton()` + accessibilityIdentifier `music.import`).
+/// (1.0.110) A Button + destination with a spelled-out
+/// `ControlButtonLabel`, not a NavigationLink + `Label`: its only
+/// home is the My Playlists button row, and that page is a List —
+/// inside a List row the NavigationLink got disclosure-row
+/// treatment (chevron, no capsule) and the raw `Label` lost its
+/// text on Jack's device (1.0.109 screenshot), the same List-row
+/// Label misrendering `ControlButtonLabel` exists for
+/// (GlassKit.swift). Yingxia's page is a ScrollView, where its
+/// form renders as written.
 struct MusicImportPlaylistLink: View {
     let viewModel: AlohaViewModel
+    @State private var showsImport = false
 
     var body: some View {
-        NavigationLink {
-            MusicPlaylistImportView(viewModel: viewModel)
+        Button {
+            showsImport = true
         } label: {
-            Label(L.string("music.import.title"), systemImage: "square.and.arrow.down")
+            ControlButtonLabel(title: L.string("music.import.title"), systemImage: "square.and.arrow.down")
         }
         .buttonStyle(GlassButtonStyle())
         .accessibilityIdentifier("music.import")
+        .navigationDestination(isPresented: $showsImport) {
+            MusicPlaylistImportView(viewModel: viewModel)
+        }
     }
 }
 
