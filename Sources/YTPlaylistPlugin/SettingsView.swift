@@ -145,18 +145,26 @@ struct SettingsGlassRowView: View {
 extension View {
     /// Section rows as one frosted card (Yingxia
     /// `settingsRows(glass: true)`): apply to the Form's content
-    /// Group. No theme in the environment (outside Settings):
-    /// rows stay plain.
-    @ViewBuilder func settingsGlassRows(store: PluginSettingsStore?, glow: Bool = false) -> some View {
+    /// Group. No store (outside Settings): rows stay plain.
+    /// (1.0.133) Glow defaults ON for every settings page:
+    /// sub-pages took the off-glow frost formula (white
+    /// 0.05/0.75 + ultraThinMaterial, no blooms) while the
+    /// settings home took the on-glow veil (white 0.1/0.45
+    /// over the blooms), so their cards were a different kind
+    /// (Jack 2026-12-11 04:44 HST: "设置页，其他子页的框体
+    /// 不是设置页首页那种"). Yingxia's `settingsForm` puts
+    /// glow on its main page only; Jack's ruling governs —
+    /// every settings page renders the home page's card.
+    @ViewBuilder func settingsGlassRows(store: PluginSettingsStore?, glow: Bool = true) -> some View {
         modifier(SettingsGlassRowsModifier(store: store, glow: glow))
     }
 
-    /// The glass settings page chrome (Yingxia `settingsForm`
-    /// with `glow` on the main page): theme canvas for every
-    /// theme including Classic, glow on the main page, cards
-    /// 20pt apart, 14pt above the first card. No theme in the
-    /// environment: the plain form, unchanged.
-    @ViewBuilder func settingsGlassPage(store: PluginSettingsStore?, glow: Bool = false) -> some View {
+    /// The glass settings page chrome (Yingxia `settingsForm`):
+    /// theme canvas for every theme including Classic, glow
+    /// on every settings page (1.0.133, see above), cards
+    /// 20pt apart, 14pt above the first card. No store: the
+    /// plain form, unchanged.
+    @ViewBuilder func settingsGlassPage(store: PluginSettingsStore?, glow: Bool = true) -> some View {
         modifier(SettingsGlassPageModifier(store: store, glow: glow))
     }
 }

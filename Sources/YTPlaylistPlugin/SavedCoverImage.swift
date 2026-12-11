@@ -84,10 +84,17 @@ struct SavedCoverImage<Content: View, Placeholder: View>: View {
                 return
             }
             localImage = nil
-            guard let data = try? Data(contentsOf: local),
-                  let image = UIImage(data: data) else { return }
+            // (1.0.133) File read + decode detached, bounded
+            // (see CoverDecode): this ran on the main actor
+            // per row while scrolling.
+            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                guard let data = try? Data(contentsOf: local) else { return nil }
+                return CoverDecode.image(from: data)
+            }.value
+            guard let image, !Task.isCancelled else { return }
             if let key = Self.localKey(local) {
-                decodedLocals.setObject(image, forKey: key as NSString)
+                decodedLocals.setObject(image, forKey: key as NSString,
+                                        cost: CoverDecode.cost(of: image))
             }
             localImage = image
         }
@@ -95,8 +102,11 @@ struct SavedCoverImage<Content: View, Placeholder: View>: View {
             ownImage = nil
             guard let remote, MusicOwnArtwork.handles(remote),
                   let data = await MusicOwnArtwork.data(for: remote),
-                  let image = UIImage(data: data),
                   !Task.isCancelled else { return }
+            let image = await Task.detached(priority: .userInitiated) {
+                CoverDecode.image(from: data)
+            }.value
+            guard let image, !Task.isCancelled else { return }
             ownImage = image
         }
     }

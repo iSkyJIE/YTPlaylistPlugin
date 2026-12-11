@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 
 // MARK: - Cached cover image (1.0.87)
@@ -31,7 +32,47 @@ import SwiftUI
 /// bitmaps, `PosterLoader.cached`, `App/GlassKit.swift:1445`).
 /// File scope: static stored properties are not
 /// supported in generic types (1.0.119).
-private let decodedPeeks = NSCache<NSString, UIImage>()
+private let decodedPeeks: NSCache<NSString, UIImage> = {
+    let cache = NSCache<NSString, UIImage>()
+    cache.totalCostLimit = 64 * 1024 * 1024
+    return cache
+}()
+
+/// (1.0.133) Cover decode, bounded and off the main thread
+/// where it can be. Home scrolling up hitched (Jack
+/// 2026-12-11 04:44 HST: "主页上滑时会卡一下"): the eager
+/// shelf strips (1.0.121, Jack's choice) build every card
+/// when the ~700pt shelf block materializes, and each card
+/// decoded its cover at FULL size synchronously — in `init`
+/// on a peek miss, and in `.task` (main actor) after the
+/// bytes arrived. Catalog covers run far larger than the
+/// 148pt card, so one scroll gesture paid ~180 full-size
+/// decodes on the main thread. ImageIO thumbnail decode
+/// caps the long edge at 1200px (a 148pt card at 3x needs
+/// 444; the largest hero cover stays sharp) and decodes
+/// only that bitmap; the task path runs it detached. The
+/// synchronous peek seed stays (first frame, no blank
+/// strips) but now decodes the bounded bitmap, and the
+/// decoded cache carries a cost limit so it cannot grow
+/// without bound and then evict everything at once.
+enum CoverDecode {
+    static func image(from data: Data) -> UIImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1200,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        else { return UIImage(data: data) }
+        return UIImage(cgImage: cg)
+    }
+
+    static func cost(of image: UIImage) -> Int {
+        Int(image.size.width * image.size.height * image.scale * image.scale) * 4
+    }
+}
 
 /// A cover image from the cache, else the placeholder. Same
 /// `(content, placeholder)` shape as `AsyncImage`, so call sites
@@ -71,8 +112,8 @@ struct CachedCoverImage<Content: View, Placeholder: View>: View {
         let key = url.absoluteString as NSString
         if let held = decodedPeeks.object(forKey: key) { return held }
         guard let data = CoverImageCache.shared.peek(for: url),
-              let image = UIImage(data: data) else { return nil }
-        decodedPeeks.setObject(image, forKey: key)
+              let image = CoverDecode.image(from: data) else { return nil }
+        decodedPeeks.setObject(image, forKey: key, cost: CoverDecode.cost(of: image))
         return image
     }
 
@@ -133,10 +174,16 @@ struct CachedCoverImage<Content: View, Placeholder: View>: View {
                 } else {
                     data = await CoverImageCache.shared.data(for: url)
                 }
-                guard let data,
-                      let decoded = UIImage(data: data),
-                      !Task.isCancelled
-                else { continue }
+                guard let data, !Task.isCancelled else { continue }
+                // (1.0.133) Decode detached: `.task` runs on
+                // the main actor, and a shelf materializing
+                // during scroll must not decode on it.
+                let decoded = await Task.detached(priority: .userInitiated) {
+                    CoverDecode.image(from: data)
+                }.value
+                guard let decoded, !Task.isCancelled else { continue }
+                decodedPeeks.setObject(decoded, forKey: url.absoluteString as NSString,
+                                       cost: CoverDecode.cost(of: decoded))
                 image = decoded
                 imageURL = url
                 return
