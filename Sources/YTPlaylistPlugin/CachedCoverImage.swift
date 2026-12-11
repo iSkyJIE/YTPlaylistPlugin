@@ -34,7 +34,7 @@ import SwiftUI
 /// supported in generic types (1.0.119).
 private let decodedPeeks: NSCache<NSString, UIImage> = {
     let cache = NSCache<NSString, UIImage>()
-    cache.totalCostLimit = 64 * 1024 * 1024
+    cache.totalCostLimit = 96 * 1024 * 1024
     return cache
 }()
 
@@ -55,12 +55,30 @@ private let decodedPeeks: NSCache<NSString, UIImage> = {
 /// strips) but now decodes the bounded bitmap, and the
 /// decoded cache carries a cost limit so it cannot grow
 /// without bound and then evict everything at once.
+///
+/// (1.0.134) That still hitched, worse (Jack 2026-12-11
+/// 05:03 HST: one stutter scrolling up, not continuous):
+/// a 1200px bitmap costs ~5.8MB, so the 64MB limit held
+/// ~11 covers — the decoded cache thrashed, and every
+/// shelf materialization paid ~180 synchronous bounded
+/// decodes in `init`/`shown` on the main thread in one
+/// frame. No CachedCoverImage surface displays wider
+/// than the 148pt shelf card (444px at 3x), so the cap
+/// is 512px (~1MB a bitmap, ~96 held at 96MB), and the
+/// synchronous seed now reads only an already-decoded
+/// bitmap — Yingxia's `PosterLoader.cached` holds
+/// decoded images and never decodes in the seed either
+/// (`App/GlassKit.swift:1445`). A seed miss decodes
+/// detached at utility priority in `.task`; the card
+/// and its placeholder draw in the first frame, so
+/// strips never blank, and completions land spread out
+/// instead of invalidating ~180 cards in one frame.
 enum CoverDecode {
     static func image(from data: Data) -> UIImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1200,
+            kCGImageSourceThumbnailMaxPixelSize: 512,
             kCGImageSourceShouldCacheImmediately: true,
         ]
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -108,13 +126,12 @@ struct CachedCoverImage<Content: View, Placeholder: View>: View {
     /// decoded, read synchronously (Yingxia
     /// `PosterLoader.cached`, `App/GlassKit.swift:1445`).
     private static func peeked(_ url: URL?) -> UIImage? {
+        // Already-decoded only (1.0.134): decoding here put
+        // ~180 decodes on the main thread in the frame the
+        // shelf block materialized. The bytes stay in
+        // `CoverImageCache`; `.task` decodes them detached.
         guard let url, !MusicOwnArtwork.handles(url) else { return nil }
-        let key = url.absoluteString as NSString
-        if let held = decodedPeeks.object(forKey: key) { return held }
-        guard let data = CoverImageCache.shared.peek(for: url),
-              let image = CoverDecode.image(from: data) else { return nil }
-        decodedPeeks.setObject(image, forKey: key, cost: CoverDecode.cost(of: image))
-        return image
+        return decodedPeeks.object(forKey: url.absoluteString as NSString)
     }
 
     /// The loaded image or, until it arrives, the one the
@@ -169,7 +186,11 @@ struct CachedCoverImage<Content: View, Placeholder: View>: View {
                 // remote cover (the server is asked again per
                 // load, as the plan requires).
                 let data: Data?
-                if MusicOwnArtwork.handles(url) {
+                if let held = CoverImageCache.shared.peek(for: url) {
+                    // Bytes already in memory: decode those
+                    // instead of re-asking the cache actor.
+                    data = held
+                } else if MusicOwnArtwork.handles(url) {
                     data = await MusicOwnArtwork.data(for: url)
                 } else {
                     data = await CoverImageCache.shared.data(for: url)
@@ -178,7 +199,7 @@ struct CachedCoverImage<Content: View, Placeholder: View>: View {
                 // (1.0.133) Decode detached: `.task` runs on
                 // the main actor, and a shelf materializing
                 // during scroll must not decode on it.
-                let decoded = await Task.detached(priority: .userInitiated) {
+                let decoded = await Task.detached(priority: .utility) {
                     CoverDecode.image(from: data)
                 }.value
                 guard let decoded, !Task.isCancelled else { continue }
