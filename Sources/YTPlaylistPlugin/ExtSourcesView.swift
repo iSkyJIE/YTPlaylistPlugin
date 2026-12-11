@@ -17,6 +17,7 @@ import UniformTypeIdentifiers
 // the plugin starts with zero, like Yingxia.
 
 struct ExtSourcesSection: View {
+    let settingsStore: PluginSettingsStore
     @ObservedObject var store: ExtLibraryStore
     @State private var urlText = ""
     @State private var isShowingFileImporter = false
@@ -81,6 +82,7 @@ struct ExtSourcesSection: View {
         } footer: {
             Text(L.string("ext.footer109"))
         }
+        .settingsGlassRows(store: settingsStore, glow: true)
     }
 
     // MARK: Rows

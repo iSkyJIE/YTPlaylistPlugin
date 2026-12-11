@@ -17,6 +17,7 @@ import UniformTypeIdentifiers
 // plugin starts with zero, like Yingxia.
 
 struct LXSourcesSection: View {
+    let settingsStore: PluginSettingsStore
     @ObservedObject var store: LXSourceLibraryStore
     @State private var urlText = ""
     @State private var isShowingFileImporter = false
@@ -96,6 +97,7 @@ struct LXSourcesSection: View {
                 }
             }
         }
+        .settingsGlassRows(store: settingsStore, glow: true)
     }
 
     // MARK: Rows

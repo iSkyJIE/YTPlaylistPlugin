@@ -70,26 +70,17 @@ import GnoixPluginKit
 /// Pages observe the store themselves
 /// (`SettingsGlassPageContent`), so a pick — or a custom
 /// colour edit — recolours the page it was made on at once.
-private struct SettingsThemeKey: EnvironmentKey {
-    static let defaultValue: PluginSettingsStore? = nil
-}
-
-private struct SettingsGlowKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
-extension EnvironmentValues {
-    /// The settings store the settings pages paint from; nil outside Settings.
-    var settingsThemeStore: PluginSettingsStore? {
-        get { self[SettingsThemeKey.self] }
-        set { self[SettingsThemeKey.self] = newValue }
-    }
-    /// Whether the rows sit over the main settings page's glow (Yingxia `settingsGlow`).
-    var settingsGlow: Bool {
-        get { self[SettingsGlowKey.self] }
-        set { self[SettingsGlowKey.self] = newValue }
-    }
-}
+// (1.0.128) The store is threaded EXPLICITLY to every
+// settings page, never through the environment: the
+// environment value was set on the settings form inside its
+// NavigationStack (1.0.122), and it did not reach pushed
+// pages or sheets on device — Sound, Lyrics Appearance,
+// Color Theme and the editors stayed plain, and picking a
+// theme did not recolour the page it was picked on (Jack
+// 2026-12-11 03:56 HST: "设置页还有好多子页没修改框体和
+// 配色主题，而且设置页的配色也没有即时生效"). Every page
+// now receives the one shared store as a parameter and
+// observes it in `SettingsGlassPageContent`.
 
 /// Light behind the settings page (Yingxia `SettingsGlow`,
 /// `App/SettingsDashboard.swift`): three slow radial blooms over
@@ -139,8 +130,8 @@ struct SettingsGlowView: View {
 /// elsewhere a near-white frost. Material rather than glass,
 /// which would light every row's edge.
 struct SettingsGlassRowView: View {
+    var onGlow: Bool = false
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.settingsGlow) private var onGlow
 
     var body: some View {
         if onGlow {
@@ -156,8 +147,8 @@ extension View {
     /// `settingsRows(glass: true)`): apply to the Form's content
     /// Group. No theme in the environment (outside Settings):
     /// rows stay plain.
-    @ViewBuilder func settingsGlassRows() -> some View {
-        modifier(SettingsGlassRowsModifier())
+    @ViewBuilder func settingsGlassRows(store: PluginSettingsStore?, glow: Bool = false) -> some View {
+        modifier(SettingsGlassRowsModifier(store: store, glow: glow))
     }
 
     /// The glass settings page chrome (Yingxia `settingsForm`
@@ -165,16 +156,17 @@ extension View {
     /// theme including Classic, glow on the main page, cards
     /// 20pt apart, 14pt above the first card. No theme in the
     /// environment: the plain form, unchanged.
-    @ViewBuilder func settingsGlassPage(glow: Bool = false) -> some View {
-        modifier(SettingsGlassPageModifier(glow: glow))
+    @ViewBuilder func settingsGlassPage(store: PluginSettingsStore?, glow: Bool = false) -> some View {
+        modifier(SettingsGlassPageModifier(store: store, glow: glow))
     }
 }
 
 private struct SettingsGlassRowsModifier: ViewModifier {
-    @Environment(\.settingsThemeStore) private var store
+    var store: PluginSettingsStore?
+    var glow: Bool = false
     func body(content: Content) -> some View {
         if store != nil {
-            content.listRowBackground(SettingsGlassRowView())
+            content.listRowBackground(SettingsGlassRowView(onGlow: glow))
         } else {
             content
         }
@@ -182,8 +174,8 @@ private struct SettingsGlassRowsModifier: ViewModifier {
 }
 
 private struct SettingsGlassPageModifier: ViewModifier {
+    var store: PluginSettingsStore?
     var glow: Bool
-    @Environment(\.settingsThemeStore) private var store
 
     @ViewBuilder func body(content: Content) -> some View {
         if let store {
@@ -217,7 +209,6 @@ private struct SettingsGlassPageContent<Content: View>: View {
             // included (1.0.126: its dark accent is the neutral
             // grey darkened, no longer near-white).
             .tint(theme.themePalette.accent)
-            .environment(\.settingsGlow, glow)
             .background {
                 ThemeCanvas(palette: theme.themePalette, dark: scheme == .dark)
                     .ignoresSafeArea()
@@ -342,7 +333,6 @@ struct SettingsView: View {
             .sheet(isPresented: $isShowingLyricsServerEditor) {
                 LyricsServerEditorView(settingsStore: settingsStore)
             }
-            .environment(\.settingsThemeStore, settingsStore)
         }
         // (1.0.120) The toolbar's Done takes the theme accent
         // too (Jack 2026-12-11), Classic included. The form's
@@ -384,13 +374,13 @@ struct SettingsView: View {
                 // .js scripts, asked after the channels above when
                 // a track cannot be resolved.
                 if let lxSources {
-                    LXSourcesSection(store: lxSources)
+                    LXSourcesSection(store: lxSources, settingsStore: settingsStore)
                 }
 
                 // Extensions (Phase 4): the user's own imported
                 // .ext scripts, asked after the LX sources.
                 if let extSources {
-                    ExtSourcesSection(store: extSources)
+                    ExtSourcesSection(store: extSources, settingsStore: settingsStore)
                 }
 
                 // Music servers, then local music (1.0.93):
@@ -399,16 +389,16 @@ struct SettingsView: View {
                 // LX sources → extensions → servers → local
                 // folders, the local section last.
                 if let ownModel {
-                    MusicServersSection(own: ownModel)
-                    MusicLocalFoldersSection(own: ownModel)
+                    MusicServersSection(own: ownModel, settingsStore: settingsStore)
+                    MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore)
                 }
             }
-            .settingsGlassRows()
+            .settingsGlassRows(store: settingsStore, glow: true)
         }
         // (1.0.118) Glass cards on the theme canvas + glow, every
         // theme including Classic (Jack 2026-12-11; supersedes
         // the 2026-12-08 Classic-plain rule for this page).
-        .settingsGlassPage(glow: true)
+        .settingsGlassPage(store: settingsStore, glow: true)
     }
 
     // MARK: - 1. Audio quality
@@ -441,7 +431,8 @@ struct SettingsView: View {
         Section {
             NavigationLink {
                 MusicSoundForm(accent: settingsStore.settings.themeAccent,
-                               amber: settingsStore.settings.themeAmber)
+                               amber: settingsStore.settings.themeAmber,
+                               settingsStore: settingsStore)
                     .navigationTitle(L.string("sound.title"))
                     .navigationBarTitleDisplayMode(.inline)
             } label: {
@@ -467,7 +458,7 @@ struct SettingsView: View {
     private var lyricsAppearanceSection: some View {
         Section {
             NavigationLink {
-                LyricsAppearanceView()
+                LyricsAppearanceView(settingsStore: settingsStore)
             } label: {
                 HStack {
                     Text(L.string("lyrics.appearance"))
@@ -815,18 +806,19 @@ struct TTMLMirrorEditorView: View {
                         .accessibilityIdentifier("music.lyrics.official")
                     }
                 }
-                .settingsGlassRows()
+                .settingsGlassRows(store: settingsStore)
             }
             // Same settings styling as the settings page:
             // glass cards on the theme canvas, every theme, and
             // the theme accent on controls — see `settingsForm`
             // above.
-            .settingsGlassPage()
+            .settingsGlassPage(store: settingsStore)
             .navigationTitle(L.string("settings.ttml.address"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L.string("settings.done")) { dismiss() }
+                        .foregroundStyle(settingsStore.settings.themePalette.accent)
                 }
             }
             .onAppear {
@@ -886,14 +878,15 @@ struct LyricsServerEditorView: View {
                         .accessibilityIdentifier("music.lyricsServer.save")
                 }
                 }
-                .settingsGlassRows()
+                .settingsGlassRows(store: settingsStore)
             }
-            .settingsGlassPage()
+            .settingsGlassPage(store: settingsStore)
             .navigationTitle(L.string("lyrics.server"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L.string("settings.done")) { dismiss() }
+                        .foregroundStyle(settingsStore.settings.themePalette.accent)
                 }
             }
             .onAppear {

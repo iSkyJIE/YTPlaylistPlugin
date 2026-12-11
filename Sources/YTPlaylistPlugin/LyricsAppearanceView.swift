@@ -140,6 +140,10 @@ extension MusicLyricsColor {
 /// `MusicLyricsSettingsView`,
 /// `App/MusicLyricsSettings.swift:9-100,196-235`).
 struct LyricsAppearanceView: View {
+    /// The settings store when opened from Settings (glass
+    /// cards + theme canvas, observing live); nil from Now
+    /// Playing, which stays plain (1.0.128 explicit threading).
+    var settingsStore: PluginSettingsStore? = nil
     var body: some View {
         let look = LyricsLook.shared
         Form {
@@ -204,12 +208,12 @@ struct LyricsAppearanceView: View {
             }
             LyricsFloatingSection()
             }
-            .settingsGlassRows()
+            .settingsGlassRows(store: settingsStore)
         }
         // (1.0.118) Glass cards on the theme canvas when opened
         // from Settings; plain from Now Playing (no theme in the
         // environment there, forced dark).
-        .settingsGlassPage()
+        .settingsGlassPage(store: settingsStore)
         .navigationTitle(L.string("lyrics.title"))
         .navigationBarTitleDisplayMode(.inline)
     }
