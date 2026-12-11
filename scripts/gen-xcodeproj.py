@@ -82,6 +82,7 @@ CORE_FILES = [
     "MusicSound.swift",
     "MusicLevelling.swift",
     "LookupDatabase.swift",
+    "MusicLikedLibrary.swift",
 ]
 PLUGIN_FILES = [
     "AlohaPluginEntry.swift",
@@ -139,6 +140,8 @@ PLUGIN_FILES = [
     "MusicLevellingMedia.swift",
     "MusicSoundController.swift",
     "MusicSoundView.swift",
+    "MusicFloatingLyrics.swift",
+    "MusicLikedArtistsView.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
