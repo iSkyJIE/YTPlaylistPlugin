@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>FMWK</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.136</string>
+	<string>1.0.137</string>
 	<key>CFBundleVersion</key>
-	<string>1.0.136</string>
+	<string>1.0.137</string>
 	<key>GnoixPluginAPIVersion</key>
 	<integer>1</integer>
 	<key>GnoixPluginAuthor</key>
@@ -32,6 +32,8 @@
 	<string>aloha</string>
 	<key>GnoixPluginName</key>
 	<string>Aloha</string>
+	<key>GnoixPluginUpdateURL</key>
+	<string>https://api.github.com/repos/iSkyJIE/YTPlaylistPlugin/releases/latest</string>
 	<key>MinimumOSVersion</key>
 	<string>17.0</string>
 </dict>
