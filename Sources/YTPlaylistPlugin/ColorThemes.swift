@@ -183,8 +183,19 @@ struct ThemePalette: Sendable {
     private static func rgb(_ red: Double, _ green: Double, _ blue: Double) -> Color { Color(red: red, green: green, blue: blue) }
 
     static let all: [ColorTheme: ThemePalette] = [
-        // The original colours (before themes), unchanged.
-        .classic: ThemePalette(accentLight: Color(white: 0.12), accentDark: Color(white: 0.92), onAccentLight: .white, onAccentDark: Color(white: 0.06),
+        // The original colours (before themes): a navy canvas. Light accent is Yingxia's
+        // neutral near-black (white 0.12, App/ColorThemes.swift:172) — correct as is
+        // (Jack 2026-12-11). Yingxia's dark accent is near-white (0.92) because Classic
+        // there keeps the system's chrome and controls (tintsChrome, :434;
+        // settingsSwitch/systemAccent, App/SettingsView.swift:1011-1017,217-224), so the
+        // grey never tints a switch; here Classic follows the colour theme like every
+        // other theme (Jack 2026-12-11), and near-white on a switch hid on/off in dark
+        // mode. The dark highlight is therefore the canvas's own navy blue (hue 224°,
+        // the backdrop/surface hue) at the strength the hued themes use on dark pages —
+        // not grey, not system blue.
+        .classic: ThemePalette(accentLight: Color(white: 0.12),
+                               accentDark: Color(hue: 224 / 360, saturation: 0.55, brightness: 1.0),
+                               onAccentLight: .white, onAccentDark: Color(white: 0.06),
                                backdropLight: Color(red: 0.955, green: 0.965, blue: 0.985), backdropDark: Color(red: 0.020, green: 0.035, blue: 0.090),
                                surfaceLight: Color(red: 0.915, green: 0.935, blue: 0.965), surfaceDark: Color(red: 0.075, green: 0.105, blue: 0.19),
                                tvSurface: Color(red: 0.09, green: 0.125, blue: 0.22), tvRaised: Color(red: 0.13, green: 0.175, blue: 0.29)),
@@ -669,7 +680,9 @@ private struct ColorThemeTile: View {
                     // (1.0.120) The ring takes the theme's own
                     // accent (Jack 2026-12-11), not Yingxia's
                     // system blue (`systemAccent`,
-                    // `App/SettingsView.swift:217-224`).
+                    // `App/SettingsView.swift:217-224`) —
+                    // Classic included (1.0.124: its dark accent
+                    // is its navy highlight, no longer near-white).
                     .strokeBorder(selected ? palette.accent : .clear, lineWidth: 2.5)
             }
             Text(theme.title).font(.caption).foregroundStyle(selected ? .primary : .secondary).lineLimit(1).minimumScaleFactor(0.8)
