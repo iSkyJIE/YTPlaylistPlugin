@@ -115,9 +115,9 @@ struct ExtSourcesSection: View {
                 .accessibilityLabel(L.string("ext.delete"))
             }
         }
-        // Yingxia `settingsSwitch`: switches are iOS's own green.
-        .tint(.green)
-        .accessibilityAction(named: L.string("ext.delete")) {
+        // Switch tint: the theme accent from the settings form
+        // (Jack 2026-12-11; Yingxia's own is iOS green).
+                .accessibilityAction(named: L.string("ext.delete")) {
             Task { await store.remove(ext) }
         }
     }

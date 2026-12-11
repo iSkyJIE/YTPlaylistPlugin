@@ -162,8 +162,7 @@ struct MusicSoundForm: View {
         Form {
             Group {
             Section {
-                Toggle(L.string("sound.equalizer"), isOn: binding(\.equalizer)).tint(.green)
-                    .accessibilityIdentifier("music.sound.equalizer")
+                Toggle(L.string("sound.equalizer"), isOn: binding(\.equalizer))                    .accessibilityIdentifier("music.sound.equalizer")
                 if sound.settings.equalizer {
                     VStack(spacing: 4) {
                         MusicEqualizerGraph(settings: sound.settings, accent: accent) { band, value in sound.setBand(band, to: value) }
@@ -194,14 +193,12 @@ struct MusicSoundForm: View {
                 Text(L.string("sound.effects"))
             }
             Section {
-                Toggle(L.string("sound.levelling"), isOn: binding(\.levelling)).tint(.green)
-                    .accessibilityIdentifier("music.sound.levelling")
+                Toggle(L.string("sound.levelling"), isOn: binding(\.levelling))                    .accessibilityIdentifier("music.sound.levelling")
             } footer: {
                 Text(MusicSoundText.levellingNote)
             }
             Section {
-                Toggle(L.string("sound.crossfade"), isOn: binding(\.crossfade)).tint(.green)
-                    .accessibilityIdentifier("music.sound.crossfade")
+                Toggle(L.string("sound.crossfade"), isOn: binding(\.crossfade))                    .accessibilityIdentifier("music.sound.crossfade")
                 if sound.settings.crossfade {
                     HStack(spacing: 12) {
                         Text(L.string("sound.length"))

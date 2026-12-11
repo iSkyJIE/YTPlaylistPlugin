@@ -137,9 +137,9 @@ struct LXSourcesSection: View {
                 .accessibilityLabel(L.string("lx.delete"))
             }
         }
-        // Yingxia `settingsSwitch`: switches are iOS's own green.
-        .tint(.green)
-        // Yingxia `MusicLXSourcesSection`
+        // Switch tint: the theme accent from the settings form
+        // (Jack 2026-12-11; Yingxia's own is iOS green).
+                // Yingxia `MusicLXSourcesSection`
         // (`MusicPlayerViews.swift:961-962`): VoiceOver actions
         // for remove and move-to-top.
         .accessibilityAction(named: L.string("lx.delete")) {

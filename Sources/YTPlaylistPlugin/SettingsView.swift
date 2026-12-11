@@ -23,6 +23,24 @@ import GnoixPluginKit
 // live when the theme changes; pages opened outside Settings
 // (Now Playing's Sound/Lyrics sheets, forced dark) get no theme
 // and keep their plain form.
+//
+// (1.0.120) Jack, on device: the sections read as flat pale
+// cards, "没有玻璃框体", and the switches were still iOS
+// green. The veil formula was Yingxia's verbatim
+// (`SettingsGlassRow`, `App/SettingsDashboard.swift:56-72`);
+// what defines Yingxia's dashboard cards as glass frames is
+// the plate around them (`SettingsGlassPlate`, :74-90): a
+// white fill under real glass (`glassSurface(.regular)`) with
+// a 1pt `Color.primary` stroke (0.1 light / 0.16 dark). A
+// Form section has no perimeter view to stroke, so each row
+// background reports its frame and the page strokes the
+// perimeter of each contiguous run of rows with the plate's
+// stroke, over a soft shadow. Toggles and picker values take
+// the theme accent (see `SettingsGlassPageModifier`): Yingxia
+// deliberately keeps switches iOS green (`settingsSwitch`,
+// `App/SettingsView.swift:1011-1017`) and the form on the
+// system blue (`systemAccent`, :217-224; `settingsForm`,
+// :966-968) — Jack overrode both on 2026-12-11.
 
 private struct SettingsThemeKey: EnvironmentKey {
     static let defaultValue: PluginSettings? = nil
@@ -88,20 +106,39 @@ struct SettingsGlowView: View {
 }
 
 /// A row of a frosted card, edge to edge (Yingxia
-/// `SettingsGlassRow`, `App/SettingsDashboard.swift`): over the
-/// glow a white veil that keeps the glow's colour; elsewhere a
-/// near-white frost. Material rather than glass, which would
-/// light every row's edge.
+/// `SettingsGlassRow`, `App/SettingsDashboard.swift:56-72`):
+/// over the glow a white veil that keeps the glow's colour;
+/// elsewhere a near-white frost. Material rather than glass,
+/// which would light every row's edge. (1.0.120) The row also
+/// reports its frame so the page can stroke the card's
+/// perimeter with the plate's edge (see the header note).
 struct SettingsGlassRowView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.settingsGlow) private var onGlow
 
     var body: some View {
+        GeometryReader { proxy in
+            veil
+                .preference(key: SettingsCardFramesKey.self,
+                            value: [proxy.frame(in: .named(SettingsGlassPageModifier.space))])
+        }
+    }
+
+    @ViewBuilder private var veil: some View {
         if onGlow {
             Rectangle().fill(.white.opacity(colorScheme == .dark ? 0.1 : 0.45))
         } else {
             Rectangle().fill(.white.opacity(colorScheme == .dark ? 0.05 : 0.75)).frostedSurface(in: Rectangle())
         }
+    }
+}
+
+/// The frames of every glass row on a settings page, in the
+/// page's coordinate space; contiguous runs are one card.
+private struct SettingsCardFramesKey: PreferenceKey {
+    static let defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) {
+        value += nextValue()
     }
 }
 
@@ -139,13 +176,29 @@ private struct SettingsGlassPageModifier: ViewModifier {
     var glow: Bool
     @Environment(\.settingsTheme) private var theme
     @Environment(\.colorScheme) private var scheme
+
+    /// The coordinate space row frames are reported in: the
+    /// form's own viewport, so the perimeter overlay aligns
+    /// with the rows as they scroll.
+    static let space = "aloha.settingsGlass"
+
     func body(content: Content) -> some View {
         if let theme {
             content
                 .scrollContentBackground(.hidden)
                 .listSectionSpacing(20)
                 .contentMargins(.top, 14, for: .scrollContent)
+                // (1.0.120) Switches, picker values, sliders,
+                // links and checkmarks take the theme's accent,
+                // Classic's palette accent included — Jack
+                // 2026-12-11, overriding Yingxia's iOS-green
+                // switches and system-blue form tint.
+                .tint(theme.themePalette.accent)
                 .environment(\.settingsGlow, glow)
+                .coordinateSpace(name: Self.space)
+                .overlayPreferenceValue(SettingsCardFramesKey.self) { frames in
+                    cardFrames(frames)
+                }
                 .background {
                     ThemeCanvas(palette: theme.themePalette, dark: scheme == .dark)
                         .ignoresSafeArea()
@@ -154,6 +207,42 @@ private struct SettingsGlassPageModifier: ViewModifier {
         } else {
             content
         }
+    }
+
+    /// The plate edge around each card (Yingxia
+    /// `SettingsGlassPlate`, `App/SettingsDashboard.swift:74-90`):
+    /// a 1pt `Color.primary` stroke, 0.1 in light mode and
+    /// 0.16 in dark, in the list's own 26pt section corner,
+    /// over a soft shadow so the card lifts off the canvas.
+    /// Rows of one section are contiguous; headers, footers
+    /// and the 20pt section spacing break the runs.
+    private func cardFrames(_ frames: [CGRect]) -> some View {
+        let sorted = frames.filter { $0.width > 0 && $0.height > 0 }
+            .sorted { $0.minY < $1.minY }
+        var cards: [CGRect] = []
+        for frame in sorted {
+            if let last = cards.last, frame.minY - last.maxY < 2,
+               abs(frame.minX - last.minX) < 2, abs(frame.width - last.width) < 2 {
+                cards[cards.count - 1] = last.union(frame)
+            } else {
+                cards.append(frame)
+            }
+        }
+        return ZStack {
+            ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
+                let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+                shape
+                    .fill(.white.opacity(0.001))
+                    .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.10), radius: 12, y: 5)
+                    .overlay {
+                        shape.strokeBorder(Color.primary.opacity(scheme == .dark ? 0.16 : 0.1), lineWidth: 1)
+                    }
+                    .frame(width: card.width, height: card.height)
+                    .position(x: card.midX, y: card.midY)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -275,14 +364,19 @@ struct SettingsView: View {
             }
             .environment(\.settingsTheme, settingsStore.settings)
         }
+        // (1.0.120) The toolbar's Done takes the theme accent
+        // too, Classic's palette accent included (Jack
+        // 2026-12-11); the form's own tint is in
+        // `SettingsGlassPageModifier`.
+        .tint(settingsStore.settings.themePalette.accent)
     }
 
-    /// The settings form. Yingxia `settingsForm` / `settingsRows`
-    /// / `settingsSwitch`: the form takes the system's accent,
-    /// not the theme's (1.0.35 — the 1.0.34 theme tint is gone);
-    /// every switch is iOS's own green (a switch tinted with
-    /// the theme accent turned black under Classic, white in
-    /// dark mode). (1.0.118) Glass card sections on the theme
+    /// The settings form. (1.0.120) Switches, picker values
+    /// and the rest take the theme accent (Jack 2026-12-11),
+    /// overriding Yingxia's iOS-green switches
+    /// (`settingsSwitch`, `App/SettingsView.swift:1011-1017`)
+    /// and system-blue form tint (`systemAccent`, :217-224).
+    /// (1.0.118) Glass card sections on the theme
     /// canvas + glow under every theme including Classic
     /// (Yingxia `settingsForm(glow:)` / `settingsRows(glass:)`;
     /// Jack 2026-12-11, superseding the 2026-12-08 Classic-plain
@@ -332,13 +426,6 @@ struct SettingsView: View {
             }
             .settingsGlassRows()
         }
-        // Yingxia `systemAccent` (`SettingsView.swift:217-222`):
-        // the system's blue, NOT the app's — `Color.accentColor`
-        // follows the app-wide tint here, and this sheet inherits
-        // the home stack's `.tint(themeAccent)`, so the old
-        // `.tint(Color.accentColor)` tinted the form with the
-        // theme under a colour theme instead of system blue.
-        .tint(Color(uiColor: .systemBlue))
         // (1.0.118) Glass cards on the theme canvas + glow, every
         // theme including Classic (Jack 2026-12-11; supersedes
         // the 2026-12-08 Classic-plain rule for this page).
@@ -432,8 +519,7 @@ struct SettingsView: View {
     private var lyricsInNowPlayingSection: some View {
         Section {
             Toggle(L.string("settings.lyricsInNowPlaying"), isOn: $settingsStore.settings.lyricsInNowPlaying)
-                .tint(.green)
-        } footer: {
+                        } footer: {
             Text(L.string("settings.lyricsInNowPlayingNote"))
         }
     }
@@ -604,10 +690,9 @@ struct SettingsView: View {
                 }
             }
         }
-        // Yingxia `settingsSwitch`: switches are iOS's own
-        // green, never the theme accent.
-        .tint(.green)
-    }
+        // Switch tint: the theme accent from the settings form
+        // (Jack 2026-12-11; Yingxia's own is iOS green).
+            }
 
     // MARK: - 5. TTML lyrics
 
@@ -623,8 +708,7 @@ struct SettingsView: View {
     private var ttmlSection: some View {
         Section {
             Toggle(L.string("settings.ttml.enabled"), isOn: $settingsStore.settings.onlineTTMLLyrics)
-                .tint(.green)
-            Button {
+                            Button {
                 isShowingTTMLMirrorEditor = true
             } label: {
                 HStack {
@@ -659,8 +743,7 @@ struct SettingsView: View {
     private var lyricsServerSection: some View {
         Section {
             Toggle(L.string("lyrics.server.use"), isOn: $settingsStore.settings.lyricsAPIEnabled)
-                .tint(.green)
-                .disabled(settingsStore.settings.lyricsAPIAddress.isEmpty)
+                                .disabled(settingsStore.settings.lyricsAPIAddress.isEmpty)
                 .accessibilityIdentifier("music.lyricsServer.enabled")
             Button {
                 isShowingLyricsServerEditor = true
@@ -756,12 +839,9 @@ struct TTMLMirrorEditorView: View {
                 .settingsGlassRows()
             }
             // Same settings styling as the settings page:
-            // Yingxia `systemAccent` (`SettingsView.swift:217-222`),
-            // the system's blue — `Color.accentColor` follows the
-            // app-wide tint, so it tinted this form with the theme
-            // under a colour theme. Glass cards on the theme
-            // canvas, every theme — see `settingsForm` above.
-            .tint(Color(uiColor: .systemBlue))
+            // glass cards on the theme canvas, every theme, and
+            // the theme accent on controls — see `settingsForm`
+            // above.
             .settingsGlassPage()
             .navigationTitle(L.string("settings.ttml.address"))
             .navigationBarTitleDisplayMode(.inline)
@@ -829,7 +909,6 @@ struct LyricsServerEditorView: View {
                 }
                 .settingsGlassRows()
             }
-            .tint(Color(uiColor: .systemBlue))
             .settingsGlassPage()
             .navigationTitle(L.string("lyrics.server"))
             .navigationBarTitleDisplayMode(.inline)
