@@ -2108,6 +2108,7 @@ struct MyPlaylistsView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(playlist.displayTitle)
                                     .font(.headline)
+                                    .foregroundStyle(.primary)
                                     .lineLimit(1)
                                 Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
                                     .font(.subheadline)
@@ -2124,6 +2125,15 @@ struct MyPlaylistsView: View {
                                 .foregroundStyle(.tertiary)
                         }
                         .padding(.vertical, 6)
+                        // (1.0.116) Yingxia's row label carries
+                        // `.contentShape(Rectangle())`
+                        // (`App/MusicPlaylistViews.swift:194`, HEAD
+                        // c54e6c7), so the whole row — including the
+                        // Spacer gap — opens the playlist. Without
+                        // it only the cover, name and chevron
+                        // responded (Jack 2026-12-11 01:34 HST:
+                        // tapping the blank area did nothing).
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
@@ -2147,10 +2157,13 @@ struct MyPlaylistsView: View {
                             Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
                         }
                         Divider()
+                        // (1.0.116) Yingxia's row menu says "Delete
+                        // Playlist" (`App/MusicPlaylistViews.swift:205`),
+                        // not a bare "Delete".
                         Button(role: .destructive) {
                             viewModel.delete(playlist)
                         } label: {
-                            Label(L.string("home.delete"), systemImage: "trash")
+                            Label(L.string("tracklist.deletePlaylist"), systemImage: "trash")
                         }
                     }
                 }
@@ -2747,6 +2760,11 @@ struct TrackListView: View {
     @State private var choosingPhoto = false
     @State private var artworkRevision = 0
     @State private var pickedPhoto: PhotosPickerItem?
+    /// Narrows a long playlist by title, artist or album
+    /// (1.0.116, Yingxia `MusicPlaylistView.filter`,
+    /// `App/MusicPlaylistViews.swift:235-237`, HEAD c54e6c7,
+    /// #5795), as Liked Songs does.
+    @State private var filter = ""
     @Environment(\.dismiss) private var dismiss
 
     init(playlist: SavedPlaylist, viewModel: AlohaViewModel) {
@@ -2762,6 +2780,28 @@ struct TrackListView: View {
     /// this view was created with is the old snapshot.
     private var currentPlaylist: SavedPlaylist {
         viewModel.playlists.first(where: { $0.playlistId == playlist.playlistId }) ?? playlist
+    }
+
+    /// The songs the filter leaves showing (1.0.116, Yingxia
+    /// `shown`, `App/MusicPlaylistViews.swift:255-256`): every
+    /// word of the query must appear in the title, the album or
+    /// the artist (Yingxia `MusicTrack.matches`,
+    /// `Sources/TVCore/MusicModels.swift:94-100`), spelled with
+    /// the same normalising the liked page uses.
+    private var shownTracks: [PlaylistTrack] {
+        let tracks = currentPlaylist.tracks
+        let text = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return tracks }
+        let words = SourcedSearch.normalize(text).split(separator: " ").map(String.init)
+        guard !words.isEmpty else { return tracks }
+        return tracks.filter { track in
+            let haystack = [
+                SourcedSearch.normalize(track.title),
+                track.album.map { SourcedSearch.normalize($0) } ?? "",
+                track.artist.map { SourcedSearch.normalize($0) } ?? "",
+            ].joined(separator: " ")
+            return words.allSatisfy { haystack.contains($0) }
+        }
     }
 
     var body: some View {
@@ -2806,9 +2846,14 @@ struct TrackListView: View {
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)
+        // (1.0.116) The filter field (Yingxia
+        // `.musicOwnSearch(text:prompt:)`,
+        // `App/MusicPlaylistViews.swift:288-291`): the same
+        // pinned glass field the library pages use.
+        .musicOwnSearch(text: $filter, prompt: L.string("tracklist.searchSongs"))
         // (1.0.99) The picker bar (G3, Yingxia `.musicPickerBar`, `MusicSongPicker.swift:234-268`):
         // pinned to the bottom while the list is in edit mode, above the mini player strip.
-        .musicPickerBar(picker, tracks: currentPlaylist.tracks, viewModel: viewModel, player: player)
+        .musicPickerBar(picker, tracks: shownTracks, viewModel: viewModel, player: player)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -2935,6 +2980,29 @@ struct TrackListView: View {
                         .buttonStyle(GlassButtonStyle())
                     }
                     .disabled(currentPlaylist.tracks.isEmpty)
+                    // (1.0.116) Caches the whole playlist, as an
+                    // album's page does (Yingxia
+                    // `MusicDownloadButton(tracks:)`,
+                    // `App/MusicPlaylistViews.swift:374-375`,
+                    // HEAD c54e6c7, #5800): icon-only "Cache"
+                    // (`arrow.down.circle`) until every song is
+                    // saved or on its way, "Caching" (dotted
+                    // circle) while they run, "Cached"
+                    // (`checkmark.circle`) once every song is
+                    // saved; disabled while empty or queued
+                    // (Yingxia `MusicDownloadButton`,
+                    // `App/MusicDownloadsView.swift:513-538`).
+                    // No collection is recorded — Yingxia passes
+                    // none from this page, so `kept` is true.
+                    Button {
+                        downloadAll()
+                    } label: {
+                        Label(downloadButton.label, systemImage: downloadButton.systemImage)
+                            .labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(GlassButtonStyle())
+                    .disabled(downloadButton.disabled)
+                    .accessibilityLabel(downloadButton.label)
                     Menu {
                         Button {
                             player.enqueue(tracks: currentPlaylist.tracks)
@@ -3006,6 +3074,57 @@ struct TrackListView: View {
         }
     }
 
+    /// The header Download button's label, icon and disabled
+    /// state — Yingxia `MusicDownloadButton`
+    /// (`App/MusicDownloadsView.swift:513-538`, HEAD c54e6c7)
+    /// with no collection: `queued` is every song saved or on
+    /// its way with none failed; `done` is every song saved.
+    /// Cached and Caching disable the button, as does an empty
+    /// list; Cache does not. The per-track lookup is the
+    /// collection page's (`MusicCollectionView`): the store
+    /// plus the queue, counting a pre-1.0.90 record whose file
+    /// is on disk as saved.
+    private var downloadButton: (label: String, systemImage: String, disabled: Bool) {
+        let tracks = currentPlaylist.tracks
+        var allSaved = true
+        var allAccounted = true
+        var anyFailed = false
+        for track in tracks {
+            if isSaved(track) { continue }
+            allSaved = false
+            if let item = player.downloadQueue?.item(id: track.videoId) {
+                if item.status == .failed { anyFailed = true }
+            } else {
+                allAccounted = false
+            }
+        }
+        let queued = !tracks.isEmpty && allAccounted && !anyFailed
+        let done = queued && allSaved
+        if done { return (L.string("downloads.cached"), "checkmark.circle", true) }
+        if queued { return (L.string("downloads.caching"), "arrow.down.circle.dotted", true) }
+        return (L.string("collection.download"), "arrow.down.circle", tracks.isEmpty)
+    }
+
+    private func isSaved(_ track: PlaylistTrack) -> Bool {
+        if downloadsStore.localFileURL(for: track) != nil { return true }
+        guard let saved = downloadsStore.tracks.first(where: { $0.id == track.videoId }) else { return false }
+        return FileManager.default.fileExists(atPath: downloadsStore.fileURL(for: saved).path)
+    }
+
+    /// Enqueue every track not saved yet, in order (Yingxia
+    /// `MusicDownloadLibrary.download(_:from:)` with no
+    /// collection): already-saved songs are skipped, failed and
+    /// paused ones are tried again by `download(track:)` itself.
+    private func downloadAll() {
+        let tracks = currentPlaylist.tracks
+        Task {
+            for track in tracks {
+                guard !isSaved(track) else { continue }
+                await player.download(track: track)
+            }
+        }
+    }
+
     /// The plugin's own list notes (incomplete / Spotify /
     /// sourced), kept after the header.
     @ViewBuilder private var noteSections: some View {
@@ -3048,21 +3167,28 @@ struct TrackListView: View {
     /// (App/MusicPlaylistViews.swift:200-203): "No Songs Yet" at
     /// `EmptyResults` section scale.
     @ViewBuilder private var emptyStateSection: some View {
-        if currentPlaylist.tracks.isEmpty {
+        // (1.0.116) Filtered to nothing is its own empty state
+        // (Yingxia `App/MusicPlaylistViews.swift:270-274`):
+        // "No Matching Songs" with a magnifying glass, no
+        // message.
+        if currentPlaylist.tracks.isEmpty || shownTracks.isEmpty {
+            let noSongs = currentPlaylist.tracks.isEmpty
             Section {
                 VStack(spacing: 16) {
                     StateArtDisc(
-                        symbol: "music.note.list",
+                        symbol: noSongs ? "music.note.list" : "magnifyingglass",
                         size: 76,
                         tint: stateToneTint(settings: viewModel.settingsStore.settings)
                     )
                     .padding(.bottom, 16 * 0.35)
                     VStack(spacing: 16 * 0.4) {
-                        Text(L.string("tracklist.noSongs"))
+                        Text(L.string(noSongs ? "tracklist.noSongs" : "favorites.noMatchingSongs"))
                             .font(.system(size: 20, weight: .semibold))
-                        Text(L.string("tracklist.noSongsMessage"))
-                            .font(.system(size: 15))
-                            .foregroundStyle(.secondary)
+                        if noSongs {
+                            Text(L.string("tracklist.noSongsMessage"))
+                                .font(.system(size: 15))
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 420)
@@ -3078,7 +3204,14 @@ struct TrackListView: View {
 
     private var tracksSection: some View {
         Section {
-            ForEach(Array(currentPlaylist.tracks.enumerated()), id: \.element.id) { index, track in
+            // (1.0.116) The rows are the filtered songs, but the
+            // whole playlist stays the queue (Yingxia
+            // `App/MusicPlaylistViews.swift:275-282`): playing a
+            // song found by searching goes on to its neighbours
+            // in the playlist, so the play index is looked up in
+            // the full list.
+            ForEach(shownTracks) { track in
+                let index = currentPlaylist.tracks.firstIndex(where: { $0.id == track.id }) ?? 0
                 // (1.0.99) The shared row (G3, Yingxia `MusicPlaylistView`,
                 // `MusicPlaylistViews.swift:287-289`, HEAD 1e1ac37): the row itself is the
                 // Button — a tap picks while the edit mode is on, and plays otherwise —
@@ -3086,7 +3219,7 @@ struct TrackListView: View {
                 // other list. The hand-rolled row copy is deleted.
                 MusicTrackRow(track: track, viewModel: viewModel,
                               downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
-                              picker: picker, pickable: currentPlaylist.tracks) {
+                              picker: picker, pickable: shownTracks) {
                     player.play(playlist: currentPlaylist, at: index, savedPlaylist: currentPlaylist)
                 }
                     .contentShape(Rectangle())
