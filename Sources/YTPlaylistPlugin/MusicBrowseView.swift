@@ -139,10 +139,28 @@ struct MusicBrowseShelves: View, Equatable {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(.isHeader)
                     ScrollStrip {
-                        // Yingxia uses `LazyHStack` here
-                        // (`MusicMacBrowse.swift`): up to 60 covers
-                        // must not all load at once (was eager HStack).
-                        LazyHStack(alignment: .top, spacing: 14) {
+                        // (1.0.121) Eager `HStack`, the same
+                        // construction as the home "My Playlists"
+                        // shelf (`AlohaHomeView.playlistsShelf`),
+                        // which never blanks on Jack's device.
+                        // This strip was `LazyHStack` (Yingxia
+                        // iOS, `MusicMacBrowse.swift`), but
+                        // Yingxia's whole home is one LazyVStack
+                        // child that never unloads, so its lazy
+                        // strip never re-materializes; Aloha's
+                        // shelf block is its own LazyVStack child
+                        // and rebuilds when the page shrinks on
+                        // tap (Continue card leaving, mini-bar
+                        // inset), and the inner lazy cards
+                        // materialized late — headers drawn,
+                        // strips blank (Jack's screenshot,
+                        // 2026-12-11 02:48 HST). Jack approved
+                        // this deviation 2026-12-11 02:52 HST;
+                        // Yingxia's Mac tiles are likewise eager
+                        // (`HStack` + `prefix(24)`), though no
+                        // cap is applied here, matching My
+                        // Playlists.
+                        HStack(alignment: .top, spacing: 14) {
                             ForEach(section.collections) { collection in
                                 NavigationLink {
                                     MusicCollectionView(collection: collection, viewModel: viewModel)
