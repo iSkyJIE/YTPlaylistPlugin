@@ -108,20 +108,20 @@
 "search.importSuggestion" = "%@ 歌单";
 "search.recentTitle" = "搜索历史";
 
-"source.error.noResource" = "这个音源没有这首歌，正在试下一个通道。";
-"source.error.rateLimited" = "请求太频繁，正在试下一个通道。";
-"source.error.upstreamRisk" = "上游风控，正在试下一个通道。";
+"source.error.noResource" = "这个渠道没有这首歌的音频。";
+"source.error.rateLimited" = "这个渠道正在限制请求，过几分钟再试。";
+"source.error.upstreamRisk" = "这个渠道的音乐账号暂时被封了。";
 "source.error.authRequired" = "此渠道需要有效的密钥。";
-"source.error.timeout" = "音源响应超时，正在试下一个通道。";
-"source.error.invalidResponse" = "音源返回异常，正在试下一个通道。";
+"source.error.timeout" = "这个渠道响应太慢了。";
+"source.error.invalidResponse" = "这个渠道返回了无法识别的答复。";
 "source.error.network" = "没有网络连接，请检查网络后重试。";
 "source.error.cancelled" = "已取消。";
 "source.error.noChannels" = "没有可用的音源通道，请检查设置里的音源开关。";
 "source.error.noSourceCouldPlay" = "洛雪音源都没能播放这首歌。";
-"source.error.preview" = "这只是试听片段，不是完整歌曲，正在试下一个通道。";
-"source.error.differentRecording" = "这是这首歌的另一个版本，正在试下一个通道。";
+"source.error.preview" = "这个渠道只有试听片段。";
+"source.error.differentRecording" = "这个渠道是这首歌的另一个版本。";
 "source.error.notLossless" = "这个渠道没有这首歌的无损音频。";
-"source.error.unsupportedFormat" = "不支持这个音频格式，正在试下一个通道。";
+"source.error.unsupportedFormat" = "这台设备播不了这个渠道的音频格式。";
 
 "lx.title" = "LX 音源";
 "lx.footer" = "LX 音源是社区写的 .js 脚本，插件自带 0 个，只运行你在这里明确导入的脚本。脚本只联网取音频地址，不访问手机文件；导入前请确认来源可信。";
