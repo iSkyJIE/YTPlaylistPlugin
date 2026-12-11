@@ -1603,7 +1603,7 @@ public final class PlayerViewModel {
     /// (`playbackFailedAgain`, `:1400-1405`).
     private func handleDeadItem(run: Int) async {
         guard playGeneration == run, isPlaying, let track = currentTrack else { return }
-        guard let resolved = currentResolved else {
+        guard let resolved = currentResolved, let failed = resolved.candidate.musicCandidate else {
             errorKey = SourceError.noResource.localizationKey
             log("Play failed: dead item with no channel to recover through")
             await notePlayFailure(run: run)
@@ -1612,7 +1612,7 @@ public final class PlayerViewModel {
         let at = currentTime
         let previous = currentProbe
         cancelStartWatch()
-        switch recovery.next(failed: resolved.candidate, untried: resolved.untried) {
+        switch recovery.next(failed: failed, untried: resolved.untried) {
         case .giveUp:
             errorKey = "play.mediaServicesStopped"
             giveUpOnCurrentTrack()
@@ -1624,7 +1624,7 @@ public final class PlayerViewModel {
                 return
             }
             let preference = MusicQualityPreference.from(settings.audioQuality)
-            let isRefresh = candidate == resolved.candidate
+            let isRefresh = candidate == failed
             do {
                 var chosen = try await resolver.refresh(
                     candidate: candidate, track: track, preference: preference,
@@ -1682,7 +1682,7 @@ public final class PlayerViewModel {
         guard playGeneration == run, isPlaying, currentTrack != nil else { return }
         if let resolved = currentResolved {
             currentResolved = ResolvedSource(
-                stream: resolved.stream, candidate: candidate, probe: resolved.probe,
+                stream: resolved.stream, candidate: candidate.downloadCandidate, probe: resolved.probe,
                 untried: resolved.untried, degraded: resolved.degraded)
         }
         await handleDeadItem(run: run)
