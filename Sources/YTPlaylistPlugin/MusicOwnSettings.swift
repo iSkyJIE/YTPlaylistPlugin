@@ -92,6 +92,9 @@ import UniformTypeIdentifiers
 /// `MusicOwnSettings.swift:90-120`, 65b207d.)
 struct MusicServersSection: View {
     let own: MusicOwnModel
+    /// Threaded explicitly so the editor sheet paints the
+    /// theme (1.0.128; the environment value did not reach it).
+    let settingsStore: PluginSettingsStore
     @State private var editing: MusicServerDraft?
 
     var body: some View {
@@ -120,7 +123,7 @@ struct MusicServersSection: View {
             Button(L.string("own.addServer")) { editing = MusicServerDraft() }
                 .accessibilityIdentifier("music.settings.addServer")
                 .id("music.settings.addServer")
-                .sheet(item: $editing) { MusicServerEditor(draft: $0) }
+                .sheet(item: $editing) { MusicServerEditor(draft: $0, settingsStore: settingsStore) }
                 #if DEBUG
                 .task {
                     // After Music Settings has come up, and the QA server is in (the home's own task adds it).
@@ -135,6 +138,7 @@ struct MusicServersSection: View {
         } footer: {
             Text(MusicServerDraft.note)
         }
+        .settingsGlassRows(store: settingsStore, glow: true)
     }
 }
 
@@ -147,6 +151,7 @@ extension MusicServerDraft: Identifiable {
 /// `MusicOwnSettings.swift:135-205`, 65b207d.)
 struct MusicServerEditor: View {
     @Bindable var draft: MusicServerDraft
+    @ObservedObject var settingsStore: PluginSettingsStore
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -197,16 +202,17 @@ struct MusicServerEditor: View {
                     }
                 }
                 }
-                .settingsGlassRows()
+                .settingsGlassRows(store: settingsStore)
             }
             // (1.0.118) Glass cards on the theme canvas (theme
             // arrives in the environment from Settings).
-            .settingsGlassPage()
+            .settingsGlassPage(store: settingsStore)
             .navigationTitle(draft.editing == nil ? L.string("own.addServerTitle") : draft.editing?.displayName ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L.string("settings.done")) { dismiss() }
+                        .foregroundStyle(settingsStore.settings.themePalette.accent)
                 }
             }
         }
@@ -224,6 +230,7 @@ struct MusicServerEditor: View {
 /// `MusicOwnSettings.swift:208-252`, 65b207d.)
 struct MusicLocalFoldersSection: View {
     let own: MusicOwnModel
+    let settingsStore: PluginSettingsStore
     @State private var picking = false
     @State private var failure: String?
 
@@ -291,5 +298,6 @@ struct MusicLocalFoldersSection: View {
         } footer: {
             Text(MusicLocalView.emptyMessage)
         }
+        .settingsGlassRows(store: settingsStore, glow: true)
     }
 }

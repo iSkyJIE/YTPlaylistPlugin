@@ -551,12 +551,12 @@ struct ColorThemeSettingsView: View {
                     }
                 }
             }
-            .settingsGlassRows()
+            .settingsGlassRows(store: settingsStore)
         }
         // (1.0.118) Glass cards on the theme canvas, every theme
         // including Classic — switching theme here recolours the
         // page live through the settings environment.
-        .settingsGlassPage()
+        .settingsGlassPage(store: settingsStore)
         .navigationTitle(L.string("Color Theme"))
         .navigationBarTitleDisplayMode(.inline)
     }
