@@ -3,16 +3,22 @@ import SwiftUI
 // MARK: - Cached cover image (1.0.87)
 //
 // A cover through the shared `CoverImageCache` — Yingxia
-// `PosterImage` (`App/GlassKit.swift:2862`): the loader already
-// holds a cover it showed before, so a rebuilt row draws it in
-// its first frame instead of the placeholder until the load
-// answers (`PosterImage.shown`, `:2912`), and a cover that failed
-// once is asked again after a moment, once, instead of leaving
-// the placeholder until the viewer scrolls away and back
-// (`:2940-2964`). Same `(content, placeholder)` shape as
-// `AsyncImage` and `SavedCoverImage`, so call sites swap one
-// token. Unlike `AsyncImage`, there is no second network fetch
-// while the cache is fetching: the cache is the only fetcher.
+// `PosterImage` (`App/GlassKit.swift:1538` at 903fe33): the
+// loader already holds a cover it showed before, so a rebuilt
+// row draws it in its first frame instead of the placeholder
+// until the load answers (`PosterImage.shown`, `:1558`, seeded
+// from the synchronous `PosterLoader.cached`, `:1445`), and a
+// cover that failed once is asked again after a moment, once,
+// instead of leaving the placeholder until the viewer scrolls
+// away and back (`:1572-1586`). Same `(content, placeholder)`
+// shape as `AsyncImage` and `SavedCoverImage`, so call sites
+// swap one token. Unlike `AsyncImage`, there is no second
+// network fetch while the cache is fetching: the cache is the
+// only fetcher. (1.0.115: the first-frame seed is real now —
+// before, `@State` started nil and the cover always arrived
+// asynchronously, so a rebuilt shelf card flashed its
+// placeholder; Jack 2026-12-11, home shelves refreshing or
+// disappearing when a Recently Played song is tapped.)
 //
 // Only the browse shelves, the whole-group grid page and the home
 // "我的歌单" shelf use this (all through `CollectionCard` /
@@ -27,6 +33,10 @@ struct CachedCoverImage<Content: View, Placeholder: View>: View {
     let content: (Image) -> Content
     let placeholder: () -> Placeholder
     @State private var image: UIImage?
+    /// Which URL `image` belongs to, so a view reused for a
+    /// different cover never draws the previous one while the
+    /// new load runs.
+    @State private var imageURL: URL?
 
     init(
         url: URL?,
@@ -36,27 +46,58 @@ struct CachedCoverImage<Content: View, Placeholder: View>: View {
         self.url = url
         self.content = content
         self.placeholder = placeholder
+        // Seeded from the cache's synchronous memory read, so a
+        // rebuilt card draws its cover in its first frame
+        // (Yingxia `PosterImage.shown`, `App/GlassKit.swift:1558`
+        // at 903fe33).
+        let seeded = Self.peeked(url)
+        _image = State(initialValue: seeded)
+        _imageURL = State(initialValue: seeded == nil ? nil : url)
+    }
+
+    /// The cover the cache already holds in memory for `url`,
+    /// decoded, read synchronously (Yingxia
+    /// `PosterLoader.cached`, `App/GlassKit.swift:1445`).
+    private static func peeked(_ url: URL?) -> UIImage? {
+        guard let url, !MusicOwnArtwork.handles(url),
+              let data = CoverImageCache.shared.peek(for: url) else { return nil }
+        return UIImage(data: data)
+    }
+
+    /// The loaded image or, until it arrives, the one the
+    /// cache already holds for this address (Yingxia
+    /// `PosterImage.shown`, `App/GlassKit.swift:1558`).
+    private var shown: UIImage? {
+        if imageURL == url, let image { return image }
+        return Self.peeked(url)
     }
 
     var body: some View {
         Group {
-            if let image {
-                content(Image(uiImage: image))
+            if let shown {
+                content(Image(uiImage: shown))
             } else {
                 placeholder()
             }
         }
         .task(id: url) {
-            // Only real changes: each write here evaluates the
-            // cover again (Yingxia `PosterImage`, `App/GlassKit.swift:2924-2926`).
-            if image != nil { image = nil }
             guard let url else { return }
+            // The cache already holds it, and `shown` drew it in
+            // the first frame: nothing to load or to set
+            // (Yingxia `PosterImage`, `App/GlassKit.swift:1567-1570`).
+            if let peeked = Self.peeked(url) {
+                if imageURL != url || image == nil {
+                    image = peeked
+                    imageURL = url
+                }
+                return
+            }
             // A cover that failed once usually loads on a second
             // try: the CDN hiccuped, or the card came on screen
             // before its source was ready. Ask again after a
             // moment, once, instead of leaving the placeholder
             // until the viewer scrolls away and back (Yingxia
-            // `PosterImage`, `App/GlassKit.swift:2940-2964`).
+            // `PosterImage`, `App/GlassKit.swift:1572-1586`).
             for attempt in 0...1 {
                 if attempt > 0 {
                     try? await Task.sleep(for: .seconds(2))
@@ -85,6 +126,7 @@ struct CachedCoverImage<Content: View, Placeholder: View>: View {
                       !Task.isCancelled
                 else { continue }
                 image = decoded
+                imageURL = url
                 return
             }
         }
