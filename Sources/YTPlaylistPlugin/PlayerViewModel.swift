@@ -206,6 +206,11 @@ public final class PlayerViewModel {
     /// Whether the current track is liked (for Now Playing's more
     /// menu). Refreshed on track change and after a toggle.
     public private(set) var isCurrentTrackLiked = false
+    /// The zoom namespace for Now Playing (Yingxia `nowPlayingZoom`, `App/RootView.swift:82` +
+    /// `App/MusicNowPlayingScreen.swift:621`): the strip and the presenter live in separate host mount points
+    /// with no shared Aloha ancestor, so the ID travels through the shared view model instead of the
+    /// environment. Set by the strip on appear; observed, so the strip and the presenter pick it up.
+    public var zoomNamespace: Namespace.ID?
     /// Called when the current track actually changes (see
     /// `currentTrack` above), so the home view model can
     /// redraw the continue card. Set by the view model that
@@ -3173,6 +3178,16 @@ public final class PlayerViewModel {
     /// is resolved.
     public var audioSourceLabel: String? {
         resolvedChannelLabel ?? resolvedMedia?.audio.label
+    }
+
+    /// Whether the playing track's length is unconfirmed (Yingxia `MusicResolution.completeness(duration:expected:)`,
+    /// `Sources/TVCore/MusicResolution.swift:60-63` — `.unknown` when either side is unknown): the listed duration
+    /// is missing while audio is resolved. Only the expected-unknown half is ported: Aloha has no probed duration
+    /// at play time (`MusicProber.probe` only verifies pass/fail), and `player.duration` is the listed duration
+    /// itself (`trustedDuration`), so it cannot serve as the probed one — that check would be circular. Shown as
+    /// "· Length unconfirmed" after the format label in the panel status row.
+    public var isLengthUnconfirmed: Bool {
+        audioSourceLabel != nil && currentTrack?.durationSeconds == nil
     }
 
     /// The playing channel's credit line for the Now Playing status
