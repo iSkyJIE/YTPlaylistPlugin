@@ -135,24 +135,22 @@ final class AlohaViewModel: ObservableObject {
         player.onHistoryChanged = { [weak self] in
             Task { await self?.reloadHistory() }
         }
-        // Now Playing's "more" menu (1.0.9): view artist / album /
-        // add-to-playlist need the home navigation, so the player
-        // calls back here. The cover is dismissed first; the
-        // destination is set underneath and pushes once it lifts.
-        player.onViewArtist = { [weak self] track in
+        // Now Playing's "more" menu (1.0.9): view artist / album
+        // need the home navigation, so the player calls back
+        // here. The cover is dismissed first; the destination is
+        // set underneath and pushes once it lifts. Add to
+        // Playlist needs no hook since 1.0.114: the menu holds
+        // Yingxia's submenu itself (`MusicPlaylistMenu`), as the
+        // cached page's menu does.
+        player.onViewArtist = { [weak self] name in
             guard let self else { return }
             self.player.nowPlayingPresented = false
-            self.artistDestination = track.artist
+            self.artistDestination = name
         }
         player.onViewAlbum = { [weak self] track in
             guard let self else { return }
             self.player.nowPlayingPresented = false
             Task { await self.openAlbum(for: track) }
-        }
-        player.onAddToPlaylist = { [weak self] track in
-            guard let self else { return }
-            self.player.nowPlayingPresented = false
-            self.addToPlaylistTrack = track
         }
         Task { await reload() }
         Task { await reloadFavorites() }
@@ -3256,11 +3254,16 @@ struct NowPlayingPresenter: View {
     /// (`fullScreenCover`), which needs a bindable
     /// player now that it is `@Observable`.
     @Bindable var player: PlayerViewModel
+    /// The home view model (1.0.114): Now Playing's menu holds
+    /// the Add to Playlist submenu, which reads the playlists
+    /// and asks the new-playlist prompt through it, as every
+    /// other menu here does.
+    let viewModel: AlohaViewModel
 
     var body: some View {
         Color.clear
             .fullScreenCover(isPresented: $player.nowPlayingPresented) {
-                NowPlayingOpening(player: player)
+                NowPlayingOpening(player: player, viewModel: viewModel)
                     .modifier(NowPlayingZoomDestinationModifier(zoom: player.zoomNamespace))
             }
             .fullScreenCover(isPresented: $player.videoPresented) {

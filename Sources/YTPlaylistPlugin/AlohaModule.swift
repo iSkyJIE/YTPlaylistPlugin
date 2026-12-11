@@ -100,7 +100,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         title: "Aloha",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.113"
+        version: "1.0.114"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -478,7 +478,7 @@ private struct NowPlayingPresenterHost: View {
 
     var body: some View {
         if let viewModel = module.sharedViewModel {
-            NowPlayingPresenter(player: viewModel.player)
+            NowPlayingPresenter(player: viewModel.player, viewModel: viewModel)
         } else {
             Color.clear
         }

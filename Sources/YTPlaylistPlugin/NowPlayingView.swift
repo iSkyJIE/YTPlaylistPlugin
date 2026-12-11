@@ -77,6 +77,11 @@ import MediaPlayer
 
 struct NowPlayingView: View {
     let player: PlayerViewModel
+    /// The home view model (1.0.114), for the menu's Add to
+    /// Playlist submenu and the album-on-screen check. A plain
+    /// `let`: this page must not re-run when the home model
+    /// publishes — the menu observes it itself.
+    let viewModel: AlohaViewModel
 
     /// Which panel replaces the cover position (none = cover).
     private enum Panel {
@@ -188,6 +193,13 @@ struct NowPlayingView: View {
             averageColor.load(url: player.currentCoverURL)
         }
         .onChange(of: panel) { _, _ in showsTiming = false }
+        .task(id: player.currentTrack?.videoId) {
+            // The song's music video is looked up while the page
+            // is up, so the menu's Play MV appears only once one
+            // is found (Yingxia `MusicVideoLookup`,
+            // `App/MusicVideoViews.swift:25-40`).
+            await player.lookupMusicVideoForCurrentTrack()
+        }
         .task(id: player.currentTrack?.videoId) {
             // While this song plays, the next song's cover is fetched so its backdrop is ready
             // (Yingxia `MusicNowPlayingScreen.swift:66-71`: the average colour, then the next track's artwork).
@@ -623,7 +635,7 @@ struct NowPlayingView: View {
     /// re-run on playback ticks and the menu value is not
     /// re-created).
     private func moreMenu(labelStyle: NowPlayingMoreMenu.LabelStyle) -> NowPlayingMoreMenu {
-        NowPlayingMoreMenu(player: player, labelStyle: labelStyle, menuSheet: $menuSheet) {
+        NowPlayingMoreMenu(player: player, viewModel: viewModel, labelStyle: labelStyle, menuSheet: $menuSheet) {
             // Yingxia's timing item (`MusicNowPlayingScreen.swift:315-318`): switch to the lyrics panel
             // and put the timing bar over it — not a sheet.
             withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { panel = .lyrics }
@@ -802,6 +814,7 @@ struct NowPlayingView: View {
 // (iOS 26, no namespace wired here).
 struct NowPlayingOpening: View {
     let player: PlayerViewModel
+    let viewModel: AlohaViewModel
     /// The opening phase lives in a retained object, NOT in @State.
     /// The `landed` closure (stored on the display-link controller)
     /// and the fade Task both write the phase; if the view is
@@ -857,7 +870,7 @@ struct NowPlayingOpening: View {
                 NowPlayingWait(player: player, tint: averageColor.color)
             }
             if phaseStore.phase != .opening {
-                NowPlayingView(player: player)
+                NowPlayingView(player: player, viewModel: viewModel)
                     .transition(.opacity)
             }
         }
@@ -1174,13 +1187,11 @@ struct NowPlayingStatusRow: View {
     private var sleepBadge: some View {
         if player.sleepTimerRemaining != nil || player.sleepEndsWithItem {
             Menu {
-                Button(L.string("nowplaying.sleep.15")) { player.setSleepTimer(minutes: 15) }
-                Button(L.string("nowplaying.sleep.30")) { player.setSleepTimer(minutes: 30) }
-                Button(L.string("nowplaying.sleep.45")) { player.setSleepTimer(minutes: 45) }
-                Button(L.string("nowplaying.sleep.60")) { player.setSleepTimer(minutes: 60) }
-                Button(L.string("nowplaying.sleep.90")) { player.setSleepTimer(minutes: 90) }
-                Button(L.string("nowplaying.sleep.endOfSong")) { player.setSleepTimerEndOfSong() }
-                Button(L.string("nowplaying.sleep.off")) { player.setSleepTimer(minutes: nil) }
+                // Yingxia's badge opens the same Sleep Timer
+                // submenu, then Turn Off (`SleepTimerBadge`,
+                // `App/SleepTimer.swift:168-196`).
+                SleepTimerMenu(player: player)
+                Button(L.string("nowplaying.sleep.off"), systemImage: "xmark") { player.setSleepTimer(minutes: nil) }
             } label: {
                 Label(sleepBadgeText, systemImage: "moon.zzz.fill")
                     .font(.caption.weight(.semibold)).monospacedDigit().lineLimit(1)
@@ -1895,6 +1906,12 @@ struct NowPlayingMoreMenu: View {
     /// track only the properties it actually reads (track, liked, repeat, style, lyrics flags),
     /// none of which move on a playback tick.
     let player: PlayerViewModel
+    /// The home view model (1.0.114): the Add to Playlist
+    /// submenu reads its playlists, and Go to Album checks
+    /// whether that album's page is already on screen.
+    /// Observed, so a playlist made or renamed elsewhere is
+    /// in the submenu when it next opens.
+    @ObservedObject var viewModel: AlohaViewModel
     let labelStyle: LabelStyle
     @Binding var menuSheet: MoreMenuSheet?
     /// Show the lyrics' timing bar over the lyrics panel (Yingxia's timing item): set by the parent, which
@@ -1970,41 +1987,40 @@ struct NowPlayingMoreMenu: View {
             } label: {
                 Label(
                     L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"),
-                    systemImage: player.isCurrentTrackLiked ? "heart.fill" : "heart")
+                    systemImage: player.isCurrentTrackLiked ? "heart.slash" : "heart")
             }
             Button {
                 menuSheet = .songInfo
             } label: {
                 Label(L.string("nowplaying.menu.songInfo"), systemImage: "info.circle")
             }
-            if let addToPlaylist = player.onAddToPlaylist {
-                Button {
-                    addToPlaylist(track)
-                } label: {
-                    Label(L.string("nowplaying.menu.addToPlaylist"), systemImage: "plus")
-                }
-            }
-            if let viewArtist = player.onViewArtist {
-                Button {
-                    viewArtist(track)
-                } label: {
-                    Label(L.string("nowplaying.menu.viewArtist"), systemImage: "person")
-                }
-            }
-            if let viewAlbum = player.onViewAlbum {
+            // Add to Playlist is Yingxia's submenu (1.0.114),
+            // not a sheet button: New Playlist… plus each
+            // playlist, tapped to add (`MusicPlaylistMenu`,
+            // `App/MusicPlaylistViews.swift:38-70`; the menu
+            // item is `MusicNowPlayingScreen.swift:306`). The
+            // sheet stays for the row menus that still use it.
+            // New Playlist… closes the player first: the name
+            // prompt is asked at the root, under this cover.
+            MusicPlaylistMenu(tracks: [track], viewModel: viewModel, onCreate: { player.nowPlayingPresented = false })
+            artistItems(track)
+            if let viewAlbum = player.onViewAlbum, showsAlbumItem(track) {
                 Button {
                     viewAlbum(track)
                 } label: {
                     Label(L.string("nowplaying.menu.viewAlbum"), systemImage: "square.stack")
                 }
             }
-            if showsMVAction {
+            // Play MV only once the lookup has found one
+            // (1.0.114; Yingxia `if let video`,
+            // `MusicNowPlayingScreen.swift:309`) — not shown
+            // by source and disabled while resolving.
+            if player.foundMusicVideoTrackId == track.videoId {
                 Button {
                     player.openMusicVideo()
                 } label: {
                     Label(L.string("nowplaying.playMV"), systemImage: "music.note.tv")
                 }
-                .disabled(player.isResolving)
             }
             if player.lyricsStore != nil {
                 // (1.0.102) "Choose Lyrics…" is Yingxia's candidate
@@ -2080,35 +2096,40 @@ struct NowPlayingMoreMenu: View {
         // when the playing stream can't be tapped (HLS).
         MusicSoundMenuButton { menuSheet = .sound }
         downloadItems
-        Picker(L.string("nowplaying.menu.repeat"), selection: Binding(
+        // Yingxia's `MusicRepeatPicker`
+        // (`MusicNowPlayingScreen.swift:468-478`): the label
+        // carries the current mode's symbol (`repeat`, One's
+        // `repeat.1` — `MusicRepeatMode.symbol`,
+        // `Sources/TVCore/MusicQueue.swift:155`), each row its
+        // own, `.pickerStyle(.menu)`.
+        Picker(selection: Binding(
             get: { player.queue?.repeatMode ?? .off },
             set: { player.setRepeatMode($0) }
         )) {
-            // Yingxia's `MusicRepeatPicker`: each row is a
-            // Label with the mode's symbol
-            // (`MusicRepeatMode.symbol`: "repeat" except One's
-            // "repeat.1", `Sources/TVCore/MusicQueue.swift:155`).
             Label(L.string("nowplaying.repeat.off"), systemImage: "repeat").tag(RepeatMode.off)
             Label(L.string("nowplaying.repeat.all"), systemImage: "repeat").tag(RepeatMode.all)
             Label(L.string("nowplaying.repeat.one"), systemImage: "repeat.1").tag(RepeatMode.one)
+        } label: {
+            Label(L.string("nowplaying.menu.repeat"),
+                  systemImage: player.queue?.repeatMode == .one ? "repeat.1" : "repeat")
         }
-        Picker(L.string("nowplaying.menu.playerStyle"), selection: Binding(
+        .pickerStyle(.menu)
+        // Yingxia's Player Style picker
+        // (`MusicNowPlayingScreen.swift:357-363`): a
+        // `paintpalette` label, `.pickerStyle(.menu)`. The
+        // choices carry no lock here — the plugin has no Pro.
+        Picker(selection: Binding(
             get: { player.presentedStyle },
             set: { player.setPlayerStyle($0) }
         )) {
             ForEach(PlayerStyle.allCases, id: \.self) { style in
                 Text(playerStyleName(style)).tag(style)
             }
+        } label: {
+            Label(L.string("nowplaying.menu.playerStyle"), systemImage: "paintpalette")
         }
-        Menu(L.string("nowplaying.menu.sleepTimer")) {
-            Button(L.string("nowplaying.sleep.15")) { player.setSleepTimer(minutes: 15) }
-            Button(L.string("nowplaying.sleep.30")) { player.setSleepTimer(minutes: 30) }
-            Button(L.string("nowplaying.sleep.45")) { player.setSleepTimer(minutes: 45) }
-            Button(L.string("nowplaying.sleep.60")) { player.setSleepTimer(minutes: 60) }
-            Button(L.string("nowplaying.sleep.90")) { player.setSleepTimer(minutes: 90) }
-            Button(L.string("nowplaying.sleep.endOfSong")) { player.setSleepTimerEndOfSong() }
-            Button(L.string("nowplaying.sleep.off")) { player.setSleepTimer(minutes: nil) }
-        }
+        .pickerStyle(.menu)
+        SleepTimerMenu(player: player)
         Button(role: .destructive) {
             player.stop()
         } label: {
@@ -2166,15 +2187,58 @@ struct NowPlayingMoreMenu: View {
         }
     }
 
-    /// Whether the "Play MV" action applies to the current track: sourced tracks are audio-only, so their
-    /// video is the artist's music video found on YouTube — the same rule as `PlayerViewModel.showsMVAction`
-    /// (PlayerViewModel.swift:959), read from the current track.
-    private var showsMVAction: Bool {
-        guard let track = player.currentTrack else { return false }
-        switch track.effectiveSource {
-        case .qq, .netease, .kuwo, .migu, .ext: return true
-        case .youtube, .spotify: return false
+    /// Go to Artist (1.0.114, Yingxia `MusicArtistMenu`,
+    /// `App/MusicView.swift:722-748`): one item for a single
+    /// artist, a submenu naming each when several sing it,
+    /// and no item at all when the song names no artist. The
+    /// names come from Aloha's existing splitter
+    /// (`MusicMatching.artistNames`), deduplicated in order.
+    @ViewBuilder
+    private func artistItems(_ track: PlaylistTrack) -> some View {
+        let artists = MusicMatching.artistNames(track).reduce(into: [String]()) { names, name in
+            if !names.contains(name) { names.append(name) }
         }
+        if let viewArtist = player.onViewArtist, let first = artists.first {
+            if artists.count == 1 {
+                Button {
+                    viewArtist(first)
+                } label: {
+                    Label(L.string("nowplaying.menu.viewArtist"), systemImage: "music.mic")
+                }
+            } else {
+                Menu {
+                    ForEach(artists, id: \.self) { artist in
+                        Button {
+                            viewArtist(artist)
+                        } label: {
+                            Label(artist, systemImage: "music.mic")
+                        }
+                    }
+                } label: {
+                    Label(L.string("nowplaying.menu.viewArtist"), systemImage: "music.mic")
+                }
+            }
+        }
+    }
+
+    /// Whether Go to Album shows (1.0.114, Yingxia
+    /// `MusicAlbumMenu`, `App/MusicView.swift:750-763`): left
+    /// out when there is no album to look for, and when that
+    /// album's page is already the one on screen. Aloha's
+    /// lookup predicate is the union `MusicAlbumLookup.find`
+    /// itself uses — an album known from an ID the song
+    /// carries (`known`, own-library albums included), or a
+    /// named album a catalog search can find (not an own song:
+    /// its album lives on its server or in its folder). The
+    /// on-screen album is the root stack's pushed destination,
+    /// compared normalized as Yingxia compares its
+    /// `musicAlbumOnScreen`.
+    private func showsAlbumItem(_ track: PlaylistTrack) -> Bool {
+        let lookable = MusicAlbumLookup.known(track) != nil
+            || (!track.isOwn && !(track.album ?? "").isEmpty)
+        guard lookable else { return false }
+        let onScreen = viewModel.albumDestination.flatMap { $0.kind == .album ? $0.title : nil }
+        return onScreen.map(MusicMatching.normalize) != track.album.map(MusicMatching.normalize)
     }
 
     /// Whether the "Open in Video Player" action applies: YouTube / Spotify tracks already have their own
@@ -2182,6 +2246,78 @@ struct NowPlayingMoreMenu: View {
     private var showsVideoAction: Bool {
         guard let track = player.currentTrack else { return false }
         return track.effectiveSource == .youtube || track.effectiveSource == .spotify
+    }
+}
+
+/// The Sleep Timer submenu (1.0.114, Yingxia `SleepTimerMenu`,
+/// `App/SleepTimer.swift:128-160`): an inline picker — Off
+/// first, then 15/30/45 minutes, 1 hour, 90 minutes, End of
+/// Song — ticking the choice in force, under a label with the
+/// moon (`moon.zzz.fill` while on) and, while on, the status
+/// as its subtitle ("Until 1:45 AM", or End of Song). Shared
+/// by the "..." menu and the status row's badge, as Yingxia
+/// shares it. The status reads the fixed deadline, never the
+/// ticking remaining seconds, so an open menu is not rebuilt
+/// every second.
+struct SleepTimerMenu: View {
+    let player: PlayerViewModel
+
+    var body: some View {
+        Menu {
+            Picker(L.string("nowplaying.menu.sleepTimer"), selection: selection) {
+                Text(L.string("nowplaying.sleep.offChoice")).tag(Choice.off)
+                ForEach([15, 30, 45, 60, 90], id: \.self) { minutes in
+                    Text(sleepLabel(minutes)).tag(Choice.minutes(minutes))
+                }
+                Text(L.string("nowplaying.sleep.endOfSong")).tag(Choice.endOfItem)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label {
+                Text(L.string("nowplaying.menu.sleepTimer"))
+                if isOn { Text(status) }
+            } icon: {
+                Image(systemName: isOn ? "moon.zzz.fill" : "moon.zzz")
+            }
+        }
+        .accessibilityIdentifier("sleepTimer.menu")
+    }
+
+    private enum Choice: Hashable { case off, minutes(Int), endOfItem }
+
+    /// Yingxia `SleepTimer.label(minutes:)` wording
+    /// (`App/SleepTimer.swift:110-114`), through Aloha's keys.
+    private func sleepLabel(_ minutes: Int) -> String {
+        switch minutes {
+        case 15: return L.string("nowplaying.sleep.15")
+        case 30: return L.string("nowplaying.sleep.30")
+        case 45: return L.string("nowplaying.sleep.45")
+        case 60: return L.string("nowplaying.sleep.60")
+        default: return L.string("nowplaying.sleep.90")
+        }
+    }
+
+    private var isOn: Bool { player.sleepEndsWithItem || player.sleepTimerDeadline != nil }
+
+    /// Yingxia `SleepTimer.status` (`App/SleepTimer.swift:102-108`).
+    private var status: String {
+        if player.sleepEndsWithItem { return L.string("nowplaying.sleep.endOfSong") }
+        guard let deadline = player.sleepTimerDeadline else { return L.string("nowplaying.sleep.offChoice") }
+        return String(format: L.string("nowplaying.sleep.until"),
+                      deadline.formatted(date: .omitted, time: .shortened))
+    }
+
+    private var selection: Binding<Choice> {
+        Binding {
+            if player.sleepEndsWithItem { return .endOfItem }
+            return player.sleepTimerMinutes.map(Choice.minutes) ?? .off
+        } set: { choice in
+            switch choice {
+            case .off: player.setSleepTimer(minutes: nil)
+            case .minutes(let minutes): player.setSleepTimer(minutes: minutes)
+            case .endOfItem: player.setSleepTimerEndOfSong()
+            }
+        }
     }
 }
 

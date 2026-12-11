@@ -1228,10 +1228,18 @@ struct MusicPlaylistMenu: View {
     var moving: String? = nil
     /// After a choice is made, as edit mode ends.
     var done: (() -> Void)? = nil
+    /// Before the new-playlist prompt is asked (1.0.114): Now
+    /// Playing's menu passes closing the player, because the
+    /// prompt is asked at the root (`musicPlaylistPrompts`)
+    /// and the full-screen player covers it. Adding to a
+    /// playlist that exists needs no prompt and stays in the
+    /// player, as Yingxia's menu does.
+    var onCreate: (() -> Void)? = nil
 
     var body: some View {
         Menu {
             Button {
+                onCreate?()
                 viewModel.playlistPrompt = MusicPlaylistPrompt(.create(tracks, moveFrom: moving))
                 done?()
             } label: {
