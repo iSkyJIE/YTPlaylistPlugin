@@ -33,6 +33,16 @@
 
 "player.unknownArtist" = "Unknown channel";
 "play.error" = "Playback failed. Tap retry.";
+"play.quality.title" = "Audio Quality";
+"play.quality.thisSong" = "This Song";
+"play.quality.default" = "Default Quality";
+"play.quality.lossless" = "Lossless";
+"play.quality.high" = "High (320 kbps)";
+"play.quality.standard" = "Standard (128 kbps)";
+"play.quality.unconfirmed" = "Quality to be confirmed";
+"play.quality.unavailable" = "No channel has this song in that quality.";
+"play.quality.same" = "Already playing in that quality.";
+"play.budgetWait" = "Music channels are busy. Trying again in %d seconds.";
 "player.resolving" = "Finding the best channel…";
 "player.stop" = "Stop";
 "player.more" = "More";
@@ -105,6 +115,10 @@
 "source.error.cancelled" = "Cancelled.";
 "source.error.noChannels" = "No source channels are available — check the Sources switches in Settings.";
 "source.error.noSourceCouldPlay" = "No LX Music source could play it.";
+"source.error.preview" = "This is only a short preview, not the full song — trying the next channel.";
+"source.error.differentRecording" = "This is a different recording of the song — trying the next channel.";
+"source.error.notLossless" = "This channel has no lossless audio for the song.";
+"source.error.unsupportedFormat" = "The audio format is not supported — trying the next channel.";
 
 "lx.title" = "LX Sources";
 "lx.footer" = "LX sources are community-written .js scripts. The plugin ships with none — only scripts you explicitly add here ever run. A script only fetches audio addresses over the network; it never touches your files. Only add scripts from sources you trust.";
@@ -121,6 +135,8 @@
 "lx.import.notText" = "This file is not an LX Music source.";
 "lx.import.tooLarge" = "The script is too large (over 9 MB).";
 "lx.import.loadFailed" = "That script failed to load and was not saved.";
+"lx.import.declaresNothing" = "This source plays none of the catalogs Aloha searches (QQ Music, NetEase Cloud Music, Kuwo, Migu).";
+"lx.loadFailed" = "Failed to load — this source is not answering.";
 "lx.import.noOrigin" = "This source has no download URL, so it cannot be updated.";
 "lx.update.done" = "Updated “%@”.";
 "lx.update.unchanged" = "“%@” is up to date.";
