@@ -175,6 +175,30 @@ final class SourceResolverTests: XCTestCase {
         }
     }
 
+    func testRateLimitedChannelFallsThroughToNextChannel() async throws {
+        // (1.0.127) Jack: switching songs showed "请求太频繁，正在
+        // 试下一个通道。" but no source switch was visible. The
+        // selection itself does move on — a rate-limited first
+        // channel falls through to the next one in the same
+        // selection; the lie was the player's error line during
+        // the budget wait after every channel had been tried.
+        // Pin the fall-through so it cannot regress.
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "gdstudio", platforms: [.netease], result: .failure(.rateLimited(until: nil))),
+                FakeProvider(id: "xinghai", platforms: [.netease], result: .success(Self.stream("https://example.com/xh.mp3", provider: "xinghai"))),
+            ],
+            order: [
+                MusicRoutes.Route(.netease, "gdstudio"),
+                MusicRoutes.Route(.netease, "xinghai"),
+            ]
+        )
+        let resolved = try await resolver.select(
+            trackIDs: [.netease: "123"], quality: .high, key: ""
+        )
+        XCTAssertEqual(resolved.stream.upstream, "xinghai")
+    }
+
     func testBudgetAdmitsThenLimits() throws {
         var budget = SourceBudget()
         let now = Date()
