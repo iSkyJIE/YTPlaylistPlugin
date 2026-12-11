@@ -138,10 +138,14 @@ final class CloudMusicSubscription: ObservableObject {
         // inspector for the headers the sniff cannot settle (MP4).
         // The legacy `verifier` veto stays as the fallback for
         // resolvers built without a prober; when the prober is
-        // set the veto never runs.
-        let prober: MusicStreamProbe? = verifyStreams ? { (stream: ResolvedSourceStream, expected: Double?) async throws -> MusicProbeResult in
+        // set the veto never runs. (1.0.104) The closure is typed
+        // as a local first: a closure literal in a ternary with
+        // nil on the other side has no type to infer from, so the
+        // compiler calls the expression ambiguous.
+        let probeClosure: MusicStreamProbe = { stream, expected in
             try await MusicProber.probeStream(stream, expected: expected, inspector: MusicProbeInspector.inspect)
-        } : nil
+        }
+        let prober: MusicStreamProbe? = verifyStreams ? probeClosure : nil
         return SourceResolver(
             providers: providers,
             order: listing.routes.order + extraOrder,
