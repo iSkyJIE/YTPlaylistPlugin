@@ -7,9 +7,9 @@ import Foundation
 // appears only when it has something to show — except `.downloads`,
 // which always renders (1.0.83, audit item 11; see below).
 //
-// Order (UI spec §1):
+// Order (UI spec §1, downloads moved 1.0.110 — see below):
 //   resume → likedSongs → likedCollections → likedArtists
-//   → playlists → downloads → own → browse → history
+//   → downloads → playlists → own → browse → history
 // Empty state: when Yingxia's `empty` holds (see `sections()` —
 // no resume point, no history, downloads library empty, browse
 // settled with no shelves, no playlists, no own servers or local
@@ -50,11 +50,15 @@ public enum HomeSection: Equatable, Sendable {
     /// `App/MusicView.swift:462-463`, after liked collections,
     /// before playlists).
     case likedArtists
+    /// Downloads entry (1.0.83: always shown, so the empty
+    /// cached-songs page stays reachable). (1.0.110) Above
+    /// "My playlists": Jack's order (2026-12-10 23:14 HST,
+    /// device screenshot) — Yingxia puts downloads after
+    /// playlists (`App/MusicView.swift:466-467`, HEAD 903fe33),
+    /// Jack wants cached songs first.
+    case downloads
     /// "My playlists" link.
     case playlists
-    /// Downloads entry (1.0.83: always shown, so the empty
-    /// cached-songs page stays reachable).
-    case downloads
     /// The listener's own servers and folders (1.0.93, Yingxia
     /// `MusicOwnLinks`, `MusicOwnViews.swift:148-176` at 65b207d):
     /// one row per server plus the local row, only once set up
@@ -109,11 +113,13 @@ public enum MusicHomeSections {
         if likedSongCount > 0 { sections.append(.likedSongs) }
         if likedCollectionCount > 0 { sections.append(.likedCollections) }
         if likedArtistCount > 0 { sections.append(.likedArtists) }
-        if playlistCount > 0 { sections.append(.playlists) }
         // (1.0.83) Always present — see the header comment. The
         // `.empty` decision below ignores it: the link is not the
         // library, and the link stays in the list either way.
+        // (1.0.110) Before playlists, per Jack (see the case
+        // comment above).
         sections.append(.downloads)
+        if playlistCount > 0 { sections.append(.playlists) }
         // (1.0.93) The listener's own servers and folders, after
         // downloads and before browse (Yingxia
         // `MusicView.swift:451`, 65b207d) — nothing until one is
