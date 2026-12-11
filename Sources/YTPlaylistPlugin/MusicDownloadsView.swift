@@ -459,28 +459,18 @@ struct MusicDownloadsView: View {
                         MusicTrackRow(track: playlistTrack, viewModel: viewModel,
                                       downloadedMark: true,
                                       localCoverURL: downloadsStore.localArtworkURL(for: track),
-                                      picker: picker, pickable: cachedTracks)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                if picker.active {
-                                    picker.toggle(playlistTrack)
-                                } else {
-                                    play(track)
-                                }
-                            }
-                            .contextMenu {
-                                if !picker.active {
-                                    MusicDownloadTrackMenu(
-                                        track: playlistTrack,
-                                        viewModel: viewModel,
-                                        player: player,
-                                        downloadsStore: downloadsStore,
-                                        play: { play(track) },
-                                        remove: { removeDownload(track) },
-                                        share: { share(track) }
-                                    )
-                                }
-                            }
+                                      picker: picker, pickable: cachedTracks,
+                                      menuContent: AnyView(MusicDownloadTrackMenu(
+                                          track: playlistTrack,
+                                          viewModel: viewModel,
+                                          player: player,
+                                          downloadsStore: downloadsStore,
+                                          play: { play(track) },
+                                          remove: { removeDownload(track) },
+                                          share: { share(track) }
+                                      ))) {
+                            play(track)
+                        }
                     }
                 }
             }
@@ -828,22 +818,18 @@ private struct MusicDownloadedCollectionView: View {
                             MusicTrackRow(track: track, viewModel: viewModel,
                                           index: collection.kind == .album ? index : nil,
                                           downloadedMark: true,
-                                          localCoverURL: downloadsStore.localArtworkURL(for: track))
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    player.playLocalTracks(savedTracks, at: index)
-                                }
-                                .contextMenu {
-                                    MusicDownloadTrackMenu(
-                                        track: track,
-                                        viewModel: viewModel,
-                                        player: player,
-                                        downloadsStore: downloadsStore,
-                                        play: { player.playLocalTracks(savedTracks, at: index) },
-                                        remove: { removeDownload(track) },
-                                        share: { share(track) }
-                                    )
-                                }
+                                          localCoverURL: downloadsStore.localArtworkURL(for: track),
+                                          menuContent: AnyView(MusicDownloadTrackMenu(
+                                              track: track,
+                                              viewModel: viewModel,
+                                              player: player,
+                                              downloadsStore: downloadsStore,
+                                              play: { player.playLocalTracks(savedTracks, at: index) },
+                                              remove: { removeDownload(track) },
+                                              share: { share(track) }
+                                          ))) {
+                                player.playLocalTracks(savedTracks, at: index)
+                            }
                         }
                     }
                 }

@@ -1177,13 +1177,9 @@ struct MusicSearchView: View {
     @ViewBuilder
     private func searchTrackRows(_ tracks: [PlaylistTrack]) -> some View {
         ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-            MusicTrackRow(track: track, viewModel: viewModel, picker: picker, pickable: tracks) {
+            MusicTrackRow(track: track, viewModel: viewModel, picker: picker, pickable: tracks,
+                          menuContent: AnyView(searchTrackMenu(track, in: tracks, index: index))) {
                 playTracks(tracks, from: index)
-            }
-            .contextMenu {
-                if !picker.active {
-                    searchTrackMenu(track, in: tracks, index: index)
-                }
             }
         }
     }
@@ -1859,6 +1855,21 @@ struct MusicTrackRow: View {
     /// passes one; every other caller leaves it nil and keeps its own tap handling, so
     /// their rows do not change.
     var action: (() -> Void)? = nil
+    /// The long-press menu's items (1.0.132) — Yingxia
+    /// `MusicTrackRow.menu` (`App/MusicView.swift:649-667`, HEAD
+    /// 5b02de4) lives inside the row and its `.contextMenu`
+    /// (`:637-646`) hangs on the row's Button, heart outside the
+    /// source rect (`:580-584`); the system then anchors the
+    /// menu to the Button and opens it below the row when there
+    /// is room, above when there is not — the same placement
+    /// Yingxia gets. Aloha's pages used to hang `.contextMenu`
+    /// outside the whole row (heart and padding inside the
+    /// source rect, plain view + tap gesture on the cached
+    /// page), so the anchor differed from Yingxia's. Callers
+    /// that pass `action` now pass their menu here; while
+    /// picking the menu stays shut, as Yingxia's iOS picking
+    /// branch is empty (`:638-642`).
+    var menuContent: AnyView? = nil
     /// (1.0.45) Plain `let`: the player is `@Observable` now, so reads in `body` track without
     /// `@ObservedObject` (and the explicit `ObservedObject` wrapper in `init` is gone).
     private let player: PlayerViewModel
@@ -1866,6 +1877,7 @@ struct MusicTrackRow: View {
     init(track: PlaylistTrack, viewModel: AlohaViewModel, index: Int? = nil, showsFavoriteMark: Bool = true,
          downloadedMark: Bool = false, localCoverURL: URL? = nil,
          picker: MusicSongPicker? = nil, pickable: [PlaylistTrack] = [],
+         menuContent: AnyView? = nil,
          action: (() -> Void)? = nil) {
         self.track = track
         self.viewModel = viewModel
@@ -1875,6 +1887,7 @@ struct MusicTrackRow: View {
         self.localCoverURL = localCoverURL
         self.picker = picker
         self.pickable = pickable
+        self.menuContent = menuContent
         self.action = action
         self.player = viewModel.player
     }
@@ -1983,6 +1996,13 @@ struct MusicTrackRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                // Yingxia `MusicTrackRow.row` (`App/MusicView.swift:637-646`,
+                // HEAD 5b02de4): the context menu hangs on the row's Button.
+                .contextMenu {
+                    if !picking {
+                        menuContent
+                    }
+                }
                 .accessibilityLabel(Text([track.title, track.displayArtist].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")))
                 .accessibilityAddTraits(picking && picker?.contains(track) == true ? .isSelected : [])
             } else {

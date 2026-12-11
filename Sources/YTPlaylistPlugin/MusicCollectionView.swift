@@ -346,22 +346,18 @@ struct MusicCollectionView: View {
                         // context menu is empty
                         // (`App/MusicView.swift:636-645`, as the
                         // search page does).
-                        MusicTrackRow(track: track, viewModel: viewModel, index: index, picker: picker, pickable: tracks) {
+                        MusicTrackRow(track: track, viewModel: viewModel, index: index, picker: picker, pickable: tracks,
+                                      menuContent: AnyView(MusicDownloadTrackMenu(
+                                          track: track,
+                                          viewModel: viewModel,
+                                          player: player,
+                                          downloadsStore: downloadsStore,
+                                          play: { playTracks(from: index) },
+                                          remove: { removeDownload(track) },
+                                          share: { share(track) }
+                                      ))) {
                             playTracks(from: index)
                         }
-                            .contextMenu {
-                                if !picker.active {
-                                    MusicDownloadTrackMenu(
-                                        track: track,
-                                        viewModel: viewModel,
-                                        player: player,
-                                        downloadsStore: downloadsStore,
-                                        play: { playTracks(from: index) },
-                                        remove: { removeDownload(track) },
-                                        share: { share(track) }
-                                    )
-                                }
-                            }
                     }
                     // (1.0.52) Yingxia's row rhythm
                     // (`MusicView.swift:387,521`): the LazyVStack
