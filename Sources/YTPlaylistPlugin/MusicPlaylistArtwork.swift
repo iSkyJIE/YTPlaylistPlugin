@@ -217,6 +217,34 @@ struct PlaylistArtwork<Fallback: View>: View {
     @ViewBuilder let fallback: () -> Fallback
     @State private var custom: UIImage?
 
+    /// Decoded playlist pictures by file stamp, so a rebuilt
+    /// row draws its picture in the first frame instead of
+    /// the fallback until the file re-reads (1.0.117, Yingxia
+    /// `PosterImage.shown`, `App/GlassKit.swift:1558`). The
+    /// stamp (path + size + mtime) makes a replaced picture
+    /// miss and reload; `revision` still forces the task.
+    private static let decoded = NSCache<NSString, UIImage>()
+
+    private static func stamp(id: String, directory: URL) -> String? {
+        let file = MusicPlaylistArtwork.file(id: id, directory: directory)
+        guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+              let size = values.fileSize,
+              let modified = values.contentModificationDate else { return nil }
+        return "\(file.path)|\(size)|\(modified.timeIntervalSince1970)"
+    }
+
+    init(playlistId: String, directory: URL, size: CGFloat, revision: Int = 0,
+         @ViewBuilder fallback: @escaping () -> Fallback) {
+        self.playlistId = playlistId
+        self.directory = directory
+        self.size = size
+        self.revision = revision
+        self.fallback = fallback
+        if let stamp = Self.stamp(id: playlistId, directory: directory) {
+            _custom = State(initialValue: Self.decoded.object(forKey: stamp as NSString))
+        }
+    }
+
     var body: some View {
         Group {
             if let custom {
@@ -230,9 +258,18 @@ struct PlaylistArtwork<Fallback: View>: View {
         }
         .task(id: "\(playlistId)#\(revision)") {
             let id = playlistId
-            custom = await Task.detached(priority: .userInitiated) {
+            if let stamp = Self.stamp(id: id, directory: directory),
+               let held = Self.decoded.object(forKey: stamp as NSString) {
+                custom = held
+                return
+            }
+            let loaded = await Task.detached(priority: .userInitiated) {
                 MusicPlaylistArtwork.load(id: id, directory: directory)
             }.value
+            if let loaded, let stamp = Self.stamp(id: id, directory: directory) {
+                Self.decoded.setObject(loaded, forKey: stamp as NSString)
+            }
+            custom = loaded
         }
     }
 }

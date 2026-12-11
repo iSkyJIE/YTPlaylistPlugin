@@ -35,7 +35,15 @@ struct MusicBrowseView: View {
 
     var body: some View {
         ScrollView {
-            MusicBrowseShelves(viewModel: viewModel, browse: viewModel.browseModel)
+            MusicBrowseShelves(
+                sections: viewModel.browseModel.sections,
+                loading: viewModel.browseModel.loading,
+                incomplete: viewModel.browseModel.incomplete,
+                likedCollectionIDs: Set(viewModel.favorites.collections.map(\.id)),
+                viewModel: viewModel,
+                onRetry: { Task { await viewModel.browseModel.load(bypassBackoff: true) } },
+                onToggleLike: { collection in Task { await viewModel.toggleLike(collection: collection) } })
+            .equatable()
                 // Yingxia `pageContainer` (`GlassKit.swift:735-740`):
                 // 16pt on all sides, content capped at 1240pt wide
                 // (was 16 horizontal / 12 vertical, uncapped).
@@ -60,25 +68,51 @@ struct MusicBrowseView: View {
 /// of 148pt cards, 14pt apart, 8pt under the title.
 ///
 /// The data lives in the shared `MusicBrowseModel` (Yingxia
-/// `MusicBrowseModel`, `Sources/TVCore/MusicBrowse.swift:72`): a
-/// plain `let` here, never `@ObservedObject` — with `@Observable`,
-/// reads in `body` track (the `PlayerViewModel` precedent, 1.0.45).
-/// `gridSection` stays view-local: it is transient navigation
-/// state, not shelf data.
-struct MusicBrowseShelves: View {
-    @ObservedObject var viewModel: AlohaViewModel
-    let browse: MusicBrowseModel
+/// `MusicBrowseModel`, `Sources/TVCore/MusicBrowse.swift:72`);
+/// this view receives its values (1.0.117, see the stored
+/// properties). `gridSection` stays view-local: it is
+/// transient navigation state, not shelf data.
+struct MusicBrowseShelves: View, Equatable {
+    // (1.0.117) Values in, Yingxia's form: its shelves take
+    // `let sections` (`App/MusicMacBrowse.swift:146-147` at
+    // HEAD 774e02b) and per-property observation means an
+    // unchanged input never recomputes the shelf subtree.
+    // Aloha's view model is a whole-model ObservableObject, so
+    // the equivalent is value inputs plus Equatable: a tap
+    // that republishes the view model (Continue card leaving,
+    // history reorder) reaches here with the same sections /
+    // loading / incomplete / liked set and the body is skipped
+    // instead of rebuilding the one ~700pt shelf block. The
+    // shelves stay one VStack, exactly as Yingxia's
+    // (`App/MusicMacBrowse.swift:163-165`) — Jack declined
+    // splitting them (2026-12-11 01:52 HST).
+    let sections: [MusicBrowseSection]
+    let loading: Bool
+    let incomplete: Bool
+    let likedCollectionIDs: Set<String>
+    /// Destination pages only; never read for shelf content,
+    /// and excluded from equality below.
+    let viewModel: AlohaViewModel
+    let onRetry: () -> Void
+    let onToggleLike: (MusicCollection) -> Void
     @State private var gridSection: MusicBrowseSection?
+
+    static func == (lhs: MusicBrowseShelves, rhs: MusicBrowseShelves) -> Bool {
+        lhs.sections == rhs.sections
+            && lhs.loading == rhs.loading
+            && lhs.incomplete == rhs.incomplete
+            && lhs.likedCollectionIDs == rhs.likedCollectionIDs
+    }
 
     /// Sections in display order: charts → recommended playlists →
     /// new albums → anything else the catalogs sent.
     private var orderedSections: [MusicBrowseSection] {
-        browse.sections.sorted { browseGroupIndex($0.id) < browseGroupIndex($1.id) }
+        sections.sorted { browseGroupIndex($0.id) < browseGroupIndex($1.id) }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            if browse.loading, browse.sections.isEmpty {
+            if loading, sections.isEmpty {
                 // Yingxia `App/MusicView.swift:476-477`: a bare
                 // `ProgressView` with 60pt vertical padding, no
                 // label text. (1.0.98 G12)
@@ -118,11 +152,11 @@ struct MusicBrowseShelves: View {
                                 .buttonStyle(.plain)
                                 .contextMenu {
                                     Button {
-                                        Task { await viewModel.toggleLike(collection: collection) }
+                                        onToggleLike(collection)
                                     } label: {
                                         Label(
-                                            L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
-                                            systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
+                                            L.string(likedCollectionIDs.contains(collection.id) ? "favorites.unlike" : "favorites.like"),
+                                            systemImage: likedCollectionIDs.contains(collection.id) ? "heart.slash" : "heart")
                                     }
                                 }
                             }
@@ -130,7 +164,7 @@ struct MusicBrowseShelves: View {
                     }
                 }
             }
-            if browse.incomplete, !browse.loading {
+            if incomplete, !loading {
                 // Yingxia `App/MusicView.swift:478-493`: one
                 // full-width "Some lists couldn't load. Try again."
                 // label (with its retry action) whenever
@@ -146,7 +180,7 @@ struct MusicBrowseShelves: View {
                     // shown shelves stay. (1.0.87: the button is
                     // an explicit retry, so it bypasses the
                     // five-minute failure backoff.)
-                    Task { await browse.load(bypassBackoff: true) }
+                    onRetry()
                 } label: {
                     Label(L.string("browse.partialFailed"), systemImage: "arrow.clockwise")
                         .font(.subheadline)
@@ -155,7 +189,7 @@ struct MusicBrowseShelves: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.bottom, 20)
-            } else if browse.sections.isEmpty, !browse.loading {
+            } else if sections.isEmpty, !loading {
                 Text(L.string("browse.empty"))
                     .foregroundStyle(.secondary)
             }

@@ -13,14 +13,34 @@ import SwiftUI
 // decode falls back to the network, never to a blank.
 
 /// A cover image: the saved file when `local` is set, else the
-/// remote URL through `AsyncImage`. Same `(content, placeholder)`
-/// shape as `AsyncImage`, so call sites swap one token.
+/// remote URL through `CachedCoverImage` (1.0.117: the
+/// synchronous-seeded cache path, Yingxia `PosterImage`
+/// `App/GlassKit.swift:1558` — a rebuilt row draws its cover
+/// in the first frame instead of re-fetching through
+/// `AsyncImage`). Same `(content, placeholder)` shape as
+/// `AsyncImage`, so call sites swap one token.
 struct SavedCoverImage<Content: View, Placeholder: View>: View {
     let remote: URL?
     let local: URL?
     let content: (Image) -> Content
     let placeholder: () -> Placeholder
     @State private var localImage: UIImage?
+    /// Decoded saved covers by file stamp (path + size +
+    /// mtime), so a rebuilt row seeds its saved cover
+    /// synchronously instead of flashing the placeholder
+    /// while the file re-reads (1.0.117; Yingxia's loader
+    /// holds every cover it showed, `PosterLoader.cached`,
+    /// `App/GlassKit.swift:1445`). NSCache evicts under
+    /// pressure; a changed file stamps differently and
+    /// misses.
+    private static let decodedLocals = NSCache<NSString, UIImage>()
+
+    private static func localKey(_ url: URL) -> String? {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+              let size = values.fileSize,
+              let modified = values.contentModificationDate else { return nil }
+        return "\(url.path)|\(size)|\(modified.timeIntervalSince1970)"
+    }
     /// The remote cover when it is one of the listener's own
     /// (`yingxia-music://`, 1.0.93 — see `CachedCoverImage`):
     /// `AsyncImage` cannot fetch that scheme, so it is loaded
@@ -37,6 +57,9 @@ struct SavedCoverImage<Content: View, Placeholder: View>: View {
         self.local = local
         self.content = content
         self.placeholder = placeholder
+        if let local, let key = Self.localKey(local) {
+            _localImage = State(initialValue: Self.decodedLocals.object(forKey: key as NSString))
+        }
     }
 
     var body: some View {
@@ -46,16 +69,24 @@ struct SavedCoverImage<Content: View, Placeholder: View>: View {
             } else if let ownImage {
                 content(Image(uiImage: ownImage))
             } else if let remote, !MusicOwnArtwork.handles(remote) {
-                AsyncImage(url: remote, content: content, placeholder: placeholder)
+                CachedCoverImage(url: remote, content: content, placeholder: placeholder)
             } else {
                 placeholder()
             }
         }
         .task(id: local) {
+            guard let local else { localImage = nil; return }
+            if let key = Self.localKey(local),
+               let cached = Self.decodedLocals.object(forKey: key as NSString) {
+                localImage = cached
+                return
+            }
             localImage = nil
-            guard let local,
-                  let data = try? Data(contentsOf: local),
+            guard let data = try? Data(contentsOf: local),
                   let image = UIImage(data: data) else { return }
+            if let key = Self.localKey(local) {
+                Self.decodedLocals.setObject(image, forKey: key as NSString)
+            }
             localImage = image
         }
         .task(id: remote) {

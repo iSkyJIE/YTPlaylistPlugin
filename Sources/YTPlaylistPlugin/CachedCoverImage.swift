@@ -20,10 +20,10 @@ import SwiftUI
 // placeholder; Jack 2026-12-11, home shelves refreshing or
 // disappearing when a Recently Played song is tapped.)
 //
-// Only the browse shelves, the whole-group grid page and the home
-// "我的歌单" shelf use this (all through `CollectionCard` /
-// `PlaylistShelfCard`); every other page keeps its own cover
-// view in this version.
+// (1.0.117) Every home surface routes through this now —
+// shelves, Continue card, history rows, liked rows and the
+// saved-cover path — as Yingxia draws every cover through
+// `MusicArtwork` → `PosterImage` (`App/MusicMiniPlayer.swift:6-40`).
 
 /// A cover image from the cache, else the placeholder. Same
 /// `(content, placeholder)` shape as `AsyncImage`, so call sites
@@ -58,10 +58,20 @@ struct CachedCoverImage<Content: View, Placeholder: View>: View {
     /// The cover the cache already holds in memory for `url`,
     /// decoded, read synchronously (Yingxia
     /// `PosterLoader.cached`, `App/GlassKit.swift:1445`).
+    /// Decoded peeks by URL, so `shown` evaluating on every
+    /// body pass returns the held image instead of decoding
+    /// the cached bytes again (Yingxia's loader holds decoded
+    /// bitmaps, `PosterLoader.cached`, `App/GlassKit.swift:1445`).
+    private static let decodedPeeks = NSCache<NSString, UIImage>()
+
     private static func peeked(_ url: URL?) -> UIImage? {
-        guard let url, !MusicOwnArtwork.handles(url),
-              let data = CoverImageCache.shared.peek(for: url) else { return nil }
-        return UIImage(data: data)
+        guard let url, !MusicOwnArtwork.handles(url) else { return nil }
+        let key = url.absoluteString as NSString
+        if let held = decodedPeeks.object(forKey: key) { return held }
+        guard let data = CoverImageCache.shared.peek(for: url),
+              let image = UIImage(data: data) else { return nil }
+        decodedPeeks.setObject(image, forKey: key)
+        return image
     }
 
     /// The loaded image or, until it arrives, the one the
