@@ -106,6 +106,17 @@ final class AlohaViewModel: ObservableObject {
     /// history, so the continue card shows the queue that was
     /// playing — not just the one track that stopped.
     @Published var resumePoint: PlaybackResumePoint?
+    /// Whether a track is current (1.0.117): the only player
+    /// fact the home reads through this view model — the
+    /// Continue card hides while a track is current
+    /// (`resumablePoint`). Publishing this Bool, and only when
+    /// it flips, replaces forwarding every track change as a
+    /// whole-model `objectWillChange`: switching songs while
+    /// one is already current no longer recomputes the home.
+    /// Yingxia reads the track per property
+    /// (`App/MusicView.swift:433`); this is the narrowest form
+    /// the ObservableObject architecture allows.
+    @Published private(set) var hasCurrentTrack = false
 
     init(context: GnoixModuleContext, settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore, extSources: ExtLibraryStore, healthStore: SourceHealthStore, historyStore: PlaybackHistoryStore, lyricsStore: LyricsStore) {
         self.context = context
@@ -178,7 +189,9 @@ final class AlohaViewModel: ObservableObject {
         // calls `onCurrentTrackChanged` from `currentTrack`'s
         // `didSet` instead (see `PlayerViewModel`).
         player.onCurrentTrackChanged = { [weak self] in
-            self?.objectWillChange.send()
+            guard let self else { return }
+            let has = self.player.currentTrack != nil
+            if has != self.hasCurrentTrack { self.hasCurrentTrack = has }
         }
         // Forward recent-search changes (1.0.40): the home
         // chips and the search page read
@@ -1438,7 +1451,15 @@ struct AlohaHomeView: View {
             // The "我的歌单" shelf above is untouched.
             MusicOwnLinks(viewModel: viewModel)
         case .browse:
-            MusicBrowseShelves(viewModel: viewModel, browse: viewModel.browseModel)
+            MusicBrowseShelves(
+                sections: viewModel.browseModel.sections,
+                loading: viewModel.browseModel.loading,
+                incomplete: viewModel.browseModel.incomplete,
+                likedCollectionIDs: Set(viewModel.favorites.collections.map(\.id)),
+                viewModel: viewModel,
+                onRetry: { Task { await viewModel.browseModel.load(bypassBackoff: true) } },
+                onToggleLike: { collection in Task { await viewModel.toggleLike(collection: collection) } })
+            .equatable()
         case .history:
             // `.history` never reaches here: its title row, rows and See All
             // are direct children of the home LazyVStack (see the
@@ -1630,7 +1651,7 @@ struct AlohaHomeView: View {
             } label: {
                 HStack(spacing: 14) {
                     if let cover = track.coverURL {
-                        AsyncImage(url: cover) { image in
+                        CachedCoverImage(url: cover) { image in
                             image.resizable().scaledToFill()
                         } placeholder: {
                             Color.secondary.opacity(0.2)
@@ -2091,7 +2112,7 @@ struct MyPlaylistsView: View {
                             // else the first song's cover, as before.
                             PlaylistArtwork(playlistId: playlist.playlistId, directory: viewModel.context.storage.dataDirectory, size: 48, revision: viewModel.artworkRevision) {
                                 if let cover = playlist.tracks.first?.coverURL {
-                                    AsyncImage(url: cover) { image in
+                                    CachedCoverImage(url: cover) { image in
                                         image.resizable().scaledToFill()
                                     } placeholder: {
                                         Color.secondary.opacity(0.2)
@@ -2243,7 +2264,7 @@ private struct HistoryCollectionRow: View {
     var body: some View {
         HStack(spacing: 14) {
             if let url = collection.artworkURL {
-                AsyncImage(url: url) { image in
+                CachedCoverImage(url: url) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.secondary.opacity(0.2)
@@ -2315,7 +2336,7 @@ private struct HistorySavedPlaylistRow: View {
             // else the first song's cover, as before.
             PlaylistArtwork(playlistId: playlist.playlistId, directory: directory, size: 48, revision: revision) {
                 if let cover = playlist.tracks.first?.coverURL {
-                    AsyncImage(url: cover) { image in
+                    CachedCoverImage(url: cover) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
                         Color.secondary.opacity(0.2)
