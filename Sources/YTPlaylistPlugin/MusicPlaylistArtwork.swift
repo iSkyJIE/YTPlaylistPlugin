@@ -205,6 +205,16 @@ enum MusicPlaylistArtwork {
     }
 }
 
+/// Decoded playlist pictures by file stamp, so a rebuilt
+/// row draws its picture in the first frame instead of
+/// the fallback until the file re-reads (1.0.117, Yingxia
+/// `PosterImage.shown`, `App/GlassKit.swift:1558`). The
+/// stamp (path + size + mtime) makes a replaced picture
+/// miss and reload; `revision` still forces the task.
+/// File scope: static stored properties are not
+/// supported in generic types (1.0.119).
+private let decodedPlaylistArtwork = NSCache<NSString, UIImage>()
+
 /// A playlist's cover (Yingxia `PlaylistArtwork`, `App/MusicPlaylistViews.swift:11-33`, HEAD 1e1ac37):
 /// the photo it was given, else the caller's fallback (the first song's cover, as every call site
 /// draws it today). `revision` redraws it after a new photo is saved or the old one removed.
@@ -216,14 +226,6 @@ struct PlaylistArtwork<Fallback: View>: View {
     var revision = 0
     @ViewBuilder let fallback: () -> Fallback
     @State private var custom: UIImage?
-
-    /// Decoded playlist pictures by file stamp, so a rebuilt
-    /// row draws its picture in the first frame instead of
-    /// the fallback until the file re-reads (1.0.117, Yingxia
-    /// `PosterImage.shown`, `App/GlassKit.swift:1558`). The
-    /// stamp (path + size + mtime) makes a replaced picture
-    /// miss and reload; `revision` still forces the task.
-    private static let decoded = NSCache<NSString, UIImage>()
 
     private static func stamp(id: String, directory: URL) -> String? {
         let file = MusicPlaylistArtwork.file(id: id, directory: directory)
@@ -241,7 +243,7 @@ struct PlaylistArtwork<Fallback: View>: View {
         self.revision = revision
         self.fallback = fallback
         if let stamp = Self.stamp(id: playlistId, directory: directory) {
-            _custom = State(initialValue: Self.decoded.object(forKey: stamp as NSString))
+            _custom = State(initialValue: decodedPlaylistArtwork.object(forKey: stamp as NSString))
         }
     }
 
@@ -259,7 +261,7 @@ struct PlaylistArtwork<Fallback: View>: View {
         .task(id: "\(playlistId)#\(revision)") {
             let id = playlistId
             if let stamp = Self.stamp(id: id, directory: directory),
-               let held = Self.decoded.object(forKey: stamp as NSString) {
+               let held = decodedPlaylistArtwork.object(forKey: stamp as NSString) {
                 custom = held
                 return
             }
@@ -267,7 +269,7 @@ struct PlaylistArtwork<Fallback: View>: View {
                 MusicPlaylistArtwork.load(id: id, directory: directory)
             }.value
             if let loaded, let stamp = Self.stamp(id: id, directory: directory) {
-                Self.decoded.setObject(loaded, forKey: stamp as NSString)
+                decodedPlaylistArtwork.setObject(loaded, forKey: stamp as NSString)
             }
             custom = loaded
         }

@@ -25,6 +25,14 @@ import SwiftUI
 // saved-cover path — as Yingxia draws every cover through
 // `MusicArtwork` → `PosterImage` (`App/MusicMiniPlayer.swift:6-40`).
 
+/// Decoded peeks by URL, so `shown` evaluating on every
+/// body pass returns the held image instead of decoding
+/// the cached bytes again (Yingxia's loader holds decoded
+/// bitmaps, `PosterLoader.cached`, `App/GlassKit.swift:1445`).
+/// File scope: static stored properties are not
+/// supported in generic types (1.0.119).
+private let decodedPeeks = NSCache<NSString, UIImage>()
+
 /// A cover image from the cache, else the placeholder. Same
 /// `(content, placeholder)` shape as `AsyncImage`, so call sites
 /// swap one token.
@@ -58,12 +66,6 @@ struct CachedCoverImage<Content: View, Placeholder: View>: View {
     /// The cover the cache already holds in memory for `url`,
     /// decoded, read synchronously (Yingxia
     /// `PosterLoader.cached`, `App/GlassKit.swift:1445`).
-    /// Decoded peeks by URL, so `shown` evaluating on every
-    /// body pass returns the held image instead of decoding
-    /// the cached bytes again (Yingxia's loader holds decoded
-    /// bitmaps, `PosterLoader.cached`, `App/GlassKit.swift:1445`).
-    private static let decodedPeeks = NSCache<NSString, UIImage>()
-
     private static func peeked(_ url: URL?) -> UIImage? {
         guard let url, !MusicOwnArtwork.handles(url) else { return nil }
         let key = url.absoluteString as NSString
