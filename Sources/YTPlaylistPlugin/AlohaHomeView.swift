@@ -876,7 +876,6 @@ struct AlohaHomeView: View {
     /// cover re-downloads, and the pointless history
     /// republication every 5 s of playback.
     @State private var showSettings = false
-    @State private var showImport = false
 
     init(viewModel: AlohaViewModel) {
         self.viewModel = viewModel
@@ -945,11 +944,11 @@ struct AlohaHomeView: View {
                 // (20, the shelves 28) — not one even 20pt gap
                 // between all sections.
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    // The import row is the plugin's own entry
-                    // (spec §1: one row at the top that opens the
-                    // paste sheet); it keeps the section rhythm.
-                    importRow
-                        .padding(.bottom, 20)
+                    // (1.0.110) No import row at the top any more:
+                    // Jack (2026-12-10 23:14 HST) — the own-import
+                    // lives inside the import page now, and the
+                    // toolbar carries the Import button (Yingxia
+                    // `App/MusicView.swift:202-215`, HEAD 903fe33).
                     // Recent searches, only while the search field
                     // is empty AND in use — above the shelves, per
                     // spec §1. Yingxia `recentSearches`
@@ -1059,21 +1058,30 @@ struct AlohaHomeView: View {
                 ToolbarItem(placement: .primaryAction) {
                     styleMenu
                 }
-                // Yingxia's Music toolbar (`MusicView.swift:185-197`)
-                // carries Import beside style and settings; the
-                // home page's import row is hidden while
-                // searching, so the button shows only then.
-                if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            showImport = true
-                        } label: {
-                            Label(L.string("home.importPlaylist"), systemImage: "square.and.arrow.down")
-                                .labelStyle(.iconOnly)
-                                .glassCircleButton()
-                        }
-                        .accessibilityLabel(L.string("home.importPlaylist"))
+                // (1.0.110) Import Playlist in the bar, always
+                // (Jack 2026-12-10 23:14 HST: the side bar was
+                // missing it). Yingxia HEAD 903fe33
+                // `App/MusicView.swift:202-215`: on iOS the Music
+                // toolbar is a primaryAction group of Import
+                // (`square.and.arrow.down`, opens the import
+                // page) then Settings. Aloha keeps its style menu
+                // first — Jack did not ask to drop it — so Import
+                // sits between style and settings, immediately
+                // before Settings as in Yingxia. The old
+                // searching-only button that opened the
+                // own-import sheet is gone with the home-top
+                // import row: the own-import block lives inside
+                // the import page.
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink {
+                        MusicPlaylistImportView(viewModel: viewModel)
+                    } label: {
+                        Label(L.string("music.import.title"), systemImage: "square.and.arrow.down")
+                            .labelStyle(.iconOnly)
+                            .glassCircleButton()
                     }
+                    .accessibilityLabel(L.string("music.import.title"))
+                    .accessibilityIdentifier("music.import")
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -1100,9 +1108,6 @@ struct AlohaHomeView: View {
                     player: viewModel.player,
                     ownModel: MusicOwnModel.shared
                 )
-            }
-            .sheet(isPresented: $showImport) {
-                importSheet
             }
             // (1.0.53) No `.navigationDestination(isPresented:)`
             // for the history-all and my-playlists rows any more:
@@ -1195,29 +1200,7 @@ struct AlohaHomeView: View {
 
     // MARK: Top rows
 
-    /// The only import entry on the home page: one row that opens
-    /// the paste sheet. No big input box on the page itself.
-    private var importRow: some View {
-        Button {
-            showImport = true
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "square.and.arrow.down.on.square")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-                Text(L.string("home.importPlaylist"))
-                    .font(.subheadline)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.vertical, 4)
-        }
-        .buttonStyle(.plain)
-    }
-
-/// Recent searches (Yingxia `RecentSearches`,
+    /// Recent searches (Yingxia `RecentSearches`,
     /// App/GlassKit.swift:1199-1227): a bold title row with a
     /// Clear button above the chips; the chips are the newest
     /// eight (`history.prefix(8)`), in a `ChipRow` — room for
@@ -1271,61 +1254,6 @@ struct AlohaHomeView: View {
             .padding(.horizontal, -6)
         }
         .padding(.bottom, 8)
-    }
-
-    private var importSheet: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    HStack {
-                        TextField(L.string("home.urlPlaceholder"), text: $viewModel.urlText)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                        Button(L.string("home.paste")) { viewModel.pasteFromClipboard() }
-                    }
-                    Button {
-                        Task {
-                            await viewModel.addPlaylist()
-                            if viewModel.errorKey == nil {
-                                showImport = false
-                            }
-                        }
-                    } label: {
-                        if viewModel.isAdding {
-                            ProgressView(L.string("home.adding"))
-                        } else {
-                            Text(L.string("home.add"))
-                                .frame(maxWidth: .infinity)
-                        }
-                    }
-                    .disabled(viewModel.isAdding || viewModel.urlText.isEmpty)
-                    if let errorKey = viewModel.errorKey {
-                        Label(L.string(errorKey), systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(viewModel.player.themeAmber)
-                    }
-                } footer: {
-                    Text(L.string("home.importHint"))
-                }
-            }
-            // Same settings styling as the settings page
-            // (Yingxia `settingsForm`/`systemAccent`,
-            // `SettingsView.swift:964-999,217-222`): system-blue
-            // tint; under a colour theme the canvas + row fill,
-            // plain iOS system look in Classic (Jack 2026-12-08
-            // 15:07 HST for Classic).
-            .modifier(ThemeSettingsRows(settings: viewModel.settingsStore.settings))
-            .tint(Color(uiColor: .systemBlue))
-            .scrollContentBackground(viewModel.settingsStore.settings.tintsChrome ? .hidden : .automatic)
-            .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-            .navigationTitle(L.string("home.importPlaylist"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L.string("videoplayer.done")) { showImport = false }
-                }
-            }
-        }
     }
 
     // MARK: Sections
@@ -1981,13 +1909,27 @@ struct MyPlaylistsView: View {
             Section {
                 // (1.0.97) Yingxia `MusicPlaylistsView`
                 // (`App/MusicPlaylistViews.swift:161-175`, c7e2eba
-                // and HEAD 1e1ac37 — identical): a VStack
-                // (spacing 14) holds an HStack (spacing 12) with
-                // the New Playlist button and the import link side
-                // by side, the HStack `.fixedSize()`, the VStack
+                // and HEAD 1e1ac37 — identical; HEAD 903fe33
+                // `:156-175`): a VStack (spacing 14) holds an
+                // HStack (spacing 12) with the New Playlist
+                // button and the import link side by side, the
+                // HStack `.fixedSize()`, the VStack
                 // `.padding(.bottom, 20)`. The 1.0.93 port put the
                 // two in separate List rows (stacked); Jack's
                 // screenshot caught it — they belong in one row.
+                // (1.0.110) Jack's 1.0.109 screenshot: both buttons
+                // lost their text — an oversized "+" capsule and
+                // a bare import icon with the List's chevron.
+                // Yingxia's page is a ScrollView + LazyVStack;
+                // this page is a List (1.0.39/1.0.47), and inside
+                // a List row a raw `Label` misrenders in this
+                // plugin (see `ControlButtonLabel`,
+                // GlassKit.swift) while a NavigationLink gets
+                // disclosure-row treatment. Both labels are
+                // spelled out with `ControlButtonLabel`, like
+                // every other glass button here, and the import
+                // link is a Button + destination (see
+                // `MusicImportPlaylistLink`).
                 HStack(spacing: 12) {
                     Button {
                         // (1.0.99, G5) The name is asked for at the
@@ -1997,7 +1939,7 @@ struct MyPlaylistsView: View {
                         // window (`MusicPlaylistViews.swift:78-80`).
                         viewModel.playlistPrompt = MusicPlaylistPrompt(.create([], moveFrom: nil))
                     } label: {
-                        Label(L.string("search.newPlaylist"), systemImage: "plus")
+                        ControlButtonLabel(title: L.string("search.newPlaylist"), systemImage: "plus")
                     }
                     .buttonStyle(GlassButtonStyle())
                     MusicImportPlaylistLink(viewModel: viewModel)

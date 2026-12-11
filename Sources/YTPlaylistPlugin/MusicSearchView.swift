@@ -776,12 +776,13 @@ struct MusicSearchView: View {
         }
     }
 
-    /// The import paste sheet: this view's own copy of the home
-    /// page's form (`AlohaHomeView.importSheet`) — same field, same
-    /// view-model calls, same string keys. The suggestion row
+    /// The import paste sheet: Aloha's own-import form — same
+    /// field, same view-model calls, same string keys as the
+    /// own-import block on the import page. The suggestion row
     /// opens it; the suggestion pre-fills the field with the
-    /// detected link. (The toolbar Import button lives on the
-    /// home page and opens the home's own sheet.)
+    /// detected link. (1.0.110) The home page's copy of this
+    /// sheet is gone with its import row; the toolbar Import
+    /// button opens the import page instead.
     private var importSheet: some View {
         NavigationStack {
             Form {

@@ -100,7 +100,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         title: "Aloha",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.109"
+        version: "1.0.110"
     )
 
     /// No large cache is needed: playlists are small JSON (track
