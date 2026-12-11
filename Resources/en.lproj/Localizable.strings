@@ -227,6 +227,17 @@
 "lyrics.upcomingColor" = "Other Lines Color";
 "lyrics.highlightColor" = "Word Highlight Color";
 "lyrics.color.default" = "Default";
+"lyrics.color.white" = "White";
+"lyrics.color.yellow" = "Yellow";
+"lyrics.color.orange" = "Orange";
+"lyrics.color.pink" = "Pink";
+"lyrics.color.red" = "Red";
+"lyrics.color.purple" = "Purple";
+"lyrics.color.blue" = "Blue";
+"lyrics.color.green" = "Green";
+"lyrics.color.gray" = "Gray";
+"lyrics.color.black" = "Black";
+"lyrics.preview" = "Preview";
 "lyrics.colorNote" = "Word Highlight colors each word as it is sung, in lyrics timed word by word. Without it, the sung line lights up in its own color.";
 "lyrics.resetLook" = "Reset Lyrics Look";
 "lyrics.showNextLine" = "Show Next Line";
