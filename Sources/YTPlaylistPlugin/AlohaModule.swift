@@ -100,7 +100,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         title: "Aloha",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.102"
+        version: "1.0.103"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -288,6 +288,11 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         let lxSources = LXSourceLibraryStore(dataDirectory: context.storage.dataDirectory)
         let extSources = ExtLibraryStore(dataDirectory: context.storage.dataDirectory)
         let healthStore = SourceHealthStore(directory: context.storage.dataDirectory)
+        // 1.0.103 (audit Area 7 G23/G24): the LX store records
+        // load failures in health, and extensions ask LX sources
+        // through the bridge.
+        lxSources.health = healthStore
+        extSources.lxBridge = ExtLXBridge(lxSources: lxSources)
         let historyStore = PlaybackHistoryStore(directory: context.storage.dataDirectory)
         let lyricsStore = LyricsStore(mirror: LyricsMirrorStore(directory: context.storage.dataDirectory),
                                       imported: LyricsImportedStore(directory: context.storage.dataDirectory))

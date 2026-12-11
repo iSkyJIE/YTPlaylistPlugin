@@ -197,7 +197,12 @@ public final class PlayerViewModel {
     /// next track starts without a resolve pause. Keyed by track
     /// identity; consumed once, cleared on playlist change / stop.
     private var prefetchedMedia: (key: String, media: ResolvedMedia)?
-    private var prefetchedStream: (key: String, stream: ResolvedSourceStream)?
+    /// Prefetched resolution for the next track (Phase 4): the
+    /// whole selection (stream + probe + candidate), so the next
+    /// track starts without a resolve pause and its probe is
+    /// already known. Keyed by track identity; consumed once,
+    /// cleared on playlist change / stop.
+    private var prefetchedStream: (key: String, resolved: ResolvedSource)?
     private var prefetchTask: Task<Void, Never>?
     /// The MV's media while a music video plays (Phase 4), and
     /// the audio item to swap back to when it closes.
@@ -257,6 +262,15 @@ public final class PlayerViewModel {
     public private(set) var isPlaying = false
     public private(set) var isResolving = false
     public private(set) var errorKey: String?
+    /// A short notice shown in Now Playing's status row (Yingxia
+    /// `MusicPlaybackSession.notice`,
+    /// `MusicPlaybackSession.swift:49`): a refusal or a wait,
+    /// cleared after 3 s by `flash(_:)`.
+    public private(set) var notice: String?
+    /// Whether a per-song quality switch is in flight (Yingxia
+    /// `MusicPlaybackSession.changingQuality`): the More menu
+    /// shows an hourglass on the Quality row while it lasts.
+    public private(set) var changingQuality = false
     public private(set) var currentTime: Double = 0
     public private(set) var duration: Double = 0
     /// Full-screen Now Playing (Apple Music style) presentation.
@@ -338,6 +352,21 @@ public final class PlayerViewModel {
     /// PlaybackTimeline): the progressive itag-140 fallback can
     /// report ~2x the real duration with silence in the second half.
     private var trustedDuration: Double?
+    /// The probe that verified the current channel stream (its
+    /// format, duration and completeness, read from the file
+    /// itself): the per-song quality switch asks whether the new
+    /// stream can resume where this one is
+    /// (`MusicRecovery.canResume`, 1.0.103). Nil for YouTube /
+    /// own / local-file playback, which has no channel stream.
+    private var currentProbe: MusicProbeResult?
+    /// The channel stream now playing (nil for YouTube / own /
+    /// local-file playback). The per-song quality switch compares
+    /// the new stream's address against this one.
+    private var currentResolvedStream: ResolvedSourceStream?
+    /// The in-flight per-song quality switch, if any (Yingxia
+    /// `MusicPlaybackSession.qualityTask`): a new switch cancels
+    /// the old one, and a track change or a stop cancels it too.
+    private var qualityTask: Task<Void, Never>?
     /// Guard so the synthesized end-of-track fires once per track.
     private var hasSynthesizedEnd = false
     /// Seconds the player has waited to play within 3 s of the
@@ -1129,6 +1158,11 @@ public final class PlayerViewModel {
         resolvedMedia = nil
         resolvedChannelLabel = nil
         trustedDuration = nil
+        currentProbe = nil
+        currentResolvedStream = nil
+        qualityTask?.cancel()
+        qualityTask = nil
+        notice = nil
         mvMedia = nil
         audioItemBeforeVideo = nil
         clearPrefetch()
@@ -1167,6 +1201,11 @@ public final class PlayerViewModel {
         resolvedMedia = nil
         resolvedChannelLabel = nil
         trustedDuration = nil
+        currentProbe = nil
+        currentResolvedStream = nil
+        qualityTask?.cancel()
+        qualityTask = nil
+        notice = nil
         mvMedia = nil
         audioItemBeforeVideo = nil
         clearPrefetch()
@@ -1176,24 +1215,46 @@ public final class PlayerViewModel {
     }
 
     /// Count one play failure and either give up on the track
-    /// (two in a row — the 1.0.32 rule: the failed track stays
+    /// (three in a row — the 1.0.32 rule: the failed track stays
     /// on screen with its error and the retry, instead of being
-    /// cleared) or advance to the next track after a 1 s pause.
+    /// cleared) or advance to the next track after a 1.5 s pause.
     /// Shared by the resolve-failure catches in `playCurrent`
     /// and by `handleItemFailed`, so a dead item follows exactly
     /// the same path as a failed resolve. `run` is the load
     /// generation that failed (1.0.58): a newer load or a stop
     /// in the meantime abandons the count and the advance.
-    private func notePlayFailure(run: Int) async {
+    /// `stopAtOnce` is the no-channels case (Yingxia
+    /// `MusicQueue.skipsAfterFailure`, `MusicQueue.swift:95-98`):
+    /// no channel exists and nothing was even asked, so there is
+    /// nothing to advance to — give up at once without counting.
+    /// (1.0.103: threshold 2 → 3, delay 1 s → 1.5 s, per Yingxia
+    /// `MusicQueue.failuresBeforeStopping` / `songFailed`.)
+    private func notePlayFailure(run: Int, stopAtOnce: Bool = false) async {
         guard playGeneration == run else { return }
+        if stopAtOnce {
+            giveUpOnCurrentTrack()
+            return
+        }
         consecutiveFailures += 1
-        if consecutiveFailures >= 2 {
-            log("Two consecutive play failures - stopping auto-advance")
+        if consecutiveFailures >= 3 {
+            log("Three consecutive play failures - stopping auto-advance")
             giveUpOnCurrentTrack()
         } else {
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard playGeneration == run else { return }
             nextTrack()
+        }
+    }
+
+    /// A notice that only confirms a tap: shown for a few seconds,
+    /// not until the next song (Yingxia
+    /// `MusicPlaybackSession.flash`,
+    /// `MusicPlaybackSession.swift:609-616`).
+    private func flash(_ text: String) {
+        notice = text
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if notice == text { notice = nil }
         }
     }
 
@@ -2285,7 +2346,7 @@ public final class PlayerViewModel {
         return run
     }
 
-    private func playCurrent(resumePosition: Double? = nil, isStallRetry: Bool = false, excludingUpstream: String? = nil) async {
+    private func playCurrent(resumePosition: Double? = nil, isStallRetry: Bool = false, excludingUpstream: String? = nil, budgetRetriesUsed: Int = 0) async {
         // (1.0.64) The load's run comes from the synchronous
         // staging in the tap (`play()`), or is staged here when
         // this load was launched from anywhere else (Next /
@@ -2341,6 +2402,13 @@ public final class PlayerViewModel {
         hasSynthesizedEnd = false
         endStallSeconds = 0
         scrobbleSubmitted = false
+        // A fresh load is a fresh stream: the previous track's
+        // probe and channel stream (and any quality switch for
+        // it) do not carry over.
+        currentProbe = nil
+        currentResolvedStream = nil
+        qualityTask?.cancel()
+        qualityTask = nil
         // (1.0.86) A fresh load is a fresh tap: the one-time stall
         // retry is available again, and any watchdog / status KVO
         // from the outgoing item is dropped before the next item
@@ -2478,20 +2546,29 @@ public final class PlayerViewModel {
                 log("Playing \(track.videoId) -> \(videoId) (\(media.audio.label), resolved at play time)")
                 prefetchNext()
             case .qq, .netease, .kuwo, .migu, .ext:
-                let stream: ResolvedSourceStream
+                let resolved: ResolvedSource
                 if let prefetched = prefetchedStream, prefetched.key == prefetchKey(for: track) {
-                    stream = prefetched.stream
+                    resolved = prefetched.resolved
                     prefetchedStream = nil
-                    resolvedChannelLabel = stream.upstream
+                    resolvedChannelLabel = resolved.stream.upstream
                 } else {
-                    stream = try await resolveSourced(track, excludingUpstream: excludingUpstream)
+                    resolved = try await resolveSourced(track, excludingUpstream: excludingUpstream)
                     // (1.0.58) Same guard as the YouTube branch above:
                     // stopped or superseded while resolving.
                     guard playGeneration == run else { return }
                 }
+                let stream = resolved.stream
                 consecutiveFailures = 0
                 resolvedMedia = nil
-                trustedDuration = track.durationSeconds
+                // The probe is the stream's true length (Yingxia
+                // `MusicPlaybackSession.start`, `:892`: `duration
+                // = probe.duration ?? track.duration`); the catalog
+                // duration is the fallback when the probe could not
+                // say (HLS). The probe is also what a later
+                // per-song quality switch resumes against.
+                currentProbe = resolved.probe
+                currentResolvedStream = stream
+                trustedDuration = resolved.probe?.duration ?? track.durationSeconds
                 // Channel streams may need request headers (Migu's
                 // referer, Nianxin's user agent): AVURLAsset carries
                 // them, a bare AVPlayerItem(url:) cannot.
@@ -2535,7 +2612,27 @@ public final class PlayerViewModel {
             guard playGeneration == run else { return }
             errorKey = error.localizationKey
             log("Play failed: \(error)")
-            await notePlayFailure(run: run)
+            // The channels only ran out of requests: wait for the
+            // budget to free up and ask again, instead of skipping
+            // the song (Yingxia `MusicQueue.budgetWait`,
+            // `MusicQueue.swift:104-111`, #1309). At most
+            // `budgetRetries` waits per song, and never past 90 s.
+            if case .rateLimited(let until) = error,
+               let wait = SourceResolver.budgetWait(after: until, retries: budgetRetriesUsed) {
+                flash(String(format: String(localized: "play.budgetWait"), Int(wait)))
+                try? await Task.sleep(for: .seconds(wait))
+                guard playGeneration == run, !Task.isCancelled else { return }
+                await playCurrent(resumePosition: resumePosition, budgetRetriesUsed: budgetRetriesUsed + 1)
+                return
+            }
+            // No channels at all, and nothing was even asked: there
+            // is nothing to advance to — stop at once (Yingxia
+            // `MusicQueue.skipsAfterFailure`). The Channels sheet's
+            // rows were refreshed by `resolveSourced` before the
+            // throw, so an outcome other than `.notTried` means a
+            // channel was asked.
+            let stopAtOnce = error == .noChannels && !channelAttempts.contains { $0.outcome != .notTried }
+            await notePlayFailure(run: run, stopAtOnce: stopAtOnce)
         } catch {
             guard playGeneration == run else { return }
             errorKey = "play.error"
@@ -2546,19 +2643,22 @@ public final class PlayerViewModel {
 
     /// Resolve a sourced track through the channel chain, in
     /// subscription order, skipping channels the user disabled.
-    /// Throws the last channel's `SourceError` (or `.noChannels`
-    /// when nothing could even be attempted). Either way the
-    /// Channels sheet's rows are refreshed from the resolver.
+    /// Returns the whole selection (stream + probe + candidate):
+    /// the player mounts the stream and keeps the probe for a
+    /// later per-song quality switch. Throws the last channel's
+    /// `SourceError` (or `.noChannels` when nothing could even
+    /// be attempted). Either way the Channels sheet's rows are
+    /// refreshed from the resolver.
     /// (1.0.86) `excludingUpstream` is the upstream label of a
     /// stream that just proved dead: the stall retry asks the
     /// resolver to skip that provider, so the fresh race cannot
     /// hand back the same dead address.
-    private func resolveSourced(_ track: PlaylistTrack, excludingUpstream: String? = nil) async throws -> ResolvedSourceStream {
+    private func resolveSourced(_ track: PlaylistTrack, excludingUpstream: String? = nil) async throws -> ResolvedSource {
         do {
-            let stream = try await resolveSourcedTrack(track, excludingUpstream: excludingUpstream).stream
-            resolvedChannelLabel = stream.upstream
+            let resolved = try await resolveSourcedTrack(track, excludingUpstream: excludingUpstream)
+            resolvedChannelLabel = resolved.stream.upstream
             await refreshChannelAttempts()
-            return stream
+            return resolved
         } catch {
             await refreshChannelAttempts()
             throw error
@@ -2586,6 +2686,115 @@ public final class PlayerViewModel {
         Task { await playCurrent() }
     }
 
+    /// Whether this song can be played at another quality: a
+    /// channel's stream, not a file or a source's (Yingxia
+    /// `MusicPlaybackSession.offersQuality`,
+    /// `MusicPlaybackSession.swift:1790-1796`).
+    var offersQuality: Bool {
+        guard let track = currentTrack,
+              let stream = currentResolvedStream, !stream.url.isFileURL else { return false }
+        switch track.effectiveSource {
+        case .qq, .netease, .kuwo, .migu, .ext: return true
+        default: return false
+        }
+    }
+
+    /// The current channel stream's format, read from the audio
+    /// itself (nil when unverified or not a channel stream): the
+    /// More menu's Quality row shows its label, or "Quality to
+    /// be confirmed".
+    var currentQualityFormat: MusicAudioFormat? { currentProbe?.format }
+
+    /// The default audio quality (Settings › Audio Quality), for
+    /// the More menu's Default Quality picker.
+    var defaultAudioQuality: AudioQualityPreference {
+        get { settingsStore?.settings.audioQuality ?? .losslessFirst }
+        set { settingsStore?.settings.audioQuality = newValue }
+    }
+
+    /// Play the current song at another quality, from the same
+    /// second when it is the same recording (Yingxia
+    /// `MusicPlaybackSession.playQuality`,
+    /// `MusicPlaybackSession.swift:1766-1788`, #4882): the song
+    /// plays on while the channels are asked again, and stays as
+    /// it is when none has it at that quality. Not for a
+    /// downloaded song, which is its file.
+    func playQuality(_ preference: MusicQualityPreference) {
+        guard let track = currentTrack, offersQuality,
+              let playing = currentProbe, let playingStream = currentResolvedStream else { return }
+        qualityTask?.cancel()
+        changingQuality = true
+        let trackID = track.videoId
+        let run = playGeneration
+        qualityTask = Task { [weak self] in
+            guard let self else { return }
+            let settings = self.settingsStore?.settings ?? PluginSettings()
+            guard let resolver = self.resolver(for: settings) else {
+                self.changingQuality = false
+                return
+            }
+            let found = try? await resolver.select(
+                trackIDs: track.allSongIDs,
+                track: track,
+                preference: preference,
+                key: settings.key(for: "hyw"),
+                disabledProviders: settings.disabledChannels,
+                hedgeSlowLX: preference == .losslessOnly)
+            // A cancelled switch never touches the flag: the newer
+            // switch owns it now (Yingxia's guard order).
+            guard !Task.isCancelled, self.currentTrack?.videoId == trackID, self.playGeneration == run else { return }
+            self.changingQuality = false
+            guard let found, found.stream.url != playingStream.url,
+                  !(preference.wantsLossless && !(found.probe?.format.isLossless ?? false)) else {
+                self.flash(found == nil || preference.wantsLossless
+                    ? String(localized: "play.quality.unavailable")
+                    : String(localized: "play.quality.same"))
+                return
+            }
+            let at = self.currentTime
+            let resumeAt = (found.probe.map { MusicRecovery.canResume(from: playing, to: $0) } ?? false) && at > 1 ? at : nil
+            self.switchStream(to: found, at: resumeAt, run: run)
+            await self.refreshChannelAttempts()
+        }
+    }
+
+    /// Mount a new stream for the SAME song (the per-song quality
+    /// switch): the song plays on from `seconds` when the new
+    /// stream can resume there, else from the start. Unlike
+    /// `playCurrent`, nothing about the track resets — the lyrics,
+    /// the liked flag and the failure count all belong to the
+    /// song, not the stream. The seek is unconditional: this is
+    /// the switch's own resume, not the resume setting
+    /// (`resumeIfNeeded` honours the setting and must not gate
+    /// it). Yingxia `MusicPlaybackSession.start(selection, at:)`
+    /// (`MusicPlaybackSession.swift:892`).
+    private func switchStream(to resolved: ResolvedSource, at seconds: Double?, run: Int) {
+        guard playGeneration == run, let track = currentTrack else { return }
+        let stream = resolved.stream
+        let asset: AVURLAsset
+        if !stream.headers.isEmpty {
+            asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers])
+        } else {
+            asset = AVURLAsset(url: stream.url)
+        }
+        let item = AVPlayerItem(asset: asset)
+        observeItemStatus(item, run: run)
+        player.replaceCurrentItem(with: item)
+        trustedDuration = resolved.probe?.duration ?? track.durationSeconds
+        currentProbe = resolved.probe
+        currentResolvedStream = stream
+        resolvedChannelLabel = stream.upstream
+        currentTime = seconds ?? 0
+        duration = trustedDuration ?? 0
+        player.play()
+        armStartWatch(run: run)
+        isPlaying = true
+        if let seconds {
+            player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        }
+        updateNowPlaying()
+    }
+
     /// Resolve a sourced track without touching player state -
     /// prefetch (Phase 4) uses this so the next track's channel
     /// label is not shown before the track actually plays.
@@ -2605,10 +2814,9 @@ public final class PlayerViewModel {
         return try await resolver.select(
             trackIDs: track.allSongIDs,
             track: track,
-            quality: settings.qualityTier,
+            preference: MusicQualityPreference.from(settings.qualityTier),
             key: settings.key(for: "hyw"),
             disabledProviders: disabled,
-            requiresLossless: settings.requiresLossless,
             preferredProvider: preferred
         )
     }
@@ -2768,9 +2976,9 @@ public final class PlayerViewModel {
                       !Task.isCancelled else { return }
                 prefetchedMedia = (prefetchKey(for: next), media)
             case .qq, .netease, .kuwo, .migu, .ext:
-                guard let stream = try? await resolveSourcedTrack(next).stream,
+                guard let resolved = try? await resolveSourcedTrack(next),
                       !Task.isCancelled else { return }
-                prefetchedStream = (prefetchKey(for: next), stream)
+                prefetchedStream = (prefetchKey(for: next), resolved)
             }
         }
     }

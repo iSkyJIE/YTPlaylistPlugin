@@ -42,6 +42,9 @@ final class ExtSession {
     let queue: DispatchQueue
     let context: JSContext
     private let httpSession: URLSession
+    /// The LX Music bridge for `ext.lx.request` (nil = no LX
+    /// sources wired; the script's `lx` call then fails).
+    private let lxBridge: ExtLXBridge?
 
     /// State guarded by `stateLock`, always taken briefly and
     /// never while calling back into JS.
@@ -83,10 +86,11 @@ final class ExtSession {
         stateLock.unlock()
     }
 
-    init(sourceID: String, script: String, httpSession: URLSession) {
+    init(sourceID: String, script: String, httpSession: URLSession, lxBridge: ExtLXBridge? = nil) {
         self.sourceID = sourceID
         self.script = script
         self.httpSession = httpSession
+        self.lxBridge = lxBridge
         self.queue = DispatchQueue(label: "com.aloha.ext.\(sourceID)")
         self.context = JSContext()!
         // The __host bridge: synchronous HTTP through URLSession.
@@ -100,6 +104,16 @@ final class ExtSession {
             return session.httpSync(requestJSON: requestJSON)
         }
         context.setObject(httpSync, forKeyedSubscript: "__hostHttpSync" as NSString)
+        // The __hostLxSync bridge: an LX Music ask through the
+        // bridge (see `lxSync`). Installed beside the HTTP bridge
+        // so `ext.lx` works from the first line too.
+        let lxSyncBlock: @convention(block) (String) -> String = { requestJSON in
+            guard let session = box.session, !session.invalid else {
+                return "{\"value\":null,\"error\":\"session gone\"}"
+            }
+            return session.lxSync(requestJSON: requestJSON)
+        }
+        context.setObject(lxSyncBlock, forKeyedSubscript: "__hostLxSync" as NSString)
         // The prelude is small (~1.5 KB) and evaluates in
         // milliseconds; the extension script itself evaluates
         // asynchronously on the session queue (see load).
@@ -163,10 +177,57 @@ final class ExtSession {
         }
         return answerText
     }
+
+    /// Synchronous LX Music ask for the `__hostLxSync` bridge:
+    /// parse `{event, data, options}`, run it through the bridge,
+    /// wait (at most 10 s — the same bound as `httpSync`) and
+    /// answer with `{value, error}` JSON. Runs on the session
+    /// queue — blocking it is fine, it is dedicated to this
+    /// session. The bridge's ask runs in a Task (it hops to the
+    /// main actor for the LX store); the session queue is never
+    /// what it waits on, so this cannot deadlock.
+    func lxSync(requestJSON: String) -> String {
+        func fail(_ message: String) -> String {
+            "{\"value\":null,\"error\":\"\(message)\"}"
+        }
+        guard let bridge = lxBridge else { return fail("no lx bridge") }
+        guard let data = requestJSON.data(using: .utf8),
+              let req = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let event = req["event"] as? String else {
+            return fail("bad request")
+        }
+        let dataDict = req["data"] as? [String: Any] ?? [:]
+        let optionsDict = req["options"] as? [String: Any] ?? [:]
+        // A box, not captured locals: the Task below is @Sendable.
+        final class LxSyncBox: @unchecked Sendable {
+            var value: String?
+            var failed = false
+        }
+        let box = LxSyncBox()
+        let semaphore = DispatchSemaphore(value: 0)
+        Task {
+            do {
+                box.value = try await bridge.request(event: event, data: dataDict, options: optionsDict)
+            } catch {
+                box.failed = true
+            }
+            semaphore.signal()
+        }
+        _ = semaphore.wait(timeout: .now() + 10)
+        if let value = box.value, let encoded = try? JSONSerialization.data(withJSONObject: value),
+           let text = String(data: encoded, encoding: .utf8) {
+            return "{\"value\":\(text),\"error\":null}"
+        }
+        return fail("lx failed")
+    }
 }
 
 @MainActor
 final class ExtRuntime {
+    /// The LX Music bridge for `ext.lx.request` (set by the
+    /// extension store; nil = no LX sources wired).
+    var lxBridge: ExtLXBridge?
+
     static let maxSessions = 3
     /// How long `load` waits for the script to register.
     static let loadTimeout: TimeInterval = 10
@@ -186,7 +247,7 @@ final class ExtRuntime {
             session.touch()
             return session.platforms
         }
-        let session = ExtSession(sourceID: ext.id, script: script, httpSession: httpSession)
+        let session = ExtSession(sourceID: ext.id, script: script, httpSession: httpSession, lxBridge: lxBridge)
         sessions[ext.id] = session
         evictExcess()
         do {

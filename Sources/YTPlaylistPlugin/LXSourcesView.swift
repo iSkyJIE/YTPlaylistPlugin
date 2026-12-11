@@ -109,6 +109,17 @@ struct LXSourcesSection: View {
                     Text(sourceDetail(source))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    // (1.0.103, G23) A source that loaded once
+                    // but now fails to load says so on its own
+                    // row, instead of silently never answering
+                    // (Yingxia `MusicLXSources.refresh`,
+                    // `MusicLXSources.swift:443-445` records the
+                    // failure in the source's health).
+                    if store.loadFailedIDs.contains(source.id) {
+                        Text(L.string("lx.loadFailed"))
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                 }
                 Spacer(minLength: 8)
                 Button(role: .destructive) {

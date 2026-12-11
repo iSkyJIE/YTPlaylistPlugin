@@ -57,6 +57,14 @@ final class ExtLibraryStore: ObservableObject {
     private let runtime = ExtRuntime()
     private let session = URLSession(configuration: .ephemeral)
 
+    /// The LX Music bridge the runtime hands to every extension
+    /// session (`ext.lx.request`). Set by the module once the LX
+    /// source store exists; nil = extensions have no LX bridge.
+    var lxBridge: ExtLXBridge? {
+        get { runtime.lxBridge }
+        set { runtime.lxBridge = newValue }
+    }
+
     init(dataDirectory: URL) {
         self.library = ExtLibrary(directory: dataDirectory)
     }

@@ -109,14 +109,17 @@ final class CloudMusicSubscription: ObservableObject {
         for channel in listing.channels {
             if let budget = channel.budget { budgets[channel.id] = budget }
         }
-        // LX sources share Yingxia's `lx` budget: 60 lookups per
-        // 5 minutes per source (Yingxia
-        // `MusicSourceHealth.budgets["lx"] = 60`). Without this a
-        // failing LX source was retried on every song, forever.
-        // (Per-source health is already recorded centrally by
-        // `SourceResolver.resolveOne` for every route, LX included.)
-        for provider in extraProviders where provider.id.hasPrefix("lx:") {
-            budgets[provider.id] = 60
+        // LX sources share ONE `lx` budget: 60 lookups per 5
+        // minutes across all of them (Yingxia
+        // `MusicSourceHealth.budgets["lx"] = 60`, admitted as
+        // `admit("lx")` at `MusicLXSources.swift:425`). The old
+        // code set 60 per source id — the mis-cited "60 lookups
+        // per 5 minutes per source" — so sixteen sources could
+        // spend 960 lookups in a window. (Per-route health is
+        // already recorded centrally by the resolver for every
+        // route, LX included.)
+        if extraProviders.contains(where: { $0.id.hasPrefix("lx:") }) {
+            budgets["lx"] = 60
         }
         // The ternary form does not type-check here: the compiler
         // cannot infer the closure's parameter types through the
@@ -130,13 +133,24 @@ final class CloudMusicSubscription: ObservableObject {
         } else {
             verifier = nil
         }
+        // The detailed prober: format, duration and completeness
+        // read from the file itself, with the AVFoundation
+        // inspector for the headers the sniff cannot settle (MP4).
+        // The legacy `verifier` veto stays as the fallback for
+        // resolvers built without a prober; when the prober is
+        // set the veto never runs.
+        let prober: MusicStreamProbe? = verifyStreams ? { (stream: ResolvedSourceStream, expected: Double?) async throws -> MusicProbeResult in
+            try await MusicProber.probeStream(stream, expected: expected, inspector: MusicProbeInspector.inspect)
+        } : nil
         return SourceResolver(
             providers: providers,
             order: listing.routes.order + extraOrder,
             budgets: budgets,
             catalogs: catalogs,
             verifier: verifier,
-            health: health
+            health: health,
+            routes: listing.routes,
+            prober: prober
         )
     }
 }

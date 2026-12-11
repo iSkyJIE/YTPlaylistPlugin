@@ -53,7 +53,7 @@ extension MusicLyricsColor {
     init?(_ color: Color) {
         let resolved = color.resolve(in: EnvironmentValues())
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let converted = resolved.cgColor?.converted(to: space, intent: .defaultIntent, options: nil),
+              let converted = resolved.cgColor.converted(to: space, intent: .defaultIntent, options: nil),
               let parts = converted.components, parts.count >= 3 else { return nil }
         self.init(red: Double(parts[0]), green: Double(parts[1]), blue: Double(parts[2]), alpha: Double(converted.alpha))
     }

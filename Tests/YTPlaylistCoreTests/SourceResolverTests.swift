@@ -43,34 +43,46 @@ final class SourceResolverTests: XCTestCase {
         ]
     }
 
-    func testParallelWaveEarlierRouteWinsWithinGrace() async throws {
-        // (1.0.85) The 1.0.68 contract was arrival-wins: the first
-        // answer won, not the first route in order — GD is earlier
-        // in the order but answers slowly, Xinghai answers fast
-        // and won. That let a fast bad answer from a low-priority
-        // source beat the good channel. The winner is order-gated
-        // now: Xinghai's fast success is held for the 1 s grace
-        // while GD is still unanswered, and GD's success at 0.3 s
-        // wins instead. The elapsed lower bound proves the hold
-        // happened — arrival-wins would have returned Xinghai at
-        // ~0.05 s — so this test fails on the old code.
+    func testBestOfFoundEarlierRouteWinsDespiteAnsweringLater() async throws {
+        // (1.0.103) The 1.0.85 order-grace is gone: Yingxia has
+        // no first-success, so the fast-bad-URL root cause is
+        // rejected by the probe instead of held by a grace.
+        // Best-of-found decides — complete first, then the
+        // wanted kind, then format, then arrival: GD is earlier
+        // in the order but answers slowly (0.3 s) with a complete
+        // probe, Xinghai answers fast (0.05 s) with an unsettled
+        // one, so GD's stream wins even though Xinghai answered
+        // first. The elapsed lower bound proves the wave waited:
+        // arrival-wins would have returned Xinghai at ~0.05 s.
         let resolver = SourceResolver(
             providers: [
-                FakeProvider(id: "vkeys", platforms: [.qq], result: .failure(.noResource)),
                 DelayedProvider(id: "gdstudio", platforms: [.netease], delayNanoseconds: 300_000_000, result: .success(Self.stream("https://example.com/gd.mp3", provider: "gdstudio"))),
                 DelayedProvider(id: "xinghai", platforms: [.netease], delayNanoseconds: 50_000_000, result: .success(Self.stream("https://example.com/xh.mp3", provider: "xinghai"))),
             ],
-            order: Self.order()
+            order: [
+                MusicRoutes.Route(.netease, "gdstudio"),
+                MusicRoutes.Route(.netease, "xinghai"),
+            ],
+            prober: { stream, _ in
+                if stream.url.absoluteString.contains("gd.mp3") {
+                    return MusicProbeResult(
+                        format: MusicAudioFormat(codec: .mp3, bitrate: 320),
+                        duration: 269, completeness: .complete, evidence: [.header])
+                }
+                return MusicProbeResult(
+                    format: MusicAudioFormat(codec: .mp3, bitrate: 320),
+                    duration: nil, completeness: .unknown, evidence: [.header])
+            }
         )
         let start = Date()
         let stream = try await resolver.select(
-            trackIDs: [.qq: "001", .netease: "123"],
+            trackIDs: [.netease: "123"],
             quality: .high, key: ""
         ).stream
         let elapsed = Date().timeIntervalSince(start)
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/gd.mp3")
         XCTAssertEqual(stream.upstream, "gdstudio")
-        XCTAssertGreaterThanOrEqual(elapsed, 0.2)
+        XCTAssertGreaterThanOrEqual(elapsed, 0.25)
         XCTAssertLessThan(elapsed, 1.0)
     }
 
@@ -109,7 +121,12 @@ final class SourceResolverTests: XCTestCase {
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/qq.mp3")
     }
 
-    func testNoRouteAttemptedThrowsNoChannels() async {
+    func testNoRouteAttemptedThrowsNoResource() async {
+        // (1.0.103) Yingxia-exact (`MusicResolution.swift:374-379`):
+        // `.noChannels` only when no provider exists at all; when
+        // providers exist but none has an ID for the song, it is
+        // `.noResource` — the player skips the ID-less track
+        // instead of stopping the queue.
         let resolver = SourceResolver(
             providers: [
                 FakeProvider(id: "vkeys", platforms: [.qq], result: .success(Self.stream("https://example.com/qq.mp3", provider: "vkeys"))),
@@ -118,6 +135,18 @@ final class SourceResolverTests: XCTestCase {
         )
         do {
             // A Migu-only track: no route in the order has an id.
+            _ = try await resolver.select(
+                trackIDs: [.migu: "1_2"], quality: .high, key: ""
+            )
+            XCTFail("expected noResource")
+        } catch {
+            XCTAssertEqual(error as? SourceError, .noResource)
+        }
+    }
+
+    func testNoProvidersThrowsNoChannels() async {
+        let resolver = SourceResolver(providers: [], order: Self.order())
+        do {
             _ = try await resolver.select(
                 trackIDs: [.migu: "1_2"], quality: .high, key: ""
             )
@@ -254,14 +283,12 @@ final class SourceResolverTests: XCTestCase {
     }
 
     func testParallelWaveHeldSuccessReturnsWhenEarlierRouteFails() async throws {
-        // (1.0.85) Slow failure (0.5 s) vs fast success (0.05 s):
-        // the fast success is from the LATER route, so it is
-        // held while the earlier route is unanswered, and
-        // returned as soon as the earlier route fails at 0.5 s —
+        // (1.0.103) Slow failure (0.5 s) vs fast success (0.05 s):
+        // both are in the one wave of two primaries, so the wave
+        // drains at 0.5 s and the fast success is returned then —
         // the wave does not wait out the 15 s deadline for it.
-        // The elapsed lower bound proves the hold happened:
-        // arrival-wins would have returned at ~0.05 s, so this
-        // test fails on the old code.
+        // The elapsed lower bound proves the wave waited for the
+        // slow route: arrival-wins would have returned at ~0.05 s.
         let resolver = SourceResolver(
             providers: [
                 DelayedProvider(id: "slow", platforms: [.qq], delayNanoseconds: 500_000_000, result: .failure(.noResource)),
@@ -281,14 +308,13 @@ final class SourceResolverTests: XCTestCase {
     }
 
     func testTailRoutesRaceInParallel() async throws {
-        // (1.0.68) Every usable route races in one wave: the 8th
-        // route — past the old first-4 window — wins fast. The
-        // old first-4 + serial rest would have needed ~1.7 s
-        // here (0.4 s first wave, then three 0.4 s serial
-        // failures before the tail was even asked).
+        // (1.0.103) Primaries run two at a time, so the tail route
+        // — past the old first-2 window — still wins fast: waves
+        // (r1, r2) then (r3, tail), 0.4 s each, under 1 s total.
+        // A serial fallback chain would have needed ~1.6 s here.
         var providers: [any MusicStreamProvider] = []
         var order: [MusicRoutes.Route] = []
-        for i in 1...7 {
+        for i in 1...3 {
             providers.append(DelayedProvider(id: "r\(i)", platforms: [.qq], delayNanoseconds: 400_000_000, result: .failure(.noResource)))
             order.append(MusicRoutes.Route(.qq, "r\(i)"))
         }
@@ -328,6 +354,17 @@ final class SourceResolverTests: XCTestCase {
     }
 
     // MARK: - 1.0.70: cancelled continuations end the wave
+
+    /// A canned prober for the wave tests: every stream reads as
+    /// the given format, complete — so a wanted-complete stream
+    /// ends its wave at once (1.0.103).
+    private static func completeProber(codec: MusicCodec = .mp3, bitrate: Int? = 320) -> MusicStreamProbe {
+        { _, _ in
+            MusicProbeResult(
+                format: MusicAudioFormat(codec: codec, bitrate: bitrate),
+                duration: 269, completeness: .complete, evidence: [.header])
+        }
+    }
 
     /// One-shot box for `race` below. A nested type (a local type
     /// cannot be declared in a generic function or in a closure in
@@ -407,15 +444,14 @@ final class SourceResolverTests: XCTestCase {
     }
 
     func testWaveExitsPromptlyAfterWinDespiteHangingFetch() async throws {
-        // (1.0.70) The 1.0.68 regression: a fast channel wins at
-        // 0.05 s, but a hanging route (a fetch that never answers
-        // — the shape of a cold LX load or a stuck channel) held
-        // the wave open until its own timeout (7.5 s / 20 s)
-        // because the continuation never resumed on cancel, so
-        // every song waited for the slowest route and a cold LX
-        // source timed the whole selection out. With the fix the
-        // losers end at once and the selection returns in well
-        // under 1 s.
+        // (1.0.70/1.0.103) A fast channel wins at 0.05 s, but a
+        // hanging route (a fetch that never answers — the shape
+        // of a cold LX load or a stuck channel) is in the same
+        // wave. Without a probe the wave would drain until the
+        // hanging route's per-route timeout; with a complete
+        // probe the fast win is the wanted kind and ends the wave
+        // at once, so the losers end at once and the selection
+        // returns in well under 1 s.
         final class HangingFetchProvider: MusicStreamProvider, @unchecked Sendable {
             let id: String
             let platforms: Set<MusicPlatform> = [.qq]
@@ -444,7 +480,8 @@ final class SourceResolverTests: XCTestCase {
             order: [
                 MusicRoutes.Route(.qq, "fast"),
                 MusicRoutes.Route(.qq, "hang"),
-            ]
+            ],
+            prober: Self.completeProber()
         )
         let start = Date()
         let result = await Self.race(
@@ -465,18 +502,16 @@ final class SourceResolverTests: XCTestCase {
     // MARK: - 1.0.73: cancelled waits forward to the load task
 
     func testWaveExitsPromptlyAfterWinDespiteColdLoad() async throws {
-        // (1.0.73) The 1.0.70 shape, still broken: a fast channel
-        // wins at 0.05 s, but a cold LX load — an unstructured
-        // task + await task.value, the shape of
-        // JSCSourceRuntime.load — held the wave open until the
-        // load finished (~20 s in production, 5 s here) because
-        // awaiting a task's value does not respond to the wave's
-        // cancel. With the 1.0.73 forwarding in load, the loser
-        // ends at once and select returns in well under 1 s.
-        // The cold provider below mirrors the fixed shape;
-        // written in the old shape (plain await task.value) this
-        // test takes ~5 s and fails the 2 s watchdog — verified
-        // by running it that way first.
+        // (1.0.73/1.0.103) The 1.0.70 shape, still broken: a fast
+        // channel wins at 0.05 s, but a cold LX load — an
+        // unstructured task + await task.value, the shape of
+        // JSCSourceRuntime.load — is in the same wave. With the
+        // 1.0.73 forwarding in load and a complete probe on the
+        // fast win, the loser ends at once and select returns in
+        // well under 1 s. The cold provider below mirrors the
+        // fixed shape; written in the old shape (plain await
+        // task.value) this test takes ~5 s and fails the 2 s
+        // watchdog — verified by running it that way first.
         struct ColdLoadProvider: MusicStreamProvider {
             let id: String = "lx:cold"
             let platforms: Set<MusicPlatform> = [.qq]
@@ -501,7 +536,8 @@ final class SourceResolverTests: XCTestCase {
             order: [
                 MusicRoutes.Route(.qq, "fast"),
                 MusicRoutes.Route(.qq, "lx:cold"),
-            ]
+            ],
+            prober: Self.completeProber()
         )
         let start = Date()
         let result = await Self.race(
@@ -574,17 +610,13 @@ final class SourceResolverTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 2.0)
     }
 
-    // MARK: - 1.0.85: order-gated winner
+    // MARK: - 1.0.103: best-of-found (the 1.0.85 grace is gone)
 
     func testOrderGatedWinnerEarlyFailureUsesLateSuccess() async throws {
-        // (1.0.85) The early route fails fast (0.05 s) and the
-        // late route succeeds (0.3 s): the late success is used —
-        // holding a later success while earlier routes are
-        // unanswered must never starve it when those routes
-        // fail. This pins the new contract; it also passes on
-        // the old arrival-wins code (the late success was the
-        // only success there too), so it is not a regression
-        // test — the two tests above are.
+        // (1.0.103) The early route fails fast (0.05 s) and the
+        // late route succeeds (0.3 s): the wave drains at 0.3 s
+        // and the late success is used — a later success is never
+        // starved by an earlier failure.
         let resolver = SourceResolver(
             providers: [
                 DelayedProvider(id: "early", platforms: [.qq], delayNanoseconds: 50_000_000, result: .failure(.noResource)),
@@ -604,13 +636,12 @@ final class SourceResolverTests: XCTestCase {
     }
 
     func testOrderGatedWinnerEarliestWinsImmediately() async throws {
-        // (1.0.85) The earliest route wins first (0.05 s) while
-        // a later route is still hanging: the success returns at
-        // once — the grace only applies when a LATER route wins
-        // while an earlier one is unanswered, never to the
-        // earliest route itself. This pins the new contract; it
-        // also passes on the old code (first-wins returned at
-        // once there too), so it is not a regression test.
+        // (1.0.103) The earliest route wins first (0.05 s) with a
+        // complete probe while a later route is still hanging:
+        // the wanted-complete stream ends the wave at once — the
+        // selection does not wait for the hanging route. Without
+        // a probe the wave would drain until the late route's
+        // per-route timeout.
         let resolver = SourceResolver(
             providers: [
                 DelayedProvider(id: "early", platforms: [.qq], delayNanoseconds: 50_000_000, result: .success(Self.stream("https://example.com/early.mp3", provider: "early"))),
@@ -619,7 +650,8 @@ final class SourceResolverTests: XCTestCase {
             order: [
                 MusicRoutes.Route(.qq, "early"),
                 MusicRoutes.Route(.qq, "late"),
-            ]
+            ],
+            prober: Self.completeProber()
         )
         let start = Date()
         let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "").stream
@@ -630,15 +662,12 @@ final class SourceResolverTests: XCTestCase {
     }
 
     func testOrderGatedWinnerHeldSuccessReturnsAtGraceExpiry() async throws {
-        // (1.0.85) The early route hangs (30 s) and the late
-        // route succeeds fast (0.05 s): the late success is held
-        // for the 1 s grace, then returned — the wave does not
-        // wait for the hanging route or the 15 s deadline. The
-        // elapsed lower bound proves the grace ran: arrival-wins
-        // would have returned at ~0.05 s, so this test fails on
-        // the old code. The hanging route's sleep is cancelled
-        // when the wave returns (1.0.70/1.0.73), so the suite
-        // does not wait out its 30 s.
+        // (1.0.103) The early route hangs (30 s) and the late
+        // route succeeds fast (0.05 s) with a complete probe: the
+        // wanted-complete stream ends the wave at once — there is
+        // no 1 s grace to wait out any more, and the hanging
+        // route's sleep is cancelled when the wave returns (the
+        // suite does not wait out its 30 s).
         let resolver = SourceResolver(
             providers: [
                 DelayedProvider(id: "hang", platforms: [.qq], delayNanoseconds: 30_000_000_000, result: .failure(.noResource)),
@@ -647,7 +676,8 @@ final class SourceResolverTests: XCTestCase {
             order: [
                 MusicRoutes.Route(.qq, "hang"),
                 MusicRoutes.Route(.qq, "late"),
-            ]
+            ],
+            prober: Self.completeProber()
         )
         let start = Date()
         let result = await Self.race(
@@ -655,27 +685,28 @@ final class SourceResolverTests: XCTestCase {
             timeout: 3
         )
         guard let result else {
-            XCTFail("select did not return within 3 s after the grace expired")
+            XCTFail("select did not return within 3 s after the fast win")
             return
         }
         let stream = try result.get().stream
         let elapsed = Date().timeIntervalSince(start)
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/late.mp3")
         XCTAssertEqual(stream.upstream, "late")
-        XCTAssertGreaterThanOrEqual(elapsed, 0.9)
-        XCTAssertLessThan(elapsed, 2.0)
+        XCTAssertLessThan(elapsed, 1.0)
     }
 
     func testCompanionFindsOtherPlatformID() async throws {
         // QQ fails for this song; the NetEase catalog has the same
-        // recording, so the NetEase channel resolves it.
+        // recording, so the NetEase channel resolves it. The twin
+        // is a NetEase catalog entry: it carries only the NetEase
+        // id (its own source), as a catalog result does.
         let track = PlaylistTrack(
             videoId: "t1", title: "晴天", artist: "周杰伦",
             durationSeconds: 269, source: .qq, catalogIDs: [.qq: "qq-1"])
         let companion = PlaylistTrack(
             videoId: "t1", title: "晴天", artist: "周杰伦",
-            durationSeconds: 269, source: .qq,
-            catalogIDs: [.qq: "qq-1", .netease: "ne-2"])
+            durationSeconds: 269, source: .netease,
+            catalogIDs: [.netease: "ne-2"])
         let resolver = SourceResolver(
             providers: [
                 FakeProvider(id: "vkeys", platforms: [.qq], result: .failure(.noResource)),
@@ -821,5 +852,366 @@ final class SourceResolverTests: XCTestCase {
         )
         let stream = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "").stream
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/ok.mp3")
+    }
+
+    // MARK: - 1.0.103: probe, cooling, cache, budget, LX group, companion
+
+    /// A provider that counts how often it was asked (the
+    /// cooling and cache tests pin "never asked", not just the
+    /// winning stream).
+    final class CountingProvider: MusicStreamProvider, @unchecked Sendable {
+        let id: String
+        let platforms: Set<MusicPlatform>
+        let result: Result<ResolvedSourceStream, SourceError>
+        private let lock = NSLock()
+        private var _calls = 0
+        var calls: Int { lock.withLock { _calls } }
+        init(id: String, platforms: Set<MusicPlatform>, result: Result<ResolvedSourceStream, SourceError>) {
+            self.id = id
+            self.platforms = platforms
+            self.result = result
+        }
+        func resolve(_ songID: String, platform: MusicPlatform, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
+            lock.withLock { _calls += 1 }
+            return try result.get()
+        }
+    }
+
+    /// A catalog that records the query it was asked (the
+    /// companion test pins title + FIRST artist only).
+    final class QueryCapturingCatalog: MusicCatalogSource, @unchecked Sendable {
+        let platform: MusicPlatform
+        let tracks: [PlaylistTrack]
+        private let lock = NSLock()
+        private var _seenQuery: String?
+        var seenQuery: String? { lock.withLock { _seenQuery } }
+        init(platform: MusicPlatform, tracks: [PlaylistTrack]) {
+            self.platform = platform
+            self.tracks = tracks
+        }
+        func search(_ query: String, page: Int) async throws -> [PlaylistTrack] {
+            lock.withLock { _seenQuery = query }
+            return tracks
+        }
+    }
+
+    func testPerRouteTimeout() async {
+        // (1.0.103, G1) Each route gets its own timeout,
+        // `min(8, remaining)`: with a 3 s budget the hanging
+        // route fails at ~3 s with `.timeout` — not after the
+        // 30 s its own sleep would need, and not as a generic
+        // network error.
+        let resolver = SourceResolver(
+            providers: [
+                DelayedProvider(id: "hang", platforms: [.qq], delayNanoseconds: 30_000_000_000, result: .failure(.noResource)),
+            ],
+            order: [MusicRoutes.Route(.qq, "hang")],
+            selectionTimeout: 3
+        )
+        let start = Date()
+        do {
+            _ = try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "")
+            XCTFail("a hanging route must time out")
+        } catch let error as SourceError {
+            XCTAssertEqual(error, .timeout)
+        } catch {
+            XCTFail("wrong error type: \(error)")
+        }
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertGreaterThanOrEqual(elapsed, 2.5)
+        XCTAssertLessThan(elapsed, 6.0)
+    }
+
+    func testProbePreviewRejected() async {
+        // (1.0.103, G2) A stream the probe reads as a 30 s
+        // preview of a 269 s song fails the route with
+        // `.preview` — it never plays as the song.
+        let track = PlaylistTrack(
+            videoId: "t1", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .qq, catalogIDs: [.qq: "qq-1"])
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "vkeys", platforms: [.qq], result: .success(Self.stream("https://example.com/preview.mp3", provider: "vkeys"))),
+            ],
+            order: [MusicRoutes.Route(.qq, "vkeys")],
+            prober: { _, _ in
+                MusicProbeResult(
+                    format: MusicAudioFormat(codec: .mp3, bitrate: 128),
+                    duration: 30, completeness: .preview, evidence: [.header])
+            }
+        )
+        do {
+            _ = try await resolver.select(trackIDs: track.allSongIDs, track: track, quality: .high, key: "")
+            XCTFail("a preview stream must throw")
+        } catch let error as SourceError {
+            XCTAssertEqual(error, .preview(30))
+        } catch {
+            XCTFail("wrong error type: \(error)")
+        }
+    }
+
+    func testProbeDifferentRecordingRejected() async {
+        // (1.0.103, G2/G20) A stream the probe reads as 400 s
+        // for a 269 s song is a different recording, not the
+        // song — it fails the route with `.differentRecording`.
+        let track = PlaylistTrack(
+            videoId: "t1", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .qq, catalogIDs: [.qq: "qq-1"])
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "vkeys", platforms: [.qq], result: .success(Self.stream("https://example.com/long.mp3", provider: "vkeys"))),
+            ],
+            order: [MusicRoutes.Route(.qq, "vkeys")],
+            prober: { _, _ in
+                MusicProbeResult(
+                    format: MusicAudioFormat(codec: .mp3, bitrate: 320),
+                    duration: 400, completeness: .complete, evidence: [.header])
+            }
+        )
+        do {
+            _ = try await resolver.select(trackIDs: track.allSongIDs, track: track, quality: .high, key: "")
+            XCTFail("a different recording must throw")
+        } catch let error as SourceError {
+            XCTAssertEqual(error, .differentRecording(400))
+        } catch {
+            XCTFail("wrong error type: \(error)")
+        }
+    }
+
+    func testLosslessOnlyRejectsLossyProbe() async {
+        // (1.0.103, G21) Under lossless-only, a stream the probe
+        // reads as MP3 is not lossless — the lossless gate reads
+        // the probe, not the provider's claim — so the selection
+        // throws `.notLossless`.
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "vkeys", platforms: [.qq], result: .success(Self.stream("https://example.com/lossy.mp3", provider: "vkeys"))),
+            ],
+            order: [MusicRoutes.Route(.qq, "vkeys")],
+            prober: Self.completeProber()
+        )
+        do {
+            _ = try await resolver.select(
+                trackIDs: [.qq: "1"], preference: .losslessOnly, key: "")
+            XCTFail("a lossy stream must not satisfy lossless-only")
+        } catch let error as SourceError {
+            XCTAssertEqual(error, .notLossless)
+        } catch {
+            XCTFail("wrong error type: \(error)")
+        }
+    }
+
+    func testLosslessOnlyAcceptsFlacProbe() async throws {
+        // (1.0.103, G21) The same gate the other way: a stream
+        // the probe reads as FLAC plays, and the resolved source
+        // carries the probe.
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "vkeys", platforms: [.qq], result: .success(Self.stream("https://example.com/song.flac", provider: "vkeys"))),
+            ],
+            order: [MusicRoutes.Route(.qq, "vkeys")],
+            prober: Self.completeProber(codec: .flac, bitrate: nil)
+        )
+        let resolved = try await resolver.select(
+            trackIDs: [.qq: "1"], preference: .losslessOnly, key: "")
+        XCTAssertEqual(resolved.stream.url.absoluteString, "https://example.com/song.flac")
+        XCTAssertEqual(resolved.probe?.format.codec, .flac)
+        XCTAssertEqual(resolved.probe?.completeness, .complete)
+    }
+
+    func testHighPrefersLossyOverLossless() async throws {
+        // (1.0.103, G2) For a lossy preference, a lossy stream
+        // beats a lossless one even when the lossless channel
+        // answers first: the FLAC stream (0.05 s) is not the
+        // wanted kind, so it does not end the wave; the MP3
+        // stream (0.3 s) is, and wins.
+        let resolver = SourceResolver(
+            providers: [
+                DelayedProvider(id: "flac", platforms: [.qq], delayNanoseconds: 50_000_000, result: .success(Self.stream("https://example.com/song.flac", provider: "flac"))),
+                DelayedProvider(id: "mp3", platforms: [.qq], delayNanoseconds: 300_000_000, result: .success(Self.stream("https://example.com/song.mp3", provider: "mp3"))),
+            ],
+            order: [
+                MusicRoutes.Route(.qq, "flac"),
+                MusicRoutes.Route(.qq, "mp3"),
+            ],
+            prober: { stream, _ in
+                if stream.url.absoluteString.contains(".flac") {
+                    return MusicProbeResult(
+                        format: MusicAudioFormat(codec: .flac, sampleRate: 44100, bitDepth: 16),
+                        duration: 269, completeness: .complete, evidence: [.header])
+                }
+                return MusicProbeResult(
+                    format: MusicAudioFormat(codec: .mp3, bitrate: 320),
+                    duration: 269, completeness: .complete, evidence: [.header])
+            }
+        )
+        let start = Date()
+        let stream = try await resolver.select(
+            trackIDs: [.qq: "1"], preference: .high, key: "").stream
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/song.mp3")
+        XCTAssertEqual(stream.upstream, "mp3")
+        XCTAssertGreaterThanOrEqual(elapsed, 0.25)
+        XCTAssertLessThan(elapsed, 1.0)
+    }
+
+    func testCoolingRouteNotAskedWhenReadyOneAnswers() async throws {
+        // (1.0.103, G4/G9) Health is read, not just written: a
+        // cooling route goes last, and once a ready route has
+        // answered it is not asked at all. GD cooled down (two
+        // consecutive counting failures); Xinghai is ready and
+        // answers — GD's call count stays zero.
+        let store = SourceHealthStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let key = "gdstudio|\(MusicPlatform.netease.rawValue)|resolve"
+        try await store.recordFailure(key, error: .timeout)
+        try await store.recordFailure(key, error: .timeout)
+        let isFailing = await store.failing(key)
+        XCTAssertTrue(isFailing)
+        let cooling = CountingProvider(
+            id: "gdstudio", platforms: [.netease],
+            result: .success(Self.stream("https://example.com/gd.mp3", provider: "gdstudio")))
+        let resolver = SourceResolver(
+            providers: [
+                cooling,
+                FakeProvider(id: "xinghai", platforms: [.netease], result: .success(Self.stream("https://example.com/xh.mp3", provider: "xinghai"))),
+            ],
+            order: [
+                MusicRoutes.Route(.netease, "gdstudio"),
+                MusicRoutes.Route(.netease, "xinghai"),
+            ],
+            health: store
+        )
+        let stream = try await resolver.select(trackIDs: [.netease: "123"], quality: .high, key: "").stream
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/xh.mp3")
+        XCTAssertEqual(cooling.calls, 0, "the cooling route was asked even though a ready route answered")
+    }
+
+    func testCacheKeyPerQuality() async throws {
+        // (1.0.103, G3) Each quality gets its own cached address:
+        // a second select at the same quality reuses the cache
+        // (the provider is not asked again); a select at another
+        // quality asks again.
+        let provider = CountingProvider(
+            id: "vkeys", platforms: [.qq],
+            result: .success(Self.stream("https://example.com/qq.mp3", provider: "vkeys")))
+        let resolver = SourceResolver(
+            providers: [provider],
+            order: [MusicRoutes.Route(.qq, "vkeys")],
+            prober: Self.completeProber()
+        )
+        let cache = MusicStreamCache()
+        let first = try await resolver.select(trackIDs: [.qq: "1"], preference: .high, key: "", cache: cache)
+        XCTAssertEqual(first.stream.url.absoluteString, "https://example.com/qq.mp3")
+        XCTAssertEqual(provider.calls, 1)
+        let second = try await resolver.select(trackIDs: [.qq: "1"], preference: .high, key: "", cache: cache)
+        XCTAssertEqual(second.stream.url.absoluteString, "https://example.com/qq.mp3")
+        XCTAssertEqual(provider.calls, 1, "the same-quality re-select asked the provider again")
+        _ = try await resolver.select(trackIDs: [.qq: "1"], preference: .standard, key: "", cache: cache)
+        XCTAssertEqual(provider.calls, 2, "another quality must not reuse the high-quality address")
+    }
+
+    func testBudgetWait() {
+        // (1.0.103, G9) Yingxia `MusicQueue.budgetWait`: a
+        // channel that gave no time is asked again after half a
+        // minute; a channel that gave a time is asked a second
+        // after it; two waits used up, or a wait over 90 s, means
+        // no waiting.
+        let now = Date()
+        XCTAssertEqual(SourceResolver.budgetWait(after: nil, retries: 0, now: now) ?? -1, 31, accuracy: 0.001)
+        XCTAssertEqual(SourceResolver.budgetWait(after: now.addingTimeInterval(10), retries: 0, now: now) ?? -1, 11, accuracy: 0.001)
+        XCTAssertEqual(SourceResolver.budgetWait(after: now.addingTimeInterval(1), retries: 1, now: now) ?? -1, 2, accuracy: 0.001)
+        XCTAssertNil(SourceResolver.budgetWait(after: nil, retries: 2, now: now))
+        XCTAssertNil(SourceResolver.budgetWait(after: now.addingTimeInterval(120), retries: 0, now: now))
+    }
+
+    func testSoonestLimitAndSummary() {
+        // (1.0.103, G9) The rate limit that ends first wins; the
+        // summary ranks network above rate-limited above the
+        // rest, in Yingxia's order.
+        let soon = Date().addingTimeInterval(30)
+        let later = Date().addingTimeInterval(120)
+        XCTAssertEqual(
+            SourceResolver.soonestLimit([.rateLimited(until: later), .rateLimited(until: soon)]),
+            .rateLimited(until: soon))
+        XCTAssertNil(SourceResolver.soonestLimit([.noResource]))
+        XCTAssertEqual(
+            SourceResolver.summary([.noResource, .rateLimited(until: nil)], budgetSpent: false),
+            .rateLimited(until: nil))
+        XCTAssertEqual(
+            SourceResolver.summary([.timeout, .network("down")], budgetSpent: false),
+            .network("down"))
+        XCTAssertEqual(
+            SourceResolver.summary([.preview(30), .timeout], budgetSpent: false),
+            .preview(30))
+    }
+
+    func testLXGroupWave() async throws {
+        // (1.0.103, G4/G8 — ADAPTATION) LX routes race together
+        // even when they are not primaries (Jack 2026-12-09
+        // 08:41 HST, "parallel, fastest wins"): the subscription
+        // channel fails fast, then the whole consecutive LX run
+        // is one wave — the LX source that hangs 30 s does not
+        // serialize behind the one that answers in 0.05 s, so
+        // the selection returns in well under 1 s.
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "vkeys", platforms: [.qq], result: .failure(.noResource)),
+                DelayedProvider(id: "lx:slow", platforms: [.qq], delayNanoseconds: 30_000_000_000, result: .failure(.noResource)),
+                DelayedProvider(id: "lx:fast", platforms: [.qq], delayNanoseconds: 50_000_000, result: .success(Self.stream("https://example.com/lx.mp3", provider: "lx:fast"))),
+            ],
+            order: [
+                MusicRoutes.Route(.qq, "vkeys"),
+                MusicRoutes.Route(.qq, "lx:slow"),
+                MusicRoutes.Route(.qq, "lx:fast"),
+            ],
+            routes: MusicRoutes(order: [
+                MusicRoutes.Route(.qq, "vkeys"),
+                MusicRoutes.Route(.qq, "lx:slow"),
+                MusicRoutes.Route(.qq, "lx:fast"),
+            ], primaries: 1),
+            prober: Self.completeProber()
+        )
+        let start = Date()
+        let result = await Self.race(
+            { try await resolver.select(trackIDs: [.qq: "1"], quality: .high, key: "") },
+            timeout: 3
+        )
+        guard let result else {
+            XCTFail("select did not return within 3 s — the LX run serialized behind the hanging source")
+            return
+        }
+        let stream = try result.get().stream
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/lx.mp3")
+        XCTAssertEqual(stream.upstream, "lx:fast")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.0)
+    }
+
+    func testCompanionFirstArtistQuery() async throws {
+        // (1.0.103, G19) The companion lookup asks title + FIRST
+        // artist only: the full artist string ("周杰伦, 林俊杰")
+        // searches nothing on any catalog. The NetEase twin is
+        // found and its channel plays the song.
+        let track = PlaylistTrack(
+            videoId: "t1", title: "晴天", artist: "周杰伦, 林俊杰",
+            durationSeconds: 269, source: .qq, catalogIDs: [.qq: "qq-1"])
+        let neTwin = PlaylistTrack(
+            videoId: "t1", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .netease, catalogIDs: [.netease: "ne-2"])
+        let catalog = QueryCapturingCatalog(platform: .netease, tracks: [neTwin])
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "vkeys", platforms: [.qq], result: .failure(.noResource)),
+                FakeProvider(id: "gdstudio", platforms: [.netease], result: .success(Self.stream("https://example.com/gd.mp3", provider: "gdstudio"))),
+            ],
+            order: [
+                MusicRoutes.Route(.qq, "vkeys"),
+                MusicRoutes.Route(.netease, "gdstudio"),
+            ],
+            catalogs: [catalog]
+        )
+        let stream = try await resolver.select(
+            trackIDs: track.allSongIDs, track: track, quality: .high, key: "").stream
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/gd.mp3")
+        XCTAssertEqual(catalog.seenQuery, "晴天 周杰伦")
     }
 }

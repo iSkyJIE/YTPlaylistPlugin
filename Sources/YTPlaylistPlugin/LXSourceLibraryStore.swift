@@ -33,6 +33,10 @@ enum LXImportError: Error {
     case tooLarge
     case loadFailed
     case noOrigin
+    /// The script loaded but plays none of the catalogs Yingxia
+    /// searches (QQ Music, NetEase Cloud Music, Kuwo, Migu)
+    /// (Yingxia `MusicLXSources.swift:178-193`).
+    case declaresNothing
 
     var localizationKey: String {
         switch self {
@@ -42,6 +46,7 @@ enum LXImportError: Error {
         case .tooLarge: return "lx.import.tooLarge"
         case .loadFailed: return "lx.import.loadFailed"
         case .noOrigin: return "lx.import.noOrigin"
+        case .declaresNothing: return "lx.import.declaresNothing"
         }
     }
 }
@@ -73,6 +78,14 @@ final class LXSourceLibraryStore: ObservableObject {
     /// The outcome of the last update check (startup or "Update
     /// All"), so the settings page can keep failures visible.
     @Published private(set) var lastCheckResult: LXUpdateCheckResult?
+    /// Source ids whose script failed to load at the last
+    /// `refresh()` (their stored platforms stay listed, so the
+    /// resolver still asks them — the settings row shows the
+    /// failure instead of hiding it, 1.0.103 audit Area 7 G23).
+    @Published private(set) var loadFailedIDs: Set<String> = []
+    /// Health store the refresh records load failures in (set
+    /// by the module; nil = no recording).
+    var health: SourceHealthStore?
 
     /// The check already running, if any: a second caller awaits
     /// the same run instead of downloading everything twice.
@@ -145,6 +158,26 @@ final class LXSourceLibraryStore: ObservableObject {
             }
             return collected
         }
+        // A source that loaded once but fails now keeps its stored
+        // platforms and routes — and is retried on every tap. The
+        // failure is recorded against its health (per stored
+        // platform, under the resolver's key) and kept visible in
+        // settings, instead of silently staying broken (audit
+        // Area 7 G23; Yingxia records the load failure the same
+        // way its resolver records a resolve failure).
+        let loadedIDs = Set(updates.map(\.0))
+        var failedIDs: Set<String> = []
+        for source in sources where source.enabled && !loadedIDs.contains(source.id) {
+            failedIDs.insert(source.id)
+            if let health {
+                for platform in source.platforms {
+                    try? await health.recordFailure(
+                        "lx:\(source.id)|\(platform.rawValue)|resolve",
+                        error: .invalidResponse("LX source failed to load"))
+                }
+            }
+        }
+        loadFailedIDs = failedIDs
         var changed = false
         for (id, encoded) in updates {
             guard let current = sources.first(where: { $0.id == id }),
@@ -156,6 +189,16 @@ final class LXSourceLibraryStore: ObservableObject {
         if changed {
             sources = await library.loadAll()
         }
+    }
+
+    /// Ask one LX source for an audio address (the extension LX
+    /// bridge's ask, 1.0.103 audit Area 7 G24): the script's
+    /// `musicUrl` for `key` at `quality`. The bridge picks the
+    /// quality per source (`LXSourceKey.quality`, lossless
+    /// fallback) and asks enabled sources in turn; this only
+    /// forwards to the runtime.
+    func lxMusicURL(source: LXSource, key: LXSourceKey, quality: LXQuality, musicInfo: [String: Any]) async throws -> String {
+        try await runtime.musicUrl(source: source, key: key, quality: quality, musicInfo: musicInfo)
     }
 
     // MARK: Import
@@ -200,7 +243,17 @@ final class LXSourceLibraryStore: ObservableObject {
         let added = try await library.add(script: text, origin: origin)
         do {
             let declared = try await runtime.load(source: added, script: text)
+            // A script that plays none of the catalogs Yingxia
+            // searches is not a source at all (Yingxia
+            // `MusicLXSources.swift:178-193`): it is not saved.
+            guard !declared.isEmpty else {
+                _ = try? await library.remove(id: added.id)
+                await runtime.drop(sourceID: added.id)
+                throw LXImportError.declaresNothing
+            }
             _ = try await library.updateSources(id: added.id, sources: encodeDeclared(declared))
+        } catch let error as LXImportError {
+            throw error
         } catch {
             // A script that cannot load is not saved: roll back.
             _ = try? await library.remove(id: added.id)

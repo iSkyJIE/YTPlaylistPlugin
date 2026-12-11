@@ -237,15 +237,14 @@ struct LyricsPickerView: View {
                     Text(Self.platformName(candidate.platform)).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
                 }
             }
-            Group {
-                if let entryID, loading == entryID {
-                    ProgressView().controlSize(.small)
-                        .accessibilityIdentifier("music.lyricsPicker.loading")
-                } else {
-                    Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.accentColor).opacity(checked ? 1 : 0)
-                }
+            if let entryID, loading == entryID {
+                ProgressView().controlSize(.small)
+                    .accessibilityIdentifier("music.lyricsPicker.loading")
+                    .frame(width: 22)
+            } else {
+                Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.accentColor).opacity(checked ? 1 : 0)
+                    .frame(width: 22)
             }
-            .frame(width: 22)
         }
         .frame(minHeight: 44)
         .padding(.vertical, 2)

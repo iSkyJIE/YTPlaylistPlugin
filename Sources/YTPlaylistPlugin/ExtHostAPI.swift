@@ -66,6 +66,20 @@ var ext = {
       return { status: res.status, body: res.body };
     }
   },
+  // Ask an imported LX Music source for an audio address:
+  // `ext.lx.request('musicUrl', {type: 'lossless', musicInfo: {...}}, {source: 'qq'})`
+  // returns the URL string, or throws when no source can play it
+  // (Yingxia `$lx.request`, `MusicExtensions.swift:411-441`).
+  // Synchronous, like `ext.http`: the host answers in the same
+  // evaluation through `__hostLxSync` (see ExtRuntime).
+  lx: {
+    request: function (event, data, options) {
+      var req = JSON.stringify({ event: event, data: data || {}, options: options || {} });
+      var res = JSON.parse(__hostLxSync(req));
+      if (res.error) { throw new Error('lx failed'); }
+      return res.value;
+    }
+  },
   _registered: function () { return __alohaExtDef !== null; },
   _platforms: function () {
     if (!__alohaExtDef || !__alohaExtDef.platforms) { return '[]'; }

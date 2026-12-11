@@ -33,6 +33,16 @@
 
 "player.unknownArtist" = "未知频道";
 "play.error" = "播放失败，请点重试。";
+"play.quality.title" = "音质";
+"play.quality.thisSong" = "这首歌";
+"play.quality.default" = "默认音质";
+"play.quality.lossless" = "无损";
+"play.quality.high" = "高音质 (320 kbps)";
+"play.quality.standard" = "标准 (128 kbps)";
+"play.quality.unconfirmed" = "音质待确认";
+"play.quality.unavailable" = "没有渠道能以这个音质播放这首歌。";
+"play.quality.same" = "已经是这个音质了。";
+"play.budgetWait" = "音乐渠道正忙，%d 秒后重试。";
 "player.resolving" = "正在寻找最佳渠道…";
 "player.stop" = "停止";
 "player.more" = "更多";
@@ -105,6 +115,10 @@
 "source.error.cancelled" = "已取消。";
 "source.error.noChannels" = "没有可用的音源通道，请检查设置里的音源开关。";
 "source.error.noSourceCouldPlay" = "洛雪音源都没能播放这首歌。";
+"source.error.preview" = "这只是试听片段，不是完整歌曲，正在试下一个通道。";
+"source.error.differentRecording" = "这是这首歌的另一个版本，正在试下一个通道。";
+"source.error.notLossless" = "这个渠道没有这首歌的无损音频。";
+"source.error.unsupportedFormat" = "不支持这个音频格式，正在试下一个通道。";
 
 "lx.title" = "LX 音源";
 "lx.footer" = "LX 音源是社区写的 .js 脚本，插件自带 0 个，只运行你在这里明确导入的脚本。脚本只联网取音频地址，不访问手机文件；导入前请确认来源可信。";
@@ -121,6 +135,8 @@
 "lx.import.notText" = "这不是洛雪音乐的自定义源脚本。";
 "lx.import.tooLarge" = "脚本太大了（超过 9 MB）。";
 "lx.import.loadFailed" = "这个脚本加载失败，没有保存。";
+"lx.import.declaresNothing" = "这个源不播放 Aloha 搜索的任何曲库（QQ 音乐、网易云音乐、酷我音乐、咪咕音乐）。";
+"lx.loadFailed" = "加载失败，这个源没有回应。";
 "lx.import.noOrigin" = "这个源没有下载地址，不能更新。";
 "lx.update.done" = "已更新“%@”。";
 "lx.update.unchanged" = "“%@”已是最新。";

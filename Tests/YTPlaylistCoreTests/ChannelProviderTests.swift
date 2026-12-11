@@ -219,6 +219,18 @@ final class ChannelProviderTests: XCTestCase {
         XCTAssertNil(MiguProvider.retone("https://example.com/song.mp3", tierName: "SQ"))
     }
 
+    func testResolvedStreamExpiresAt() {
+        // (1.0.103, G3) A resolved stream may carry the address's
+        // expiry, for the stream cache's 30 s margin; unknown
+        // when the channel said nothing.
+        let plain = ResolvedSourceStream(url: URL(string: "https://example.com/a.mp3")!, upstream: "vkeys")
+        XCTAssertNil(plain.expiresAt)
+        let until = Date().addingTimeInterval(300)
+        let expiring = ResolvedSourceStream(
+            url: URL(string: "https://example.com/a.mp3")!, upstream: "vkeys", expiresAt: until)
+        XCTAssertEqual(expiring.expiresAt, until)
+    }
+
     // MARK: Helpers
 
     private static func scrambled(_ payload: String) -> String {

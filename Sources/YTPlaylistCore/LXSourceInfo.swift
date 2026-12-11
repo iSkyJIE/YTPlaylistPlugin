@@ -288,7 +288,7 @@ public enum LXMusicInfo {
     public static func intervalString(_ seconds: Double?) -> String {
         guard let seconds, seconds.isFinite, seconds > 0 else { return "" }
         let total = Int(seconds)
-        return String(format: "%d:%02d", total / 60, total % 60)
+        return String(format: "%02d:%02d", total / 60, total % 60)
     }
 }
 

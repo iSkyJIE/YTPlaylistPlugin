@@ -34,12 +34,19 @@ public struct ResolvedSourceStream: Hashable, Sendable {
     public var claimedQuality: String?
     /// The service the provider says it used, when it says.
     public var upstream: String?
+    /// When the address stops working, when the provider says
+    /// (Yingxia `MusicStreamCache` keys by the address + quality
+    /// and expires 30 s early; nil means the lifetime is unknown
+    /// and the stream is not cached — no provider sets this yet,
+    /// 1.0.103).
+    public var expiresAt: Date?
 
-    public init(url: URL, headers: [String: String] = [:], claimedQuality: String? = nil, upstream: String? = nil) {
+    public init(url: URL, headers: [String: String] = [:], claimedQuality: String? = nil, upstream: String? = nil, expiresAt: Date? = nil) {
         self.url = url
         self.headers = headers
         self.claimedQuality = claimedQuality
         self.upstream = upstream
+        self.expiresAt = expiresAt
     }
 }
 

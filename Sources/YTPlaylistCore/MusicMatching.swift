@@ -3,22 +3,18 @@ import Foundation
 // MARK: - Music matching (Yingxia `MusicMatching`, adapted)
 //
 // Decides whether two catalog entries are the same recording, and
-// ranks merged search results. The ideas are Yingxia's (normalize /
-// version tags / sameRecording / merge / rank / directHit); the
-// code is written fresh against this plugin's `PlaylistTrack`.
-//
-// What normalize does: lowercase, full-width to half-width,
-// strip version tags and anything in brackets, keep only letters
-// and digits. Two titles that differ only by " (Live)" or
-// "(伴奏)" normalize to the same core title.
-//
-// Version tags: the bracketed or trailing words that mark a
-// different version of a recording - Live, Remix, 伴奏, 原唱,
-// 翻唱, DJ, Instrumental, Acoustic, Cover, 完整版, 高清, 无损,
-// KTV, 女声版, 男声版. A "晴天 (Live)" and a "晴天" are NOT the
-// same recording; a "晴天" with no tag and a "晴天 (原唱 周杰伦)"
-// ARE (a missing tag is a wildcard - the tag only disambiguates
-// when both sides carry one).
+// ranks merged search results. The rules are Yingxia's
+// (`MusicMatching`, `MusicMatching.swift`, HEAD 1e1ac37), ported
+// exactly: `sameRecording` returns the evidence or nil (core
+// titles equal, version kinds equal, artist sets intersect, then
+// durations within `max(3 s, 2%)` or matching albums); `score`
+// ranks by title+artist fit with a version penalty; `rank` keeps
+// catalog order on ties; `directHit` picks the one track a query
+// clearly means; `merge` drops by-ID duplicates and merges the
+// same recording only across disjoint platform sets. The code is
+// written fresh against this plugin's `PlaylistTrack`, which
+// carries one artist string where Yingxia's carries an artists
+// array — the split happens in `artistNames`.
 //
 // Pinyin (1.0.42, Yingxia `MusicMatching.pinyin`): a query in
 // pinyin ("qingtian") matches a Chinese title, via
@@ -66,7 +62,10 @@ public enum MusicVersionTag {
     /// a different singer's take). The rest of `known` are
     /// descriptors (原唱 "original singer", 完整版, 高清, 无损):
     /// they describe the same recording and never disambiguate
-    /// on their own — see `MusicMatching.sameRecording`.
+    /// on their own. Used by the lyrics matcher
+    /// (`MusicLyrics.swift`); `MusicMatching.sameRecording`
+    /// compares version KIND sets instead (1.0.103, Yingxia
+    /// `MusicMatching.sameRecording`).
     public static let strong: Set<String> = [
         "live", "remix", "dj", "instrumental", "acoustic", "cover",
         "unplugged", "remaster", "remastered", "demo", "ktv",
@@ -92,6 +91,16 @@ public enum MusicVersionTag {
             }
         }
         return found
+    }
+
+    /// The version kinds a query asks for: the same words,
+    /// anywhere in it (Yingxia `MusicMatching.tags(inQuery:)`,
+    /// `MusicMatching.swift:79`, HEAD 1e1ac37). A query has no
+    /// brackets to read — "晴天 live" names the live cut — so
+    /// the whole text is scanned, unlike a title, where only
+    /// bracketed parts and a spaced-dash suffix count.
+    public static func kinds(inQuery query: String) -> Set<MusicVersionTagKind> {
+        kinds(inText: folded(query))
     }
 
     /// The version words a query asks for: the same words,
@@ -444,155 +453,216 @@ public enum MusicMatching {
             .map { String($0) }.joined()
     }
 
-    /// Whether two tracks are the same recording: same core title,
-    /// a shared artist, and version tags that agree. Yingxia
-    /// (`MusicMatching.swift:95-111`) intersects the artist SETS
-    /// — "周杰伦, 费玉清" and "周杰伦" are the same artists, not
-    /// a mismatch — and allows durations within `max(3s, 2%)`
-    /// (L91), so long tracks are not split over a fixed 3 s.
-    /// Strong tags (Live, Remix, 伴奏, 翻唱, …) must be equal on
-    /// both sides — a "晴天 (Live)" is NOT the studio "晴天", even
-    /// though the studio side carries no tag at all. Weak tags
-    /// (原唱, 完整版, 高清, 无损) are descriptors of the same
-    /// recording and never disambiguate alone. Durations within
-    /// tolerance strengthen the match but are not required -
-    /// catalogs often omit them.
-    public static func sameRecording(_ a: PlaylistTrack, _ b: PlaylistTrack) -> Bool {
-        // Titles match by characters, or by pinyin fold ("晴天"
-        // == "qingtian" — a catalog may romanize a title).
-        let titleA = normalize(a.title)
-        let titleB = normalize(b.title)
-        guard !titleA.isEmpty,
-              titleA == titleB || pinyin(a.title) == pinyin(b.title) else { return false }
-        // Artist sets intersect: split on the separators catalogs
-        // use (、 ， , & / feat. / 与 / 和) and compare normalized
-        // names, so a duet listed with both artists still matches
-        // a listing with one of them. An empty side is a wildcard
-        // (a catalog that names no artist cannot contradict).
-        let artistsA = artistSet(a.artist)
-        let artistsB = artistSet(b.artist)
-        if !artistsA.isEmpty, !artistsB.isEmpty, artistsA.isDisjoint(with: artistsB) { return false }
-        let tagsA = MusicVersionTag.tags(in: a.title)
-        let tagsB = MusicVersionTag.tags(in: b.title)
-        if tagsA.intersection(MusicVersionTag.strong) != tagsB.intersection(MusicVersionTag.strong) { return false }
-        if !tagsA.isEmpty, !tagsB.isEmpty, tagsA != tagsB { return false }
-        if let da = a.durationSeconds, let db = b.durationSeconds,
-           abs(da - db) > durationTolerance(max(da, db)) {
-            return false
+    /// Whether two tracks are the same recording — and why
+    /// (Yingxia `MusicMatching.sameRecording`,
+    /// `MusicMatching.swift:95-111`, HEAD 1e1ac37): the core
+    /// titles must match, the version kinds must be equal (a
+    /// "晴天 (Live)" is NOT the studio "晴天", even though the
+    /// studio side carries no tag at all), the artist sets must
+    /// intersect — an empty artist is NOT a wildcard, a nameless
+    /// side cannot prove sameness — and then the durations must
+    /// agree within `max(3 s, 2%)`, or, when a duration is
+    /// missing, the albums must match and be non-empty. Returns
+    /// the evidence ("title", "artist", "version", "duration
+    /// Δ…s" / "album"), or nil when the two may not be one
+    /// recording. There is no pinyin title fallback and no
+    /// strong/weak tag split here: Yingxia has neither.
+    public static func sameRecording(_ a: PlaylistTrack, _ b: PlaylistTrack) -> [String]? {
+        guard baseTitle(a.title) == baseTitle(b.title),
+              Set(MusicVersionTag.displayKinds(in: a.title)) == Set(MusicVersionTag.displayKinds(in: b.title)) else { return nil }
+        let artists = Set(artistNames(a).map(foldedAlphanumerics)).subtracting([""])
+        guard !artists.isDisjoint(with: artistNames(b).map(foldedAlphanumerics)) else { return nil }
+        var evidence = ["title", "artist", "version"]
+        if let left = a.durationSeconds, let right = b.durationSeconds {
+            let gap = abs(left - right)
+            guard gap <= durationTolerance(max(left, right)) else { return nil }
+            evidence.append(String(format: "duration Δ%.1fs", gap))
+        } else {
+            guard let left = a.album.map(foldedAlphanumerics), !left.isEmpty,
+                  left == b.album.map(foldedAlphanumerics) else { return nil }
+            evidence.append("album")
         }
-        return true
+        return evidence
+    }
+
+    /// The artist names in a track, split on the separators
+    /// catalogs use. Yingxia's tracks carry an artists array;
+    /// Aloha's carry one string, so the split happens here
+    /// ("周杰伦, 费玉清" → ["周杰伦", "费玉清"]; nil/empty →
+    /// []). The names are raw — callers fold them the way
+    /// Yingxia's `normalize` folds them.
+    public static func artistNames(_ track: PlaylistTrack) -> [String] {
+        splitArtists(track.artist)
     }
 
     /// The normalized artist names in an artist string, split on
     /// the separators catalogs use. "周杰伦, 费玉清" → {"周杰伦",
     /// "费玉清"}; a single name → one element; nil/empty → empty.
     public static func artistSet(_ artist: String?) -> Set<String> {
+        Set(splitArtists(artist).map { normalize($0) }.filter { !$0.isEmpty })
+    }
+
+    /// Split an artist string on the separators catalogs use
+    /// (、 ， , & / ; feat.), shared by `artistNames` and
+    /// `artistSet`.
+    private static func splitArtists(_ artist: String?) -> [String] {
         guard let artist, !artist.isEmpty else { return [] }
         let separators = CharacterSet(charactersIn: "、，,＆&/;；")
-        let parts = artist.components(separatedBy: separators)
+        return artist.components(separatedBy: separators)
             .flatMap { $0.components(separatedBy: " feat. ") }
             .flatMap { $0.components(separatedBy: " feat ") }
-            .map { normalize($0) }
+            .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        return Set(parts)
     }
 
-    /// Rank merged results for a query: an exact (direct) hit first
-    /// (normalized query equals normalized title, or the title
-    /// starts with it), then platform order, then entries that carry
-    /// a duration and a cover. Pure, covered by tests.
+    /// How well a track answers a query (Yingxia
+    /// `MusicMatching.score`, `MusicMatching.swift:141-160`,
+    /// HEAD 1e1ac37): naming the title and an artist scores
+    /// highest; a version the query did not ask for loses
+    /// points, so originals come first unless asked otherwise.
+    public static func score(_ track: PlaylistTrack, query: String) -> Int {
+        let wanted = MusicVersionTag.kinds(inQuery: query)
+        let core = coreQuery(query)
+        let title = baseTitle(track.title)
+        let artists = artistNames(track).map(foldedAlphanumerics).filter { !$0.isEmpty }
+        var score = 0
+        if !title.isEmpty, !core.isEmpty {
+            if core == title { score = 100 }
+            else if artists.contains(where: { core == title + $0 || core == $0 + title }) { score = 110 }
+            else if core.contains(title) && artists.contains(where: { core.contains($0) }) { score = 105 }
+            else if core.contains(title) { score = 60 }
+            // The artist is the whole query: their songs before
+            // others' with the name in the title ("XUFEIH remix").
+            else if artistNames(track).contains(where: { names(core, artist: $0, whole: true) }) { score = 55 }
+            else if title.contains(core) { score = 50 }
+            else if artistNames(track).contains(where: { mentions(core, artist: $0) }) { score = 30 }
+        }
+        let tags = Set(MusicVersionTag.displayKinds(in: track.title))
+        score += tags == wanted ? 20 : -15 * tags.symmetricDifference(wanted).count
+        if effectiveIDs(track).count > 1 { score += 5 }
+        return score
+    }
+
+    /// Best first; ties keep the catalogs' own order, which is
+    /// by popularity (Yingxia `MusicMatching.rank`,
+    /// `MusicMatching.swift:162-170`, HEAD 1e1ac37).
     public static func rank(_ tracks: [PlaylistTrack], query: String) -> [PlaylistTrack] {
-        let wanted = normalize(query)
-        let platformOrder: [PlaylistSource: Int] = [
-            .qq: 0, .netease: 1, .migu: 2, .kuwo: 3, .ext: 4,
-            .spotify: 5, .youtube: 6,
-        ]
-        let queryTags = MusicVersionTag.tags(inQuery: query)
-        return tracks.enumerated().sorted { lhs, rhs in
-            let a = lhs.element, b = rhs.element
-            let aHit = isDirectHit(a, query: wanted)
-            let bHit = isDirectHit(b, query: wanted)
-            if aHit != bHit { return aHit }
-            // Tag agreement with the query: a query for "晴天"
-            // prefers the plain "晴天" over "晴天 (Live)" (the
-            // live cut is a direct hit too, once its tag is
-            // stripped), and a query for "晴天 Live" prefers the
-            // live cut. More of the query's tags first, then
-            // fewer extra tags.
-            let aTags = MusicVersionTag.tags(in: a.title)
-            let bTags = MusicVersionTag.tags(in: b.title)
-            let aMatch = aTags.intersection(queryTags).count
-            let bMatch = bTags.intersection(queryTags).count
-            if aMatch != bMatch { return aMatch > bMatch }
-            let aExtra = aTags.subtracting(queryTags).count
-            let bExtra = bTags.subtracting(queryTags).count
-            if aExtra != bExtra { return aExtra < bExtra }
-            let aPlatform = platformOrder[a.effectiveSource] ?? 9
-            let bPlatform = platformOrder[b.effectiveSource] ?? 9
-            if aPlatform != bPlatform { return aPlatform < bPlatform }
-            let aComplete = (a.durationSeconds != nil ? 1 : 0) + (a.coverURLString != nil ? 1 : 0)
-            let bComplete = (b.durationSeconds != nil ? 1 : 0) + (b.coverURLString != nil ? 1 : 0)
-            if aComplete != bComplete { return aComplete > bComplete }
-            return lhs.offset < rhs.offset
-        }.map(\.element)
+        let scores: [Int] = tracks.map { score($0, query: query) }
+        let order: [Int] = tracks.indices.sorted { (a: Int, b: Int) -> Bool in
+            scores[a] == scores[b] ? a < b : scores[a] > scores[b]
+        }
+        return order.map { tracks[$0] }
     }
 
-    /// Whether a track is the query's direct hit: normalized title
-    /// equals the normalized query, or starts with it (the query
-    /// "晴天" hits "晴天 (Live)" too, but the plain "晴天" ranks
-    /// ahead of it by tag agreement in `sameRecording`). A pinyin
-    /// query ("qingtian") hits the same way, via the pinyin fold.
-    public static func isDirectHit(_ track: PlaylistTrack, query: String) -> Bool {
-        let wanted = normalize(query)
-        guard !wanted.isEmpty else { return false }
-        let title = normalize(track.title)
-        if title == wanted || title.hasPrefix(wanted) { return true }
-        // Pinyin: a Latin query matches a CJK title through its
-        // pinyin fold ("qingtian" hits "晴天"). No early-out when
-        // the query is already pinyin — the title still needs
-        // its own pinyin fold compared.
-        let titlePinyin = pinyin(track.title)
-        let wantedPinyin = pinyin(query)
-        return titlePinyin == wantedPinyin || titlePinyin.hasPrefix(wantedPinyin)
+    /// An artist search's songs: those by the artist the query
+    /// names, in the catalogs' order, which is by popularity.
+    /// Part of a name ("Taylor" for "Taylor Swift") counts only
+    /// when no artist is the whole query. A Chinese name can be
+    /// typed in pinyin: "xufei" or "xu fei" finds 许飞 (Yingxia
+    /// `MusicMatching.byArtist`, `MusicMatching.swift:173-181`,
+    /// HEAD 1e1ac37).
+    public static func byArtist(_ tracks: [PlaylistTrack], query: String) -> [PlaylistTrack] {
+        let name = foldedAlphanumerics(query)
+        guard !name.isEmpty else { return [] }
+        let whole = tracks.filter { artistNames($0).contains { names(name, artist: $0, whole: true) } }
+        return whole.isEmpty ? tracks.filter { artistNames($0).contains { names(name, artist: $0, whole: false) } } : whole
     }
 
-    /// Merge per-catalog result lists: the same recording found on
-    /// several catalogs shows once, with the union of its platform
-    /// IDs (so the resolver can try every channel for it); the
-    /// first list's entry wins the display fields, filled in from
-    /// later entries when it lacks a duration or cover. Optional
-    /// `query` ranks the merged list (direct hits first). Pure,
-    /// covered by tests.
+    /// The one track a query clearly means, to play without
+    /// asking: it names that title (and the artist, when other
+    /// artists have a song of that title) and no other recording
+    /// fits as well. Otherwise nil, and the viewer chooses
+    /// (Yingxia `MusicMatching.directHit`,
+    /// `MusicMatching.swift:183-211`, HEAD 1e1ac37). No call site
+    /// uses this yet — the search view keeps its own local
+    /// direct-hit logic (1.0.103); ported and tested so the
+    /// view can switch to it.
+    public static func directHit(_ ranked: [PlaylistTrack], query: String) -> PlaylistTrack? {
+        let wanted = MusicVersionTag.kinds(inQuery: query)
+        guard let top = ranked.first, Set(MusicVersionTag.displayKinds(in: top.title)) == wanted else { return nil }
+        let title = baseTitle(top.title), core = coreQuery(query)
+        let artists = Set(artistNames(top).map(foldedAlphanumerics)).subtracting([""])
+        let namesArtist = core != title && core.contains(title) && artists.contains { core.contains($0) }
+            && core.count <= title.count + (artists.map(\.count).max() ?? 0) + 2
+        guard core == title || namesArtist else { return nil }
+        // A title that is the whole query ("七里香周杰伦", a song
+        // by someone else) is no clear hit while another result's
+        // title starts or ends the query: the query may be title
+        // plus artist.
+        if core == title, ranked.contains(where: { other in
+            let shorter = baseTitle(other.title)
+            return !shorter.isEmpty && shorter != title && (core.hasPrefix(shorter) || core.hasSuffix(shorter))
+        }) { return nil }
+        let peers = ranked.filter { baseTitle($0.title) == title && Set(MusicVersionTag.displayKinds(in: $0.title)) == Set(MusicVersionTag.displayKinds(in: top.title)) }
+        let ownPeers = peers.filter { !artists.isDisjoint(with: artistNames($0).map(foldedAlphanumerics)) }
+        // Another artist's song of this title competes when the
+        // query named no artist.
+        if !namesArtist && ownPeers.count < peers.count { return nil }
+        // The artist's own entries group by length: compilations
+        // repeat the original, so the group the top result
+        // belongs to must outnumber any other (an unmarked
+        // remix, a re-cut).
+        guard let length = top.durationSeconds else { return ownPeers.count == 1 ? top : nil }
+        func close(_ a: Double, _ b: Double) -> Bool { abs(a - b) <= durationTolerance(max(a, b)) }
+        let timed = ownPeers.compactMap(\.durationSeconds)
+        let topGroup = timed.filter { close($0, length) }.count
+        let largestOther = timed.filter { !close($0, length) }.map { other in timed.filter { close($0, other) }.count }.max() ?? 0
+        return topGroup > largestOther ? top : nil
+    }
+
+    /// Joins each catalog's results (Yingxia
+    /// `MusicMatching.merge`, `MusicMatching.swift:113-139`,
+    /// HEAD 1e1ac37): an entry already present by ID is dropped,
+    /// and one that is the same recording as an entry from
+    /// another catalog adds its IDs to it — but only when the
+    /// two entries' platform sets are disjoint (the same
+    /// catalog never merges with itself). Optional `query`
+    /// ranks the merged list (Aloha's call sites keep their
+    /// ranking contract).
     public static func merge(_ lists: [[PlaylistTrack]], query: String? = nil) -> [PlaylistTrack] {
-        var out: [PlaylistTrack] = []
+        var merged: [PlaylistTrack] = []
         for list in lists {
             for track in list {
-                if let index = out.firstIndex(where: { sameRecording($0, track) }) {
-                    out[index] = union(out[index], track)
+                let ids = effectiveIDs(track)
+                if merged.contains(where: { existing in
+                    ids.contains { effectiveIDs(existing)[$0.key] == $0.value }
+                }) { continue }
+                let platforms = Set(ids.keys)
+                if let index = merged.firstIndex(where: {
+                    Set(effectiveIDs($0).keys).isDisjoint(with: platforms) && sameRecording($0, track) != nil
+                }) {
+                    merged[index] = union(merged[index], track)
                 } else {
-                    out.append(track)
+                    merged.append(track)
                 }
             }
         }
         if let query {
-            return rank(out, query: query)
+            return rank(merged, query: query)
         }
-        return out
+        return merged
+    }
+
+    /// A track's platform IDs, including its own source's ID
+    /// (Yingxia's tracks carry `ids` plus a source; Aloha's
+    /// `union` folds the source's video ID into the IDs the
+    /// same way — this is that fold, shared by `merge` and
+    /// `score` so both read the same IDs).
+    static func effectiveIDs(_ track: PlaylistTrack) -> [MusicPlatform: String] {
+        var ids = track.catalogIDs ?? [:]
+        if let source = track.source, let platform = MusicPlatform(rawValue: source.rawValue) {
+            ids[platform] = ids[platform] ?? track.videoId
+        }
+        return ids
     }
 
     /// Union two entries of the same recording: all platform IDs,
     /// the first non-nil duration / cover / album, the longer
     /// artist string when one side lacks one.
     public static func union(_ a: PlaylistTrack, _ b: PlaylistTrack) -> PlaylistTrack {
-        var ids = a.catalogIDs ?? [:]
-        for (platform, id) in b.catalogIDs ?? [:] {
+        var ids = effectiveIDs(a)
+        for (platform, id) in effectiveIDs(b) {
             ids[platform] = ids[platform] ?? id
-        }
-        if let source = b.source, let platform = MusicPlatform(rawValue: source.rawValue) {
-            ids[platform] = ids[platform] ?? b.videoId
-        }
-        if let source = a.source, let platform = MusicPlatform(rawValue: source.rawValue) {
-            ids[platform] = ids[platform] ?? a.videoId
         }
         let artist = (a.artist ?? "").count >= (b.artist ?? "").count ? a.artist : b.artist
         return PlaylistTrack(

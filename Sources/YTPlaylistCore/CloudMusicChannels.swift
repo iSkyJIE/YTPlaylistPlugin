@@ -89,9 +89,16 @@ public struct MusicRoutes: Sendable {
 
     public var order: [Route]
     /// How many of `order`, from the start, are first choices
-    /// (Yingxia runs those side by side; Phase 1 runs everything
-    /// serially and ignores this, Phase 3 uses it).
+    /// (Yingxia runs those side by side; Phase 1 ran everything
+    /// serially and ignored this, Phase 3 uses it).
     public var primaries: Int
+
+    /// Whether `candidate` is one of the first choices
+    /// (Yingxia `MusicRoutes.isPrimary`,
+    /// `MusicCloudChannels.swift:123-128`).
+    public func isPrimary(_ candidate: Route) -> Bool {
+        order.prefix(primaries).contains(candidate)
+    }
 
     public init(order: [Route], primaries: Int) {
         self.order = order

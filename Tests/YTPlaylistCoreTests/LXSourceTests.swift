@@ -137,7 +137,7 @@ final class LXSourceTests: XCTestCase {
         XCTAssertEqual(info["name"] as? String, "晴天")
         XCTAssertEqual(info["singer"] as? String, "周杰伦")
         XCTAssertEqual(info["img"] as? String, "https://example.com/cover.jpg")
-        XCTAssertEqual(info["interval"] as? String, "4:19")
+        XCTAssertEqual(info["interval"] as? String, "04:19")
         XCTAssertEqual(info["types"] as? [String], [])
     }
 
@@ -155,7 +155,7 @@ final class LXSourceTests: XCTestCase {
         let info = LXMusicInfo.build(track: track, platform: .kuwo)
         XCTAssertEqual(info["source"] as? String, "kw")
         XCTAssertEqual(info["rid"] as? String, "777")
-        XCTAssertEqual(info["interval"] as? String, "1:01")
+        XCTAssertEqual(info["interval"] as? String, "01:01")
     }
 
     func testMusicInfoMiguSplitsID() {
@@ -169,7 +169,7 @@ final class LXSourceTests: XCTestCase {
         XCTAssertEqual(info["songmid"] as? String, "123456")
         XCTAssertEqual(info["copyrightId"] as? String, "123456")
         XCTAssertEqual(info["contentId"] as? String, "600856")
-        XCTAssertEqual(info["interval"] as? String, "3:20")
+        XCTAssertEqual(info["interval"] as? String, "03:20")
     }
 
     func testMusicInfoNoDurationIsEmptyInterval() {
@@ -186,9 +186,9 @@ final class LXSourceTests: XCTestCase {
     func testIntervalString() {
         XCTAssertEqual(LXMusicInfo.intervalString(nil), "")
         XCTAssertEqual(LXMusicInfo.intervalString(0), "")
-        XCTAssertEqual(LXMusicInfo.intervalString(59), "0:59")
-        // Yingxia is always MM:SS (`%02d:%02d`), never H:MM:SS
-        // past an hour.
+        // (1.0.103, G22) Yingxia is always MM:SS (`%02d:%02d`),
+        // never H:MM:SS past an hour.
+        XCTAssertEqual(LXMusicInfo.intervalString(59), "00:59")
         XCTAssertEqual(LXMusicInfo.intervalString(3661), "61:01")
     }
 
