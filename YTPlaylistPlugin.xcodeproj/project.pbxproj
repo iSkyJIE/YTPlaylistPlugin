@@ -66,6 +66,7 @@
 		200000000000000000000138 /* MusicSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000138 /* MusicSound.swift */; };
 		200000000000000000000139 /* MusicLevelling.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000139 /* MusicLevelling.swift */; };
 		20000000000000000000013A /* LookupDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013A /* LookupDatabase.swift */; };
+		20000000000000000000013B /* MusicLikedLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013B /* MusicLikedLibrary.swift */; };
 		200000000000000000000800 /* AlohaPluginEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000800 /* AlohaPluginEntry.swift */; };
 		200000000000000000000801 /* AlohaModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000801 /* AlohaModule.swift */; };
 		200000000000000000000802 /* AlohaHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000802 /* AlohaHomeView.swift */; };
@@ -121,6 +122,8 @@
 		200000000000000000000834 /* MusicLevellingMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000834 /* MusicLevellingMedia.swift */; };
 		200000000000000000000835 /* MusicSoundController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000835 /* MusicSoundController.swift */; };
 		200000000000000000000836 /* MusicSoundView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000836 /* MusicSoundView.swift */; };
+		200000000000000000000837 /* MusicFloatingLyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000837 /* MusicFloatingLyrics.swift */; };
+		200000000000000000000838 /* MusicLikedArtistsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000838 /* MusicLikedArtistsView.swift */; };
 		200000000000000000000020 /* GnoixPluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 300000000000000000000020 /* GnoixPluginKit.framework */; };
 		200000000000000000000021 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 		200000000000000000000C00 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.png */; };
@@ -194,6 +197,7 @@
 		300000000000000000000138 /* MusicSound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSound.swift; sourceTree = "<group>"; };
 		300000000000000000000139 /* MusicLevelling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLevelling.swift; sourceTree = "<group>"; };
 		30000000000000000000013A /* LookupDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookupDatabase.swift; sourceTree = "<group>"; };
+		30000000000000000000013B /* MusicLikedLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLikedLibrary.swift; sourceTree = "<group>"; };
 		300000000000000000000800 /* AlohaPluginEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginEntry.swift; sourceTree = "<group>"; };
 		300000000000000000000801 /* AlohaModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaModule.swift; sourceTree = "<group>"; };
 		300000000000000000000802 /* AlohaHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaHomeView.swift; sourceTree = "<group>"; };
@@ -249,6 +253,8 @@
 		300000000000000000000834 /* MusicLevellingMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLevellingMedia.swift; sourceTree = "<group>"; };
 		300000000000000000000835 /* MusicSoundController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSoundController.swift; sourceTree = "<group>"; };
 		300000000000000000000836 /* MusicSoundView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSoundView.swift; sourceTree = "<group>"; };
+		300000000000000000000837 /* MusicFloatingLyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicFloatingLyrics.swift; sourceTree = "<group>"; };
+		300000000000000000000838 /* MusicLikedArtistsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLikedArtistsView.swift; sourceTree = "<group>"; };
 		300000000000000000000022 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000023 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000020 /* GnoixPluginKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GnoixPluginKit.framework; path = "$(GNOIX_PATH)/GnoixPluginKit.framework"; sourceTree = SOURCE_ROOT; };
@@ -359,7 +365,8 @@
 				300000000000000000000137 /* MusicPlaylistMatching.swift */,
 				300000000000000000000138 /* MusicSound.swift */,
 				300000000000000000000139 /* MusicLevelling.swift */,
-				30000000000000000000013A /* LookupDatabase.swift */
+				30000000000000000000013A /* LookupDatabase.swift */,
+				30000000000000000000013B /* MusicLikedLibrary.swift */
 			);
 			path = YTPlaylistCore;
 			sourceTree = "<group>";
@@ -421,7 +428,9 @@
 				300000000000000000000833 /* MusicAudioTap.swift */,
 				300000000000000000000834 /* MusicLevellingMedia.swift */,
 				300000000000000000000835 /* MusicSoundController.swift */,
-				300000000000000000000836 /* MusicSoundView.swift */
+				300000000000000000000836 /* MusicSoundView.swift */,
+				300000000000000000000837 /* MusicFloatingLyrics.swift */,
+				300000000000000000000838 /* MusicLikedArtistsView.swift */
 			);
 			path = YTPlaylistPlugin;
 			sourceTree = "<group>";
@@ -602,6 +611,7 @@
 				200000000000000000000138 /* MusicSound.swift in Sources */,
 				200000000000000000000139 /* MusicLevelling.swift in Sources */,
 				20000000000000000000013A /* LookupDatabase.swift in Sources */,
+				20000000000000000000013B /* MusicLikedLibrary.swift in Sources */,
 				200000000000000000000800 /* AlohaPluginEntry.swift in Sources */,
 				200000000000000000000801 /* AlohaModule.swift in Sources */,
 				200000000000000000000802 /* AlohaHomeView.swift in Sources */,
@@ -657,6 +667,8 @@
 				200000000000000000000834 /* MusicLevellingMedia.swift in Sources */,
 				200000000000000000000835 /* MusicSoundController.swift in Sources */,
 				200000000000000000000836 /* MusicSoundView.swift in Sources */,
+				200000000000000000000837 /* MusicFloatingLyrics.swift in Sources */,
+				200000000000000000000838 /* MusicLikedArtistsView.swift in Sources */,
 				200000000000000000000400 /* MusicSound.c in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;

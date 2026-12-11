@@ -100,7 +100,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         title: "Aloha",
         iconSystemName: "music.note.list",
         order: 10,
-        version: "1.0.106"
+        version: "1.0.107"
     )
 
     /// No large cache is needed: playlists are small JSON (track
@@ -337,6 +337,15 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         // per-view view model would die with it — mini player
         // and playback included.
         _ = sharedViewModel(context: context)
+        // (1.0.107) Floating lyrics (Yingxia #5169): the Picture in
+        // Picture lyric card, started once with the shared player
+        // (Yingxia starts it in the app's `.task`,
+        // `TVBoxApp.swift:128`; the plugin's first root view is
+        // the equivalent). `start` itself guards repeat calls,
+        // and the settings toggles decide whether anything shows.
+        if let viewModel = sharedViewModel {
+            MusicPictureLyrics.shared.start(viewModel.player)
+        }
         // (1.0.93) Wire the listener's own music to Liked Songs
         // (Yingxia `Store.swift:398`): liking a server song stars
         // it on the server. `install` is idempotent for the same

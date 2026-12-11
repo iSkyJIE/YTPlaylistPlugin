@@ -179,6 +179,10 @@
 "favorites.noMatchingSongs" = "没有匹配的歌曲";
 "favorites.noCollections" = "还没有喜欢的专辑或歌单";
 "favorites.noCollectionsMessage" = "在专辑或歌单页面点喜欢，它就会留在这里。";
+"favorites.noArtists" = "没有喜欢的艺人";
+"favorites.noArtistsMessage" = "在艺人页面点喜欢，他们就会出现在这里。";
+"favorites.addArtist" = "收藏 %@";
+"favorites.removeArtist" = "取消收藏 %@";
 "search.collectionsHeader" = "专辑与歌单";
 "search.artistsHeader" = "艺人";
 "search.appleHeader" = "Apple Music（仅元数据）";
@@ -231,7 +235,7 @@
 "lyrics.preview.line3" = "下一行在下方等候";
 "lyrics.floating" = "悬浮歌词";
 "lyrics.floating.twoLines" = "两行";
-"lyrics.floating.note" = "离开阿罗哈、歌曲继续播放时，在画中画里显示歌词。视频播放时不启动，歌词行变化时才重画。";
+"lyrics.floating.note" = "离开 Aloha、歌曲继续播放时，在画中画里显示歌词。视频播放时不启动，歌词行变化时才重画。";
 "lyrics.floating.unsupported" = "此设备不支持画中画。";
 "lyrics.server" = "我的歌词服务器";
 "lyrics.server.use" = "使用我的歌词服务器";
@@ -316,6 +320,9 @@
 "home.likedSongsCount" = "%lld 首";
 "home.likedCollections" = "喜欢的专辑和歌单";
 "home.likedCollectionsCount" = "%lld 个专辑和歌单";
+"home.likedArtists" = "喜欢的艺人";
+"home.likedArtistsCount" = "%lld 位艺人";
+"home.likedArtistCountOne" = "1 位艺人";
 "home.playlistsCount" = "%lld 个歌单";
 "home.downloads" = "已缓存的歌曲";
 "home.emptyTitle" = "搜索歌曲";

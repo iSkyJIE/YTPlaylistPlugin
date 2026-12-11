@@ -288,3 +288,21 @@ struct MusicSoundForm: View {
         .padding(.vertical, 2)
     }
 }
+
+/// Sound… in Now Playing's menu (Yingxia `MusicSoundMenuButton`,
+/// `App/MusicSoundView.swift:500-510`, HEAD 1e1ac37). 1.0.106
+/// wired the menu entry in `NowPlayingView` but never ported this
+/// definition, so Build #393 failed with "cannot find
+/// 'MusicSoundMenuButton' in scope" at the call site. Adaptation:
+/// text reads through `L.string` (`sound.menu`, already in both
+/// locales from 1.0.106).
+struct MusicSoundMenuButton: View {
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Label(L.string("sound.menu"), systemImage: "slider.vertical.3")
+            Text(MusicSoundController.shared.summary)
+        }
+        .accessibilityIdentifier("music.sound")
+    }
+}
