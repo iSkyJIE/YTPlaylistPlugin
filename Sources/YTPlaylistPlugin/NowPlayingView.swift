@@ -165,6 +165,17 @@ struct NowPlayingView: View {
                 }
             case .channels:
                 ChannelsSheet(player: player)
+            case .sound:
+                NavigationStack {
+                    MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber)
+                        .navigationTitle(L.string("sound.title"))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(L.string("settings.done")) { menuSheet = nil }
+                            }
+                        }
+                }
             }
         }
         .preferredColorScheme(.dark)
@@ -1802,6 +1813,7 @@ enum MoreMenuSheet: Identifiable {
     case lyricsPicker
     case lyricsAppearance
     case channels
+    case sound
 
     var id: Self { self }
 }
@@ -1929,7 +1941,7 @@ struct NowPlayingMoreMenu: View {
     /// Chinese script submenu (Chinese lyrics only), lyrics settings, then — with or without a track —
     /// video or channels, quality (a channel stream only, 1.0.103), download, repeat, style, sleep, stop.
     /// "Choose Lyrics…" is the candidate picker (1.0.102); the hand-edit editor keeps its own entry
-    /// (Aloha's own feature — Yingxia has no hand-edit editor). Sound waits for its engine version (1.0.106).
+    /// (Aloha's own feature — Yingxia has no hand-edit editor). Sound (1.0.106) follows Quality.
     @ViewBuilder
     private var content: some View {
         if let track = player.currentTrack {
@@ -2037,11 +2049,16 @@ struct NowPlayingMoreMenu: View {
         // (1.0.103) Per-song quality, after Channels/Video and
         // before download (Yingxia
         // `MusicNowPlayingScreen.swift:341`: `if music.offersQuality
-        // { MusicQualityMenu() }` then Sound, then download). Sound
-        // waits for its engine version (1.0.106).
+        // { MusicQualityMenu() }` then Sound, then download).
         if player.offersQuality {
             MusicQualityMenu(player: player)
         }
+        // (1.0.106) Sound, after Quality and before download
+        // (Yingxia `MusicSoundMenuButton`,
+        // `App/MusicSoundView.swift:501-510`): shown for every
+        // song, channel stream or not — the page itself says
+        // when the playing stream can't be tapped (HLS).
+        MusicSoundMenuButton { menuSheet = .sound }
         downloadItems
         Picker(L.string("nowplaying.menu.repeat"), selection: Binding(
             get: { player.queue?.repeatMode ?? .off },

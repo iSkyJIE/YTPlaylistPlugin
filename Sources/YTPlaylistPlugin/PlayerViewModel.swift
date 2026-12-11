@@ -227,6 +227,34 @@ public final class PlayerViewModel {
     /// once per next song.
     private var preparedFor: String?
     private var prepareTask: Task<Void, Never>?
+    /// The next own song's stream, found while this one ends
+    /// (1.0.106): Yingxia prepares an own song's selection too
+    /// (`MusicPlaybackSession.prepareNextIfDue`,
+    /// `App/MusicPlaybackSession.swift:759-763`), so a crossfade
+    /// can reach it; Aloha's prepared selection carries only a
+    /// channel source or YouTube media, so the own stream rides
+    /// beside it, for `preparedFor`'s track.
+    private var preparedOwnStream: ResolvedSourceStream?
+    /// Sound (1.0.106): the equalizer / effects / levelling /
+    /// crossfade controller (Yingxia `MusicPlaybackSession.sound`,
+    /// `App/MusicPlaybackSession.swift:216`). Shared, as Yingxia's
+    /// is: the settings page and Now Playing's menu read the same
+    /// one the player pushes songs through.
+    @ObservationIgnored let sound = MusicSoundController.shared
+    /// The crossfade's fading-out song on its old player, its
+    /// tap, and the task that lets it go (Yingxia
+    /// `MusicPlaybackSession.tail` / `tailTap` / `tailEnd`,
+    /// `App/MusicPlaybackSession.swift:218-220`).
+    private var tail: AVPlayer?
+    private var tailTap: MusicAudioTap?
+    private var tailEnd: Task<Void, Never>?
+    /// The next song set on its own player for a crossfade
+    /// (Yingxia `MusicPlaybackSession.incoming`, `:222`).
+    private var incoming: MusicCrossfadeHandoff?
+    /// Set by `crossfadeIfDue` as it advances: the load it starts
+    /// takes the incoming song over instead of dropping it (every
+    /// other load drops it in `stageCurrentTrack`).
+    private var crossfadeHandoffPending = false
     /// The MV's media while a music video plays (Phase 4), and
     /// the audio item to swap back to when it closes.
     private var mvMedia: ResolvedMedia?
@@ -505,9 +533,6 @@ public final class PlayerViewModel {
         downloadsStore: DownloadsStore? = nil,
         log: @escaping (String) -> Void = { _ in }
     ) {
-        // The holder needs the player to remove the time
-        // observer in its own deinit (see PlayerObservationTokens).
-        observationTokens.player = player
         self.client = client
         self.settingsStore = settingsStore
         self.subscription = subscription
@@ -518,11 +543,11 @@ public final class PlayerViewModel {
         self.healthStore = healthStore
         self.lyricsStore = lyricsStore
         self.downloadsStore = downloadsStore
+        self.log = log
+        self.themeSettings = settingsStore?.settings ?? PluginSettings()
         // The lyrics store reads the online-TTML switch + mirror
         // URL from the same settings (1.0.9).
         self.lyricsStore?.settingsStore = settingsStore
-        self.log = log
-        self.themeSettings = settingsStore?.settings ?? PluginSettings()
         // (1.0.81) A cached song's own lyric is the baseline the
         // panel shows at once — Yingxia `loadLyrics`
         // (`App/MusicPlaybackSession.swift:1126-1148`). This
@@ -564,6 +589,9 @@ public final class PlayerViewModel {
             guard let self else { return }
             self.themeSettings = settings
         }.store(in: &cancellables)
+        // The holder needs the player to remove the time
+        // observer in its own deinit (see PlayerObservationTokens).
+        observationTokens.player = player
         configurePlayer()
         observationTokens.endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
@@ -822,6 +850,13 @@ public final class PlayerViewModel {
                 self.recordStartedPlaying()
             }
             self.prepareNextIfDue()
+            // (1.0.106) Levelling follows the loudness heard so
+            // far, and a crossfade may be due (Yingxia tick:
+            // `sound.follow(player.currentItem)` and
+            // `crossfadeIfDue()`, `MusicPlaybackSession.swift`
+            // tick). Both no-op while Sound is off.
+            self.sound.follow(self.player.currentItem)
+            self.crossfadeIfDue()
         }
         // (1.0.45) The tick does NOT set `isPlaying` any
         // more. It used to assign
@@ -1045,6 +1080,10 @@ public final class PlayerViewModel {
     }
 
     private func pause() {
+        // (1.0.106) A fading-out tail ends now, faded away
+        // within 80 ms rather than cut (Yingxia `pause`,
+        // `MusicPlaybackSession.swift:694-701`).
+        endTail(quick: true)
         player.pause()
         isPlaying = false
         // (1.0.86) A user pause inside the start window must not
@@ -1116,12 +1155,16 @@ public final class PlayerViewModel {
         guard var queue else { return }
         queue.toggleShuffle()
         self.queue = queue
+        dropPrepared()
+        dropIncoming()
     }
 
     public func cycleRepeatMode() {
         guard var queue else { return }
         queue.cycleRepeatMode()
         self.queue = queue
+        dropPrepared()
+        dropIncoming()
     }
 
     /// Set the repeat mode directly (1.0.9): PlaybackQueue only
@@ -1161,6 +1204,7 @@ public final class PlayerViewModel {
         _ = updated.replaceTracks(tracks)
         self.queue = updated
         dropPrepared()
+        dropIncoming()
     }
 
     /// Insert a track right after the current one (1.0.9,
@@ -1179,6 +1223,7 @@ public final class PlayerViewModel {
         _ = queue.replaceTracks(tracks)
         self.queue = queue
         dropPrepared()
+        dropIncoming()
     }
 
     /// Play several tracks next, in their order (1.0.93, the picker's "Play Next" —
@@ -1197,6 +1242,7 @@ public final class PlayerViewModel {
         _ = queue.replaceTracks(tracks)
         self.queue = queue
         dropPrepared()
+        dropIncoming()
     }
 
     /// Append a track to the end of the queue (1.0.9, search
@@ -1209,6 +1255,8 @@ public final class PlayerViewModel {
         tracks.append(track)
         _ = queue.replaceTracks(tracks)
         self.queue = queue
+        dropPrepared()
+        dropIncoming()
     }
 
     /// Append tracks to the end of the queue (1.0.40, liked-songs
@@ -1223,6 +1271,8 @@ public final class PlayerViewModel {
         }
         _ = queue.replaceTracks(tracks)
         self.queue = queue
+        dropPrepared()
+        dropIncoming()
     }
 
     /// Retry the current track (1.0.9): the transport's retry
@@ -1236,6 +1286,12 @@ public final class PlayerViewModel {
 
     public func seek(to seconds: Double) {
         guard player.currentItem != nil else { return }
+        // (1.0.106) Yingxia `seek` ends the tail
+        // (`MusicPlaybackSession.swift:703-706`); the incoming
+        // crossfade song was timed for the old position, so it
+        // goes too and is remade if the new position is due.
+        endTail(quick: true)
+        dropIncoming()
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
         currentTime = seconds
         updateNowPlaying()
@@ -1266,6 +1322,13 @@ public final class PlayerViewModel {
         sleepTimerTask = nil
         sleepTimerRemaining = nil
         sleepEndsWithItem = false
+        // (1.0.106) Yingxia `stop`: tear the item down (the
+        // sound tap finishes, keeping a nearly-heard measure)
+        // and drop the incoming crossfade song
+        // (`MusicPlaybackSession.swift:724-731`).
+        endTail(quick: true)
+        dropIncoming()
+        sound.finish(player.currentItem)
         player.pause()
         player.replaceCurrentItem(with: nil)
         isPlaying = false
@@ -1317,6 +1380,9 @@ public final class PlayerViewModel {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimerRemaining = nil
+        endTail(quick: true)
+        dropIncoming()
+        sound.finish(player.currentItem)
         player.pause()
         player.replaceCurrentItem(with: nil)
         isPlaying = false
@@ -1525,6 +1591,12 @@ public final class PlayerViewModel {
         }
         observationTokens.timeObserver = nil
         itemStatusObservation = nil
+        // (1.0.106) Yingxia `replacePlayer` tears the item down
+        // and drops the incoming song before the swap
+        // (`MusicPlaybackSession.swift:1036-1042`).
+        endTail(quick: true)
+        dropIncoming()
+        sound.finish(player.currentItem)
         player.pause()
         player.replaceCurrentItem(with: nil)
         player = AVPlayer()
@@ -1539,11 +1611,14 @@ public final class PlayerViewModel {
             // same second.
             let item = AVPlayerItem(url: media.audio.url)
             observeItemStatus(item, run: run)
+            let deferred = attachSound(to: item, track: track,
+                                       duration: media.trueDurationSeconds ?? track.durationSeconds,
+                                       url: media.audio.url, run: run)
             player.replaceCurrentItem(with: item)
             trustedDuration = media.trueDurationSeconds ?? track.durationSeconds
             currentTime = resumeAt ?? 0
             duration = trustedDuration ?? 0
-            player.play()
+            if !deferred { player.play() }
             armStartWatch(run: run)
             isPlaying = true
             if let resumeAt { player.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600)) }
@@ -1660,6 +1735,7 @@ public final class PlayerViewModel {
                     currentResolvedStream = chosen.stream
                     resolvedChannelLabel = chosen.stream.upstream
                     currentDegraded = chosen.degraded
+                    sound.finish(player.currentItem)
                     player.pause()
                     player.replaceCurrentItem(with: nil)
                     isPlaying = false
@@ -2372,12 +2448,15 @@ public final class PlayerViewModel {
         // the generation, which this path never bumps).
         cancelStartWatch()
         itemStatusObservation = nil
+        dropIncoming()
+        endTail(quick: true)
         let item = AVPlayerItem(url: url)
         observeItemStatus(item, run: playGeneration)
+        let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: url, run: playGeneration)
         player.replaceCurrentItem(with: item)
         currentTime = 0
         duration = trustedDuration ?? 0
-        player.play()
+        if !deferred { player.play() }
         armStartWatch(run: playGeneration)
         isPlaying = true
         resumeIfNeeded(for: track)
@@ -2526,10 +2605,11 @@ public final class PlayerViewModel {
         trustedDuration = selection.probe.duration ?? track.durationSeconds
         let item = AVPlayerItem(url: selection.url)
         observeItemStatus(item, run: run)
+        let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: selection.url, run: run)
         player.replaceCurrentItem(with: item)
         currentTime = 0
         duration = trustedDuration ?? 0
-        player.play()
+        if !deferred { player.play() }
         armStartWatch(run: run)
         isPlaying = true
         resumeIfNeeded(for: track, at: resumePosition)
@@ -2627,6 +2707,17 @@ public final class PlayerViewModel {
     /// invalidates.
     private func stageCurrentTrack() -> Int? {
         recordHistoryPosition()
+        // (1.0.106) A new load drops the incoming crossfade song
+        // and ends any fading tail — unless this load IS the
+        // crossfade's advance, which takes the incoming song
+        // over in `playCurrent` (Yingxia `loadCurrent` /
+        // `takeIncoming`, `MusicPlaybackSession.swift:800-820`).
+        if crossfadeHandoffPending {
+            crossfadeHandoffPending = false
+        } else {
+            dropIncoming()
+            endTail(quick: true)
+        }
         guard let track = queue?.currentTrack else { return nil }
         playGeneration += 1
         let run = playGeneration
@@ -2727,6 +2818,14 @@ public final class PlayerViewModel {
         // returning at a guard below must not clear a newer load's
         // spinner — and a plain stop clears it in `stop()` itself.
         defer { if playGeneration == run { isResolving = false } }
+        // (1.0.106) The song already set on its own player for a
+        // crossfade takes over; the one playing fades out under
+        // it (Yingxia `loadCurrent` / `takeIncoming`,
+        // `MusicPlaybackSession.swift:800-820`).
+        if let handoff = takeIncoming(for: track.videoId, at: resumePosition) {
+            startHandoff(handoff, track: track, run: run)
+            return
+        }
         // (1.0.77) A downloaded song plays from its file, with no
         // channel to find — Yingxia `loadCurrent`
         // (`App/MusicPlaybackSession.swift:784-790`):
@@ -2767,7 +2866,13 @@ public final class PlayerViewModel {
             // `AVURLAsset` mounts a file URL as well as a stream),
             // with the provider's own name as the channel label.
             if track.isOwn {
-                guard let stream = try await MusicOwnPlayback.selection(for: track) else {
+                let stream: ResolvedSourceStream
+                if preparedFor == track.videoId, let ready = preparedOwnStream {
+                    stream = ready
+                    dropPrepared()
+                } else if let found = try await MusicOwnPlayback.selection(for: track) {
+                    stream = found
+                } else {
                     throw SourceError.noResource
                 }
                 // (1.0.58) Same generation guard as the branches
@@ -2786,10 +2891,11 @@ public final class PlayerViewModel {
                 // armStartWatch): a resolved-but-dead address must
                 // fail loudly instead of faking "playing".
                 observeItemStatus(item, run: run)
+                let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: stream.url, run: run)
                 player.replaceCurrentItem(with: item)
                 currentTime = 0
                 duration = trustedDuration ?? 0
-                player.play()
+                if !deferred { player.play() }
                 armStartWatch(run: run)
                 isPlaying = true
                 resumeIfNeeded(for: track, at: resumePosition)
@@ -2831,10 +2937,11 @@ public final class PlayerViewModel {
                 // armStartWatch): a resolved-but-dead address must
                 // fail loudly instead of faking "playing".
                 observeItemStatus(item, run: run)
+                let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: media.audio.url, run: run)
                 player.replaceCurrentItem(with: item)
                 currentTime = 0
                 duration = trustedDuration ?? 0
-                player.play()
+                if !deferred { player.play() }
                 armStartWatch(run: run)
                 isPlaying = true
                 resumeIfNeeded(for: track, at: resumePosition)
@@ -2883,10 +2990,11 @@ public final class PlayerViewModel {
                 // armStartWatch): a resolved-but-dead address must
                 // fail loudly instead of faking "playing".
                 observeItemStatus(item, run: run)
+                let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: stream.url, run: run)
                 player.replaceCurrentItem(with: item)
                 currentTime = 0
                 duration = trustedDuration ?? 0
-                player.play()
+                if !deferred { player.play() }
                 armStartWatch(run: run)
                 isPlaying = true
                 resumeIfNeeded(for: track, at: resumePosition)
@@ -2980,6 +3088,7 @@ public final class PlayerViewModel {
     public func chooseChannel(provider: String) {
         guard let track = queue?.currentTrack else { return }
         dropPrepared()
+        dropIncoming()
         guard let resolved = currentResolved, let previous = currentProbe,
               let platform = resolved.candidate.platform else {
             preferredProviderForNextResolve = provider
@@ -3115,6 +3224,9 @@ public final class PlayerViewModel {
         }
         let item = AVPlayerItem(asset: asset)
         observeItemStatus(item, run: run)
+        let deferred = attachSound(to: item, track: track,
+                                   duration: resolved.probe?.duration ?? track.durationSeconds,
+                                   url: stream.url, run: run)
         player.replaceCurrentItem(with: item)
         trustedDuration = resolved.probe?.duration ?? track.durationSeconds
         currentProbe = resolved.probe
@@ -3124,7 +3236,7 @@ public final class PlayerViewModel {
         resolvedChannelLabel = stream.upstream
         currentTime = seconds ?? 0
         duration = trustedDuration ?? 0
-        player.play()
+        if !deferred { player.play() }
         armStartWatch(run: run)
         isPlaying = true
         if let seconds {
@@ -3263,6 +3375,298 @@ public final class PlayerViewModel {
 
     // MARK: - Prepared next, history, resume (Phase 4)
 
+
+    // MARK: - Sound and crossfade (1.0.106)
+    //
+    // Yingxia `MusicPlaybackSession` sound wiring
+    // (`App/MusicPlaybackSession.swift`, HEAD 1e1ac37): `setItem`
+    // puts the tap on before the song plays (`:951-980`),
+    // `crossfadeIfDue` / `makeIncoming` / `takeIncoming` /
+    // `retirePlayer` / `endTail` run the fade (`:1625-1760`), and
+    // the handoff class sits at `:1870-1891`. Aloha's mounts are
+    // per-tail (the 1.0.88 shared-mount lesson, pinned in
+    // check-project.py), so each tail calls `attachSound` beside
+    // its own `observeItemStatus` instead of one shared mount.
+
+    /// Put Sound on a song about to play (Yingxia `setItem`'s
+    /// tap half, `MusicPlaybackSession.swift:951-980`): the
+    /// outgoing item's tap finishes first (its measure is kept
+    /// when nearly all of it was heard), the controller learns
+    /// the song even while Sound is off (so turning it on
+    /// mid-song reaches it), and when a tap is needed the song
+    /// is played once the tap is on — what installing waits for,
+    /// the asset's tracks, is what playing waits for anyway.
+    /// Returns true when the play is deferred to that install;
+    /// the caller then skips its own `player.play()`. With Sound
+    /// off there is no tap and nothing is deferred: the song
+    /// plays untouched, exactly as before this version.
+    private func attachSound(to item: AVPlayerItem, track: PlaylistTrack, duration: Double?, url: URL, run: Int) -> Bool {
+        if let old = player.currentItem, old !== item {
+            sound.finish(old)
+        }
+        guard let tap = sound.playing(item, track: track, duration: duration, url: url) else { return false }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.sound.install(tap, on: item, url: url)
+            guard self.playGeneration == run, self.player.currentItem === item, self.isPlaying else { return }
+            self.player.play()
+        }
+        return true
+    }
+
+    /// Whether the next song should fade in over this one, and
+    /// starting it (Yingxia `crossfadeIfDue`,
+    /// `MusicPlaybackSession.swift:1625-1655`): only with
+    /// crossfade on, playing, not Repeat One, not when the Sleep
+    /// Timer stops at this song's end, not between tracks of an
+    /// album played in order, and only into a song ready by
+    /// then — one that isn't starts when this one ends, as
+    /// without crossfade. Aloha has no `phase` / `seekingTo` /
+    /// cued state to guard on; `isPlaying`, the player's own
+    /// status and the video flag guard instead (stated gap).
+    private func crossfadeIfDue() {
+        let settings = sound.settings
+        guard settings.crossfade, isPlaying, !isResolving, !videoPresented,
+              player.timeControlStatus == .playing, !sleepEndsWithItem,
+              detachedTrack == nil,
+              let track = currentTrack, let queue,
+              let item = player.currentItem, let tap = sound.tap(for: item), tap.prepared
+        else { return }
+        var copy = queue
+        guard let next = copy.next() else { return }
+        let duration = trustedDuration ?? self.duration
+        guard duration > 0,
+              MusicCrossfade.applies(current: track, next: next, queue: queue,
+                                     shuffled: queue.isShuffling,
+                                     repeatOne: queue.repeatMode == .one,
+                                     duration: duration, seconds: settings.crossfadeSeconds)
+        else { return }
+        let seconds = settings.crossfadeSeconds
+        // Made once an early start could come: silence counts
+        // from `quietWindow` before the planned fade.
+        let makeFrom = duration - seconds - MusicCrossfade.quietWindow - MusicCrossfade.preroll
+        if currentTime < makeFrom - 10 { dropIncoming(); return }
+        if incoming?.trackID != next.videoId, currentTime >= makeFrom {
+            makeIncoming(next, seconds: seconds)
+        }
+        // The time the tap has processed to runs ahead of what
+        // is heard: the fade starts there, never on sound
+        // already gone out at full level.
+        let now = tap.processor.processedTime ?? currentTime
+        guard let incoming, incoming.trackID == next.videoId, incoming.ready,
+              incoming.item.status == .readyToPlay,
+              let start = MusicCrossfade.start(duration: duration, seconds: seconds,
+                                                quietSince: tap.processor.quietSince, now: now)
+        else { return }
+        let length = min(seconds, max(0.5, duration - start))
+        tap.processor.fadeOut(from: start, over: length)
+        incoming.fading = length
+        incoming.outgoing = tap
+        log("Crossfade at \(start)s of \(duration)s over \(length)s")
+        // Advance: the queue moves to the incoming song and
+        // `playCurrent` takes it over (the pending flag keeps
+        // staging from dropping it).
+        var advanced = queue
+        guard advanced.next()?.videoId == next.videoId else {
+            dropIncoming()
+            return
+        }
+        self.queue = advanced
+        crossfadeHandoffPending = true
+        Task { await playCurrent() }
+    }
+
+    /// The next song on its own player, paused, its tap fading
+    /// it in from its first sound (Yingxia `makeIncoming`,
+    /// `MusicPlaybackSession.swift:1657-1688`). Needs its
+    /// channel found (`prepared`), its own address, or its file
+    /// downloaded; otherwise tried again on the next tick. The
+    /// payload carries what `playCurrent`'s branch for the song
+    /// would have set, so taking it over sets the same state.
+    private func makeIncoming(_ next: PlaylistTrack, seconds: Double) {
+        dropIncoming()
+        let payload: MusicCrossfadeHandoff.Payload
+        let item: AVPlayerItem
+        let url: URL
+        let duration: Double?
+        if let selection = localSelection(for: next) {
+            payload = .local(selection)
+            item = AVPlayerItem(url: selection.url)
+            url = selection.url
+            duration = selection.probe.duration ?? next.durationSeconds
+        } else if preparedFor == next.videoId, let stream = preparedOwnStream {
+            payload = .own(stream)
+            item = AVPlayerItem(asset: AVURLAsset(url: stream.url))
+            url = stream.url
+            duration = next.durationSeconds
+        } else if let ready = prepared.flatMap({ $0.usable(for: next.videoId) ? $0 : nil }),
+                  let source = ready.source {
+            payload = .source(source)
+            let asset = source.stream.headers.isEmpty
+                ? AVURLAsset(url: source.stream.url)
+                : AVURLAsset(url: source.stream.url,
+                             options: ["AVURLAssetHTTPHeaderFieldsKey": source.stream.headers])
+            item = AVPlayerItem(asset: asset)
+            url = source.stream.url
+            duration = source.probe?.duration ?? next.durationSeconds
+        } else if let ready = prepared.flatMap({ $0.usable(for: next.videoId) ? $0 : nil }),
+                  let media = ready.media {
+            payload = .media(media)
+            item = AVPlayerItem(url: media.audio.url)
+            url = media.audio.url
+            duration = media.trueDurationSeconds ?? next.durationSeconds
+        } else { return }
+        guard let tap = sound.makeTap(for: item, track: next, duration: duration) else { return }
+        tap.processor.fadeIn(over: seconds)
+        let player = AVPlayer()
+        player.allowsExternalPlayback = false
+        let handoff = MusicCrossfadeHandoff(trackID: next.videoId, payload: payload,
+                                            player: player, item: item, tap: tap, url: url)
+        incoming = handoff
+        // Set on its player it loads and buffers while paused;
+        // the tap goes on before it plays.
+        player.replaceCurrentItem(with: item)
+        handoff.task = Task { [weak self, weak handoff] in
+            guard let self, let handoff else { return }
+            // A stream the tap can't reach (HLS) can't fade in:
+            // it waits for this song's end instead.
+            let tapped = await self.sound.install(tap, on: handoff.item, url: url)
+            guard !Task.isCancelled else { return }
+            handoff.ready = tapped
+            self.log("Crossfade: next song \(tapped ? "ready" : "not tappable")")
+        }
+    }
+
+    private func dropIncoming() {
+        guard let handoff = incoming else { return }
+        incoming = nil
+        handoff.task?.cancel()
+        handoff.player.pause()
+        handoff.player.replaceCurrentItem(with: nil)
+        sound.finish(handoff.item)
+    }
+
+    /// The crossfade's song, when it is the one to play now,
+    /// from its start, and ready; dropped otherwise (Yingxia
+    /// `takeIncoming`, `MusicPlaybackSession.swift:1695-1703`).
+    private func takeIncoming(for trackID: String, at resumeAt: Double?) -> MusicCrossfadeHandoff? {
+        guard let handoff = incoming else { return nil }
+        guard handoff.trackID == trackID, resumeAt == nil, handoff.ready,
+              handoff.item.status == .readyToPlay else {
+            dropIncoming()
+            return nil
+        }
+        incoming = nil
+        return handoff
+    }
+
+    /// The crossfade's song becomes the player's song (Yingxia
+    /// `retirePlayer` + `loadCurrent`'s handoff start,
+    /// `MusicPlaybackSession.swift:1705-1743`): the old player
+    /// plays its fade out and is let go, or, when the song ended
+    /// before a fade, stops now and the new one starts without
+    /// fading in. The state set is the branch's own, from the
+    /// payload `makeIncoming` carried.
+    private func startHandoff(_ handoff: MusicCrossfadeHandoff, track: PlaylistTrack, run: Int) {
+        endTail(quick: true)
+        if let timeObserver = observationTokens.timeObserver, let oldPlayer = observationTokens.player {
+            oldPlayer.removeTimeObserver(timeObserver)
+        }
+        observationTokens.timeObserver = nil
+        itemStatusObservation = nil
+        let old = player
+        sound.finish(old.currentItem)
+        if handoff.fading > 0, let outgoing = handoff.outgoing {
+            tail = old
+            tailTap = outgoing
+            let wait = handoff.fading + 1
+            tailEnd = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
+                self?.endTail(quick: false)
+            }
+        } else {
+            old.pause()
+            old.replaceCurrentItem(with: nil)
+            handoff.tap.processor.fadeIn(over: 0)
+        }
+        player = handoff.player
+        configurePlayer()
+        dropPrepared()
+        consecutiveFailures = 0
+        switch handoff.payload {
+        case .local(let selection):
+            resolvedMedia = nil
+            resolvedChannelLabel = nil
+            currentResolved = nil
+            currentResolvedStream = nil
+            currentProbe = selection.probe.probeResult()
+            let settings = settingsStore?.settings ?? PluginSettings()
+            currentDegraded = MusicQualityPreference.from(settings.audioQuality).wantsLossless
+                && !selection.probe.isLossless
+            trustedDuration = selection.probe.duration ?? track.durationSeconds
+        case .own(let stream):
+            resolvedMedia = nil
+            resolvedChannelLabel = stream.upstream
+            currentResolved = nil
+            currentResolvedStream = nil
+            currentDegraded = false
+            trustedDuration = track.durationSeconds
+        case .media(let media):
+            resolvedMedia = media
+            resolvedChannelLabel = nil
+            currentResolved = nil
+            currentResolvedStream = nil
+            currentDegraded = false
+            trustedDuration = media.trueDurationSeconds ?? track.durationSeconds
+        case .source(let resolved):
+            resolvedMedia = nil
+            resolvedChannelLabel = resolved.stream.upstream
+            currentProbe = resolved.probe
+            currentResolvedStream = resolved.stream
+            currentResolved = resolved
+            currentDegraded = resolved.degraded
+            trustedDuration = resolved.probe?.duration ?? track.durationSeconds
+        }
+        // The tap is already on; this only tells the controller
+        // the song is the current one now.
+        _ = sound.playing(handoff.item, track: track, duration: trustedDuration, url: handoff.url)
+        observeItemStatus(handoff.item, run: run)
+        currentTime = 0
+        duration = trustedDuration ?? 0
+        player.play()
+        armStartWatch(run: run)
+        isPlaying = true
+        updateNowPlaying()
+        fetchArtwork(for: track)
+        log("Playing \(track.videoId) (crossfade handoff over \(handoff.fading)s)")
+    }
+
+    /// Lets the fading song go (Yingxia `endTail`,
+    /// `MusicPlaybackSession.swift:1745-1760`): once its fade is
+    /// over, or, `quick`, now (a skip, pause or seek), faded
+    /// away within 80 ms from wherever its fade is rather than
+    /// cut, which would click.
+    private func endTail(quick: Bool) {
+        tailEnd?.cancel()
+        tailEnd = nil
+        guard let tail else { return }
+        self.tail = nil
+        let tap = tailTap
+        tailTap = nil
+        if quick, tail.rate > 0, let tap, let at = tap.processor.processedTime {
+            tap.processor.fadeAway(at: at, within: 0.08)
+            Task {
+                try? await Task.sleep(for: .milliseconds(500))
+                tail.pause()
+                tail.replaceCurrentItem(with: nil)
+            }
+        } else {
+            tail.pause()
+            tail.replaceCurrentItem(with: nil)
+        }
+    }
+
     /// Drop the prepared next song (1.0.104, G13): Yingxia
     /// `MusicPlaybackSession.dropPrepared` — the preparation is
     /// consumed once by `playCurrent`, and dropped whenever the
@@ -3272,6 +3676,7 @@ public final class PlayerViewModel {
         prepareTask = nil
         prepared = nil
         preparedFor = nil
+        preparedOwnStream = nil
     }
 
     /// Find the next song's channel during the last seconds of
@@ -3288,16 +3693,36 @@ public final class PlayerViewModel {
     /// `next.source == nil` — Aloha has no episode tracks, so
     /// that guard has no counterpart here.)
     private func prepareNextIfDue() {
+        // (1.0.106) Earlier with crossfade on, whose fade may
+        // start once the song has gone quiet, up to `quietWindow`
+        // before the planned fade, with the next song's player
+        // made `preroll` before (Yingxia `prepareLead`,
+        // `MusicPlaybackSession.swift:773-778`).
+        let soundSettings = sound.settings
+        let lead = soundSettings.crossfade
+            ? max(MusicPreparedSelection.lead,
+                  soundSettings.crossfadeSeconds + MusicCrossfade.quietWindow + MusicCrossfade.preroll + 12)
+            : MusicPreparedSelection.lead
         guard isPlaying, let queue, queue.repeatMode != .one,
-              MusicPreparedSelection.isDue(position: currentTime, duration: duration) else { return }
+              MusicPreparedSelection.isDue(position: currentTime, duration: duration, lead: lead) else { return }
         var copy = queue
         guard let next = copy.next(), preparedFor != next.videoId else { return }
-        guard !sleepEndsWithItem, localFileURL(for: next) == nil, !next.isOwn else { return }
+        guard !sleepEndsWithItem, localFileURL(for: next) == nil else { return }
         prepareTask?.cancel()
         prepareTask = nil
         prepared = nil
+        preparedOwnStream = nil
         preparedFor = next.videoId
         prepareTask = Task {
+            // (1.0.106) A song of the listener's own server or
+            // folder: its address there, so a crossfade can reach
+            // it too (Yingxia `prepareNextIfDue`, `:759-763`).
+            if next.isOwn {
+                guard let stream = try? await MusicOwnPlayback.selection(for: next),
+                      !Task.isCancelled else { return }
+                self.preparedOwnStream = stream
+                return
+            }
             switch next.effectiveSource {
             case .youtube, .spotify:
                 guard let videoId = try? await youTubeVideoID(for: next),
@@ -3542,6 +3967,8 @@ public final class PlayerViewModel {
         guard var queue else { return }
         let stillPresent = queue.replaceTracks(tracks)
         self.queue = queue
+        dropPrepared()
+        dropIncoming()
         if stillPresent {
             detachedTrack = nil
         } else if let current = currentTrack {
@@ -3829,6 +4256,12 @@ public final class PlayerViewModel {
             guard generation == videoOpenGeneration,
                   let track, currentTrack?.videoId == track.videoId else { return }
             let position = currentTime
+            // (1.0.106) The video is HLS and carries no sound tap;
+            // the audio item (and its tap) is kept for the swap
+            // back, but a crossfade tail/incoming cannot run
+            // under it.
+            self.endTail(quick: true)
+            self.dropIncoming()
             let item = AVPlayerItem(url: masterURL)
             player.replaceCurrentItem(with: item)
             hasSynthesizedEnd = false
@@ -3867,8 +4300,10 @@ public final class PlayerViewModel {
             updateNowPlaying()
             return
         }
-        guard let media = resolvedMedia else { return }
+        guard let media = resolvedMedia, let track = currentTrack else { return }
         let item = AVPlayerItem(url: media.audio.url)
+        observeItemStatus(item, run: playGeneration)
+        let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: media.audio.url, run: playGeneration)
         player.replaceCurrentItem(with: item)
         hasSynthesizedEnd = false
         endStallTask?.cancel()
@@ -3877,7 +4312,7 @@ public final class PlayerViewModel {
         if position > 0 {
             player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
         }
-        if isPlaying { player.play() }
+        if isPlaying, !deferred { player.play() }
         updateNowPlaying()
     }
 
@@ -4068,5 +4503,43 @@ private final class HLSWorkQueue: @unchecked Sendable {
         guard position < parts.count else { return nil }
         defer { position += 1 }
         return parts[position]
+    }
+}
+
+/// The next song's player, item and tap, made before a crossfade
+/// (Yingxia `MusicCrossfadeHandoff`,
+/// `App/MusicPlaybackSession.swift:1870-1891`). The payload is
+/// Aloha's counterpart of Yingxia's selection: what the branch
+/// that would have loaded the song sets on the player.
+@MainActor private final class MusicCrossfadeHandoff {
+    enum Payload {
+        case local((url: URL, candidate: DownloadCandidate, probe: DownloadProbe))
+        case own(ResolvedSourceStream)
+        case media(ResolvedMedia)
+        case source(ResolvedSource)
+    }
+
+    let trackID: String
+    let payload: Payload
+    let player: AVPlayer
+    let item: AVPlayerItem
+    let tap: MusicAudioTap
+    let url: URL
+    /// The tap is on, so the song can fade in.
+    var ready = false
+    var task: Task<Void, Never>?
+    /// Set when the fade starts: its length, and the outgoing
+    /// song's tap.
+    var fading = 0.0
+    var outgoing: MusicAudioTap?
+
+    init(trackID: String, payload: Payload, player: AVPlayer, item: AVPlayerItem,
+         tap: MusicAudioTap, url: URL) {
+        self.trackID = trackID
+        self.payload = payload
+        self.player = player
+        self.item = item
+        self.tap = tap
+        self.url = url
     }
 }

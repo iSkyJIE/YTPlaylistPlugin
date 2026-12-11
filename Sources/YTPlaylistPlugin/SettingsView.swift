@@ -137,6 +137,7 @@ struct SettingsView: View {
         Form {
             Group {
                 audioQualitySection
+                soundSection
                 playerStyleSection
                 colorThemeSection
                 autoSyncSection
@@ -206,6 +207,32 @@ struct SettingsView: View {
             }
         } footer: {
             Text(L.string("settings.audioQualityNote109"))
+        }
+    }
+
+    /// "Sound" (1.0.106, Yingxia `MusicSettingsView` sound row,
+    /// `App/MusicPlayerViews.swift:663-670,765-775`): after Audio
+    /// Quality, before Player Style — the row shows the summary
+    /// ("Off", "Rock · Crossfade", …) and pushes the sound page.
+    private var soundSection: some View {
+        Section {
+            NavigationLink {
+                MusicSoundForm(accent: settingsStore.settings.themeAccent,
+                               amber: settingsStore.settings.themeAmber)
+                    .navigationTitle(L.string("sound.title"))
+                    .navigationBarTitleDisplayMode(.inline)
+            } label: {
+                HStack {
+                    Label(L.string("sound.title"), systemImage: "slider.vertical.3")
+                    Spacer()
+                    Text(MusicSoundController.shared.summary)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("music.settings.sound")
         }
     }
 
