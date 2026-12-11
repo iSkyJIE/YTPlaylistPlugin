@@ -1371,6 +1371,44 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.103
+
+### What changed
+
+- Version bumped to 1.0.103 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.102 remains in those places.
+- Part 1 — Build #385 fix (run 48696391662, plugin-ios red, 9 errors): `LyricsView.swift:231` and `:267` add `await` to `loader.mirror.lyrics(for:)` (public actor, `MusicLyrics.swift:1598,1612`); `LyricsView.swift:396` gains `import GnoixPluginKit` (the host's `LanguageManager` is visible only through it, as in the four files where the call already compiles); `LyricsAppearanceView.swift:56` drops the `?` on non-optional `cgColor`; `LyricsPickerView.swift:240-243` drops the `Group` wrapper and uses `Color.accentColor`. Same-pattern audits done for all three error classes. Caveat: the 9-error count could not be independently reconciled (raw logs need auth; annotations show only exit 65) — the 7 verified sites are all genuine and all fixed.
+- Area 7 wave 1 of the full-project audit (Playback Engine + Sources), 17 of 24 gaps; wave 2 stays in 1.0.104. All Yingxia citations are HEAD 1e1ac37 unless noted.
+- G1 — Per-route timeout `min(8, remaining)` in `attempt` (`MusicTimeout.withTimeout`); `URLError(.timedOut)` maps to `.timeout`. Yingxia `MusicResolution.swift:656`.
+- G2 — Probe-verified best-of-found: detailed `MusicProber.probeStream` (FLAC/WAV/OGG/MP3/ADTS sniffing, completeness, status mapping); `playable` rejects previews and different recordings; the 1.0.85 priority grace is REMOVED (probe-verified best-of-found replaces it). HLS adaptation: `.m3u8`/playlist-text returns an unknown-codec probe instead of throwing, so HLS still plays. AVFoundation inspector (`MusicProbeInspector.swift`, port of Yingxia's `AVFoundationMusicInspector.inspect`, `MusicResolution.swift:185-225`) injected at `makeResolver`. Yingxia `MusicResolution.swift:8-80,719-735`.
+- G3 — `MusicStreamCache` actor, key `candidate.id + "|" + quality`, 30 s expiry margin on `ResolvedSourceStream.expiresAt`.
+- G4 — Cooling-ordered queue: `SourceHealthStore.failing` / `coolingUntil(prefix:)`; keys `"provider|platform|resolve"`. Yingxia `MusicSourceHealth.swift:55,80-91`.
+- G5 — `MusicRoutes.isPrimary` + wave of up to 2 primaries together. Yingxia `MusicCloudChannels.swift:115-128`.
+- G6 — Lossless hedge (`parallelCatalog`, 1,250 ms, generic branch only). Yingxia `MusicResolution.swift:416-420,504-562`.
+- G7 — Not portable as written (exists only for the 3-session cap Jack removed); ported parts: per-platform health key + `slowAnswer` 6 s. Yingxia `MusicLXSources.swift:443-445`.
+- G8 — Shared `"lx"` budget (60/5 min) set once in `makeResolver`. Yingxia `MusicSourceHealth.swift:34`.
+- G9 — `until` kept (budget admit + probe 429 Retry-After); `budgetWait` (90 s max, 2 retries) + player waits and re-resolves; `soonestLimit` + `summary`. Yingxia `MusicQueue.swift:104-111`.
+- G10 — Skip threshold 2→3, delay 1 s→1.5 s; keep-track rule preserved; `.noChannels` with nothing asked stops at once. Yingxia `MusicQueue.swift:95-98`.
+- G12 — Per-song quality: `playQuality` (fresh select, resume at the same second when `canResume` + `at > 1`), `MusicQualityMenu` in the More menu (after Channels/Video, before download), `offersQuality` gate, `notice` + `flash` (exact port), `switchStream` with unconditional seek. Yingxia `MusicPlaybackSession.swift:654,1766,1790-1796`; `App/MusicSoundView.swift:441-497`.
+- G19 — Companion-first: `MusicLookupGate`, title + first-artist query, `lookedFirst`, wider-track return via `merge`. Yingxia `MusicResolution.swift:360-372,383-400,736-771`.
+- G20 — `sameRecording` → `[String]?` evidence; `score`/`rank`/`byArtist`/`directHit` ported; `merge` by-ID drop + disjoint-platform merge. Empty artist is NOT a wildcard; pinyin title fallback removed. `directHit` has no call site yet. Yingxia `MusicMatching.swift:95-111,113-139,141-211`.
+- G21 — Lossless gate reads `probe.format.isLossless`; claim helper deleted. Yingxia `MusicResolution.swift:719-735`.
+- G22 — `intervalString` `"%02d:%02d"`. Yingxia `MusicLXSources.swift:95-106`.
+- G23 — `LXImportError.declaresNothing`; `refresh()` records failures + `loadFailedIDs`; settings row shows a failed indicator. Yingxia `MusicLXSources.swift:178-193,443-445`.
+- G24 — Extension LX bridge (`ext.lx.request` + `__hostLxSync` + `ExtLXBridge.swift` + `lxMusicURL` forwarding). Sync delivery adapts Yingxia's async `call()` loop to Aloha's sync contract. Yingxia `MusicExtensions.swift:153-160,302-340,411-441`.
+- New files: `Sources/YTPlaylistCore/MusicProbe.swift` (now only the `MusicCodec = MusicOwnCodec` alias + `needsPreciseTiming` — the probe types already live in `MusicServers.swift:226-290` and were deduplicated during verification); `Sources/YTPlaylistPlugin/ExtLXBridge.swift`, `MusicProbeInspector.swift`. All registered in `scripts/gen-xcodeproj.py` + `project.pbxproj` regenerated.
+- Strings 618/618 per locale (+16 keys, both locales).
+- Not done: G7 session machinery (no portable function — see BUILD_LOG), wave 2 gaps G11–G18 (1.0.104), `directHit` has no call site yet.
+
+### Verification
+
+- `swiftc -parse` PARSE-OK on all 32 changed Swift files: `LyricsView.swift`, `LyricsAppearanceView.swift`, `LyricsPickerView.swift`, `MusicProbe.swift`, `MusicPlatform.swift`, `MusicProber.swift`, `MusicSourceErrors.swift`, `ChannelProviders.swift`, `CloudMusicChannels.swift`, `LXSourceInfo.swift`, `MusicSourceHealth.swift`, `MusicMatching.swift`, `SourceResolver.swift`, `CloudMusicSubscription.swift`, `LXMusicProvider.swift`, `LXSourceLibraryStore.swift`, `ExtLXBridge.swift`, `ExtHostAPI.swift`, `ExtRuntime.swift`, `ExtLibraryStore.swift`, `AlohaModule.swift`, `MusicProbeInspector.swift`, `PlayerViewModel.swift`, `NowPlayingView.swift`, `LXSourcesView.swift`, `SourceResolverTests.swift`, `QualityMappingTests.swift`, `MusicMatchingTests.swift`, `ProberTests.swift`, `HealthTests.swift`, `LXSourceTests.swift`, `ChannelProviderTests.swift`.
+- `swift build` complete (local build needed `libsqlite3-dev` 3.45.1 installed first; CI already installs it).
+- `swift test`: 724 tests / 12 skipped / 0 failures (693 baseline + 31 net new: resolver +13, prober +11, matching +5, health +2, channel +1, quality −1 for the deleted claim test). Failures during verification were wrong expectations in the new tests, not source bugs (FLAC/WAV/Xing test bytes, 120 s not 60 s cooling ladder, best-of-found needs a prober to beat arrival order, companion twin must carry only its own catalog's id) — fixed in the tests. Two source bugs were found and fixed during verification: `attempt` mapped a per-route timeout to `.network` instead of `.timeout`, and `MusicProbe.swift` redeclared types that already live in `MusicServers.swift`.
+- `python3 scripts/check-project.py`: all project checks passed (after regenerating `project.pbxproj` for the 3 new files).
+- Strings: 618 en / 618 zh-Hans; all 16 new keys present in both locales.
+- Plugin-target SwiftUI cannot be type-checked on Linux — CI `plugin-ios` is the compile authority.
+- Not unit-testable on Linux: the AVFoundation inspector path (iOS-only file) and the live probe's HTTP path (no network in tests; only the pure sniff/completeness/status-mapping parts are covered, with a stubbed URLSession for the 403/404/410/429 mapping). The `playQuality` UI path (menu + notice) is not unit-tested; it is covered by the resolver-level `select` tests.
+
 ## 1.0.102
 
 ### What changed
