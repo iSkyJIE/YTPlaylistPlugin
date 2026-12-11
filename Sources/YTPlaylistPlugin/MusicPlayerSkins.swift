@@ -2167,7 +2167,7 @@ struct TurntableSkinView: View {
 
     /// Yingxia's `phonePanel`: upright, NO glass — a gradient
     /// only. Title 21 bold / byline 15, scrubber, transport
-    /// 26/72, route picker + repeat.
+    /// 26/72, route picker + shuffle + repeat.
     private var phonePanel: some View {
         VStack(spacing: 14) {
             HStack(spacing: 12) {
@@ -2192,6 +2192,7 @@ struct TurntableSkinView: View {
                     .frame(width: 36, height: 36)
                     .accessibilityLabel(L.string("nowplaying.airPlay"))
                 Spacer()
+                shuffleButton
                 repeatButton
             }
         }
@@ -2205,8 +2206,8 @@ struct TurntableSkinView: View {
     }
 
     /// Yingxia's `phoneBar`: one glass bar, 68pt, radius 24.
-    /// Title column 150, transport 17/44, scrubber, repeat,
-    /// route picker.
+    /// Title column 150, transport 17/44, scrubber, shuffle,
+    /// repeat, route picker.
     private var phoneBar: some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
@@ -2224,6 +2225,7 @@ struct TurntableSkinView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 14)
             LikeCurrentButton(player: player, size: 16, frame: 36, off: .white.opacity(0.55))
+            shuffleButton
             repeatButton
             TurntableRoutePicker()
                 .frame(width: 32, height: 32)
@@ -2318,6 +2320,26 @@ struct TurntableSkinView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(L.string("nowplaying.menu.repeat"))
         .accessibilityValue(repeatLabel)
+    }
+
+    /// Yingxia's shuffle button (1.0.113, #5728 /
+    /// `App/Turntable/MusicTurntableSkin.swift:565-574` at
+    /// HEAD 903fe33): 16pt semibold, white (0.55 when off),
+    /// 36pt frame, selected trait while shuffling. It sits
+    /// before Repeat in both the portrait panel (`:591`) and
+    /// the landscape bar (`:544`); it is a transport toggle,
+    /// not an item in the shared "..." more menu.
+    private var shuffleButton: some View {
+        Button { player.toggleShuffle() } label: {
+            Image(systemName: "shuffle")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(player.queue?.isShuffling == true ? .white : .white.opacity(0.55))
+                .frame(width: 36, height: 36)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L.string("nowplaying.shuffle"))
+        .accessibilityAddTraits(player.queue?.isShuffling == true ? .isSelected : [])
     }
 
     private var repeatLabel: String {
