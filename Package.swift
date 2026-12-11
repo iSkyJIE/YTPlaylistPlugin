@@ -36,16 +36,31 @@ let package = Package(
             pkgConfig: "sqlite3",
             providers: [.apt(["libsqlite3-dev"])]
         ),
+        // The sound engine's C kernel (1.0.106): Yingxia's
+        // `MusicSound.c/.h` from its TVMedia target, alone — the
+        // equalizer/effects/levelling/crossfade DSP and the
+        // BS.1770 loudness meter. The core's equalizer design
+        // calls its response functions, so it builds and tests
+        // on Linux too (the header carries the AudioBufferList
+        // layouts off Apple platforms; no audio is tapped there).
+        .target(
+            name: "AlohaSoundC",
+            path: "Sources/AlohaSoundC",
+            publicHeadersPath: "include",
+            cSettings: [.define("_GNU_SOURCE")],
+            linkerSettings: [.linkedLibrary("m", .when(platforms: [.linux]))]
+        ),
         .target(
             name: "AlohaCore",
             dependencies: [
+                "AlohaSoundC",
                 .target(name: "CSQLite3", condition: .when(platforms: [.linux])),
             ],
             path: "Sources/YTPlaylistCore"
         ),
         .testTarget(
             name: "AlohaCoreTests",
-            dependencies: ["AlohaCore"],
+            dependencies: ["AlohaCore", "AlohaSoundC"],
             path: "Tests/YTPlaylistCoreTests",
             resources: [
                 // Single file, not the whole Fixtures directory: copying
