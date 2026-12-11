@@ -665,6 +665,13 @@ struct MusicSearchView: View {
         // on the Section instead; CI plugin-ios rejected that
         // (Build #255), so they now sit on each row / ForEach.
         .listStyle(.plain)
+        // (1.0.111) Yingxia's search content is a LazyVStack with
+        // 2pt row spacing (`MusicView.swift:77,418-422`, HEAD
+        // 903fe33), so a plain text row takes only its own height.
+        // A List's default minimum row height padded the Select
+        // row into a tall empty band (Jack 2026-12-10); rows here
+        // already carry Yingxia's explicit insets/padding.
+        .environment(\.defaultMinListRowHeight, 0)
         // (1.0.47) Yingxia's sections sit 2pt apart
         // (`MusicLayout.rowSpacing`, `MusicView.swift:400-404`): the
         // List default put ~37pt between the chips/filter rows and
@@ -1066,9 +1073,9 @@ struct MusicSearchView: View {
 
     @ViewBuilder
     private var songsSections: some View {
-        selectButtonSection(tracks: filteredTracks)
         if !filteredTracks.isEmpty {
             Section {
+                selectButtonRow(tracks: filteredTracks)
                 searchTrackRows(filteredTracks)
                 // (1.0.47) Yingxia's row rhythm
                 // (`MusicView.swift:400-404,614`): 2pt between rows, 6pt
@@ -1112,9 +1119,9 @@ struct MusicSearchView: View {
     /// Yingxia's search page.
     @ViewBuilder
     private var artistsSection: some View {
-        selectButtonSection(tracks: artistTracks)
         if !artistTracks.isEmpty {
             Section {
+                selectButtonRow(tracks: artistTracks)
                 searchTrackRows(artistTracks)
                 // Same 1pt/16pt row insets as the song rows:
                 // 6pt of row padding above and below, 2pt between
@@ -1129,25 +1136,30 @@ struct MusicSearchView: View {
 
 
     /// The right-aligned "Select" above the song rows (1.0.98) — Yingxia `content`
-    /// (`MusicView.swift:320-332`): shown for the songs and artists kinds while there
-    /// are results and the edit mode is off; the bar's Done ends the mode instead. A
-    /// plain text button, not `MusicSelectButton`: Yingxia's search page uses the plain
-    /// form here, while the icon form lives in page headers (e.g. the cached page).
+    /// (`MusicView.swift:320-332`, HEAD 903fe33): shown for the songs and artists
+    /// kinds while there are results and the edit mode is off; the bar's Done ends
+    /// the mode instead. A plain text button, not `MusicSelectButton`: Yingxia's
+    /// search page uses the plain form here, while the icon form lives in page
+    /// headers (e.g. the cached page). (1.0.111) It is the first row of the
+    /// results section, as Yingxia's HStack is one LazyVStack row above the track
+    /// rows: its own Section added another section gap above and below, and the
+    /// List's minimum row height centred the text in a tall empty band. Zero
+    /// vertical insets plus the List's zero minimum row height leave Yingxia's
+    /// rhythm: filters' 8pt bottom padding + 2pt spacing above, then the first
+    /// track row's 1pt inset + 6pt padding below.
     @ViewBuilder
-    private func selectButtonSection(tracks: [PlaylistTrack]) -> some View {
+    private func selectButtonRow(tracks: [PlaylistTrack]) -> some View {
         if !picker.active, !tracks.isEmpty {
-            Section {
-                HStack {
-                    Spacer()
-                    Button(L.string("picker.select")) { withAnimation(.smooth(duration: 0.2)) { picker.begin() } }
-                        .buttonStyle(.borderless)
-                        .font(.subheadline.weight(.medium))
-                        .accessibilityIdentifier("music.select")
-                }
-                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+            HStack {
+                Spacer()
+                Button(L.string("picker.select")) { withAnimation(.smooth(duration: 0.2)) { picker.begin() } }
+                    .buttonStyle(.borderless)
+                    .font(.subheadline.weight(.medium))
+                    .accessibilityIdentifier("music.select")
             }
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
     }
 
