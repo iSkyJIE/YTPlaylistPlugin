@@ -666,14 +666,15 @@ private struct ColorThemeTile: View {
             .padding(4)
             .overlay {
                 RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    // Yingxia `systemAccent` (`App/SettingsView.swift:217-222`): the system's
-                    // blue, not the app-wide tint — the ring marks the theme in use whatever
-                    // the theme's own highlight is.
-                    .strokeBorder(selected ? Color(uiColor: .systemBlue) : .clear, lineWidth: 2.5)
+                    // (1.0.120) The ring takes the theme's own
+                    // accent (Jack 2026-12-11), not Yingxia's
+                    // system blue (`systemAccent`,
+                    // `App/SettingsView.swift:217-224`).
+                    .strokeBorder(selected ? palette.accent : .clear, lineWidth: 2.5)
             }
             Text(theme.title).font(.caption).foregroundStyle(selected ? .primary : .secondary).lineLimit(1).minimumScaleFactor(0.8)
             Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                .font(.body).foregroundStyle(selected ? AnyShapeStyle(Color(uiColor: .systemBlue)) : AnyShapeStyle(.tertiary))
+                .font(.body).foregroundStyle(selected ? AnyShapeStyle(palette.accent) : AnyShapeStyle(.tertiary))
         }
         .frame(width: Self.width)
         .contentShape(Rectangle())
