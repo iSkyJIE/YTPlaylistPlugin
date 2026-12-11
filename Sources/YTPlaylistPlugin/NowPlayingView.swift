@@ -613,7 +613,8 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: - Status row
+
+// MARK: - Status row
 
     /// Yingxia's `playbackStatus`: a fixed 26pt row (the
     /// repeat button's 44pt tap area overhangs it instead of
@@ -1011,6 +1012,89 @@ private struct PresentationLanded: UIViewControllerRepresentable {
     }
 }
 
+// MARK: - Per-song quality menu (1.0.103)
+
+/// The song's quality in Now Playing (Yingxia `MusicQualityChoice`,
+/// `App/MusicSoundView.swift:441-464`, #4882): what plays now, read
+/// from the audio, and the quality for this song or as the default
+/// (Music Settings › Audio Quality).
+enum MusicQualityChoice: CaseIterable, Identifiable {
+    case lossless, high, standard
+    var id: Self { self }
+    var preference: MusicQualityPreference {
+        switch self {
+        case .lossless: .losslessOnly
+        case .high: .high
+        case .standard: .standard
+        }
+    }
+    var title: String {
+        switch self {
+        case .lossless: L.string("play.quality.lossless")
+        case .high: L.string("play.quality.high")
+        case .standard: L.string("play.quality.standard")
+        }
+    }
+    /// The tier a stream's format belongs to.
+    static func of(_ format: MusicAudioFormat?) -> MusicQualityChoice? {
+        guard let format, format.codec != .unknown else { return nil }
+        if format.isLossless { return .lossless }
+        guard let bitrate = format.bitrate else { return nil }
+        return bitrate >= 250 ? .high : .standard
+    }
+}
+
+/// "Audio Quality" in Now Playing's More menu (Yingxia
+/// `MusicQualityMenu`, `App/MusicSoundView.swift:469-497`): "This
+/// Song" with the three choices (a checkmark on what plays now),
+/// then the "Default Quality" picker for future songs. The label
+/// shows the format read from the audio, or "Quality to be
+/// confirmed" while it is unknown; an hourglass while a switch is
+/// in flight.
+struct MusicQualityMenu: View {
+    let player: PlayerViewModel
+
+    var body: some View {
+        let format = player.currentQualityFormat
+        let current = MusicQualityChoice.of(format)
+        Menu {
+            Section(L.string("play.quality.thisSong")) {
+                ForEach(MusicQualityChoice.allCases) { choice in
+                    Button { player.playQuality(choice.preference) } label: {
+                        if choice == current { Label(choice.title, systemImage: "checkmark") } else { Text(choice.title) }
+                    }
+                    .disabled(player.changingQuality)
+                }
+            }
+            Picker(selection: Binding(
+                get: { player.defaultAudioQuality },
+                set: { player.defaultAudioQuality = $0 }
+            )) {
+                ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
+                    Text(defaultQualityLabel(quality)).tag(quality)
+                }
+            } label: {
+                Text(L.string("play.quality.default"))
+            }
+            .pickerStyle(.menu)
+        } label: {
+            // A label and a second line, as Skip intro / outro: a menu shows the line under the title.
+            Label(L.string("play.quality.title"), systemImage: player.changingQuality ? "hourglass" : "waveform")
+            Text(format.map { $0.codec == .unknown ? L.string("play.quality.unconfirmed") : $0.label } ?? L.string("play.quality.unconfirmed"))
+        }
+        .accessibilityIdentifier("music.quality")
+    }
+
+    private func defaultQualityLabel(_ quality: AudioQualityPreference) -> String {
+        switch quality {
+        case .losslessFirst: return L.string("settings.audioQuality.losslessFirst")
+        case .losslessOnly: return L.string("settings.audioQuality.losslessOnly")
+        case .high: return L.string("settings.audioQuality.high")
+        case .standard: return L.string("settings.audioQuality.standard")
+        }
+    }
+}
+
 // MARK: - Status row
 
 /// Yingxia's `playbackStatus` (`MusicNowPlayingScreen.swift:360-382`):
@@ -1035,6 +1119,8 @@ struct NowPlayingStatusRow: View {
             Group {
                 if let errorKey = player.errorKey {
                     Text(L.string(errorKey)).foregroundStyle(player.themeAmber)
+                } else if let notice = player.notice {
+                    Text(notice).foregroundStyle(.secondary)
                 } else if player.isResolving {
                     Text(L.string("nowplaying.resolving")).foregroundStyle(.secondary)
                 } else {
@@ -1841,9 +1927,9 @@ struct NowPlayingMoreMenu: View {
     /// like, song info, add to playlist, view artist / album, play MV, choose lyrics, lyrics editor,
     /// lyric timing (synced lyrics only — it switches to the lyrics panel and puts the timing bar over it),
     /// Chinese script submenu (Chinese lyrics only), lyrics settings, then — with or without a track —
-    /// video or channels, download, repeat, style, sleep, stop. "Choose Lyrics…" is the candidate picker
-    /// (1.0.102); the hand-edit editor keeps its own entry (Aloha's own feature — Yingxia has no hand-edit
-    /// editor). Quality / Sound wait for their engine versions (1.0.103 / 1.0.106).
+    /// video or channels, quality (a channel stream only, 1.0.103), download, repeat, style, sleep, stop.
+    /// "Choose Lyrics…" is the candidate picker (1.0.102); the hand-edit editor keeps its own entry
+    /// (Aloha's own feature — Yingxia has no hand-edit editor). Sound waits for its engine version (1.0.106).
     @ViewBuilder
     private var content: some View {
         if let track = player.currentTrack {
@@ -1947,6 +2033,14 @@ struct NowPlayingMoreMenu: View {
             } label: {
                 Label(L.string("nowplaying.menu.channels"), systemImage: "antenna.radiowaves.left.and.right")
             }
+        }
+        // (1.0.103) Per-song quality, after Channels/Video and
+        // before download (Yingxia
+        // `MusicNowPlayingScreen.swift:341`: `if music.offersQuality
+        // { MusicQualityMenu() }` then Sound, then download). Sound
+        // waits for its engine version (1.0.106).
+        if player.offersQuality {
+            MusicQualityMenu(player: player)
         }
         downloadItems
         Picker(L.string("nowplaying.menu.repeat"), selection: Binding(

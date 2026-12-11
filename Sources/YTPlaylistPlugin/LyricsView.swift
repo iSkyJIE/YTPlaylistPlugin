@@ -1,5 +1,6 @@
 import SwiftUI
 import Foundation
+import GnoixPluginKit
 
 // MARK: - Lyrics (1.0.9, Yingxia `MusicLyricsChoice` /
 // `MusicNowPlayingPanels` / `MusicOnlineTTML`, adapted)
@@ -228,7 +229,7 @@ final class LyricsStore: ObservableObject {
         // choice that no longer loads falls through to the
         // automatic lyric (`chosenLyrics` returns nil).
         let loader = loader()
-        if let mirrored = loader.mirror.lyrics(for: track) {
+        if let mirrored = await loader.mirror.lyrics(for: track) {
             lyrics = mirrored
             isLoading = false
             return
@@ -264,7 +265,7 @@ final class LyricsStore: ObservableObject {
         // screen.
         if let saved = savedLyrics?(track) {
             lyrics = saved
-            if let mirrored = loader.mirror.lyrics(for: track) {
+            if let mirrored = await loader.mirror.lyrics(for: track) {
                 lyrics = mirrored
             } else if let ttml = loader.ttml, let online = await ttml.lyrics(for: track) {
                 lyrics = online

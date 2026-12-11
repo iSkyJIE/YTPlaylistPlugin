@@ -18,6 +18,12 @@ struct LXMusicProvider: MusicStreamProvider {
     let source: LXSource
     let runtime: JSCSourceRuntime
 
+    /// A script that takes this long to answer is slow, not
+    /// cancelled: past it, a cancellation of the ask is reported
+    /// as a timeout (Yingxia `MusicLXSources.swift:443-445`,
+    /// `slowAnswer = 6 s`).
+    static let slowAnswer: TimeInterval = 6
+
     var id: String { "lx:\(source.id)" }
 
     /// The platforms this source declared at load time.
@@ -59,8 +65,24 @@ struct LXMusicProvider: MusicStreamProvider {
         let track = track ?? PlaylistTrack(
             videoId: songID, title: "", source: platformSource(platform))
         let musicInfo = LXMusicInfo.build(track: track, platform: platform)
-        let urlString = try await runtime.musicUrl(
-            source: source, key: lxKey, quality: lxQuality, musicInfo: musicInfo)
+        // A slow answer is a timeout, not a cancellation: when
+        // the resolver's per-route timeout (8 s) cancels this
+        // ask after the script has had its `slowAnswer` (6 s) to
+        // answer, the route fails as `.timeout` so the resolver
+        // records it against the source's health — a source that
+        // never answers is not the same as a selection the user
+        // cancelled (Yingxia `MusicLXSources.swift:443-445`).
+        let start = Date()
+        let urlString: String
+        do {
+            urlString = try await runtime.musicUrl(
+                source: source, key: lxKey, quality: lxQuality, musicInfo: musicInfo)
+        } catch is CancellationError {
+            if Date().timeIntervalSince(start) >= LXMusicProvider.slowAnswer {
+                throw SourceError.timeout
+            }
+            throw SourceError.cancelled
+        }
         guard let url = playableURL(urlString) else {
             throw SourceError.noResource
         }
