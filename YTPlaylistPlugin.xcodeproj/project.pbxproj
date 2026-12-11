@@ -104,6 +104,8 @@
 		20000000000000000000082A /* MusicSongPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082A /* MusicSongPicker.swift */; };
 		20000000000000000000082B /* MusicPlaylistArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082B /* MusicPlaylistArtwork.swift */; };
 		20000000000000000000082C /* MusicPlaylistPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082C /* MusicPlaylistPrompt.swift */; };
+		20000000000000000000082D /* HeroDots.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082D /* HeroDots.swift */; };
+		20000000000000000000082E /* LiquidGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082E /* LiquidGlass.swift */; };
 		200000000000000000000020 /* GnoixPluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 300000000000000000000020 /* GnoixPluginKit.framework */; };
 		200000000000000000000021 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 		200000000000000000000C00 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.png */; };
@@ -213,6 +215,8 @@
 		30000000000000000000082A /* MusicSongPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSongPicker.swift; sourceTree = "<group>"; };
 		30000000000000000000082B /* MusicPlaylistArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlaylistArtwork.swift; sourceTree = "<group>"; };
 		30000000000000000000082C /* MusicPlaylistPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlaylistPrompt.swift; sourceTree = "<group>"; };
+		30000000000000000000082D /* HeroDots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeroDots.swift; sourceTree = "<group>"; };
+		30000000000000000000082E /* LiquidGlass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiquidGlass.swift; sourceTree = "<group>"; };
 		300000000000000000000022 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000023 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000020 /* GnoixPluginKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GnoixPluginKit.framework; path = "$(GNOIX_PATH)/GnoixPluginKit.framework"; sourceTree = SOURCE_ROOT; };
@@ -363,7 +367,9 @@
 				300000000000000000000829 /* MusicOwnSettings.swift */,
 				30000000000000000000082A /* MusicSongPicker.swift */,
 				30000000000000000000082B /* MusicPlaylistArtwork.swift */,
-				30000000000000000000082C /* MusicPlaylistPrompt.swift */
+				30000000000000000000082C /* MusicPlaylistPrompt.swift */,
+				30000000000000000000082D /* HeroDots.swift */,
+				30000000000000000000082E /* LiquidGlass.swift */
 			);
 			path = YTPlaylistPlugin;
 			sourceTree = "<group>";
@@ -569,7 +575,9 @@
 				200000000000000000000829 /* MusicOwnSettings.swift in Sources */,
 				20000000000000000000082A /* MusicSongPicker.swift in Sources */,
 				20000000000000000000082B /* MusicPlaylistArtwork.swift in Sources */,
-				20000000000000000000082C /* MusicPlaylistPrompt.swift in Sources */
+				20000000000000000000082C /* MusicPlaylistPrompt.swift in Sources */,
+				20000000000000000000082D /* HeroDots.swift in Sources */,
+				20000000000000000000082E /* LiquidGlass.swift in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
