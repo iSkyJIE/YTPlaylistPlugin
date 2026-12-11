@@ -9,8 +9,10 @@ import XCTest
 //
 // Plus the four-tier quality mapping (`AudioQualityPreference` →
 // channel tier / HLS preference / lossless-only gate) and the
-// resolver's `requiresLossless` wiring: a lossy answer counts as
-// that channel failing and the chain moves on.
+// resolver's probe-based lossless gate: a lossy answer counts as
+// that channel failing and the chain moves on (1.0.103, G21 —
+// the claim-string `isLossless(stream:)` helper is gone; the
+// probe reads the format from the file itself).
 
 final class QualityMappingTests: XCTestCase {
 
@@ -80,35 +82,22 @@ final class QualityMappingTests: XCTestCase {
         XCTAssertNil(AudioQualityPreference(rawValue: "auto"))
     }
 
-    // MARK: - Lossless detection (`SourceResolver.isLossless`)
+    // MARK: - Lossless gate (probe-based, 1.0.103 G21)
 
-    func testIsLosslessRecognisesEveryProviderClaim() {
-        func stream(claimed: String?, url: String) -> ResolvedSourceStream {
-            ResolvedSourceStream(url: URL(string: url)!, claimedQuality: claimed)
+    /// A canned prober that reads the format off the URL: `.flac`
+    /// reads as FLAC, anything else as MP3 — both complete, so
+    /// the gate, not the timing, decides.
+    private static func probeByURL() -> MusicStreamProbe {
+        { stream, _ in
+            if stream.url.absoluteString.contains(".flac") {
+                return MusicProbeResult(
+                    format: MusicAudioFormat(codec: .flac, sampleRate: 44100, bitDepth: 16),
+                    duration: 269, completeness: .complete, evidence: [.header])
+            }
+            return MusicProbeResult(
+                format: MusicAudioFormat(codec: .mp3, bitrate: 320),
+                duration: 269, completeness: .complete, evidence: [.header])
         }
-        // vkeys kbps / gdstudio br.
-        XCTAssertTrue(SourceResolver.isLossless(stream(claimed: "999", url: "https://example.com/a.flac")))
-        XCTAssertTrue(SourceResolver.isLossless(stream(claimed: "br 999", url: "https://example.com/b.mp3")))
-        XCTAssertFalse(SourceResolver.isLossless(stream(claimed: "320", url: "https://example.com/b.mp3")))
-        XCTAssertFalse(SourceResolver.isLossless(stream(claimed: "br 320", url: "https://example.com/b.mp3")))
-        XCTAssertFalse(SourceResolver.isLossless(stream(claimed: "br 128", url: "https://example.com/b.mp3")))
-        // hyw / xinghai / nianxin / LX / extensions.
-        XCTAssertTrue(SourceResolver.isLossless(stream(claimed: "flac", url: "https://example.com/e.mp3")))
-        XCTAssertTrue(SourceResolver.isLossless(stream(claimed: "flac24bit", url: "https://example.com/e.mp3")))
-        XCTAssertTrue(SourceResolver.isLossless(stream(claimed: "lossless", url: "https://example.com/e.mp3")))
-        XCTAssertFalse(SourceResolver.isLossless(stream(claimed: "320k", url: "https://example.com/e.mp3")))
-        XCTAssertFalse(SourceResolver.isLossless(stream(claimed: "128k", url: "https://example.com/e.mp3")))
-        XCTAssertFalse(SourceResolver.isLossless(stream(claimed: "exhigh", url: "https://example.com/e.mp3")))
-        XCTAssertFalse(SourceResolver.isLossless(stream(claimed: "standard", url: "https://example.com/e.mp3")))
-        // Migu tiers.
-        XCTAssertTrue(SourceResolver.isLossless(stream(claimed: "SQ", url: "https://example.com/s.mp3")))
-        XCTAssertFalse(SourceResolver.isLossless(stream(claimed: "HQ", url: "https://example.com/s.mp3")))
-        XCTAssertFalse(SourceResolver.isLossless(stream(claimed: "PQ", url: "https://example.com/s.mp3")))
-        // No claim: the URL extension decides; unknown stays lossy.
-        XCTAssertTrue(SourceResolver.isLossless(stream(claimed: nil, url: "https://example.com/a.flac")))
-        XCTAssertTrue(SourceResolver.isLossless(stream(claimed: nil, url: "https://example.com/a.wav")))
-        XCTAssertFalse(SourceResolver.isLossless(stream(claimed: nil, url: "https://example.com/a.mp3")))
-        XCTAssertFalse(SourceResolver.isLossless(stream(claimed: nil, url: "https://example.com/a.m3u8")))
     }
 
     // MARK: - Resolver `requiresLossless` wiring
@@ -131,6 +120,10 @@ final class QualityMappingTests: XCTestCase {
     }
 
     func testLosslessOnlySkipsLossyChannel() async throws {
+        // (1.0.103, G21) The probe, not the claim, decides: the
+        // first channel's MP3 is lossy, so lossless-only skips
+        // it for the FLAC channel — even though the MP3 stream
+        // claims "320" and the FLAC stream claims "br 999".
         let resolver = SourceResolver(
             providers: [
                 LossyFirstProvider(id: "vkeys", platforms: [.qq], result: .success(
@@ -138,7 +131,8 @@ final class QualityMappingTests: XCTestCase {
                 LossyFirstProvider(id: "gdstudio", platforms: [.netease], result: .success(
                     ResolvedSourceStream(url: URL(string: "https://example.com/loss.flac")!, claimedQuality: "br 999", upstream: "gdstudio"))),
             ],
-            order: Self.order()
+            order: Self.order(),
+            prober: Self.probeByURL()
         )
         let stream = try await resolver.select(
             trackIDs: [.qq: "001", .netease: "123"],
@@ -148,7 +142,10 @@ final class QualityMappingTests: XCTestCase {
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/loss.flac")
     }
 
-    func testLosslessOnlyAllLossyThrowsNoResource() async {
+    func testLosslessOnlyAllLossyThrowsNotLossless() async {
+        // (1.0.103, G21) Every channel only has lossy audio: the
+        // selection throws `.notLossless` — the streams were
+        // found, but none is lossless.
         let resolver = SourceResolver(
             providers: [
                 LossyFirstProvider(id: "vkeys", platforms: [.qq], result: .success(
@@ -156,16 +153,17 @@ final class QualityMappingTests: XCTestCase {
                 LossyFirstProvider(id: "gdstudio", platforms: [.netease], result: .success(
                     ResolvedSourceStream(url: URL(string: "https://example.com/b.mp3")!, claimedQuality: "br 320", upstream: "gdstudio"))),
             ],
-            order: Self.order()
+            order: Self.order(),
+            prober: Self.probeByURL()
         )
         do {
             _ = try await resolver.select(
                 trackIDs: [.qq: "001", .netease: "123"],
                 quality: .lossless, key: "", requiresLossless: true
             )
-            XCTFail("expected noResource when every channel only has lossy audio")
+            XCTFail("expected notLossless when every channel only has lossy audio")
         } catch {
-            XCTAssertEqual(error as? SourceError, .noResource)
+            XCTAssertEqual(error as? SourceError, .notLossless)
         }
     }
 

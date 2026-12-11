@@ -106,4 +106,64 @@ final class HealthTests: XCTestCase {
         let health = await store.load()
         XCTAssertTrue(health.records.isEmpty)
     }
+
+    // MARK: - 1.0.103: failing / coolingUntil / rate-limit cooldown
+
+    func testFailingAndCoolingUntil() async throws {
+        // (1.0.103, G4/G9) The resolver reads health: a route is
+        // failing while its cooldown runs, and `coolingUntil`
+        // says when the earliest route under a prefix may be
+        // asked again.
+        let store = SourceHealthStore(directory: tempDir())
+        let key = "gdstudio|netease|resolve"
+        let freshFailing = await store.failing(key)
+        XCTAssertFalse(freshFailing)
+        let freshUntil = await store.coolingUntil(prefix: "gdstudio")
+        XCTAssertNil(freshUntil)
+        // One counting failure only notes the streak — no
+        // cooldown yet.
+        let now = Date()
+        try await store.recordFailure(key, error: .timeout, now: now)
+        let afterOne = await store.failing(key, now: now)
+        XCTAssertFalse(afterOne)
+        // The second sets a 120 s cooldown (the doubling ladder:
+        // `cooldown(forFailures: 2)` is 120 s).
+        try await store.recordFailure(key, error: .timeout, now: now)
+        let afterTwo = await store.failing(key, now: now)
+        XCTAssertTrue(afterTwo)
+        let afterMinute = await store.failing(key, now: now.addingTimeInterval(61))
+        XCTAssertTrue(afterMinute)
+        let afterTwoMinutes = await store.failing(key, now: now.addingTimeInterval(121))
+        XCTAssertFalse(afterTwoMinutes)
+        let until = await store.coolingUntil(prefix: "gdstudio", now: now)
+        XCTAssertNotNil(until)
+        XCTAssertGreaterThanOrEqual(until?.timeIntervalSince(now) ?? 0, 119)
+        XCTAssertLessThanOrEqual(until?.timeIntervalSince(now) ?? 999, 121)
+        let otherUntil = await store.coolingUntil(prefix: "other", now: now)
+        XCTAssertNil(otherUntil)
+        // A success clears the cooldown.
+        try await store.recordSuccess(key, now: now)
+        let afterSuccess = await store.failing(key, now: now)
+        XCTAssertFalse(afterSuccess)
+        let clearedUntil = await store.coolingUntil(prefix: "gdstudio", now: now)
+        XCTAssertNil(clearedUntil)
+    }
+
+    func testRateLimitedCooldownKeepsUntilEvenOnFirstFailure() async throws {
+        // (1.0.103, G9) A rate limit cools the route until the
+        // later of the limit's own time and the doubling ladder
+        // — even on the first failure, when the ladder alone
+        // would set no cooldown at all.
+        let store = SourceHealthStore(directory: tempDir())
+        let key = "gdstudio|netease|resolve"
+        let now = Date()
+        try await store.recordFailure(key, error: .rateLimited(until: now.addingTimeInterval(300)), now: now)
+        let record = await store.record(for: key)
+        XCTAssertEqual(record.consecutiveFailures, 1)
+        let cooldown = record.cooldownUntil?.timeIntervalSince(now) ?? 0
+        XCTAssertGreaterThanOrEqual(cooldown, 299)
+        XCTAssertLessThanOrEqual(cooldown, 301)
+        let isFailing = await store.failing(key, now: now)
+        XCTAssertTrue(isFailing)
+    }
 }

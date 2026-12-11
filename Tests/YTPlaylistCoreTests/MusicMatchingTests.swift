@@ -48,14 +48,14 @@ final class MusicMatchingTests: XCTestCase {
     func testSameRecordingCoreTitleAndDuration() {
         let a = track("a", title: "晴天", duration: 269)
         let b = track("b", title: "晴天", duration: 271, platform: .netease)
-        XCTAssertTrue(MusicMatching.sameRecording(a, b))
+        XCTAssertNotNil(MusicMatching.sameRecording(a, b))
         // Tolerance is `max(3s, 2%)` (Yingxia `MusicMatching.swift:91`):
         // 5 s apart on a 269 s track is still the same recording.
         let close = track("c", title: "晴天", duration: 274, platform: .netease)
-        XCTAssertTrue(MusicMatching.sameRecording(a, close))
+        XCTAssertNotNil(MusicMatching.sameRecording(a, close))
         // 11 s apart is a different cut.
         let far = track("d", title: "晴天", duration: 280, platform: .netease)
-        XCTAssertFalse(MusicMatching.sameRecording(a, far))
+        XCTAssertNil(MusicMatching.sameRecording(a, far))
     }
 
     func testSameRecordingArtistSetIntersects() {
@@ -63,10 +63,43 @@ final class MusicMatchingTests: XCTestCase {
         // both artists still matches a listing with one of them.
         let duet = track("a", title: "晴天", artist: "周杰伦, 费玉清")
         let solo = track("b", title: "晴天", artist: "周杰伦", platform: .netease)
-        XCTAssertTrue(MusicMatching.sameRecording(duet, solo))
+        XCTAssertNotNil(MusicMatching.sameRecording(duet, solo))
         // No shared artist is still a mismatch.
         let other = track("c", title: "晴天", artist: "林俊杰", platform: .netease)
-        XCTAssertFalse(MusicMatching.sameRecording(duet, other))
+        XCTAssertNil(MusicMatching.sameRecording(duet, other))
+    }
+
+    func testSameRecordingEvidence() {
+        // (1.0.103) `sameRecording` returns why, not just yes:
+        // the title, artist, version and duration evidence.
+        let a = track("a", title: "晴天", duration: 269)
+        let b = track("b", title: "晴天", duration: 271, platform: .netease)
+        let evidence = MusicMatching.sameRecording(a, b)
+        XCTAssertNotNil(evidence)
+        XCTAssertTrue(evidence?.contains("title") == true)
+        XCTAssertTrue(evidence?.contains("artist") == true)
+        XCTAssertTrue(evidence?.contains("version") == true)
+        XCTAssertTrue(evidence?.contains { $0.hasPrefix("duration") } == true)
+    }
+
+    func testSameRecordingEmptyArtistIsNotAWildcard() {
+        // (1.0.103) Yingxia: the artist sets must intersect
+        // non-empty — a listing with no artist never matches one
+        // with an artist. The old empty-artist wildcard is gone.
+        let noArtist = track("a", title: "晴天", artist: nil)
+        let named = track("b", title: "晴天", artist: "周杰伦", platform: .netease)
+        XCTAssertNil(MusicMatching.sameRecording(noArtist, named))
+        XCTAssertNil(MusicMatching.sameRecording(named, noArtist))
+    }
+
+    func testSameRecordingNoPinyinTitleFallback() {
+        // (1.0.103) The title compare is the folded core title
+        // only — a pinyin title ("Qing Tian") does not match the
+        // Chinese title. The old pinyin title fallback is gone;
+        // pinyin matching lives in `byArtist`.
+        let a = track("a", title: "晴天")
+        let b = track("b", title: "Qing Tian", platform: .netease)
+        XCTAssertNil(MusicMatching.sameRecording(a, b))
     }
 
     func testPinyinFold() {
@@ -87,25 +120,64 @@ final class MusicMatchingTests: XCTestCase {
         XCTAssertEqual(MusicMatching.coreQuery("晴天 (伴奏版)"), "晴天版")
     }
 
-    func testDirectHitByPinyin() {
+    func testDirectHit() {
+        // (1.0.103) The new `directHit` takes the ranked list: a
+        // query naming exactly this title (and no other recording
+        // fitting as well) plays without asking.
         let t = track("a", title: "晴天")
-        XCTAssertTrue(MusicMatching.isDirectHit(t, query: "qingtian"))
-        XCTAssertTrue(MusicMatching.isDirectHit(t, query: "晴天"))
+        XCTAssertEqual(MusicMatching.directHit(MusicMatching.rank([t], query: "晴天"), query: "晴天")?.videoId, "a")
+        // A pinyin query is not a direct hit on the Chinese title
+        // — `directHit` reads the folded core title, not pinyin.
+        XCTAssertNil(MusicMatching.directHit(MusicMatching.rank([t], query: "qingtian"), query: "qingtian"))
+        // Another artist's song of the same title competes when
+        // the query names no artist.
+        let other = track("b", title: "晴天", artist: "林俊杰", platform: .netease)
+        XCTAssertNil(MusicMatching.directHit(MusicMatching.rank([t, other], query: "晴天"), query: "晴天"))
+        // Naming the artist settles it.
+        XCTAssertEqual(MusicMatching.directHit(MusicMatching.rank([t, other], query: "晴天 周杰伦"), query: "晴天 周杰伦")?.videoId, "a")
+    }
+
+    func testByArtistPinyin() {
+        // (1.0.103) A Chinese name typed in pinyin finds the
+        // artist: "zhoujielun" finds 周杰伦, not 林俊杰.
+        let a = track("a", title: "晴天", artist: "周杰伦")
+        let b = track("b", title: "晴天", artist: "林俊杰", platform: .netease)
+        XCTAssertEqual(MusicMatching.byArtist([a, b], query: "zhoujielun").map(\.videoId), ["a"])
+        // Part of a name counts only when no artist is the whole query.
+        XCTAssertEqual(MusicMatching.byArtist([a, b], query: "周杰").map(\.videoId), ["a"])
+    }
+
+    func testScoreValues() {
+        // (1.0.103) Yingxia `score`: exact title 100, title +
+        // artist 110, a version the query did not ask for −15
+        // per differing tag, tag agreement +20, a second
+        // catalog's IDs +5.
+        XCTAssertEqual(MusicMatching.score(track("a", title: "晴天"), query: "晴天"), 120)
+        XCTAssertEqual(MusicMatching.score(track("a", title: "晴天 (Live)"), query: "晴天"), 85)
+        XCTAssertEqual(MusicMatching.score(track("a", title: "晴天"), query: "晴天 周杰伦"), 130)
+        XCTAssertEqual(MusicMatching.score(track("a", title: "七里香"), query: "晴天"), 20)
+        // A track known in two catalogs gains +5.
+        let multi = PlaylistTrack(
+            videoId: "a", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .qq,
+            catalogIDs: [.qq: "qq-1", .netease: "ne-2"])
+        XCTAssertEqual(MusicMatching.score(multi, query: "晴天"), 125)
     }
 
     func testSameRecordingVersionTagsDisambiguate() {
         let studio = track("a", title: "晴天", duration: 269)
         let live = track("b", title: "晴天 (Live)", duration: 269, platform: .netease)
-        XCTAssertFalse(MusicMatching.sameRecording(studio, live))
-        // One side untagged is a wildcard.
+        XCTAssertNil(MusicMatching.sameRecording(studio, live))
+        // Both sides untagged: the version-kind sets are equal
+        // (both empty), so they are the same recording.
         let untagged = track("c", title: "晴天", duration: 269, platform: .kuwo)
-        XCTAssertTrue(MusicMatching.sameRecording(studio, untagged))
+        XCTAssertNotNil(MusicMatching.sameRecording(studio, untagged))
     }
 
     func testSameRecordingDifferentArtist() {
         let a = track("a", title: "晴天", artist: "周杰伦")
         let b = track("b", title: "晴天", artist: "林俊杰", platform: .netease)
-        XCTAssertFalse(MusicMatching.sameRecording(a, b))
+        XCTAssertNil(MusicMatching.sameRecording(a, b))
     }
 
     func testMergeUnionsCatalogIDs() {
@@ -132,8 +204,6 @@ final class MusicMatchingTests: XCTestCase {
         let exact = track("b", title: "晴天", platform: .kuwo)
         let ranked = MusicMatching.rank([other, exact], query: "晴天")
         XCTAssertEqual(ranked.first?.videoId, "b")
-        XCTAssertTrue(MusicMatching.isDirectHit(exact, query: "晴天"))
-        XCTAssertTrue(MusicMatching.isDirectHit(other, query: "晴天"))
         // And a query asking for the live cut prefers it.
         let rankedLive = MusicMatching.rank([other, exact], query: "晴天 Live")
         XCTAssertEqual(rankedLive.first?.videoId, "a")
