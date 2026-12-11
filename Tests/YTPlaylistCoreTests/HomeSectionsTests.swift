@@ -19,6 +19,7 @@ final class HomeSectionsTests: XCTestCase {
         hasResume: Bool = false,
         likedSongCount: Int = 0,
         likedCollectionCount: Int = 0,
+        likedArtistCount: Int = 0,
         playlistCount: Int = 0,
         historyCount: Int = 0,
         browseLoaded: Bool = false,
@@ -29,6 +30,7 @@ final class HomeSectionsTests: XCTestCase {
             hasResume: hasResume,
             likedSongCount: likedSongCount,
             likedCollectionCount: likedCollectionCount,
+            likedArtistCount: likedArtistCount,
             playlistCount: playlistCount,
             historyCount: historyCount,
             browseLoaded: browseLoaded,
@@ -51,6 +53,25 @@ final class HomeSectionsTests: XCTestCase {
             sections(hasResume: true, likedSongCount: 5, likedCollectionCount: 2,
                      playlistCount: 3, historyCount: 4, browseLoaded: true),
             [.resume, .likedSongs, .likedCollections, .playlists, .downloads, .browse, .history])
+    }
+
+    func testLikedArtistsBetweenCollectionsAndPlaylists() {
+        // (1.0.107, Yingxia #5389: `App/MusicView.swift:458-466`)
+        // Liked Artists sits after liked collections, before
+        // playlists, and only once an artist is liked.
+        XCTAssertEqual(
+            sections(likedSongCount: 1, likedCollectionCount: 1, likedArtistCount: 2, playlistCount: 1),
+            [.likedSongs, .likedCollections, .likedArtists, .playlists, .downloads])
+        XCTAssertEqual(
+            sections(likedArtistCount: 1),
+            // Liked artists are not in Yingxia's empty formula
+            // either (`App/MusicView.swift:437`): the link renders
+            // and the empty state still follows, as with liked
+            // songs and collections.
+            [.likedArtists, .downloads, .empty])
+        XCTAssertEqual(
+            sections(likedArtistCount: 0, playlistCount: 1),
+            [.playlists, .downloads])
     }
 
     func testZeroCountsOmitted() {

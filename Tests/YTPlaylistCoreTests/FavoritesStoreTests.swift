@@ -97,4 +97,75 @@ final class FavoritesStoreTests: XCTestCase {
         let after = await store.load()
         XCTAssertEqual(after.tracks.count, 1)
     }
+
+    // MARK: Liked artists (1.0.107, Yingxia #5389)
+
+    func testArtistLikeUnlikeToggle() async throws {
+        let store = FavoritesStore(directory: temporaryDirectory())
+        let artist = MusicLikedArtist(name: "周杰伦")
+        let initiallyLiked = await store.isLiked(artist: "周杰伦")
+        XCTAssertFalse(initiallyLiked)
+
+        let (liked, isLiked) = try await store.toggle(artist: artist)
+        XCTAssertTrue(isLiked)
+        XCTAssertEqual(liked.artists.map(\.name), ["周杰伦"])
+        let likedNow = await store.isLiked(artist: "周杰伦")
+        XCTAssertTrue(likedNow)
+
+        // Newest first: a second like goes to the top.
+        let (two, _) = try await store.toggle(artist: MusicLikedArtist(name: "Taylor Swift"))
+        XCTAssertEqual(two.artists.map(\.name), ["Taylor Swift", "周杰伦"])
+
+        let (unliked, isLikedNow) = try await store.toggle(artist: artist)
+        XCTAssertFalse(isLikedNow)
+        XCTAssertEqual(unliked.artists.map(\.name), ["Taylor Swift"])
+    }
+
+    func testArtistIdentityFoldsWidthAndCase() async throws {
+        // One artist however the catalogs spell the name
+        // (Yingxia `MusicLikedArtist.key`): full-width and case
+        // variants are the same like, not a second one.
+        let store = FavoritesStore(directory: temporaryDirectory())
+        _ = try await store.toggle(artist: MusicLikedArtist(name: "Ｊａｙ"))
+        let folded = await store.isLiked(artist: "jay")
+        XCTAssertTrue(folded)
+        let (unliked, isLiked) = try await store.toggle(artist: MusicLikedArtist(name: "JAY"))
+        XCTAssertFalse(isLiked)
+        XCTAssertEqual(unliked.artists.count, 0)
+    }
+
+    func testArtistArtworkKeptOnceFound() async throws {
+        let store = FavoritesStore(directory: temporaryDirectory())
+        let picture = URL(string: "https://example.com/jay.jpg")!
+        // Not liked yet: nothing is kept.
+        let before = try await store.setArtwork(picture, forArtist: "周杰伦")
+        XCTAssertEqual(before.artists.count, 0)
+
+        _ = try await store.toggle(artist: MusicLikedArtist(name: "周杰伦"))
+        let kept = try await store.setArtwork(picture, forArtist: "周杰伦")
+        XCTAssertEqual(kept.artists.first?.artwork, picture)
+        // The same picture again changes nothing.
+        let again = try await store.setArtwork(picture, forArtist: "周杰伦")
+        XCTAssertEqual(again.artists.first?.artwork, picture)
+        // And it persists.
+        let reloaded = await store.load()
+        XCTAssertEqual(reloaded.artists.first?.artwork, picture)
+    }
+
+    func testOldFavoritesFileWithoutArtistsStillReads() async throws {
+        // A favorites.json written before 1.0.107 has no `artists`
+        // key; the liked songs in it must survive the upgrade.
+        let directory = temporaryDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let old = #"{"collections":[],"tracks":[]}"#
+        try old.data(using: .utf8)!.write(to: directory.appendingPathComponent("favorites.json"))
+        let store = FavoritesStore(directory: directory)
+        let favorites = await store.load()
+        XCTAssertEqual(favorites.artists.count, 0)
+        _ = try await store.like(track: track("001"))
+        _ = try await store.toggle(artist: MusicLikedArtist(name: "周杰伦"))
+        let after = await store.load()
+        XCTAssertEqual(after.tracks.count, 1)
+        XCTAssertEqual(after.artists.count, 1)
+    }
 }
