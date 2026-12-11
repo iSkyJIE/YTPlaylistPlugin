@@ -434,7 +434,7 @@ final class AlohaViewModel: ObservableObject {
     func dedupTracks(_ tracks: [PlaylistTrack]) -> [PlaylistTrack] {
         var seen: Set<String> = []
         return tracks.filter { track in
-            let key = "\(track.videoId)#\(track.effectiveSource?.rawValue ?? "")"
+            let key = "\(track.videoId)#\(track.effectiveSource.rawValue)"
             return seen.insert(key).inserted
         }
     }
@@ -3072,6 +3072,33 @@ extension View {
     }
 }
 
+/// Marks the mini player as the place Now Playing zooms from, where it is shown full screen
+/// (Yingxia `NowPlayingZoomSource`, `App/MusicNowPlayingScreen.swift:828-834`).
+private struct NowPlayingZoomSourceModifier: ViewModifier {
+    let zoom: Namespace.ID?
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *), let zoom {
+            content.matchedTransitionSource(id: "music.nowPlaying", in: zoom)
+        } else {
+            content
+        }
+    }
+}
+
+/// The zoom out of the mini player into Now Playing, on an iPhone on iOS 26 and later
+/// (Yingxia `musicNowPlaying`, `App/MusicNowPlayingScreen.swift:627-640`). Unmatched, it falls back to the
+/// default animation — safe.
+private struct NowPlayingZoomDestinationModifier: ViewModifier {
+    let zoom: Namespace.ID?
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *), UIDevice.current.userInterfaceIdiom == .phone, let zoom {
+            content.navigationTransition(.zoom(sourceID: "music.nowPlaying", in: zoom))
+        } else {
+            content
+        }
+    }
+}
+
 struct PlayerStrip: View {
     let player: PlayerViewModel
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -3120,6 +3147,9 @@ struct PlayerStrip: View {
     /// portrait (626/669pt, regular) panel, inner landscape
     /// left/right (951pt, regular) panel.
     @State private var liveHorizontal: UserInterfaceSizeClass?
+    /// The zoom namespace for Now Playing (Yingxia `nowPlayingZoom`, `App/RootView.swift:82`): owned here,
+    /// shared through the view model because the presenter lives in a separate host mount point.
+    @Namespace private var zoom
 
     private var showsPanel: Bool {
         if let liveHorizontal { return liveHorizontal == .regular }
@@ -3131,8 +3161,10 @@ struct PlayerStrip: View {
             if player.currentTrack != nil {
                 if showsPanel {
                     NowPlayingPanel(player: player)
+                        .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
                 } else {
                     PlayerBar(player: player)
+                        .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
                 }
             }
         }
@@ -3141,6 +3173,7 @@ struct PlayerStrip: View {
                 liveHorizontal = horizontal
             }
         }
+        .onAppear { player.zoomNamespace = zoom }
     }
 }
 
@@ -3169,6 +3202,7 @@ struct NowPlayingPresenter: View {
         Color.clear
             .fullScreenCover(isPresented: $player.nowPlayingPresented) {
                 NowPlayingOpening(player: player)
+                    .modifier(NowPlayingZoomDestinationModifier(zoom: player.zoomNamespace))
             }
             .fullScreenCover(isPresented: $player.videoPresented) {
                 VideoPlayerView(player: player)
@@ -3451,11 +3485,18 @@ struct NowPlayingPanel: View {
                 .lineLimit(2)
                 .foregroundStyle(.secondary)
         } else {
-            Text(player.audioSourceLabel ?? L.string("nowplaying.qualityToBeConfirmed"))
-                .font(.caption.weight(.medium))
-                .monospacedDigit()
-                .lineLimit(2)
-                .foregroundStyle(.secondary)
+            // Yingxia `MusicPlayerViews.status` (`App/MusicPlayerViews.swift:185-205`): the format label, then
+            // "· Lossy quality" (amber — waits for probe data at play time, 1.0.103) and "· Length unconfirmed".
+            HStack(spacing: 6) {
+                Text(player.audioSourceLabel ?? L.string("nowplaying.qualityToBeConfirmed"))
+                if player.isLengthUnconfirmed {
+                    Text("· " + L.string("nowplaying.lengthUnconfirmed"))
+                }
+            }
+            .font(.caption.weight(.medium))
+            .monospacedDigit()
+            .lineLimit(2)
+            .foregroundStyle(.secondary)
         }
     }
 
@@ -3606,6 +3647,10 @@ struct PlayerBar: View {
             }
             .font(.title3)
         }
+        // The bar's buttons stay separate accessibility elements (Yingxia `MusicMiniPlayer`,
+        // `App/MusicMiniPlayer.swift:116`): the bar itself is one element containing its children, so VoiceOver
+        // reads the song and the buttons, not the bar as a single opaque control.
+        .accessibilityElement(children: .contain)
         // (1.0.47) 48pt, not 56pt: Yingxia's strip is a 48pt
         // capsule beside the minimized tab bar
         // (`MusicMiniPlayer.swift:87-89`) — "Beside the minimized

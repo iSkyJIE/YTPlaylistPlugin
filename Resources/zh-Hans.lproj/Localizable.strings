@@ -171,10 +171,14 @@
 "music.platform.ext" = "扩展";
 "lyrics.title" = "歌词";
 "lyrics.loading" = "正在加载歌词…";
+"lyrics.loadingShort" = "加载中…";
 "lyrics.none" = "没有歌词";
 "lyrics.inSync" = "歌词未调整";
 "lyrics.later" = "歌词延后";
 "lyrics.earlier" = "歌词提前";
+"lyrics.script.automatic" = "自动";
+"lyrics.script.traditional" = "繁体";
+"lyrics.script.simplified" = "简体";
 "lyrics.noneMessage" = "各曲库都没有这首歌的歌词。";
 "lyrics.noneMessageSheet" = "两个曲库都没有这首歌的歌词。";
 "lyrics.editorTitle" = "编辑歌词";
@@ -371,6 +375,7 @@
 "nowplaying.sleep.off" = "关闭定时";
 "nowplaying.resolving" = "正在寻找最佳渠道…";
 "nowplaying.qualityToBeConfirmed" = "音质待确认";
+"nowplaying.lengthUnconfirmed" = "完整性未确认";
 "nowplaying.upNext" = "待播清单";
 "nowplaying.upNext.remaining" = "%d 首待播";
 "nowplaying.upNext.empty" = "没有待播歌曲";
@@ -401,6 +406,7 @@
 "studio.nextSong" = "%@ 后播放下一首";
 "lyrics.source" = "歌词来自 %@";
 "lyrics.timeReset" = "重置";
+"lyrics.timing.title" = "歌词时间";
 "settings.done" = "完成";
 "settings.audioQuality.losslessFirst" = "无损优先";
 "settings.audioQuality.losslessOnly" = "仅无损";
@@ -430,6 +436,9 @@
 "turntable.panel.rack" = "唱片架";
 "turntable.panel.lyrics" = "歌词";
 "turntable.panel.none" = "隐藏";
+"turntable.caption.records" = "唱片";
+"turntable.caption.position" = "%1$lld/%2$lld";
+"turntable.caption.tapToPlay" = "轻点播放";
 "turntable.load.failed" = "黑胶唱机无法加载。";
 
 /* 配色主题 (1.0.31，映匣 ColorThemes) */

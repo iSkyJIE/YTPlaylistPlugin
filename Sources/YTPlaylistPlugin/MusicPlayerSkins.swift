@@ -161,10 +161,25 @@ struct GlassSkinView: View {
     @State private var sceneCover: CGImage?
     @State private var drawnScene: CGImage?
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The ink for the clear glass, read from the scene under the slab (Yingxia `LiquidGlassLook`); the last ink
+    /// opened in, so the next song starts in it rather than flipping once the scene is read.
+    @State private var glassLook = LiquidGlassLook.unread(dark: false, lastInk: nil)
+    @AppStorage(LiquidGlass.lastInkKey) private var lastInk = ""
+    /// A tap's water ripples on the slab, and where the lyrics start in the dark panel (the dots fade out above them).
+    @State private var ripples: [(point: CGPoint, start: Date)] = []
+    @State private var lyricsTop = CGFloat.infinity
 
-    /// What the scene draw is keyed on (Yingxia `SceneKey`, `App/MusicPlayerSkins.swift:922`): a new cover or a
+    /// What the scene draw is keyed on (Yingxia `SceneKey`, `App/MusicPlayerSkins.swift:998`): a new cover or a
     /// new canvas size (rotate / fold) redraws the scene.
     private struct GlassSceneKey: Hashable {
+        let cover: ObjectIdentifier?
+        let canvas: CGSize
+    }
+
+    /// What the ink read is keyed on (Yingxia `ReadKey`, `App/MusicPlayerSkins.swift:1003-1008`, minus the scheme
+    /// and the tint: Aloha's skin forces dark presentation, so the read always uses the light-mode rule).
+    private struct GlassReadKey: Hashable {
         let cover: ObjectIdentifier?
         let canvas: CGSize
     }
@@ -217,10 +232,12 @@ struct GlassSkinView: View {
         // on the safe-area size plus a root-passed container
         // and a height cap; the card's horizontal extent came
         // out wrong in portrait (visible 0–204pt instead of
-        // 54–614) while its height/y matched exactly. No
-        // TimelineView / liquidGlass / ripples here: the lens
-        // needs Yingxia's LiquidGlass sampler (not ported);
-        // `glassSurface` stands in for `liquidGlass`.
+        // 54–614) while its height/y matched exactly. The
+        // lens stays Aloha's `glassSurface` (Yingxia's Metal
+        // `liquidGlass` is not ported); the ink sampler and
+        // the look ARE ported (`LiquidGlass.swift`), and a tap
+        // on the slab ripples it like water (the rings are
+        // drawn; the bend itself lives in the shader).
         GeometryReader { outer in
             let insets = outer.safeAreaInsets
             GeometryReader { proxy in
@@ -229,13 +246,25 @@ struct GlassSkinView: View {
                 ZStack(alignment: .topLeading) {
                     scene(canvas: canvas)
                         .frame(width: canvas.width, height: canvas.height)
-                    VStack(spacing: 0) {
-                        songPane(roomy: card.height > 560)
-                            .frame(height: card.height * 0.38)
-                        controlPane
+                    // Paused once nothing ripples.
+                    TimelineView(.animation(paused: ripples.isEmpty)) { timeline in
+                        let waves = liveRipples(at: timeline.date)
+                        VStack(spacing: 0) {
+                            songPane(roomy: card.height > 560)
+                                .frame(height: card.height * 0.38)
+                            controlPane
+                        }
+                        .frame(width: card.width, height: card.height)
+                        .glassSurface(lensTint, in: RoundedRectangle(cornerRadius: 34, style: .circular))
+                        .overlay {
+                            RippleRings(waves: waves)
+                                .clipShape(RoundedRectangle(cornerRadius: 34, style: .circular))
+                                .allowsHitTesting(false)
+                        }
                     }
                     .frame(width: card.width, height: card.height)
-                    .glassSurface(lensTint, in: RoundedRectangle(cornerRadius: 34, style: .circular))
+                    // Alongside the buttons' own taps, so they still work (Yingxia `MusicGlassPhone.body`).
+                    .simultaneousGesture(SpatialTapGesture().onEnded { ripple(at: $0.location) })
                     .offset(x: card.minX, y: card.minY)
                     topBar
                         .padding(.horizontal, 16)
@@ -260,6 +289,15 @@ struct GlassSkinView: View {
                     let image = await Task.detached(priority: .userInitiated) { GlassPhoneScene.draw(cover, size: canvas, scale: scale) }.value
                     guard !Task.isCancelled else { return }
                     withAnimation(.easeInOut(duration: 0.5)) { drawnScene = image }
+                }
+                .task(id: GlassReadKey(cover: drawnScene.map(ObjectIdentifier.init), canvas: canvas)) {
+                    readGlass(canvas: canvas, card: card)
+                }
+                .task(id: ripples.last?.start) {
+                    // Stop the clock once the last ripple has faded (Yingxia `MusicGlassPhone.body`).
+                    try? await Task.sleep(for: .seconds(LiquidGlass.rippleLife + 0.1))
+                    let now = Date()
+                    ripples.removeAll { now.timeIntervalSince($0.start) >= LiquidGlass.rippleLife }
                 }
             }
             .ignoresSafeArea()
@@ -290,6 +328,30 @@ struct GlassSkinView: View {
         } else {
             LinearGradient(colors: [Color(white: 0.28), Color(white: 0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
         }
+    }
+
+    /// The ink for the clear glass, read from the scene under the slab (Yingxia `MusicGlassPhone.read`,
+    /// `App/MusicPlayerSkins.swift:1031-1038`). Aloha's skin forces dark presentation, so the scheme-based
+    /// branch would never adapt; the song pane is clear glass over the cover, so its ink follows the cover
+    /// by Yingxia's light-mode rule (`dark: false`). The surface is the whole card, as in Yingxia.
+    private func readGlass(canvas: CGSize, card: CGRect) {
+        let current = LiquidGlassInk(rawValue: lastInk)
+        let reading = drawnScene.flatMap { LiquidGlassSampler.read($0, canvas: canvas, surface: card) }
+        let next = LiquidGlassLook.read(reading, dark: false, current: current, tint: 1.0)
+        withAnimation(.smooth(duration: 0.45)) { glassLook = next }
+        lastInk = next.tokens.ink.rawValue
+    }
+
+    private func ripple(at point: CGPoint) {
+        // The skin only exists while the player is presented (Yingxia also guards `presentsPlayer`, which
+        // Aloha has no flag for).
+        guard !reduceMotion else { return }
+        let now = Date()
+        ripples = Array(ripples.filter { now.timeIntervalSince($0.start) < LiquidGlass.rippleLife }.suffix(3)) + [(point: point, start: now)]
+    }
+
+    private func liveRipples(at date: Date) -> [(point: CGPoint, age: Double)] {
+        ripples.map { ($0.point, date.timeIntervalSince($0.start)) }.filter { $0.age >= 0 && $0.age < LiquidGlass.rippleLife }
     }
 
     /// Close on the left, AirPlay on the right, over the cover
@@ -329,6 +391,7 @@ struct GlassSkinView: View {
     /// The song pane (Yingxia `MusicGlassPhone.songPane`): the
     /// clear glass over the scene.
     private func songPane(roomy: Bool) -> some View {
+        let ink = glassLook.tokens.ink
         let next = player.upNextTracks.first
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
@@ -336,12 +399,13 @@ struct GlassSkinView: View {
                     .textCase(.uppercase)
                     .font(.system(size: 11, weight: .semibold))
                     .tracking(1.6)
-                    .foregroundStyle(.white.opacity(0.7))
+                    .glassInk(ink, secondary: true)
                 Spacer()
                 // The passed-in menu (Yingxia's `moreMenu`):
                 // built once by the parent, never re-created on
                 // playback ticks (see `NowPlayingMoreMenu`).
                 menu
+                    .glassInk(ink)
                     .frame(width: 34, height: 34)
                     .contentShape(.rect)
                     .offset(y: -8)
@@ -350,21 +414,25 @@ struct GlassSkinView: View {
                 .font(.system(size: 26, weight: .bold))
                 .lineLimit(roomy ? 2 : 1)
                 .minimumScaleFactor(0.7)
+                .glassInk(ink)
             Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
                 .font(.system(size: 16))
-                .foregroundStyle(.white.opacity(0.7))
+                .glassInk(ink, secondary: true)
                 .lineLimit(1)
                 .padding(.top, 4)
             VStack(alignment: .leading, spacing: 7) {
                 if let errorKey = player.errorKey {
-                    infoRow("exclamationmark.triangle", L.string(errorKey))
+                    infoRow("exclamationmark.triangle", L.string(errorKey), ink: ink)
                 } else if player.isResolving {
-                    infoRow("antenna.radiowaves.left.and.right", L.string("nowplaying.resolving"))
+                    infoRow("antenna.radiowaves.left.and.right", L.string("nowplaying.resolving"), ink: ink)
                 } else if let album = player.currentTrack?.album, !album.isEmpty, album != player.currentTrack?.title {
-                    infoRow("opticaldisc", album)
+                    infoRow("opticaldisc", album, ink: ink)
                 }
                 if let quality = player.audioSourceLabel {
-                    infoRow("waveform", quality)
+                    infoRow("waveform", quality, ink: ink)
+                }
+                if roomy, let credit = player.currentChannelCredit {
+                    infoRow("info.circle", credit, ink: ink)
                 }
             }
             .padding(.top, 12)
@@ -374,17 +442,18 @@ struct GlassSkinView: View {
                     Image(systemName: "list.bullet")
                         .font(.system(size: 13, weight: .semibold))
                         .frame(width: 18)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .glassInk(ink, secondary: true)
                     Text(L.string("nowplaying.upNext"))
                         .font(.system(size: 14, weight: .semibold))
+                        .glassInk(ink)
                     Text(next?.track.title ?? L.string("nowplaying.upNext.empty"))
                         .font(.system(size: 14))
-                        .foregroundStyle(.white.opacity(0.7))
+                        .glassInk(ink, secondary: true)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.7))
+                        .glassInk(ink, secondary: true)
                 }
                 .frame(height: 30)
                 .contentShape(.rect)
@@ -396,26 +465,34 @@ struct GlassSkinView: View {
         .padding(.bottom, 12)
     }
 
-    private func infoRow(_ symbol: String, _ text: String) -> some View {
+    private func infoRow(_ symbol: String, _ text: String, ink: LiquidGlassInk) -> some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .medium))
                 .frame(width: 18)
-                .foregroundStyle(.white.opacity(0.7))
+                .glassInk(ink, secondary: true)
             Text(text)
                 .font(.system(size: 14))
                 .lineLimit(1)
+                .glassInk(ink)
         }
     }
 
     /// The dark panel (Yingxia `MusicGlassPhone.controlPane`).
     private var controlPane: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(formatTime(player.currentTime))
-                .font(.system(size: 40, weight: .bold))
-                .monospacedDigit()
-                .foregroundStyle(Color(red: 0.96, green: 0.26, blue: 0.19))
-                .contentTransition(.numericText())
+            HStack(alignment: .center) {
+                Text(formatTime(player.currentTime))
+                    .font(.system(size: 40, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color(red: 0.96, green: 0.26, blue: 0.19))
+                    .contentTransition(.numericText())
+                Spacer(minLength: 12)
+                LikeCurrentButton(player: player, size: 17, frame: 38,
+                                  on: Color(red: 0.96, green: 0.26, blue: 0.19), off: .white.opacity(0.8)) {
+                    Circle().fill(.white.opacity(0.1))
+                }
+            }
             SeekBar(player: player)
                 .padding(.top, 4)
             transport
@@ -432,6 +509,7 @@ struct GlassSkinView: View {
             .padding(.top, 14)
             glassLyrics
                 .shadow(color: .black.opacity(0.7), radius: 4)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.paneSpace)).minY } action: { lyricsTop = $0 }
                 .padding(.top, 16)
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
                 .clipped()
@@ -444,19 +522,40 @@ struct GlassSkinView: View {
         .tint(.white)
         .environment(\.colorScheme, .dark)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .coordinateSpace(.named(Self.paneSpace))
         .background {
-            // Near-black, easing in from the clear glass above
-            // (Yingxia's control-pane background, minus the dot
-            // field, which needs the LiquidGlass sampler).
-            UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 34, bottomTrailingRadius: 34, topTrailingRadius: 0, style: .circular)
-                .fill(Color.black.opacity(0.93))
-                .mask {
-                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.5), location: 0.16), .init(color: .black, location: 0.32)], startPoint: .top, endPoint: .bottom)
-                }
-                .padding(.top, -60)
-                .allowsHitTesting(false)
+            // Near-black, easing in from the clear glass above, with the loading animation's dots across it in
+            // the cover's colours, down to just above the lyrics (Yingxia `MusicGlassPhone.controlPane`).
+            let shape = UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 34, bottomTrailingRadius: 34, topTrailingRadius: 0, style: .circular)
+            ZStack {
+                // A long ease, so over a light cover the clear glass never ends in a line.
+                shape
+                    .fill(Color.black.opacity(0.93))
+                    .mask {
+                        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.5), location: 0.16), .init(color: .black, location: 0.32)], startPoint: .top, endPoint: .bottom)
+                    }
+                GlassDotField(playing: player.isPlaying, cover: sceneCover)
+                    .opacity(0.45)
+                    .mask {
+                        GeometryReader { field in
+                            // The field starts 60 points above the panel.
+                            let height = max(1, field.size.height)
+                            let gone = min(1, max(0.37, (lyricsTop + 60 - 6) / height))
+                            let full = max(0.35, gone - 44 / height)
+                            LinearGradient(stops: [.init(color: .clear, location: 0.12), .init(color: .black, location: 0.35),
+                                                   .init(color: .black, location: full), .init(color: .clear, location: gone)],
+                                           startPoint: .top, endPoint: .bottom)
+                        }
+                    }
+                    .clipShape(shape)
+            }
+            .padding(.top, -60)
+            // Drawing only: it reaches 60 points up into the clear glass, over Up Next, and took its taps (#4969, #5055).
+            .allowsHitTesting(false)
         }
     }
+
+    private static var paneSpace: String { "glassPhonePane" }
 
     /// Shuffle / prev / 64pt play / next / repeat (Yingxia
     /// `MusicGlassPhone.transport`).
@@ -502,9 +601,15 @@ struct GlassSkinView: View {
             }
         } label: {
             Group {
-                if player.isResolving {
-                    ProgressView()
-                        .tint(.black)
+                if player.isResolving && !player.isPlaying && player.errorKey == nil {
+                    // While a channel is found and nothing plays yet: the app's breathing dots take the ink;
+                    // Classic keeps a spinner (Yingxia `MusicSkinPlayButton`, `App/MusicPlayerSkins.swift:436-485`).
+                    if LoadingStyle.isClassic {
+                        ProgressView()
+                            .tint(.black)
+                    } else {
+                        BreathingDots(size: 64 * 0.36, color: .black)
+                    }
                 } else {
                     Image(systemName: player.errorKey != nil ? "arrow.clockwise" : (player.isPlaying ? "pause.fill" : "play.fill"))
                         .font(.system(size: 64 * 0.36, weight: .bold))
@@ -573,12 +678,55 @@ struct GlassSkinView: View {
                         }
                     }
                 }
+            } else if (player.lyricsStore?.isLoading == true) || player.isResolving {
+                // While they load, one quiet line says so (Yingxia `MusicSkinLyrics`,
+                // `App/MusicPlayerSkins.swift:367-435`: `lyricsLoading || busy` → "Loading…").
+                Text(L.string("lyrics.loadingShort"))
+                    .font(.system(size: 15))
+                    .foregroundStyle(.white.opacity(0.68))
             } else {
                 Text(L.string("lyrics.none"))
                     .font(.system(size: 15))
                     .foregroundStyle(.white.opacity(0.68))
             }
         }
+    }
+}
+
+/// Like for the song playing, in Now Playing (Yingxia `MusicLikeCurrentButton`, `App/MusicLikeCurrentButton.swift:7-41`):
+/// one tap, without opening the menu. Each player style places it where its own buttons are and draws it in
+/// their ink, on their plate. Rose once liked, or the style's own red. Aloha's rose is the liked-heart colour
+/// (0.95, 0.38, 0.42); each placement passes its own `on`.
+struct LikeCurrentButton<Plate: View>: View {
+    let player: PlayerViewModel
+    var size: CGFloat = 15
+    var frame: CGFloat = 30
+    var on: Color = Color(red: 0.95, green: 0.38, blue: 0.42)
+    var off: Color = .secondary
+    @ViewBuilder var plate: () -> Plate
+
+    var body: some View {
+        if player.currentTrack != nil {
+            let liked = player.isCurrentTrackLiked
+            Button { player.toggleLikeCurrentTrack() } label: {
+                Image(systemName: liked ? "heart.fill" : "heart")
+                    .font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(liked ? on : off)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: frame, height: frame)
+                    .background { plate() }
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L.string(liked ? "favorites.unlike" : "favorites.like"))
+        }
+    }
+}
+
+extension LikeCurrentButton where Plate == EmptyView {
+    init(player: PlayerViewModel, size: CGFloat = 15, frame: CGFloat = 30,
+         on: Color = Color(red: 0.95, green: 0.38, blue: 0.42), off: Color = .secondary) {
+        self.init(player: player, size: size, frame: frame, on: on, off: off) { EmptyView() }
     }
 }
 
@@ -732,6 +880,9 @@ struct StudioSkinView: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            LikeCurrentButton(player: player, size: 14, frame: 36, on: studioRed, off: ink) {
+                StudioKnobView(diameter: 36)
+            }
             StudioRoutePickerView()
                 .frame(width: 36, height: 36)
                 .background { StudioKnobView(diameter: 36) }
@@ -818,21 +969,23 @@ struct StudioSkinView: View {
                 }
             } label: {
                 Group {
-                    if player.errorKey != nil {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 68 * 0.36, weight: .bold))
-                            .foregroundStyle(.white)
-                    } else if player.isResolving {
-                        ProgressView()
-                            .tint(.white)
+                    if player.isResolving && !player.isPlaying && player.errorKey == nil {
+                        // While a channel is found and nothing plays yet: the app's breathing dots take the ink;
+                        // Classic keeps a spinner (Yingxia `MusicSkinPlayButton`, `App/MusicPlayerSkins.swift:436-485`).
+                        if LoadingStyle.isClassic {
+                            ProgressView()
+                                .tint(.white)
+                        } else {
+                            BreathingDots(size: 68 * 0.36, color: .white)
+                        }
                     } else {
                         // Yingxia `MusicSkinPlayButton` (diameter 68
                         // here): glyph diameter x 0.36 bold, nudged
                         // right by diameter x 0.03 while it shows play.
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        Image(systemName: player.errorKey != nil ? "arrow.clockwise" : (player.isPlaying ? "pause.fill" : "play.fill"))
                             .font(.system(size: 68 * 0.36, weight: .bold))
                             .foregroundStyle(.white)
-                            .offset(x: !player.isPlaying ? 68 * 0.03 : 0)
+                            .offset(x: !player.isPlaying && player.errorKey == nil ? 68 * 0.03 : 0)
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
@@ -1150,6 +1303,13 @@ private struct StudioWaveformView: View {
                         }
                     }
                 }
+            } else if (player.lyricsStore?.isLoading == true) || player.isResolving {
+                // While they load, one quiet line says so (Yingxia `MusicSkinLyrics`,
+                // `App/MusicPlayerSkins.swift:367-435`: `lyricsLoading || busy` → "Loading…").
+                Text(L.string("lyrics.loadingShort"))
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color(white: 0.6))
+                    .lineLimit(1)
             } else {
                 Text(player.currentTrack?.album ?? L.string("lyrics.none"))
                     .font(.system(size: 13))
@@ -1660,6 +1820,7 @@ struct TurntableSkinView: View {
                     Text(L.string("turntable.load.failed"))
                         .foregroundStyle(.secondary)
                 }
+                caption(screen: screen, insets: insets, wide: wide)
                 if panelState == "lyrics" && !wide {
                     lyricsOverlay(top: topInset, bottom: bottomInset)
                 }
@@ -1718,11 +1879,13 @@ struct TurntableSkinView: View {
 
     /// Yingxia's backdrop: near-black, the cover tint radial
     /// (centre 0.62, 0.32, to 900) and a black fade at the
-    /// foot. The dot grid (`TurntableDots`) needs Yingxia's
-    /// HeroDotGrid — not ported.
+    /// foot, with the loading animation's dots across it in
+    /// the cover's colour (Yingxia `MusicTurntableSkin.backdrop`,
+    /// `App/Turntable/MusicTurntableSkin.swift:312-321`).
     private var backdrop: some View {
         ZStack {
             Color(white: 0.04)
+            TurntableDots(tint: tint, playing: player.isPlaying)
             RadialGradient(
                 colors: [tint.opacity(0.55), tint.opacity(0.16), .clear],
                 center: UnitPoint(x: 0.62, y: 0.32),
@@ -1734,6 +1897,65 @@ struct TurntableSkinView: View {
     }
 
     private var tint: Color { averageColor.color }
+
+    // MARK: The shelf's caption
+
+    /// Under the sleeve in front: its song, and where it is in the queue; a hint to tap it, or that it's playing.
+    /// `screen`: the scene's whole size; `insets`: how far the safe area this is laid out in sits inside it.
+    /// (Yingxia `MusicTurntableSkin.caption`, `App/Turntable/MusicTurntableSkin.swift:327-372`.)
+    @ViewBuilder private func caption(screen: CGSize, insets: EdgeInsets, wide: Bool) -> some View {
+        let index = director.focused
+        if let track = director.record(index), let stage = director.stage {
+            // Read every frame from the scene, so it slides and fades with the shelf.
+            TimelineView(.animation(minimumInterval: 1 / 60, paused: director.pace != .moving)) { _ in
+                let place = stage.captionPoint()
+                let width = min(screen.width * 0.4, max(120, CGFloat(place.width) * screen.width))
+                let playing = index == player.queue?.currentIndex
+                VStack(spacing: 3) {
+                    Text(track.displayTitle)
+                        .font(.system(size: wide ? 15 : 14, weight: .semibold))
+                        .lineLimit(1)
+                    Text(track.displayArtist ?? "")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.65))
+                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        if playing {
+                            Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                                .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                            Text(L.string("nowplaying.playingNow"))
+                        } else {
+                            Text(String(format: L.string("turntable.caption.position"), index + 1, director.count))
+                            Text("·")
+                            Text(L.string("turntable.caption.tapToPlay"))
+                        }
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .padding(.top, 2)
+                }
+                .multilineTextAlignment(.center)
+                .frame(width: width)
+                .contentShape(.rect)
+                .onTapGesture { director.play(index, player: player) }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(L.string("turntable.caption.records"))
+                .accessibilityValue("\(track.title), \(track.displayArtist ?? "")")
+                .accessibilityHint(L.string(playing ? "nowplaying.playingNow" : "turntable.caption.tapToPlay"))
+                .accessibilityAdjustableAction { direction in
+                    director.focus(index + (direction == .increment ? 1 : -1))
+                }
+                .accessibilityAction { director.play(index, player: player) }
+                // Centred on its point, in a frame the size of the view: never wider than the view, whatever it holds.
+                .offset(x: CGFloat(place.x) * screen.width - insets.leading - width / 2, y: CGFloat(place.y) * screen.height - insets.top + 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .opacity(place.alpha)
+                // Yingxia: `.allowsHitTesting(director.browsing)` — the director's flag is private here, so the
+                // panel state stands in for it (records out = browsing).
+                .allowsHitTesting(panelState == "records")
+            }
+        }
+    }
 
     // MARK: Header
 
@@ -1833,16 +2055,21 @@ struct TurntableSkinView: View {
     /// 26/72, route picker + repeat.
     private var phonePanel: some View {
         VStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(player.currentTrack?.title ?? "")
-                    .font(.system(size: 21, weight: .bold))
-                    .lineLimit(1)
-                Text(turntableByline)
-                    .font(.system(size: 15))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(player.currentTrack?.title ?? "")
+                        .font(.system(size: 21, weight: .bold))
+                        .lineLimit(1)
+                    Text(turntableByline)
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                LikeCurrentButton(player: player, size: 20, frame: 40, off: .white.opacity(0.8)) {
+                    Circle().fill(.clear).glassSurface(.regular, in: Circle())
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             SeekBar(player: player)
             transport(size: 26, play: 72)
             HStack {
@@ -1881,6 +2108,7 @@ struct TurntableSkinView: View {
             SeekBar(player: player)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 14)
+            LikeCurrentButton(player: player, size: 16, frame: 36, off: .white.opacity(0.55))
             repeatButton
             TurntableRoutePicker()
                 .frame(width: 32, height: 32)
@@ -1937,9 +2165,15 @@ struct TurntableSkinView: View {
             }
         } label: {
             Group {
-                if player.isResolving {
-                    ProgressView()
-                        .tint(.black)
+                if player.isResolving && !player.isPlaying && player.errorKey == nil {
+                    // While a channel is found and nothing plays yet: the app's breathing dots take the ink;
+                    // Classic keeps a spinner (Yingxia `MusicSkinPlayButton`, `App/MusicPlayerSkins.swift:436-485`).
+                    if LoadingStyle.isClassic {
+                        ProgressView()
+                            .tint(.black)
+                    } else {
+                        BreathingDots(size: diameter * 0.36, color: .black)
+                    }
                 } else {
                     Image(systemName: player.errorKey != nil ? "arrow.clockwise" : (player.isPlaying ? "pause.fill" : "play.fill"))
                         .font(.system(size: diameter * 0.36, weight: .bold))

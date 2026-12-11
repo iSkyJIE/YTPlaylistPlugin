@@ -1371,6 +1371,39 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.101
+
+### What changed
+
+- Version bumped to 1.0.101 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.100 remains in those places.
+- Part 1 — Build #381 fix: `AlohaHomeView.swift:437` (`dedupTracks`) had optional chaining on non-optional `effectiveSource` (`Models.swift:177`, `:270`); now `track.effectiveSource.rawValue`. Same-pattern audit: `effectiveSource?` appears nowhere else in the tree.
+- Area 2 of the full-project audit (Player + Skins), 12 of 14 gaps; G1 (turntable decks) is NOT done — deferred to 1.0.105. Within G3/G10/G12, sub-items are deferred too (see below). All Yingxia citations are HEAD 1e1ac37 unless noted.
+- G2 — turntable caption: `caption(screen:insets:wide:)` in `TurntableSkinView`; title/artist, waveform + "Now Playing" when the focused sleeve is playing, else count + "Tap to play"; tap plays that record; `.allowsHitTesting(panelState == "records")` (Yingxia's `director.browsing` is private). Yingxia `App/Turntable/MusicTurntableSkin.swift:327-372`.
+- G3 — More menu form: `lyricsTiming` sheet deleted; timing is now an in-panel overlay bar (`LyricsTimingBar`, ±0.5 s steps, Reset, 4 s auto-hide) shown when `showsTiming && lyrics?.synced`, hidden on panel change / tap / scroll; script is now a `LyricsScriptMenu` submenu (Automatic/Traditional/Simplified inline picker); Download moved after Channels as state-aware `downloadItems` (Cache / Remove from Cache / Cancel Caching, hidden for local); Video|Channels and Repeat/Style/Sleep/Stop now show with no track too. Yingxia `App/MusicNowPlayingScreen.swift:292-360`; timing bar `App/MusicLyricsPicker.swift:461-516`; `onUserScroll` `App/MusicNowPlayingScreen.swift:841`. NOT done: Lyrics Settings… (:330) → 1.0.102; Quality (:341) → 1.0.103; Sound (:342) → 1.0.106.
+- G3 (script) — new `LyricsScript` enum (`LyricsView.swift`), `LyricsStore.script` persisted under `aloha.musicLyricsScript`, default Automatic. Automatic → Simplified under a Chinese UI, original under English (Aloha ships only en + zh-Hans); Japanese kanji kept unconverted. Deliberate behavior change vs the old no-conversion default. Yingxia `Sources/TVCore/NovelReaderStyle.swift:9-40`; `Sources/TVCore/MusicLyrics.swift:195-217,255-267`.
+- G4 — shared `LikeCurrentButton<Plate>` in glass (17/38), studio header (14/36, `StudioKnobView` plate), turntable phoneBar (16/36, no plate) and phonePanel title row (20/40, clear glass circle plate). Yingxia `App/MusicLikeCurrentButton.swift:7-41`.
+- G5 — standard scrubber is now `SeekBar(player: player)` with white fill (Yingxia `App/MusicPlayerViews.swift:877`). Mini-panel progress keeps its themeAccent fill.
+- G6 — standard backdrop rewritten as Yingxia `MusicArtworkBackdrop`: two blurred cover layers rotating slowly while playing, new cover cross-fading in over 0.9 s. Yingxia `App/MusicArtworkBackdrop.swift:8-48`.
+- G7 — busy skin play buttons show breathing dots (or classic spinner via Loading Animation setting) while resolving; `NowPlayingWait` is breathing dots (classic spinner only via the setting); transport spinner only while resolving and not playing; mini bar → Now Playing zoom transition on iOS 26 phones. Yingxia `App/MusicPlayerSkins.swift:436-485`; `App/MusicNowPlayingScreen.swift:681-724,412-413,246-249,621`; `App/RootView.swift:82`.
+- G8 — glass card: tap ripples (last 3, `rippleLife` 1.4 s, skipped with Reduce Motion) + dot field behind the control pane, masked by the lyrics top. Yingxia `App/MusicPlayerSkins.swift:933-960`.
+- G9 — glass ink is cover-adaptive (`glassLook` read from the whole card, `dark: false` — documented adaptation, skin forces dark presentation); channel-credit info row when the card is taller than 560. Yingxia `App/MusicPlayerSkins.swift:998,1003-1008,1031-1038,1036-1044,1074-1076,301-305`.
+- G10 — skin lyrics show "Loading…" while the lyric store is loading or the track is resolving, instead of "No Lyrics". Yingxia `App/MusicPlayerSkins.swift:367-435`. NOT done: the lyrics look (romanization, next-line window, duet/agent alignment) → 1.0.102 (needs Lyrics Settings).
+- G11 — turntable backdrop has the faint dot field in cover tint, drifting while playing. Yingxia `App/Turntable/MusicTurntableSkin.swift:312-321,676-700`.
+- G12 — status line gains the "Length unconfirmed" marker (`PlayerViewModel.isLengthUnconfirmed`: audio source known but listed duration missing). Yingxia `App/MusicPlayerViews.swift:185-205`; `Sources/TVCore/MusicResolution.swift:60-63`. NOT done: "Lossy quality" → 1.0.103 (needs probe data); big-screen panel lyric line (current + next line, `:145-176`) → 1.0.102.
+- G13 — next track's cover is prefetched when the current track loads (skipped when nil, same as current, or a file URL). Yingxia `App/MusicNowPlayingScreen.swift:66-71` (re-pulled this session; audit table lists :84-89 on its revision).
+- G14 — Stop was already present; only `.accessibilityElement(children: .contain)` was missing on `PlayerBar`. Yingxia `App/MusicMiniPlayer.swift:116-120`.
+- New files: `Sources/YTPlaylistPlugin/HeroDots.swift` (9 dot patterns verbatim, Canvas rasterizer, `BreathingField`/`BreathingDots`, `GlassDotField`, `TurntableDots`; Canvas chosen over the Metal shader path — unverified in a plugin framework, untestable here) and `Sources/YTPlaylistPlugin/LiquidGlass.swift` (ink sampler/look only; Metal surface stays Aloha's `.glassSurface`). Both registered in `scripts/gen-xcodeproj.py` + `project.pbxproj` regenerated.
+- Strings 545/545 per locale (+9 keys, both locales: `lyrics.loadingShort`, `lyrics.timing.title`, `lyrics.script.automatic`, `lyrics.script.traditional`, `lyrics.script.simplified`, `nowplaying.lengthUnconfirmed`, `turntable.caption.records`, `turntable.caption.position`, `turntable.caption.tapToPlay`; `nowplaying.convertScript` en "Script" → "Chinese Script", zh stays "简繁转换").
+
+### Verification
+
+- `swiftc -parse` (arm64-apple-ios17.0) PARSE-OK on all 8 changed Swift files: `AlohaHomeView.swift`, `PlayerViewModel.swift`, `NowPlayingView.swift`, `LyricsView.swift`, `MusicPlayerSkins.swift`, `HeroDots.swift`, `LiquidGlass.swift`, `AlohaModule.swift`.
+- `swift build` complete.
+- `swift test`: 660 tests / 12 skipped / 0 failures (unchanged from 1.0.100; no new tests in 1.0.101). First run failed at link time (undefined `sqlite3_*` — VM had the runtime but no `libsqlite3-dev`); `libsqlite3-dev` 3.45.1 installed via apt, run re-verified with no workaround.
+- `python3 scripts/check-project.py`: all checks passed.
+- Strings: 545 en / 545 zh-Hans; all 9 new keys present in both locales.
+- Plugin-target SwiftUI cannot be type-checked on Linux — CI `plugin-ios` is the compile authority.
+
 ## 1.0.100
 
 ### What changed

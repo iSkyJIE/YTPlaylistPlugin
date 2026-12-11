@@ -60,12 +60,12 @@
 //     UpNextPanelView).
 //
 // Known gaps vs Yingxia (not claimed): no crossfade in the
-// artwork (AsyncImage, no MusicLargeArtwork fades); no zoom
-// transition from the mini player; no lyrics timing bar in
-// the panel; no audio-level tap for the studio wave (an HLS
-// stream reads nothing through Yingxia's tap either, so the
-// wave's middling motion matches); the wait screen uses a
-// large ProgressView, not Yingxia's BreathingField dots.
+// artwork (AsyncImage, no MusicLargeArtwork fades); no
+// audio-level tap for the studio wave (an HLS stream reads
+// nothing through Yingxia's tap either, so the wave's
+// middling motion matches). The zoom from the mini player,
+// the lyrics' timing bar and the wait screen's BreathingField
+// dots landed in 1.0.101.
 // PlayerViewModel stays the single source of truth; this view
 // only reads and sends commands.
 
@@ -86,7 +86,11 @@ struct NowPlayingView: View {
     }
 
     @State private var panel: Panel = .none
-    @State private var breathing = false
+    /// Whether the lyrics' timing bar is up over the panel (Yingxia `showsTiming`, `MusicNowPlayingScreen.swift:28`).
+    @State private var showsTiming = false
+    /// The cover shrunk to 48px for the standard backdrop's two turning layers (Yingxia `MusicArtworkBackdrop.thumbnail`).
+    @State private var backdropThumbnail: (url: URL, image: CGImage)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Which sheet the "..." menu opened (song info, lyrics editor, lyrics timing, channels): owned
     /// here, not by the menu — Yingxia owns the same states on its screen (`showsChannels` /
     /// `showsSongInfo` / `showsLyricsPicker` / `showsTiming`, `MusicNowPlayingScreen.swift:19-26`).
@@ -146,10 +150,6 @@ struct NowPlayingView: View {
                 if let track = player.currentTrack, let store = player.lyricsStore {
                     LyricsEditorView(store: store, track: track)
                 }
-            case .lyricsTiming:
-                if let store = player.lyricsStore {
-                    LyricsTimeAdjustView(store: store)
-                }
             case .channels:
                 ChannelsSheet(player: player)
             }
@@ -159,12 +159,17 @@ struct NowPlayingView: View {
         .interactiveDismissDisabled(player.presentedStyle == .turntable)
         .onAppear {
             averageColor.load(url: player.currentCoverURL)
-            withAnimation(.easeInOut(duration: 6).repeatForever(autoreverses: true)) {
-                breathing = true
-            }
         }
         .onChange(of: player.currentTrack?.videoId) { _ in
             averageColor.load(url: player.currentCoverURL)
+        }
+        .onChange(of: panel) { _, _ in showsTiming = false }
+        .task(id: player.currentTrack?.videoId) {
+            // While this song plays, the next song's cover is fetched so its backdrop is ready
+            // (Yingxia `MusicNowPlayingScreen.swift:66-71`: the average colour, then the next track's artwork).
+            guard let next = player.upNextTracks.first?.track, let url = next.coverURL,
+                  url != player.currentCoverURL, !url.isFileURL else { return }
+            _ = await CoverImageCache.shared.data(for: url)
         }
     }
 
@@ -323,11 +328,12 @@ struct NowPlayingView: View {
     /// The scrubber, the status row, the transport, the volume
     /// and the bottom bar, in Yingxia's order and paddings
     /// (scrubber top 16, volume top 4). The scrubber fill is
-    /// the theme accent (1.0.35, Yingxia `progress` fills
-    /// `Brand.accent` on the standard page).
+    /// white — 0.78 at rest, 1 while dragging (Yingxia
+    /// `MusicScrubber`, `MusicPlayerViews.swift:877`; the 1.0.35
+    /// theme-accent fill was wrong).
     private var controls: some View {
         Group {
-            SeekBar(player: player, fill: player.themeAccent)
+            SeekBar(player: player)
                 .padding(.top, 16)
             statusRow
             transportRow
@@ -348,6 +354,17 @@ struct NowPlayingView: View {
             case .lyrics:
                 if let store = player.lyricsStore, player.currentTrack != nil {
                     LyricsPanelView(store: store, player: player, fontSize: 28)
+                        // The timing over the lines only when asked for in the menu: a tap on the lines or a
+                        // scroll puts it away (Yingxia `MusicNowPlayingScreen.panelView`).
+                        .simultaneousGesture(TapGesture().onEnded { hideTiming() })
+                        .onUserScroll { hideTiming() }
+                        .overlay(alignment: .bottom) {
+                            if showsTiming, store.lyrics?.synced == true {
+                                LyricsTimingBar(store: store, isPresented: $showsTiming)
+                                    .padding(.bottom, 4)
+                                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
+                            }
+                        }
                 } else {
                     noLyricsEmptyState
                 }
@@ -357,6 +374,12 @@ struct NowPlayingView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+    }
+
+    /// Put the lyrics' timing away (Yingxia `MusicNowPlayingScreen.hideTiming`).
+    private func hideTiming() {
+        guard showsTiming else { return }
+        withAnimation(.smooth) { showsTiming = false }
     }
 
     private var noLyricsEmptyState: some View {
@@ -435,35 +458,76 @@ struct NowPlayingView: View {
 
     // MARK: - Background
 
-    /// Blurred cover, slowly breathing, under an average-cover
-    /// colour gradient (black mix 0.2 top → 0.62 bottom). Falls
-    /// back to a dark neutral gradient with no cover.
+    /// The cover itself, blurred far past recognition, in two layers that turn slowly against each other while
+    /// the song plays, over the cover's average colour, dimmed toward the controls so white text stays clear.
+    /// A new song's cover fades in over the last. Still under Reduce Motion. (Yingxia `MusicArtworkBackdrop`,
+    /// `App/MusicArtworkBackdrop.swift:8-48`.)
     private var standardBackground: some View {
-        ZStack {
-            // (1.0.81) A cached song's own cover file first —
-            // Yingxia `PosterLoader`
-            // (`App/GlassKit.swift:1471`).
-            if let cover = player.currentTrack?.coverURL {
-                SavedCoverImage(remote: cover, local: player.currentLocalCoverURL) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Color(.systemGray6)
+        GeometryReader { proxy in
+            let side = max(proxy.size.width, proxy.size.height) * 1.25
+            ZStack {
+                // The average-cover gradient (Aloha's stops: black mix 0.2 top → 0.62 bottom, as before).
+                LinearGradient(
+                    colors: [
+                        averageColor.color.darkened(by: 0.2),
+                        averageColor.color.darkened(by: 0.62),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                if let thumbnail = backdropThumbnail {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || !player.isPlaying)) { timeline in
+                        let turn = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 80) / 80 * 360
+                        ZStack {
+                            backdropLayer(thumbnail.image, side: side)
+                                .rotationEffect(.degrees(reduceMotion ? 0 : turn))
+                                .offset(x: -side * 0.18, y: -side * 0.22)
+                            backdropLayer(thumbnail.image, side: side * 0.85)
+                                .rotationEffect(.degrees(180 - (reduceMotion ? 0 : turn * 1.3)))
+                                .offset(x: side * 0.22, y: side * 0.24)
+                                .opacity(0.85)
+                        }
+                    }
+                    .id(thumbnail.url)
+                    .transition(.opacity)
                 }
-                .blur(radius: 60)
-                .scaleEffect(breathing ? 1.46 : 1.4)
-            } else {
-                Color(.systemGray6)
+                // Darker toward the foot, where the controls are, and a little overall so a light cover keeps white text clear.
+                LinearGradient(stops: [.init(color: .black.opacity(0.12), location: 0), .init(color: .black.opacity(0.22), location: 0.45),
+                                       .init(color: .black.opacity(0.5), location: 1)], startPoint: .top, endPoint: .bottom)
             }
-            LinearGradient(
-                colors: [
-                    averageColor.color.darkened(by: 0.2),
-                    averageColor.color.darkened(by: 0.62),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
+            .animation(.easeInOut(duration: 0.9), value: backdropThumbnail?.url)
         }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
         .ignoresSafeArea()
+        .task(id: player.currentCoverURL) {
+            guard let url = player.currentCoverURL, backdropThumbnail?.url != url else { return }
+            guard let data = await CoverImageCache.shared.data(for: url), !Task.isCancelled else { return }
+            guard let image = UIImage(data: data)?.cgImage else { return }
+            let small = await Task.detached(priority: .utility) { Self.shrinkCover(image) }.value
+            guard !Task.isCancelled, let small else { return }
+            backdropThumbnail = (url, small)
+        }
+    }
+
+    private func backdropLayer(_ image: CGImage, side: CGFloat) -> some View {
+        Image(decorative: image, scale: 1).resizable().interpolation(.medium)
+            .saturation(1.35)
+            .frame(width: side, height: side)
+            .blur(radius: side * 0.06, opaque: false)
+    }
+
+    /// The cover drawn at 48 × 48 with Core Graphics, on the CPU: never a Metal context, which the system stops an app
+    /// for using in the background, where the song can change (Yingxia `MusicArtworkBackdrop.shrink`).
+    private static func shrinkCover(_ image: CGImage) -> CGImage? {
+        let side = 48
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return context.makeImage()
     }
 
     // MARK: - Title row
@@ -528,7 +592,12 @@ struct NowPlayingView: View {
     /// re-run on playback ticks and the menu value is not
     /// re-created).
     private func moreMenu(labelStyle: NowPlayingMoreMenu.LabelStyle) -> NowPlayingMoreMenu {
-        NowPlayingMoreMenu(player: player, labelStyle: labelStyle, menuSheet: $menuSheet)
+        NowPlayingMoreMenu(player: player, labelStyle: labelStyle, menuSheet: $menuSheet) {
+            // Yingxia's timing item (`MusicNowPlayingScreen.swift:315-318`): switch to the lyrics panel
+            // and put the timing bar over it — not a sheet.
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { panel = .lyrics }
+            withAnimation(.smooth) { showsTiming = true }
+        }
     }
 
     // MARK: - Status row
@@ -564,7 +633,8 @@ struct NowPlayingView: View {
     /// and between. Previous 30pt / play-pause 44pt / next
     /// 30pt, each in a 72pt frame (taps only near the glyph).
     /// On failure the middle becomes retry 36pt; while
-    /// resolving it becomes a large spinner in a 72pt frame.
+    /// resolving and not yet playing it becomes a large
+    /// spinner in a 72pt frame.
     private var transportRow: some View {
         HStack {
             Spacer()
@@ -578,7 +648,7 @@ struct NowPlayingView: View {
                     transportControl("arrow.clockwise", size: 36, label: L.string("player.retry")) {
                         player.retryCurrentTrack()
                     }
-                } else if player.isResolving {
+                } else if player.isResolving && !player.isPlaying {
                     ProgressView()
                         .controlSize(.large)
                         .tint(.white)
@@ -796,9 +866,16 @@ private struct NowPlayingWait: View {
     var body: some View {
         ZStack {
             ground.ignoresSafeArea()
-            ProgressView()
-                .controlSize(.large)
-                .tint(light ? .black : .white)
+            if LoadingStyle.isClassic {
+                ProgressView()
+                    .controlSize(.large)
+                    .tint(light ? .black : .white)
+            } else if light {
+                // The dots are white; on Studio's light ground they are drawn dark.
+                BreathingField(pattern: .current).colorInvert().opacity(0.6).ignoresSafeArea()
+            } else {
+                BreathingField(pattern: .current).ignoresSafeArea()
+            }
         }
         .preferredColorScheme(light ? .light : .dark)
         .accessibilityElement()
@@ -1229,11 +1306,11 @@ struct VolumeBar: View {
 /// VoiceOver adjusts ±10 s.
 struct SeekBar: View {
     let player: PlayerViewModel
-    /// The fill (1.0.35): the standard page passes the theme
-    /// accent, as Yingxia's `progress` fills `Brand.accent`;
-    /// the glass / turntable skins and the video player keep
-    /// white, as their fixed looks do upstream (no `Brand.*`
-    /// in Yingxia's skins).
+    /// The fill: white — 0.78 at rest, 1 while dragging
+    /// (Yingxia `MusicScrubber`, `MusicPlayerViews.swift:877`).
+    /// The standard page used to pass the theme accent here
+    /// (1.0.35); that was wrong, and every caller now takes
+    /// the default.
     var fill: Color = .white
     @State private var dragging: Double?
     @State private var origin: (fraction: Double, x: CGFloat)?
@@ -1623,10 +1700,29 @@ struct PlayerLayerView: UIViewRepresentable {
 enum MoreMenuSheet: Identifiable {
     case songInfo
     case lyricsEditor
-    case lyricsTiming
     case channels
 
     var id: Self { self }
+}
+
+/// The script submenu (Yingxia `MusicLyricsScriptPicker`, `App/MusicPlayerViews.swift:418-436`):
+/// Automatic / Traditional / Simplified, shown when the lyric contains Chinese. Its own view so the
+/// picker observes the lyrics store and the checkmark moves when the choice changes.
+private struct LyricsScriptMenu: View {
+    @ObservedObject var store: LyricsStore
+
+    var body: some View {
+        Menu {
+            Picker(L.string("nowplaying.convertScript"), selection: $store.script) {
+                ForEach(LyricsScript.allCases, id: \.self) { script in
+                    Text(script.label).tag(script)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label(L.string("nowplaying.convertScript"), systemImage: "character")
+        }
+    }
 }
 
 /// Yingxia's `moreMenu(music)` (`MusicNowPlayingScreen.swift:292`): ONE menu for every skin — the
@@ -1681,6 +1777,9 @@ struct NowPlayingMoreMenu: View {
     let player: PlayerViewModel
     let labelStyle: LabelStyle
     @Binding var menuSheet: MoreMenuSheet?
+    /// Show the lyrics' timing bar over the lyrics panel (Yingxia's timing item): set by the parent, which
+    /// owns the panel and the bar's state — a closure capturing @State writes works like a Button action.
+    let onShowLyricsTiming: () -> Void
 
     /// The skin's own "..." button look (Yingxia's sizes).
     enum LabelStyle: Equatable {
@@ -1723,11 +1822,12 @@ struct NowPlayingMoreMenu: View {
         }
     }
 
-    /// The "..." menu: like, song info, add to playlist, view
-    /// artist / album, play MV, lyrics editor, lyric timing
-    /// (synced lyrics only), simplified/traditional (Chinese
-    /// lyrics only), open in video player, download, channels,
-    /// repeat picker, style picker, sleep timer, stop (red).
+    /// The "..." menu (Yingxia `MusicNowPlayingScreen.moreMenu`, `App/MusicNowPlayingScreen.swift:292-360`):
+    /// like, song info, add to playlist, view artist / album, play MV, lyrics editor, lyric timing (synced
+    /// lyrics only — it switches to the lyrics panel and puts the timing bar over it), Chinese script submenu
+    /// (Chinese lyrics only), then — with or without a track — video or channels, download, repeat, style,
+    /// sleep, stop. "Choose Lyrics…" stays the editor (1.0.40 gap, 1.0.102); "Lyrics Settings…" waits for
+    /// 1.0.102; Quality / Sound wait for their engine versions (1.0.103 / 1.0.106).
     @ViewBuilder
     private var content: some View {
         if let track = player.currentTrack {
@@ -1783,81 +1883,111 @@ struct NowPlayingMoreMenu: View {
                 }
                 if player.lyricsStore?.hasSyncedLyrics == true {
                     Button {
-                        menuSheet = .lyricsTiming
+                        onShowLyricsTiming()
                     } label: {
                         Label(L.string("nowplaying.lyricsTime"), systemImage: "timer")
                     }
                 }
-                if player.lyricsStore?.lyricsContainChinese == true {
-                    Button {
-                        player.lyricsStore?.useSimplifiedChinese.toggle()
-                    } label: {
-                        Label(L.string("nowplaying.convertScript"), systemImage: "character")
-                    }
+                if player.lyricsStore?.lyricsContainChinese == true, let store = player.lyricsStore {
+                    LyricsScriptMenu(store: store)
                 }
             }
             // Yingxia's Divider sits here — after the track
             // actions, before the player controls
             // (`MusicNowPlayingScreen.swift:324`).
             Divider()
-            if showsVideoAction {
-                Button {
-                    player.openVideoPlayer()
-                } label: {
-                    Label(L.string("nowplaying.menu.openInVideoPlayer"), systemImage: "play.rectangle")
-                }
-                .disabled(player.isResolving)
-            }
+        }
+        // Video or channels: a track with its own video opens it; anything else — including no track at all —
+        // shows Channels (Yingxia `sourceStream == nil` → Channels; the sheet handles an empty attempt list).
+        if showsVideoAction {
             Button {
-                Task { await player.download(track: track) }
+                player.openVideoPlayer()
             } label: {
-                Label(L.string("nowplaying.menu.download"), systemImage: "arrow.down.circle")
+                Label(L.string("nowplaying.menu.openInVideoPlayer"), systemImage: "play.rectangle")
             }
-            .disabled(player.isDownloading)
-            // "Channels" (Yingxia `MusicNowPlayingScreen.swift:327`):
-            // only for sourced tracks — YouTube / Spotify tracks
-            // resolve through InnerTube, not the channel chain.
-            if showsChannelsAction {
-                Button {
-                    menuSheet = .channels
+            .disabled(player.isResolving)
+        } else {
+            Button {
+                menuSheet = .channels
+            } label: {
+                Label(L.string("nowplaying.menu.channels"), systemImage: "antenna.radiowaves.left.and.right")
+            }
+        }
+        downloadItems
+        Picker(L.string("nowplaying.menu.repeat"), selection: Binding(
+            get: { player.queue?.repeatMode ?? .off },
+            set: { player.setRepeatMode($0) }
+        )) {
+            // Yingxia's `MusicRepeatPicker`: each row is a
+            // Label with the mode's symbol
+            // (`MusicRepeatMode.symbol`: "repeat" except One's
+            // "repeat.1", `Sources/TVCore/MusicQueue.swift:155`).
+            Label(L.string("nowplaying.repeat.off"), systemImage: "repeat").tag(RepeatMode.off)
+            Label(L.string("nowplaying.repeat.all"), systemImage: "repeat").tag(RepeatMode.all)
+            Label(L.string("nowplaying.repeat.one"), systemImage: "repeat.1").tag(RepeatMode.one)
+        }
+        Picker(L.string("nowplaying.menu.playerStyle"), selection: Binding(
+            get: { player.presentedStyle },
+            set: { player.setPlayerStyle($0) }
+        )) {
+            ForEach(PlayerStyle.allCases, id: \.self) { style in
+                Text(playerStyleName(style)).tag(style)
+            }
+        }
+        Menu(L.string("nowplaying.menu.sleepTimer")) {
+            Button(L.string("nowplaying.sleep.15")) { player.setSleepTimer(minutes: 15) }
+            Button(L.string("nowplaying.sleep.30")) { player.setSleepTimer(minutes: 30) }
+            Button(L.string("nowplaying.sleep.45")) { player.setSleepTimer(minutes: 45) }
+            Button(L.string("nowplaying.sleep.60")) { player.setSleepTimer(minutes: 60) }
+            Button(L.string("nowplaying.sleep.90")) { player.setSleepTimer(minutes: 90) }
+            Button(L.string("nowplaying.sleep.endOfSong")) { player.setSleepTimerEndOfSong() }
+            Button(L.string("nowplaying.sleep.off")) { player.setSleepTimer(minutes: nil) }
+        }
+        Button(role: .destructive) {
+            player.stop()
+        } label: {
+            Label(L.string("player.stop"), systemImage: "xmark")
+        }
+    }
+
+    /// Download, or Remove once the song is saved or on its way (Yingxia `MusicDownloadMenuItems`,
+    /// `App/MusicDownloadsView.swift:493-510`): the check is the saved record plus the queue, not
+    /// `localFileURL` — the same state logic as the cached page's `MusicDownloadTrackMenu`. A local file
+    /// is not a cache entry, so it has no item at all.
+    @ViewBuilder
+    private var downloadItems: some View {
+        if let track = player.currentTrack {
+            let isSaved = player.downloadsStore?.tracks.contains(where: { $0.id == track.videoId }) == true
+            let pendingItem = player.downloadQueue?.item(id: track.videoId)
+            let isLocalOwn = track.catalogIDs?[.local] != nil
+                || player.downloadsStore?.tracks.first(where: { $0.id == track.videoId })?.candidate?.platform == .local
+            if isSaved && pendingItem == nil {
+                Button(role: .destructive) {
+                    removeDownload(track)
                 } label: {
-                    Label(L.string("nowplaying.menu.channels"), systemImage: "antenna.radiowaves.left.and.right")
+                    Label(L.string("downloads.removeFromCache"), systemImage: "trash")
+                }
+            } else if isSaved || pendingItem != nil {
+                Button(role: .destructive) {
+                    removeDownload(track)
+                } label: {
+                    Label(L.string("downloads.cancelCaching"), systemImage: "trash")
+                }
+            } else if !isLocalOwn {
+                Button {
+                    Task { await player.download(track: track) }
+                } label: {
+                    Label(L.string("search.download"), systemImage: "arrow.down.circle")
                 }
             }
-            Picker(L.string("nowplaying.menu.repeat"), selection: Binding(
-                get: { player.queue?.repeatMode ?? .off },
-                set: { player.setRepeatMode($0) }
-            )) {
-                // Yingxia's `MusicRepeatPicker`: each row is a
-                // Label with the mode's symbol
-                // (`MusicRepeatMode.symbol`: "repeat" except One's
-                // "repeat.1", `Sources/TVCore/MusicQueue.swift:155`).
-                Label(L.string("nowplaying.repeat.off"), systemImage: "repeat").tag(RepeatMode.off)
-                Label(L.string("nowplaying.repeat.all"), systemImage: "repeat").tag(RepeatMode.all)
-                Label(L.string("nowplaying.repeat.one"), systemImage: "repeat.1").tag(RepeatMode.one)
-            }
-            Picker(L.string("nowplaying.menu.playerStyle"), selection: Binding(
-                get: { player.presentedStyle },
-                set: { player.setPlayerStyle($0) }
-            )) {
-                ForEach(PlayerStyle.allCases, id: \.self) { style in
-                    Text(playerStyleName(style)).tag(style)
-                }
-            }
-            Menu(L.string("nowplaying.menu.sleepTimer")) {
-                Button(L.string("nowplaying.sleep.15")) { player.setSleepTimer(minutes: 15) }
-                Button(L.string("nowplaying.sleep.30")) { player.setSleepTimer(minutes: 30) }
-                Button(L.string("nowplaying.sleep.45")) { player.setSleepTimer(minutes: 45) }
-                Button(L.string("nowplaying.sleep.60")) { player.setSleepTimer(minutes: 60) }
-                Button(L.string("nowplaying.sleep.90")) { player.setSleepTimer(minutes: 90) }
-                Button(L.string("nowplaying.sleep.endOfSong")) { player.setSleepTimerEndOfSong() }
-                Button(L.string("nowplaying.sleep.off")) { player.setSleepTimer(minutes: nil) }
-            }
-            Button(role: .destructive) {
-                player.stop()
-            } label: {
-                Label(L.string("player.stop"), systemImage: "xmark")
-            }
+        }
+    }
+
+    /// Cancel a download on its way and drop the saved record, if any (the cached page's `removeDownload`).
+    private func removeDownload(_ track: PlaylistTrack) {
+        player.downloadQueue?.remove([track.videoId])
+        if let store = player.downloadsStore, let saved = store.tracks.first(where: { $0.id == track.videoId }) {
+            try? store.delete(saved)
         }
     }
 
@@ -1881,15 +2011,24 @@ struct NowPlayingMoreMenu: View {
         }
     }
 
-    /// Whether the "Channels" action applies: only sourced tracks go through the channel chain (YouTube /
-    /// Spotify resolve through InnerTube) — the same rule as `showsMVAction`.
-    private var showsChannelsAction: Bool { showsMVAction }
-
     /// Whether the "Open in Video Player" action applies: YouTube / Spotify tracks already have their own
     /// video — the same rule as `PlayerViewModel.showsVideoAction` (PlayerViewModel.swift:949).
     private var showsVideoAction: Bool {
         guard let track = player.currentTrack else { return false }
         return track.effectiveSource == .youtube || track.effectiveSource == .spotify
+    }
+}
+
+private extension View {
+    /// Runs `action` when a finger starts scrolling the scroll view in here, not when it follows the song. iOS 17
+    /// can't tell, so there only a tap or the time puts the lyrics' timing away.
+    /// (Yingxia `MusicNowPlayingScreen.onUserScroll`, `App/MusicNowPlayingScreen.swift:841`.)
+    @ViewBuilder func onUserScroll(_ action: @escaping () -> Void) -> some View {
+        if #available(iOS 18, *) {
+            onScrollPhaseChange { _, phase in if phase == .interacting { action() } }
+        } else {
+            self
+        }
     }
 }
 

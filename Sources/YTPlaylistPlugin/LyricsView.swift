@@ -23,9 +23,10 @@ import Foundation
 // apart; the current line held at 30% of the panel height;
 // the panel's edges fade instead of cutting the lines;
 // footer "歌词来自 %@" inside the scroll, `.caption`
-// secondary. The "歌词时间…" adjust bar lives in its own
-// sheet (see `LyricsTimeAdjustView`); the editor opens
-// from the Now Playing "…" menu, not from this panel.
+// secondary. The "歌词时间…" adjust bar sits over this
+// panel when the "…" menu asks for it (see
+// `LyricsTimingBar`); the editor opens from the Now
+// Playing "…" menu, not from this panel.
 // (The standalone lyrics page that used to sit here is
 // deleted in 1.0.42 — it had no call sites; see the note
 // above `LyricsTimeAdjustRow`.)
@@ -41,18 +42,89 @@ import Foundation
 // Translation lines: the lyric model carries no translation
 // field, so no translation row is shown (see the report).
 
+/// Which Chinese script lyrics display in (Yingxia `NovelScript`, `Sources/TVCore/NovelReaderStyle.swift:9-40`):
+/// Automatic (the lyric as written, or the app language's script — Simplified under a Chinese UI),
+/// Traditional, or Simplified. Display-only — the stored lyric is untouched.
+enum LyricsScript: String, CaseIterable, Identifiable {
+    case automatic = ""
+    case traditional
+    case simplified
+
+    var id: Self { self }
+
+    /// The label for the menu picker (Yingxia `MusicLyricsScriptPicker.title`, `App/MusicPlayerViews.swift:429-435`).
+    var label: String {
+        switch self {
+        case .automatic: return L.string("lyrics.script.automatic")
+        case .traditional: return L.string("lyrics.script.traditional")
+        case .simplified: return L.string("lyrics.script.simplified")
+        }
+    }
+
+    /// The script lyrics show in for an app language: Traditional for zh-Hant, Simplified for zh-Hans, and as the
+    /// catalog lists them for any other language (Yingxia `MusicLyrics.script(forAppLanguage:)`).
+    /// Aloha ships only English and Simplified Chinese, so the app language here is one of those two.
+    static func forAppLanguage(_ language: String) -> LyricsScript {
+        switch language {
+        case "zh-Hant": return .traditional
+        case "zh-Hans": return .simplified
+        default: return .automatic
+        }
+    }
+
+    /// The effective script for a preference: Automatic follows the app language, anything else is itself
+    /// (Yingxia `MusicLyrics.script(preference:appLanguage:)`).
+    static func effective(_ preference: LyricsScript, appLanguage: String) -> LyricsScript {
+        preference == .automatic ? forAppLanguage(appLanguage) : preference
+    }
+
+    private var transform: StringTransform? {
+        switch self {
+        case .automatic: return nil
+        case .traditional: return StringTransform("Hans-Hant")
+        case .simplified: return StringTransform("Hant-Hans")
+        }
+    }
+
+    /// The text as this script shows it (Yingxia `NovelScript.convert`): Automatic leaves it alone; the other
+    /// two convert it — but only when the text is Chinese (Yingxia `MusicLyrics.isChinese`: Han characters
+    /// outweigh any kana/hangul ten to one), so a Japanese song keeps its kanji.
+    func convert(_ text: String) -> String {
+        guard let transform, Self.isChinese(text) else { return text }
+        return text.applyingTransform(transform, reverse: false) ?? text
+    }
+
+    /// Whether a text is Chinese (Yingxia `MusicLyrics.isChinese`, `Sources/TVCore/MusicLyrics.swift:255-267`).
+    static func isChinese(_ text: String) -> Bool {
+        var han = 0, other = 0
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x4E00...0x9FFF, 0x3400...0x4DBF, 0xF900...0xFAFF, 0x20000...0x2A6DF: han += 1
+            case 0x3040...0x30FF, 0x31F0...0x31FF, 0xFF66...0xFF9D, 0x1100...0x11FF, 0x3130...0x318F, 0xAC00...0xD7AF: other += 1
+            default: break
+            }
+        }
+        return han > 0 && other * 10 < han
+    }
+}
+
 @MainActor
 final class LyricsStore: ObservableObject {
     @Published private(set) var lyrics: Lyrics?
     @Published private(set) var isLoading = false
     /// Manual lyric-time offset in seconds (±0.5 s steps, see
-    /// `LyricsTimeAdjustView`): added to the playhead when
+    /// `LyricsTimingBar`): added to the playhead when
     /// picking the current line, subtracted when seeking to one.
     @Published var timeOffset: Double = 0
-    /// Simplified / Traditional display toggle (1.0.9): when on,
-    /// displayed lines run through the Hant→Hans transform.
-    /// Display-only — the stored lyric is untouched.
-    @Published var useSimplifiedChinese = false
+    /// Which Chinese script lyrics display in (Yingxia `NovelScript`, persisted under `musicLyricsScript`,
+    /// namespaced here under `aloha.`). Automatic follows the app language — Simplified under a Chinese UI —
+    /// so the effective script is resolved in `displayText`. Display-only — the stored lyric is untouched.
+    @Published var script: LyricsScript = LyricsScript(rawValue: UserDefaults.standard.string(forKey: Self.lyricsScriptKey) ?? "") ?? .automatic {
+        didSet {
+            UserDefaults.standard.set(script.rawValue, forKey: Self.lyricsScriptKey)
+        }
+    }
+    private static let lyricsScriptKey = "aloha.musicLyricsScript"
 
     /// Settings for the online-TTML switch + mirror URL (1.0.9).
     /// Set by PlayerViewModel, which owns both stores.
@@ -178,11 +250,12 @@ final class LyricsStore: ObservableObject {
         }
     }
 
-    /// Display text for a line: the original, or simplified
-    /// Chinese when the toggle is on.
+    /// Display text for a line: converted to the effective script — Automatic follows the app language
+    /// (Yingxia `MusicLyrics.script(preference:appLanguage:)`; Aloha's app language is English or Simplified
+    /// Chinese, `LanguageManager.isCurrentlyEnglish()`).
     func displayText(_ text: String) -> String {
-        guard useSimplifiedChinese else { return text }
-        return text.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? text
+        let language = LanguageManager.isCurrentlyEnglish() ? "en" : "zh-Hans"
+        return LyricsScript.effective(script, appLanguage: language).convert(text)
     }
 
     /// The source label for the panel footer: the platform name
@@ -620,31 +693,65 @@ struct LyricsTimeAdjustRow: View {
     }
 }
 
-/// The same adjuster as a sheet (from the Now Playing "..."
-/// menu's "歌词时间…" item).
-struct LyricsTimeAdjustView: View {
+/// The lyrics' timing on Now Playing (Yingxia `MusicLyricsTimingBar`, `App/MusicLyricsPicker.swift:461-516`),
+/// opened from the "…" menu and gone again by itself, so it never sits over the lines: the lines earlier or
+/// later by half a second, kept for the song, and Reset once they moved. It goes after four seconds without
+/// a press, or as soon as the lyrics are scrolled or tapped.
+struct LyricsTimingBar: View {
     @ObservedObject var store: LyricsStore
-    @Environment(\.dismiss) private var dismiss
+    @Binding var isPresented: Bool
+    /// Counts presses, so each one starts the four seconds again.
+    @State private var presses = 0
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 20) {
-                // (1.0.47: the hint line is deleted — Yingxia
-                // has no timing sheet and no such hint; the
-                // "歌词延后 / 歌词提前" buttons explain the row
-                // themselves.)
-                LyricsTimeAdjustRow(store: store)
-                Spacer()
+        HStack(spacing: 2) {
+            step("minus", label: "lyrics.later", by: -0.5)
+            VStack(spacing: 1) {
+                Text(L.string("lyrics.timing.title")).font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.6))
+                Text(offset).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    .contentTransition(.numericText(value: store.timeOffset))
             }
-            .padding()
-            .navigationTitle(L.string("nowplaying.lyricsTime"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L.string("lyrics.save")) { dismiss() }
-                }
+            .lineLimit(1)
+            .frame(minWidth: 86)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(store.timeOffset == 0 ? L.string("lyrics.inSync") : offset)
+            step("plus", label: "lyrics.earlier", by: 0.5)
+            if store.timeOffset != 0 {
+                Rectangle().fill(.white.opacity(0.2)).frame(width: 1, height: 22).padding(.horizontal, 2)
+                button("arrow.counterclockwise", label: "lyrics.timeReset") { store.resetTimeOffset() }
+                    .transition(.opacity.combined(with: .scale(scale: 0.6)))
             }
         }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 6)
+        .frame(height: 52)
+        .glassSurface(.regular, in: Capsule())
+        .animation(.smooth(duration: 0.25), value: store.timeOffset)
+        .task(id: presses) {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            withAnimation(.smooth) { isPresented = false }
+        }
+    }
+
+    private var offset: String {
+        store.timeOffset == 0 ? "0.0 s" : String(format: "%+.1f s", store.timeOffset)
+    }
+
+    private func step(_ symbol: String, label: String, by seconds: Double) -> some View {
+        button(symbol, label: label) { store.adjustTimeOffset(by: seconds) }
+    }
+
+    private func button(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            presses += 1
+            action()
+        } label: {
+            Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
+                .frame(width: 42, height: 42).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L.string(label))
     }
 }
 
