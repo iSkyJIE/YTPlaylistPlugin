@@ -70,6 +70,7 @@
 "playlist.error.unplayable" = "这首歌现在播不了，已自动跳到下一首。";
 
 "tracklist.sourceNote" = "来源歌单：每首歌在播放时通过音源通道取音频（见设置里的音源开关）。";
+"tracklist.searchSongs" = "搜索歌曲";
 
 "music.platform.qq" = "QQ 音乐";
 "music.platform.netease" = "网易云音乐";
