@@ -244,7 +244,7 @@ struct LyricsAppearanceView: View {
                         supportsOpacity: true) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                    Text(current == nil ? L.string("lyrics.color.default") : current!.hex)
+                    Text(current == nil ? L.string("lyrics.color.default") : Self.name(current!))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -255,6 +255,17 @@ struct LyricsAppearanceView: View {
                     .accessibilityIdentifier("music.lyricsLook.color." + id + ".default")
             }
         }
+    }
+
+    /// A preset's name, or its hex value (Yingxia
+    /// `MusicLyricsSettingsView.name`,
+    /// `App/MusicLyricsSettings.swift:167-173`).
+    static func name(_ color: MusicLyricsColor) -> String {
+        let names = ["lyrics.color.white", "lyrics.color.yellow", "lyrics.color.orange", "lyrics.color.pink",
+                     "lyrics.color.red", "lyrics.color.purple", "lyrics.color.blue", "lyrics.color.green",
+                     "lyrics.color.gray", "lyrics.color.black"].map(L.string)
+        if let index = MusicLyricsColor.presets.firstIndex(of: color), names.indices.contains(index) { return names[index] }
+        return String(color.hex.dropLast(color.alpha >= 1 ? 2 : 0))
     }
 }
 
@@ -295,15 +306,30 @@ struct LyricsFloatingSection: View {
 }
 
 /// Three lines as Standard's Now Playing shows them, the middle
-/// one sung, in the listener's face, size, spacing and colours
-/// (Yingxia `MusicLyricsPreview`,
-/// `App/MusicLyricsSettings.swift:237-262`). Adaptation: the
-/// preview is static — Yingxia's middle line sweeps word by
-/// word on a loop, which needs the word-timing canvas; the
-/// colours, face, size and spacing it previews are the same.
+/// one sung word by word, in the listener's face, size, spacing
+/// and colours. It loops while on screen; with Reduce Motion it
+/// holds the line half sung (Yingxia `MusicLyricsPreview`,
+/// `App/MusicLyricsSettings.swift:237-262` at 4455b65; the
+/// word-timed preview lines are Yingxia `MusicLyrics.preview`,
+/// `Sources/TVCore/MusicLyricsAppearance.swift:205-218`).
 struct LyricsLookPreview: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var lines: [String] {
         [L.string("lyrics.preview.line1"), L.string("lyrics.preview.line2"), L.string("lyrics.preview.line3")]
+    }
+    /// The middle line sung word by word over the first 80% of
+    /// three seconds, character by character for text without
+    /// spaces (Yingxia `MusicLyrics.preview`).
+    private var sungLine: LyricLine {
+        let text = lines[1]
+        let parts = text.components(separatedBy: " ")
+        let pieces = parts.count > 1 ? parts.enumerated().map { $0.offset < parts.count - 1 ? $0.element + " " : $0.element }
+            : text.map(String.init)
+        let step = 3 * 0.8 / Double(max(1, pieces.count))
+        let words = pieces.enumerated().map { offset, piece in
+            LyricWord(time: Double(offset) * step, endTime: Double(offset + 1) * step, text: piece)
+        }
+        return LyricLine(time: 0, text: text, endTime: 3, words: words)
     }
 
     var body: some View {
@@ -312,9 +338,12 @@ struct LyricsLookPreview: View {
         let size = base * look.scale
         let lit = look.sung(.white), rest = look.upcoming(.white.opacity(0.32))
         GeometryReader { proxy in
+            let width = max(1, proxy.size.width - 40)
             VStack(alignment: .leading, spacing: size * 0.8 * look.lineSpacing) {
                 Text(lines[0]).font(look.font(size: size, weight: .bold)).foregroundStyle(rest)
-                Text(lines[1]).font(look.font(size: size, weight: .bold)).foregroundStyle(lit)
+                LyricsPreviewLine(line: sungLine, size: size, width: width, lit: lit,
+                                  highlight: look.highlight, reduceMotion: reduceMotion, faceKey: look.appearance.font,
+                                  font: look.face == .standard ? nil : look.face.boldFont(size: size))
                 Text(lines[2]).font(look.font(size: size, weight: .bold)).foregroundStyle(rest)
             }
             .lineLimit(1)
@@ -324,5 +353,234 @@ struct LyricsLookPreview: View {
         }
         .background(LinearGradient(colors: [Color(red: 0.16, green: 0.2, blue: 0.32), Color(red: 0.05, green: 0.06, blue: 0.1)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing))
+        .clipShape(.rect(cornerRadius: 12))
+        .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L.string("lyrics.preview"))
+    }
+}
+
+/// The preview's sung line: the same CoreText sweep as Now
+/// Playing, on a three-second loop of its own (Yingxia
+/// `MusicLyricsPreviewLine`,
+/// `App/MusicLyricsSettings.swift:264-290`).
+private struct LyricsPreviewLine: View {
+    let line: LyricLine
+    let size: CGFloat
+    let width: CGFloat
+    let lit: Color
+    let highlight: Color?
+    let reduceMotion: Bool
+    let faceKey: String
+    let font: CTFont?
+    @State private var start = Date()
+
+    var body: some View {
+        let drawing = LyricsPreviewDrawing(line: line, fontSize: size, width: width, font: font)
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
+            let elapsed = context.date.timeIntervalSince(start).truncatingRemainder(dividingBy: 3.6)
+            let time = reduceMotion ? line.time + 1.2 : line.time + min(elapsed, 3)
+            Canvas { canvas, _ in
+                let color = lit.resolve(in: canvas.environment).cgColor
+                let sweep = highlight?.resolve(in: canvas.environment).cgColor
+                canvas.withCGContext { cg in
+                    drawing.draw(in: cg, time: time, color: color, sweep: sweep, reduceMotion: reduceMotion)
+                }
+            }
+        }
+        .frame(width: width, height: drawing.height, alignment: .leading)
+        .id(faceKey)
+    }
+}
+
+/// CoreText shapes the complete line before it is clipped into
+/// words, so kerning, fallback fonts, bidirectional text and
+/// natural wrapping survive; a word that wraps advances through
+/// both visual rows in order. The preview's copy of Yingxia
+/// `MusicLyricDrawing` (`App/MusicWordLyrics.swift:181-382`),
+/// leading-aligned only, as the preview is.
+private struct LyricsPreviewDrawing {
+    private struct Row {
+        var line: CTLine
+        var top: CGFloat
+        var x: CGFloat
+        var ascent: CGFloat
+        var descent: CGFloat
+    }
+    private struct Fragment {
+        var row: Int
+        var word: Int
+        var run: CTRun
+        var glyphRange: CFRange
+        var x: CGFloat
+        var width: CGFloat
+        var preceding: CGFloat
+        var rightToLeft: Bool
+        var stringIndex: Int
+        var clipLeft: CGFloat?
+        var clipRight: CGFloat?
+    }
+    let width: CGFloat
+    let height: CGFloat
+    private let fontSize: CGFloat
+    private let words: [LyricWord]
+    private let rows: [Row]
+    private let fragments: [Fragment]
+    private let wordWidths: [CGFloat]
+
+    init(line: LyricLine, fontSize: CGFloat, width: CGFloat, font: CTFont? = nil) {
+        self.width = max(1, width)
+        self.fontSize = fontSize
+        words = line.words
+        let font = font ?? CTFontCreateUIFontForLanguage(.emphasizedSystem, fontSize, nil)
+            ?? CTFontCreateWithName("Helvetica-Bold" as CFString, fontSize, nil)
+        let text = NSAttributedString(string: line.text, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+        ])
+        let typesetter = CTTypesetterCreateWithAttributedString(text)
+        var rows: [Row] = [], fragments: [Fragment] = [], widths = Array(repeating: CGFloat.zero, count: words.count)
+        var ranges: [NSRange] = [], offset = 0
+        for word in words {
+            let length = word.text.utf16.count
+            ranges.append(NSRange(location: offset, length: length))
+            offset += length
+        }
+        var start = 0, top = fontSize * 0.12
+        while start < text.length {
+            let count = max(1, CTTypesetterSuggestLineBreak(typesetter, start, self.width))
+            let range = CFRange(location: start, length: min(count, text.length - start))
+            let shaped = CTTypesetterCreateLine(typesetter, range)
+            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+            _ = CTLineGetTypographicBounds(shaped, &ascent, &descent, &leading)
+            let row = rows.count
+            let x = CGFloat(CTLineGetPenOffsetForFlush(shaped, 0, Double(self.width)))
+            rows.append(Row(line: shaped, top: top, x: x, ascent: ascent, descent: descent))
+            for run in CTLineGetGlyphRuns(shaped) as! [CTRun] {
+                let count = CTRunGetGlyphCount(run)
+                var indices = Array(repeating: CFIndex.zero, count: count)
+                var positions = Array(repeating: CGPoint.zero, count: count)
+                var advances = Array(repeating: CGSize.zero, count: count)
+                CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &indices)
+                CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
+                CTRunGetAdvances(run, CFRange(location: 0, length: 0), &advances)
+                let rtl = CTRunGetStatus(run).contains(.rightToLeft)
+                var clusters: [CFIndex: (left: CGFloat, right: CGFloat, firstGlyph: Int, lastGlyph: Int)] = [:]
+                for glyph in indices.indices {
+                    let left = positions[glyph].x, right = left + advances[glyph].width
+                    if let bounds = clusters[indices[glyph]] {
+                        clusters[indices[glyph]] = (min(left, bounds.left), max(right, bounds.right),
+                                                   min(glyph, bounds.firstGlyph), max(glyph, bounds.lastGlyph))
+                    } else { clusters[indices[glyph]] = (left, right, glyph, glyph) }
+                }
+                let starts = clusters.keys.sorted()
+                let runRange = CTRunGetStringRange(run)
+                for (word, wordRange) in ranges.enumerated() {
+                    var slices: [(left: CGFloat, right: CGFloat, index: Int)] = []
+                    var firstGlyph = count, lastGlyph = -1
+                    var clipLeft: CGFloat?, clipRight: CGFloat?
+                    for (index, start) in starts.enumerated() {
+                        let end = index + 1 < starts.count ? starts[index + 1] : runRange.location + runRange.length
+                        let overlap = NSIntersectionRange(wordRange, NSRange(location: start, length: end - start))
+                        guard overlap.length > 0, let bounds = clusters[start] else { continue }
+                        let advance = bounds.right - bounds.left
+                        let a = CGFloat(overlap.location - start) / CGFloat(end - start)
+                        let b = CGFloat(NSMaxRange(overlap) - start) / CGFloat(end - start)
+                        let left = rtl ? bounds.right - advance * b : bounds.left + advance * a
+                        let right = rtl ? bounds.right - advance * a : bounds.left + advance * b
+                        slices.append((left, right, overlap.location))
+                        firstGlyph = min(firstGlyph, bounds.firstGlyph)
+                        lastGlyph = max(lastGlyph, bounds.lastGlyph)
+                        if rtl ? b < 1 : a > 0 { clipLeft = max(clipLeft ?? left, left) }
+                        if rtl ? a > 0 : b < 1 { clipRight = min(clipRight ?? right, right) }
+                    }
+                    guard let left = slices.map(\.left).min(), let right = slices.map(\.right).max(),
+                          lastGlyph >= firstGlyph else { continue }
+                    fragments.append(Fragment(row: row, word: word, run: run,
+                                              glyphRange: CFRange(location: firstGlyph, length: lastGlyph - firstGlyph + 1),
+                                              x: left, width: max(0, right - left), preceding: 0, rightToLeft: rtl,
+                                              stringIndex: slices.map(\.index).min() ?? wordRange.location,
+                                              clipLeft: clipLeft, clipRight: clipRight))
+                }
+            }
+            top += max(fontSize, ascent + descent + leading) + fontSize * 0.12
+            start += range.length
+        }
+        fragments.sort { $0.row == $1.row ? $0.stringIndex < $1.stringIndex : $0.row < $1.row }
+        for index in fragments.indices {
+            let word = fragments[index].word
+            fragments[index].preceding = widths[word]
+            widths[word] += fragments[index].width
+        }
+        self.rows = rows
+        self.fragments = fragments
+        wordWidths = widths
+        height = max(fontSize * 1.4, ceil(top))
+    }
+
+    /// With a `sweep` colour the line shows in `color` and its
+    /// words turn `sweep` as they are sung; without one it shows
+    /// faded and they turn `color` (Yingxia
+    /// `MusicLyricDrawing.draw`, active path).
+    func draw(in context: CGContext, time: Double, color: CGColor, sweep: CGColor? = nil, reduceMotion: Bool) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.translateBy(x: 0, y: height)
+        context.scaleBy(x: 1, y: -1)
+        context.textMatrix = .identity
+        let faded = color.copy(alpha: color.alpha * 0.32) ?? color
+        let dim = sweep == nil ? faded : color
+        let color = sweep ?? color
+        context.setTextDrawingMode(.fill)
+        let gradient = CGGradient(colorsSpace: nil, colors: [color, color.copy(alpha: 0) ?? color] as CFArray,
+                                  locations: [0, 1])
+        for fragment in fragments {
+            let word = words[fragment.word]
+            let end = word.endTime ?? word.time
+            let progress = end > word.time ? max(0, min(1, (time - word.time) / (end - word.time))) : 0
+            let row = rows[fragment.row]
+            let baseline = height - row.top - row.ascent
+            let duration = end - word.time
+            let ramp = min(0.22, duration * 0.3)
+            let phase = ramp > 0 ? max(0, min(1, min(time - word.time, end - time) / ramp)) : 0
+            let emphasis = reduceMotion ? 0 : CGFloat(phase * phase * (3 - 2 * phase))
+            let lift = emphasis * fontSize * 0.045
+            context.saveGState()
+            if fragment.clipLeft != nil || fragment.clipRight != nil {
+                let left = fragment.clipLeft.map { $0 + row.x } ?? -fontSize
+                let right = fragment.clipRight.map { $0 + row.x } ?? width + fontSize
+                context.clip(to: CGRect(x: left, y: -fontSize, width: max(0, right - left), height: height + fontSize * 2))
+            }
+            context.textPosition = CGPoint(x: row.x, y: baseline + lift)
+            context.setFillColor(progress >= 1 ? color : dim)
+            if emphasis > 0 {
+                context.setShadow(offset: .zero, blur: fontSize * 0.1,
+                                  color: color.copy(alpha: color.alpha * 0.28 * emphasis))
+            }
+            CTRunDraw(fragment.run, context, fragment.glyphRange)
+            context.setShadow(offset: .zero, blur: 0, color: nil)
+            if progress > 0, progress < 1 {
+                let length = wordWidths[fragment.word]
+                let feather = min(fontSize * 0.5, length * 0.5)
+                let start = (length + feather) * progress - feather - fragment.preceding
+                let endX = start + feather
+                if let gradient, length > 0 {
+                    context.setTextDrawingMode(.clip)
+                    context.textPosition = CGPoint(x: row.x, y: baseline + lift)
+                    CTRunDraw(fragment.run, context, fragment.glyphRange)
+                    let origin = row.x + (fragment.rightToLeft ? fragment.x + fragment.width : fragment.x)
+                    let direction: CGFloat = fragment.rightToLeft ? -1 : 1
+                    context.drawLinearGradient(gradient,
+                        start: CGPoint(x: origin + direction * start, y: baseline),
+                        end: CGPoint(x: origin + direction * endX, y: baseline),
+                        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                } else if length == 0 {
+                    context.setFillColor(color.copy(alpha: color.alpha * progress) ?? color)
+                    context.textPosition = CGPoint(x: row.x, y: baseline + lift)
+                    CTRunDraw(fragment.run, context, fragment.glyphRange)
+                }
+            }
+            context.restoreGState()
+        }
     }
 }
