@@ -3,9 +3,12 @@ import XCTest
 @testable import AlohaCore
 
 // Home sections (UI spec §1): resume → liked songs → liked
-// collections → playlists → downloads → browse → history. Every
-// section except `.downloads` only renders when it has something
-// to show; `.downloads` always renders (1.0.83, audit item 11).
+// collections → liked artists → downloads → playlists → browse
+// → history. (1.0.110) Downloads sits above playlists, per Jack
+// (2026-12-10 23:14 HST); Yingxia has them the other way round.
+// Every section except `.downloads` only renders when it has
+// something to show; `.downloads` always renders (1.0.83, audit
+// item 11).
 // The downloads *link* is not the downloads *library*: with
 // nothing else to show, `sections()` returns
 // `[.downloads, .empty]` (1.0.98 G5, Yingxia
@@ -52,16 +55,18 @@ final class HomeSectionsTests: XCTestCase {
         XCTAssertEqual(
             sections(hasResume: true, likedSongCount: 5, likedCollectionCount: 2,
                      playlistCount: 3, historyCount: 4, browseLoaded: true),
-            [.resume, .likedSongs, .likedCollections, .playlists, .downloads, .browse, .history])
+            [.resume, .likedSongs, .likedCollections, .downloads, .playlists, .browse, .history])
     }
 
     func testLikedArtistsBetweenCollectionsAndPlaylists() {
         // (1.0.107, Yingxia #5389: `App/MusicView.swift:458-466`)
         // Liked Artists sits after liked collections, before
         // playlists, and only once an artist is liked.
+        // (1.0.110) Downloads now sits between liked artists and
+        // playlists (Jack's order).
         XCTAssertEqual(
             sections(likedSongCount: 1, likedCollectionCount: 1, likedArtistCount: 2, playlistCount: 1),
-            [.likedSongs, .likedCollections, .likedArtists, .playlists, .downloads])
+            [.likedSongs, .likedCollections, .likedArtists, .downloads, .playlists])
         XCTAssertEqual(
             sections(likedArtistCount: 1),
             // Liked artists are not in Yingxia's empty formula
@@ -71,7 +76,7 @@ final class HomeSectionsTests: XCTestCase {
             [.likedArtists, .downloads, .empty])
         XCTAssertEqual(
             sections(likedArtistCount: 0, playlistCount: 1),
-            [.playlists, .downloads])
+            [.downloads, .playlists])
     }
 
     func testZeroCountsOmitted() {
@@ -80,7 +85,7 @@ final class HomeSectionsTests: XCTestCase {
             [.resume, .downloads, .browse])
         XCTAssertEqual(
             sections(likedSongCount: 0, likedCollectionCount: 0, playlistCount: 1),
-            [.playlists, .downloads])
+            [.downloads, .playlists])
     }
 
     func testBrowseKeepsPageNonEmpty() {
