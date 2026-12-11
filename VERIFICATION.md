@@ -1371,6 +1371,37 @@ The collection page's "+ 保存到收藏歌单" row is deleted (MusicCollectionV
 - The card is hidden on the empty page, which instead shows the available-space line.
 - The 1.0.81 lyric and cover saving still works (the init fix only moved one wiring line).
 
+## 1.0.105
+
+### What changed
+
+- Version bumped to 1.0.105 in `manifest.json`, `GnoixPlugin-Info.plist` (two fields), `Sources/YTPlaylistPlugin/AlohaModule.swift:103`; no stray 1.0.104 remains in those places.
+- Part 1 — Build #389 fix (head 92aa52a, plugin-ios red, exactly 2 Swift errors): `PlayerViewModel.swift:1615` passed `resolved.candidate` (`DownloadCandidate`) to `MusicRecovery.next(failed:)`, which expects `MusicCandidate`; `PlayerViewModel.swift:1685` passed a `MusicCandidate` into `ResolvedSource.init`, which expects `DownloadCandidate`. Smallest conversions added beside `MusicCandidate` (`SourceResolver.swift:91` `downloadCandidate`, `:101` `musicCandidate`, nil for a direct download with no platform); `handleDeadItem` guards the converted candidate and a nil follows the existing no-channel path; `handleDeadItemAgain` stores `candidate.downloadCandidate`; the unreached `isRefresh` comparison now compares `candidate == failed` (`:1627`); the two manual constructions in `SourceResolver.selection`/`refresh` use the conversion (`:1015,1043`). Same-pattern audit over `recovery.next`, `handleDeadItemAgain`, `ResolvedSource(`, candidate equality and `.candidate` crossings found nothing else. New Core test `testCandidateConversionsRoundTripAndDirectHasNoRoute` (`SourceResolverTests.swift:1220`).
+- Area 2 G1 — turntable decks (Classic / Walnut / Graphite), deferred from 1.0.101. Yingxia citations are HEAD 1e1ac37, re-read from the local `yx-head/` tree (`TurntableStage.swift` 1,585 lines, `MusicTurntableSkin.swift` 1,156 lines, `GLBModel.swift` 339 lines).
+- Stage section replaced with Yingxia HEAD verbatim including `TurntableDeck` (`TurntableStage.swift:424`; Yingxia `TurntableStage.swift:39-52`): key `music.turntable.deck`, standard `.walnut`, Classic in `turntable.glb`, Walnut/Graphite on `turntable-walnut.glb` (Graphite a different finish). `GLBModel` section already matched HEAD and was left alone. `Resources/turntable-walnut.glb` copied from HEAD (959,164 bytes, SHA-256 5ebbf7a2...); existing `turntable.glb` verified identical to HEAD (1,015,828 bytes, SHA-256 be554472...).
+- Director `load(_ deck:)` / `build(_ deck:)` / `standBy()` (`TurntableStage.swift:2031,2070,2092`; Yingxia `MusicTurntableSkin.swift:13-235`): spare reuse, failed build leaves current deck on stage, warm before swap, `take(from:)`, one build per deck, 1.2 s stand-by of the first other deck. Models from the plugin framework bundle; `light: true` constant.
+- Scene view takes `director`, swaps scene/camera/delegate on stage change, `director.warm` = renderer `prepare`, 2 s cap (Yingxia `MusicTurntableSkin.swift:755-836`, iOS branch `:950-978`).
+- Skin: `TurntableSync.deck: TurntableDeck?` replaces `ready: Bool` (Yingxia `:662`); pick persisted via `@AppStorage(TurntableDeck.key)` raw value + `Binding<TurntableDeck>` (`MusicPlayerSkins.swift:1802`; Yingxia `@StoredSetting` `:250`), default Walnut; `.task(id: deck)` loads the picked deck (`:1903`).
+- `deckButton(size:)` (`MusicPlayerSkins.swift:2050`; Yingxia `:468-489`) in `phoneHeader` after Lyrics/Records, before More, size 16, 40x40 glass circle (`:2018`; Yingxia `:514-535`); deck names (`:1745`; Yingxia `:639-648`) with Yingxia's exact wording in both locales.
+- Wide layout: no invented card — stage shelf beside the deck, front-sleeve caption (1.0.101), `phoneBar` title/artist are the sourced mechanisms; no separate cover-info card exists in the Yingxia iOS source read here.
+- `scripts/gen-xcodeproj.py` gains `turntable-walnut.glb` in `RESOURCE_FILES` (appended, no renumbering); pbxproj regenerated (resource C06).
+
+### Verification
+
+- `swiftc -parse` on all 6 changed Swift files: clean.
+- `swift build`: complete.
+- `swift test`: 734 tests / 12 skipped / 0 failures (733 baseline + 1 new candidate-conversion test).
+- `python3 scripts/check-project.py`: all project checks passed (pbxproj references match disk, 107 files; all `L.string` keys defined in both locales, 530 keys each).
+- Strings: 621 -> 625 in both locales (4 new keys: `turntable.deck`, `turntable.deck.classic`, `turntable.deck.walnut`, `turntable.deck.graphite`).
+- Plugin-layer files are syntax-checked only on Linux; CI `plugin-ios` is the compile authority.
+
+### Device checks for Jack
+
+- Open the turntable skin: does it come up on the walnut deck (first time), with a round record button in the top bar between the rack button and "..."?
+- Tap the record button: does the menu offer 经典 / 胡桃木 / 石墨, and does picking one rebuild the stage in that finish while the record keeps playing?
+- Pick 石墨, leave the player, come back: is it still 石墨?
+- Unfold / go wide: is the record shelf beside the deck, with the song name and "正在播放" under the front sleeve?
+
 ## 1.0.104
 
 ### What changed
