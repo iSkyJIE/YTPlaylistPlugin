@@ -648,6 +648,30 @@ public actor SourceResolver {
                 wave = [queue[0]]
             }
             queue.removeFirst(wave.count)
+            // (1.0.129) The LX wave races every source at once
+            // (Jack's parallel decision), but the shared "lx"
+            // budget is charged ONCE for the wave, not once per
+            // source: Yingxia asks its sources in turn (at most
+            // two racing, `MusicLXSources.swift:514-562`), so one
+            // song costs it one or two lookups of the 60; charging
+            // all sixteen here exhausted the budget in about four
+            // song switches and playback stopped (Jack,
+            // 2026-12-11). A refused wave is skipped whole — the
+            // routes after it (ext, cooling) still get their turn.
+            let lxWave = wave[0].provider.hasPrefix("lx:")
+            if lxWave, let limit = budgets["lx"] {
+                if Task.isCancelled { throw SourceError.cancelled }
+                do {
+                    try budget.admit(service: "lx", limit: limit)
+                } catch let error as SourceError {
+                    for candidate in wave {
+                        askedIDs.insert(candidate.id)
+                        recordAttempt(provider: candidate.provider, platform: candidate.platform, songID: candidate.songID, outcome: .failed(error))
+                    }
+                    failures.append(error)
+                    continue
+                }
+            }
             let askingIDs = currentIDs
             let askingTrack = currentTrack
             let first = wave[0]
@@ -669,7 +693,7 @@ public actor SourceResolver {
                 for candidate in wave {
                     group.addTask {
                         defer { if parallelCatalog { looked.finishPrimary() } }
-                        return .reply(await self.attempt(candidate, track: askingTrack, quality: quality, timeout: remaining, cache: cache, key: key))
+                        return .reply(await self.attempt(candidate, track: askingTrack, quality: quality, timeout: remaining, cache: cache, key: key, budgetPreAdmitted: lxWave))
                     }
                 }
                 if parallelCatalog {
@@ -927,7 +951,8 @@ public actor SourceResolver {
         timeout: TimeInterval,
         cache: MusicStreamCache,
         requireCompleteLossless: Bool = false,
-        key: String
+        key: String,
+        budgetPreAdmitted: Bool = false
     ) async -> Attempt {
         let start = Date()
         // Each quality gets its own address.
@@ -936,15 +961,36 @@ public actor SourceResolver {
             return (candidate, .success((cached.stream, cached.probe)), 0)
         }
         let healthKey = Self.healthKey(provider: candidate.provider, platform: candidate.platform)
-        do {
-            guard let provider = providers[candidate.provider] else { throw SourceError.authRequired }
-            // Budget, before asking: one shared "lx" budget for
-            // all LX sources; channels draw from their own id.
-            // The budget's own rate limit keeps its `until` (G9).
+        // A superseded selection spends no budget: cancellation
+        // is checked before admitting, as Yingxia checks it
+        // before `admit` (`MusicLXSources.swift:345-347`).
+        if Task.isCancelled {
+            return (candidate, .failure(.cancelled), Date().timeIntervalSince(start))
+        }
+        // Budget, before asking: one shared "lx" budget for
+        // all LX sources; channels draw from their own id.
+        // The budget's own rate limit keeps its `until` (G9).
+        // A budget refusal is not recorded against the
+        // channel's health — the channel was never asked, and
+        // cooling it would keep it out long after the budget
+        // freed up (Yingxia's LX `address` throws a rate limit
+        // before recording, `MusicLXSources.swift:438-446`).
+        // The LX wave pre-admits once for the whole wave
+        // (1.0.129), so its attempts skip this.
+        if !budgetPreAdmitted {
             let service = Self.budgetService(for: candidate.provider)
             if let limit = budgets[service] {
-                try budget.admit(service: service, limit: limit)
+                do {
+                    try budget.admit(service: service, limit: limit)
+                } catch let error as SourceError {
+                    return (candidate, .failure(error), Date().timeIntervalSince(start))
+                } catch {
+                    return (candidate, .failure(.network(error.localizedDescription)), Date().timeIntervalSince(start))
+                }
             }
+        }
+        do {
+            guard let provider = providers[candidate.provider] else { throw SourceError.authRequired }
             let stream = try await MusicTimeout.withTimeout(min(8, timeout)) {
                 try await provider.resolve(candidate.songID, platform: candidate.platform, track: track, quality: quality, key: key)
             }

@@ -271,6 +271,32 @@ final class SourceResolverTests: XCTestCase {
         }
     }
 
+    func testLXWaveChargesSharedBudgetOnce() async throws {
+        // (1.0.129) Jack: switching songs fast showed the
+        // rate-limit message and playback stopped. The LX wave
+        // races every source, and each attempt used to draw from
+        // the shared "lx" budget — sixteen sources spent the
+        // 60-per-5-minutes budget in about four switches.
+        // Yingxia asks its sources in turn, so one song costs
+        // one or two lookups; the wave now charges once.
+        // Eight sources, budget 10: five selections all play
+        // (5 charged). Per-source charging would spend 40 and
+        // refuse the second selection outright.
+        let ids = (0..<8).map { "lx:s\($0)" }
+        let resolver = SourceResolver(
+            providers: ids.map {
+                FakeProvider(id: $0, platforms: [.qq], result: .success(Self.stream("https://example.com/\($0).mp3", provider: $0)))
+            },
+            order: ids.map { MusicRoutes.Route(.qq, $0) },
+            budgets: ["lx": 10],
+            routes: MusicRoutes(order: ids.map { MusicRoutes.Route(.qq, $0) }, primaries: 0)
+        )
+        for _ in 0..<5 {
+            let resolved = try await resolver.select(trackIDs: [.qq: "001"], quality: .high, key: "")
+            XCTAssertTrue(resolved.stream.upstream?.hasPrefix("lx:") == true)
+        }
+    }
+
     // MARK: - Phase 4: parallel wave, companion, verifier
 
     struct DelayedProvider: MusicStreamProvider {

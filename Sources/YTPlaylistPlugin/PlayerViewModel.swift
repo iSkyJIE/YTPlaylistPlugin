@@ -374,6 +374,22 @@ public final class PlayerViewModel {
     /// result instead of starting playback under a stopped or
     /// superseded track. Same pattern as `videoOpenGeneration`.
     private var playGeneration = 0
+    /// The in-flight load (1.0.129): a new load cancels the
+    /// previous one, as Yingxia cancels its `task` on every
+    /// load and stop (`MusicPlaybackSession.swift:664,733,825`).
+    /// Without this a superseded selection ran to completion —
+    /// every rapid switch burned a full wave of channel and LX
+    /// request budgets for a song nobody was waiting for, until
+    /// the budgets ran out and playback stopped (Jack,
+    /// 2026-12-11).
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+
+    /// Start loading the queue's current track, cancelling any
+    /// load still resolving the previous one.
+    private func launchLoad(resumePosition: Double? = nil) {
+        loadTask?.cancel()
+        loadTask = Task { await playCurrent(resumePosition: resumePosition) }
+    }
     /// The per-item `status` KVO (1.0.86, Yingxia `setItem`,
     /// `MusicPlaybackSession.swift:884-896`): held here, not in
     /// `PlayerObservationTokens`, because it is replaced with every
@@ -1004,7 +1020,7 @@ public final class PlayerViewModel {
         // with the tap, as in Yingxia — the async Task below only
         // resolves the stream, it no longer publishes the track.
         stagedRun = stageCurrentTrack()
-        Task { await playCurrent() }
+        launchLoad()
     }
 
     /// Shuffle play (1.0.42): the whole list is shuffled and a
@@ -1026,7 +1042,7 @@ public final class PlayerViewModel {
             order: order,
             collection: collection,
             savedPlaylist: savedPlaylist)
-        Task { await playCurrent() }
+        launchLoad()
     }
 
     /// Play the downloaded table from a track (1.0.77). Yingxia
@@ -1056,7 +1072,7 @@ public final class PlayerViewModel {
         // (1.0.64) Stage the track synchronously, in the tap's own
         // transaction, like `play(playlist:at:)`.
         stagedRun = stageCurrentTrack()
-        Task { await playCurrent() }
+        launchLoad()
     }
 
     /// Shuffle the downloaded table (1.0.77). Yingxia header
@@ -1084,7 +1100,7 @@ public final class PlayerViewModel {
             isShuffling: true,
             order: order)
         stagedRun = stageCurrentTrack()
-        Task { await playCurrent() }
+        launchLoad()
     }
 
     /// Jump to a track inside the current queue.
@@ -1093,7 +1109,7 @@ public final class PlayerViewModel {
         guard queue.jump(to: index) != nil else { return }
         detachedTrack = nil
         self.queue = queue
-        Task { await playCurrent() }
+        launchLoad()
     }
 
     public func togglePlayPause() {
@@ -1129,7 +1145,7 @@ public final class PlayerViewModel {
             player.play()
             isPlaying = true
         } else {
-            Task { await playCurrent() }
+            launchLoad()
         }
         updateNowPlaying()
     }
@@ -1139,7 +1155,7 @@ public final class PlayerViewModel {
         // finish it, then continue with the fresh queue from its start.
         if detachedTrack != nil {
             detachedTrack = nil
-            Task { await playCurrent() }
+            launchLoad()
             return
         }
         guard var queue else { return }
@@ -1156,7 +1172,7 @@ public final class PlayerViewModel {
             return
         }
         self.queue = queue
-        Task { await playCurrent() }
+        launchLoad()
     }
 
     public func previousTrack() {
@@ -1173,7 +1189,7 @@ public final class PlayerViewModel {
         }
         guard queue.previous() != nil else { return }
         self.queue = queue
-        Task { await playCurrent() }
+        launchLoad()
     }
 
     public func toggleShuffle() {
@@ -1306,7 +1322,7 @@ public final class PlayerViewModel {
         guard currentTrack != nil else { return }
         consecutiveFailures = 0
         errorKey = nil
-        Task { await playCurrent() }
+        launchLoad()
     }
 
     public func seek(to seconds: Double) {
@@ -1336,6 +1352,8 @@ public final class PlayerViewModel {
         // stale load's `defer` (guarded on the same generation)
         // cannot leave it stuck on — or clear a newer load's.
         playGeneration += 1
+        loadTask?.cancel()
+        loadTask = nil
         isResolving = false
         cancelStartWatch()
         itemStatusObservation = nil
@@ -1662,7 +1680,7 @@ public final class PlayerViewModel {
         } else if currentTrack != nil {
             // An own track: no stream is kept, so load it again at
             // the same second.
-            Task { await playCurrent(resumePosition: resumeAt) }
+            launchLoad(resumePosition: resumeAt)
         } else { return true }
         if paused {
             player.pause()
@@ -2733,7 +2751,7 @@ public final class PlayerViewModel {
     /// one view update with the tap; only the stream lookup runs
     /// later (`loadCurrent`). Aloha's `currentTrack` is stored
     /// state, so the tap has to publish it here — leaving it to
-    /// the async `Task { await playCurrent() }` put the card and
+    /// the async load put the card and
     /// the strip in two different transactions, which is what
     /// blanked the page (1.0.61/1.0.62 chased the jump with a
     /// `.scrollPosition` anchor instead; the jump is Yingxia's
@@ -3144,7 +3162,7 @@ public final class PlayerViewModel {
         guard let resolved = currentResolved, let previous = currentProbe,
               let platform = resolved.candidate.platform else {
             preferredProviderForNextResolve = provider
-            Task { await playCurrent() }
+            launchLoad()
             return
         }
         let settings = settingsStore?.settings ?? PluginSettings()
@@ -3178,7 +3196,7 @@ public final class PlayerViewModel {
                 // leaving the old channel playing with no answer.
                 self.log("Choose channel failed: \(error)")
                 self.preferredProviderForNextResolve = provider
-                await self.playCurrent()
+                self.launchLoad()
             }
         }
     }
@@ -3525,7 +3543,7 @@ public final class PlayerViewModel {
         }
         self.queue = advanced
         crossfadeHandoffPending = true
-        Task { await playCurrent() }
+        launchLoad()
     }
 
     /// The next song on its own player, paused, its tap fading
@@ -3920,7 +3938,7 @@ public final class PlayerViewModel {
             order: point.order,
             collection: point.collection
         )
-        Task { await playCurrent(resumePosition: point.position) }
+        launchLoad(resumePosition: point.position)
     }
 
     /// Resume from the saved position, when the setting is on and
@@ -4033,7 +4051,7 @@ public final class PlayerViewModel {
         // queue from its start.
         if detachedTrack != nil {
             detachedTrack = nil
-            await playCurrent()
+            launchLoad()
             return
         }
         guard var queue else { return }
@@ -4078,7 +4096,7 @@ public final class PlayerViewModel {
             return
         }
         self.queue = queue
-        await playCurrent()
+        launchLoad()
     }
 
     // MARK: - Now Playing (MPNowPlayingInfoCenter / MPRemoteCommandCenter)
