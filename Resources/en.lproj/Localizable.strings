@@ -454,6 +454,8 @@
 "nowplaying.sleep.90" = "90 Minutes";
 "nowplaying.sleep.endOfSong" = "End of Song";
 "nowplaying.sleep.off" = "Turn Off Sleep Timer";
+"nowplaying.sleep.offChoice" = "Off";
+"nowplaying.sleep.until" = "Until %@";
 "nowplaying.resolving" = "Finding the best channel…";
 "nowplaying.qualityToBeConfirmed" = "Quality to be confirmed";
 "nowplaying.lengthUnconfirmed" = "Length unconfirmed";
