@@ -1,4 +1,6 @@
+import CoreText
 import SwiftUI
+import UIKit
 import AVKit
 
 // MARK: - Lyrics appearance (1.0.102, Yingxia `MusicLyricsLook` /
@@ -38,6 +40,26 @@ enum LyricsFace: String, CaseIterable, Identifiable {
         case .rounded: return .system(size: size, weight: weight, design: .rounded)
         }
     }
+
+    /// The face for the floating-lyrics card, which CoreText draws
+    /// (`MusicPictureLyrics.draw`): always the bold weight
+    /// (Yingxia `MusicLyricsFace.boldFont`, `App/MusicLyricsLook.swift:56-73`,
+    /// reduced to the two faces Aloha offers — the book faces have
+    /// no source here, as above).
+    func boldFont(size: CGFloat) -> CTFont {
+        switch self {
+        case .standard:
+            CTFontCreateUIFontForLanguage(.emphasizedSystem, size, nil) ?? CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)
+        case .rounded:
+            platformFont(size: size, bold: true) as CTFont
+        }
+    }
+
+    private func platformFont(size: CGFloat, bold: Bool) -> UIFont {
+        let system = UIFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
+        guard self == .rounded, let rounded = system.fontDescriptor.withDesign(.rounded) else { return system }
+        return UIFont(descriptor: rounded, size: size)
+    }
 }
 
 extension Color {
@@ -72,9 +94,9 @@ extension MusicLyricsColor {
         }
     }
     /// Floating Lyrics toggles (G5, Yingxia
-    /// `MusicFloatingLyricsSettings`). Rows only in 1.0.102: the
-    /// Picture in Picture subsystem itself is 1.0.107, so
-    /// nothing consumes these yet — they only persist.
+    /// `MusicFloatingLyricsSettings`). Rows only in 1.0.102; the
+    /// Picture in Picture subsystem consuming them is 1.0.107
+    /// (`MusicPictureLyrics`).
     var floating: MusicFloatingLyricsSettings {
         didSet { if floating != oldValue { floating.save() } }
     }
@@ -228,9 +250,9 @@ struct LyricsAppearanceView: View {
 
 /// Floating Lyrics (Yingxia `MusicFloatingLyricsSection`,
 /// `App/MusicLyricsSettings.swift:196-235`): a window over other
-/// apps on the Mac; Picture in Picture on iPhone and iPad.
-/// ROWS ONLY in 1.0.102 — the PiP subsystem itself is 1.0.107,
-/// so nothing consumes these toggles yet; they only persist.
+/// apps on the Mac; Picture in Picture on iPhone and iPad. Rows
+/// only in 1.0.102; the PiP subsystem consuming them is 1.0.107
+/// (`MusicPictureLyrics`).
 /// (The "Lock Floating Lyrics" row is macOS-only in Yingxia and
 /// has no iOS source, so it is not here.)
 struct LyricsFloatingSection: View {

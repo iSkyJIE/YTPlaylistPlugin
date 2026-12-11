@@ -351,6 +351,32 @@ final class AlohaViewModel: ObservableObject {
         favorites.collections.contains { $0.id == collection.id }
     }
 
+    /// Like or unlike an artist, then refresh the published list
+    /// (1.0.107, Yingxia #5389: `Favorites.toggle(artist:)`,
+    /// `Sources/TVCore/Favorites.swift:482-487`).
+    func toggleLike(artist: MusicLikedArtist) async {
+        if let updated = try? await favoritesStore.toggle(artist: artist) {
+            favorites = updated.0
+        }
+    }
+
+    /// Synchronous liked check for an artist, however the name is
+    /// spelled (Yingxia `Favorites.contains(artist:)`,
+    /// `Sources/TVCore/Favorites.swift:476-479`).
+    func isLikedSync(artist name: String) -> Bool {
+        let id = MusicLikedArtist.key(name)
+        return favorites.artists.contains { $0.id == id }
+    }
+
+    /// A liked artist's picture, once their page has found one
+    /// (Yingxia `Favorites.setArtwork(_:forArtist:)`,
+    /// `Sources/TVCore/Favorites.swift:490-496`).
+    func setArtistArtwork(_ artwork: URL, forArtist name: String) async {
+        if let updated = try? await favoritesStore.setArtwork(artwork, forArtist: name) {
+            favorites = updated
+        }
+    }
+
     /// "Go to Album" for a sourced track: the album from an ID the
     /// track carries, else the first catalog whose album search
     /// lists it. Sets the navigation destination; a no-op when
@@ -868,6 +894,7 @@ struct AlohaHomeView: View {
         let hasResume: Bool = viewModel.resumablePoint != nil
         let likedSongCount: Int = viewModel.favorites.tracks.count
         let likedCollectionCount: Int = viewModel.favorites.collections.count
+        let likedArtistCount: Int = viewModel.favorites.artists.count
         let playlistCount: Int = viewModel.playlists.count
         let historyCount: Int = viewModel.recentHistory.count
         // (1.0.93) The listener's own servers and folders: the
@@ -878,6 +905,7 @@ struct AlohaHomeView: View {
             hasResume: hasResume,
             likedSongCount: likedSongCount,
             likedCollectionCount: likedCollectionCount,
+            likedArtistCount: likedArtistCount,
             playlistCount: playlistCount,
             historyCount: historyCount,
             browseLoaded: true,
@@ -1335,6 +1363,29 @@ struct AlohaHomeView: View {
                 }
                 .buttonStyle(.plain)
             }
+        case .likedArtists:
+            // (1.0.107) Liked Artists (Yingxia #5389:
+            // `MusicLikedArtistsLink`, `App/MusicLikedArtistsView.swift:31-51`,
+            // gated on a non-empty list at `App/MusicView.swift:462-463`):
+            // after liked collections, before playlists. The count
+            // is Yingxia `MusicCount.artists`
+            // (`Sources/TVCore/Localization.swift:65-67`), singular
+            // included.
+            if !viewModel.favorites.artists.isEmpty {
+                NavigationLink {
+                    MusicLikedArtistsView(viewModel: viewModel)
+                } label: {
+                    homeLinkRow(
+                        glyph: likedArtistsGlyph,
+                        title: L.string("home.likedArtists"),
+                        subtitle: viewModel.favorites.artists.count == 1
+                            ? L.string("home.likedArtistCountOne")
+                            : String(format: L.string("home.likedArtistsCount"), viewModel.favorites.artists.count)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("music.likedArtists")
+            }
         case .playlists:
             if !viewModel.playlists.isEmpty {
                 playlistsShelf
@@ -1486,6 +1537,20 @@ struct AlohaHomeView: View {
     /// `SectionGlyph` (only the songs link does).
     private var likedCollectionsGlyph: some View {
         Image(systemName: "square.stack.fill")
+            .font(.system(size: 48 * 0.42, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 48, height: 48)
+            .background(Self.favoritesRose.gradient, in: RoundedRectangle(cornerRadius: 48 * 0.3, style: .continuous))
+            .accessibilityHidden(true)
+    }
+
+    /// The liked-artists tile (Yingxia `MusicLikedArtistsLink`,
+    /// App/MusicLikedArtistsView.swift:36-42): `music.mic`, white,
+    /// size art*0.42, semibold, on a `Brand.rose.gradient`
+    /// squircle, corner radius art*0.3 — like the collections
+    /// link, it does NOT use `SectionGlyph`.
+    private var likedArtistsGlyph: some View {
+        Image(systemName: "music.mic")
             .font(.system(size: 48 * 0.42, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: 48, height: 48)

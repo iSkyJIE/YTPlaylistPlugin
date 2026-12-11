@@ -71,10 +71,11 @@ struct MusicArtistView: View {
                 // genres + notes + Apple credit). The photo is
                 // here; genres/notes/credit are NOT — the iTunes
                 // lookup returns no genres or notes, so there is
-                // nothing to show (gap, not invented). The Like
-                // and Select buttons of Yingxia's row are also
-                // absent: this plugin has no artist-like storage
-                // and no picker on this page (gap). NO
+                // nothing to show (gap, not invented). The Select
+                // button of Yingxia's row is absent: this page has
+                // no picker (gap). The Like button arrived in
+                // 1.0.107 with liked-artist storage (Yingxia
+                // #5389). NO
                 // `.fixedSize()` on the button row: Yingxia has
                 // it (`:1007`), but this page is a List and
                 // `.fixedSize()` in a List row breaks Glass
@@ -95,20 +96,33 @@ struct MusicArtistView: View {
                         .clipShape(Circle())
                     }
                     HStack(spacing: 10) {
-                        Button {
-                            playSongs(from: 0)
-                        } label: {
-                            ControlButtonLabel(title: L.string("collection.play"), systemImage: "play.fill")
+                        // Yingxia disables Play / Shuffle only while
+                        // the list is empty; Like stays live
+                        // (`App/MusicView.swift:1008-1019`).
+                        Group {
+                            Button {
+                                playSongs(from: 0)
+                            } label: {
+                                ControlButtonLabel(title: L.string("collection.play"), systemImage: "play.fill")
+                            }
+                            .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
+                            Button {
+                                playShuffledSongs()
+                            } label: {
+                                ControlButtonLabel(title: L.string("collection.shuffle"), systemImage: "shuffle")
+                            }
+                            .buttonStyle(GlassButtonStyle())
                         }
-                        .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
-                        Button {
-                            playShuffledSongs()
-                        } label: {
-                            ControlButtonLabel(title: L.string("collection.shuffle"), systemImage: "shuffle")
-                        }
-                        .buttonStyle(GlassButtonStyle())
+                        .disabled(songs.isEmpty)
+                        // Liked Artists keeps them (1.0.107, Yingxia
+                        // #5389: `MusicArtistLikeButton` with
+                        // `.controlButton()`, `App/MusicView.swift:1018`;
+                        // the picture kept is the header's — Apple's
+                        // when Apple knows the artist, else the
+                        // NetEase record's, as `photoURL` resolves).
+                        MusicArtistLikeButton(viewModel: viewModel, name: name, artwork: photoURL)
+                            .buttonStyle(GlassButtonStyle())
                     }
-                    .disabled(songs.isEmpty)
                 }
                 .padding(.bottom, 20)
                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
@@ -387,6 +401,11 @@ struct MusicArtistView: View {
         if let appleArtist = await appleArtist() {
             appleRecord = appleArtist
             appleAlbums = (try? await AppleMusicCatalog().artistAlbums(artistID: appleArtist.artistID)) ?? []
+        }
+        // A liked artist keeps the picture found here for Liked
+        // Artists (1.0.107, Yingxia `App/MusicView.swift:993-994`).
+        if let photoURL {
+            await viewModel.setArtistArtwork(photoURL, forArtist: name)
         }
     }
 
