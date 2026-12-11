@@ -367,6 +367,8 @@
 "search.filter.genre.soundtrack" = "Soundtrack";
 "search.filter.genre.newage" = "New Age/Easy Listening";
 "search.filter.language" = "Language";
+"search.filter.platform" = "Platform";
+"search.filter.platform.all" = "All Platforms";
 "search.filter.any" = "Any";
 "search.filter.language.mandarin" = "Mandarin";
 "search.filter.language.cantonese" = "Cantonese";
