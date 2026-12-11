@@ -520,9 +520,17 @@ enum MusicOwnArtistPage {
 /// Where a song's "Go to Artist" goes, as a navigation destination: the artist's page on their own server or in
 /// their own folders (Yingxia `MusicOwnArtistPage.view` above). The page holds one in state and pushes it with
 /// `.navigationDestination(item:)`.
-struct MusicOwnArtistPageDestination: Identifiable {
+struct MusicOwnArtistPageDestination: Identifiable, Hashable {
     let id = UUID()
     let page: AnyView
+
+    static func == (lhs: MusicOwnArtistPageDestination, rhs: MusicOwnArtistPageDestination) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
 }
 
 /// The song-row menu on the listener's own pages — Yingxia
