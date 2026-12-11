@@ -1217,6 +1217,15 @@ final class SourceResolverTests: XCTestCase {
 
     // MARK: - Recovery + prepared-next (1.0.104, wave 2)
 
+    func testCandidateConversionsRoundTripAndDirectHasNoRoute() {
+        let route = MusicCandidate(route: MusicRoutes.Route(.qq, "vkeys"), songID: "1")
+        XCTAssertEqual(route.downloadCandidate,
+                       DownloadCandidate(platform: .qq, songID: "1", provider: "vkeys"))
+        XCTAssertEqual(route.downloadCandidate.musicCandidate, route)
+        // A direct download records no platform: no route to ask again.
+        XCTAssertNil(DownloadCandidate(platform: nil, songID: "v", provider: "youtube").musicCandidate)
+    }
+
     func testRecoveryRefreshThenSwitchThenGiveUp() {
         var recovery = MusicRecovery()
         let a = MusicCandidate(route: MusicRoutes.Route(.qq, "vkeys"), songID: "1")
