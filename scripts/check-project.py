@@ -517,7 +517,7 @@ check("import GnoixPluginKit" in home, "AlohaHomeView imports GnoixPluginKit (Gn
 # file is gone. A dead file stays listed; the tap just plays
 # it over the network instead.
 pvm = open(os.path.join(ROOT, "Sources/YTPlaylistPlugin/PlayerViewModel.swift")).read()
-check("func startLocalFile(url: URL, track: PlaylistTrack, resumePosition: Double? = nil, run: Int)" in pvm,
+check("func startLocalFile(selection: (url: URL, candidate: DownloadCandidate, probe: DownloadProbe), track: PlaylistTrack, resumePosition: Double? = nil, run: Int)" in pvm,
       "startLocalFile takes the run")
 check(pvm.count("observeItemStatus(item, run: run)") >= 3,
       "observeItemStatus armed in startLocalFile + both network tails")
