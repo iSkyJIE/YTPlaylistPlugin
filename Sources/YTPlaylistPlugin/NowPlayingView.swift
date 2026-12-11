@@ -595,6 +595,13 @@ struct NowPlayingView: View {
                     // when liked, secondary when not — not the
                     // system's red / white this used to draw.
                     .foregroundStyle(player.isCurrentTrackLiked ? Color(red: 0.95, green: 0.38, blue: 0.42) : .secondary)
+                    // (1.0.112) Yingxia's heart label carries a
+                    // 44pt frame (`artworkBadge(false)`,
+                    // `FavoriteControls.swift:44-46`, HEAD
+                    // 903fe33); the bare glyph answered only on
+                    // the heart itself — the "..." menu's defect.
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
             }
             .disabled(player.currentTrack == nil)
             .accessibilityLabel(L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"))
@@ -1915,6 +1922,16 @@ struct NowPlayingMoreMenu: View {
         .accessibilityLabel(L.string("player.more"))
     }
 
+    /// The skin's own "..." button look (Yingxia's sizes).
+    /// (1.0.112) Every label carries its own frame and content
+    /// shape, as Yingxia's labels do (`MusicNowPlayingScreen.swift:40,47,54`,
+    /// HEAD 903fe33, where the comment says it plainly: a menu
+    /// answers only where its own label is, and the three dots
+    /// alone are some 17 by 4 points, so most taps on the
+    /// button did nothing). Aloha had the frame and content
+    /// shape on the Menu from outside for glass / studio /
+    /// turntable, which does not widen the menu's own tap
+    /// area — Jack: the button needed many taps to answer.
     @ViewBuilder
     private var label: some View {
         switch labelStyle {
@@ -1928,10 +1945,13 @@ struct NowPlayingMoreMenu: View {
                 .contentShape(.rect)
         case .glass:
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
+                .frame(width: 34, height: 34).contentShape(.rect)
         case .studio:
             Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
+                .frame(width: 36, height: 36).contentShape(.rect)
         case .turntable:
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
+                .frame(width: 40, height: 40).contentShape(.rect)
         }
     }
 

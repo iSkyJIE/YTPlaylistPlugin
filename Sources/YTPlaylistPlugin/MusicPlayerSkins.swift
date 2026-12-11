@@ -415,10 +415,11 @@ struct GlassSkinView: View {
                 // The passed-in menu (Yingxia's `moreMenu`):
                 // built once by the parent, never re-created on
                 // playback ticks (see `NowPlayingMoreMenu`).
+                // (1.0.112) The tap area is the label's own
+                // 34pt frame (see `NowPlayingMoreMenu.label`);
+                // a content shape out here never widened it.
                 menu
                     .glassInk(ink)
-                    .frame(width: 34, height: 34)
-                    .contentShape(.rect)
                     .offset(y: -8)
             }
             Text(player.currentTrack?.title ?? "")
@@ -906,10 +907,10 @@ struct StudioSkinView: View {
             }
             // The passed-in menu in its 36pt knob, like the other knobs on this row (Yingxia's
             // `moreMenu`, built once by the parent).
+            // (1.0.112) The tap area is the label's own 36pt
+            // frame (see `NowPlayingMoreMenu.label`).
             menu
-                .frame(width: 36, height: 36)
                 .background { StudioKnobView(diameter: 36) }
-                .contentShape(Circle())
         }
         .frame(height: 40)
     }
