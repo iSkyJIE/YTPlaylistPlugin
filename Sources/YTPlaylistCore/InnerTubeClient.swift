@@ -303,7 +303,7 @@ public final class InnerTubeClient: Sendable {
         return root
     }
 
-    // MARK: - Search (Spotify matching)
+    // MARK: - Search (Spotify matching + search page)
 
     /// Match a track to YouTube: the first video result for
     /// "<title> <artist>". Used for Spotify tracks, which carry no
@@ -325,21 +325,40 @@ public final class InnerTubeClient: Sendable {
     /// `searchVideo` — that method now just takes the first
     /// candidate.
     public func searchVideoCandidates(query: String) async throws -> [PlaylistTrack] {
+        let response = try await searchResponse(query: query)
+        return Self.videoCandidates(in: response)
+    }
+
+    /// Playable YouTube results for the search page (1.0.138, Jack):
+    /// videos and songs in one list — the WEB search response does
+    /// not label a result as a song vs a video (a music shelf, when
+    /// present, holds plain `videoRenderer`s like the main list), so
+    /// there is one YouTube section, not two. Live, upcoming and
+    /// Shorts results are dropped (not playable as tracks), as are
+    /// channels/playlists/shelves themselves. Capped at 20, the
+    /// catalogs' page size. Same request + bot-check retry as
+    /// `searchVideoCandidates`.
+    public func searchTracks(query: String, limit: Int = 20) async throws -> [PlaylistTrack] {
+        let response = try await searchResponse(query: query)
+        return Self.searchResults(in: response, limit: limit)
+    }
+
+    private func searchResponse(query: String) async throws -> Any {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
+        guard !trimmed.isEmpty else { return [:] }
         var visitorData = await visitorDataCache.cached()
         if visitorData == nil {
             visitorData = try await visitorDataCache.refresh(session: session)
         }
         do {
-            return try await searchVideoCandidatesAttempt(query: trimmed, visitorData: visitorData)
+            return try await searchAttempt(query: trimmed, visitorData: visitorData)
         } catch let error as PlaylistError where error == .botCheck {
             let fresh = try await visitorDataCache.refresh(session: session)
-            return try await searchVideoCandidatesAttempt(query: trimmed, visitorData: fresh)
+            return try await searchAttempt(query: trimmed, visitorData: fresh)
         }
     }
 
-    private func searchVideoCandidatesAttempt(query: String, visitorData: String?) async throws -> [PlaylistTrack] {
+    private func searchAttempt(query: String, visitorData: String?) async throws -> Any {
         var client: [String: Any] = [
             "clientName": "WEB",
             "clientVersion": Self.webClientVersion,
@@ -349,12 +368,11 @@ public final class InnerTubeClient: Sendable {
         if let visitorData { client["visitorData"] = visitorData }
         var headers: [String: String] = ["Content-Type": "application/json"]
         if let visitorData { headers["X-Goog-Visitor-Id"] = visitorData }
-        let response = try await postJSON(
+        return try await postJSON(
             url: Self.searchEndpoint,
             body: ["context": ["client": client], "query": query],
             headers: headers
         )
-        return Self.videoCandidates(in: response)
     }
 
     /// Every `videoRenderer` in a search response, in order
@@ -379,16 +397,98 @@ public final class InnerTubeClient: Sendable {
         return out
     }
 
+    /// Playable search results in response order (1.0.138): the
+    /// main list's `videoRenderer`s plus any music shelf's (a
+    /// `shelfRenderer` wrapping a vertical list of the same
+    /// renderers — YouTube does not mark which are songs), and the
+    /// newer `lockupViewModel` shape when it appears. Live /
+    /// upcoming / Shorts are dropped, duplicates once, capped at
+    /// `limit`. Pure, so tests can cover it without network.
+    static func searchResults(in root: Any, limit: Int = 20) -> [PlaylistTrack] {
+        guard let root = root as? [String: Any], limit > 0 else { return [] }
+        var out: [PlaylistTrack] = []
+        var seen = Set<String>()
+        func take(_ track: PlaylistTrack?) {
+            guard let track, track.durationSeconds != nil,
+                  seen.insert(track.videoId).inserted else { return }
+            out.append(track)
+        }
+        if let sections = ((root["contents"] as? [String: Any])?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
+            for section in sections {
+                if let items = (section["itemSectionRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
+                    for item in items {
+                        if out.count >= limit { return out }
+                        if let renderer = item["videoRenderer"] as? [String: Any] {
+                            if Self.isPlayableSearchRenderer(renderer) {
+                                take(Self.parseSearchRenderer(renderer))
+                            }
+                        } else if let shelf = item["shelfRenderer"] as? [String: Any] {
+                            for renderer in Self.shelfVideoRenderers(shelf) {
+                                if out.count >= limit { return out }
+                                if Self.isPlayableSearchRenderer(renderer) {
+                                    take(Self.parseSearchRenderer(renderer))
+                                }
+                            }
+                        } else if item["lockupViewModel"] != nil {
+                            take(Self.parseTrack(from: item))
+                        }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /// The `videoRenderer`s inside a search shelf (music shelf):
+    /// `content.verticalListRenderer.items`, or the expanded
+    /// shelf's contents in the older shape.
+    private static func shelfVideoRenderers(_ shelf: [String: Any]) -> [[String: Any]] {
+        let content = shelf["content"] as? [String: Any]
+        let items = ((content?["verticalListRenderer"] as? [String: Any])?["items"] as? [[String: Any]])
+            ?? ((content?["expandedShelfContentsRenderer"] as? [String: Any])?["items"] as? [[String: Any]])
+            ?? []
+        return items.compactMap { $0["videoRenderer"] as? [String: Any] }
+    }
+
+    /// Whether a search `videoRenderer` is a playable track: it
+    /// has a length, is not live/upcoming (no length, a LIVE badge,
+    /// an upcoming-event block, or a LIVE/UPCOMING time-status
+    /// overlay) and is not a Short (SHORTS time-status overlay;
+    /// plain Shorts also arrive as reel/lockup items, which the
+    /// caller never takes).
+    static func isPlayableSearchRenderer(_ renderer: [String: Any]) -> Bool {
+        if renderer["upcomingEventData"] != nil { return false }
+        guard parseDurationText((renderer["lengthText"] as? [String: Any])?["simpleText"] as? String) != nil else {
+            return false
+        }
+        if let badges = renderer["badges"] as? [[String: Any]] {
+            for badge in badges {
+                let style = (badge["metadataBadgeRenderer"] as? [String: Any])?["style"] as? String ?? ""
+                if style.contains("LIVE") { return false }
+            }
+        }
+        if let overlays = renderer["thumbnailOverlays"] as? [[String: Any]] {
+            for overlay in overlays {
+                let style = (overlay["thumbnailOverlayTimeStatusRenderer"] as? [String: Any])?["style"] as? String ?? ""
+                if style == "LIVE" || style == "UPCOMING" || style == "SHORTS" { return false }
+            }
+        }
+        return true
+    }
+
     /// One search `videoRenderer` as a track: title, channel
     /// (`longBylineText`, else `shortBylineText`), duration
-    /// (`lengthText`, nil for live/upcoming).
+    /// (`lengthText`, nil for live/upcoming), cover (largest
+    /// thumbnail source).
     static func parseSearchRenderer(_ renderer: [String: Any]) -> PlaylistTrack? {
         guard let videoId = renderer["videoId"] as? String, !videoId.isEmpty else { return nil }
         guard let title = runsText((renderer["title"] as? [String: Any])), !title.isEmpty else { return nil }
         let artist = runsText((renderer["longBylineText"] as? [String: Any]))
             ?? runsText((renderer["shortBylineText"] as? [String: Any]))
         let duration = parseDurationText((renderer["lengthText"] as? [String: Any])?["simpleText"] as? String)
-        return PlaylistTrack(videoId: videoId, title: title, artist: artist, durationSeconds: duration, coverURLString: nil)
+        let thumbnails = (renderer["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
+        let cover = thumbnails?.compactMap { $0["url"] as? String }.last
+        return PlaylistTrack(videoId: videoId, title: title, artist: artist, durationSeconds: duration, coverURLString: cover)
     }
 
     /// The first video result of a search response: the structured
