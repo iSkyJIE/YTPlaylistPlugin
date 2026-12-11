@@ -3058,21 +3058,30 @@ public final class PlayerViewModel {
             await notePlayFailure(run: run)
         } catch let error as SourceError {
             guard playGeneration == run else { return }
-            errorKey = error.localizationKey
             log("Play failed: \(error)")
             // The channels only ran out of requests: wait for the
             // budget to free up and ask again, instead of skipping
             // the song (Yingxia `MusicQueue.budgetWait`,
             // `MusicQueue.swift:104-111`, #1309). At most
             // `budgetRetries` waits per song, and never past 90 s.
+            // During the wait Yingxia shows only the busy notice
+            // (`MusicPlaybackSession.songFailed`, :1352-1362), not
+            // the error: every channel was already tried inside
+            // the selection, so an error line claiming the next
+            // channel is being tried would be false for the whole
+            // wait (Jack, 2026-12-11). The notice stays up for
+            // the wait instead of flashing for three seconds.
             if case .rateLimited(let until) = error,
                let wait = SourceResolver.budgetWait(after: until, retries: budgetRetriesUsed) {
-                flash(String(format: String(localized: "play.budgetWait"), Int(wait)))
+                errorKey = nil
+                notice = String(format: String(localized: "play.budgetWait"), Int(wait.rounded(.up)))
                 try? await Task.sleep(for: .seconds(wait))
                 guard playGeneration == run, !Task.isCancelled else { return }
+                notice = nil
                 await playCurrent(resumePosition: resumePosition, budgetRetriesUsed: budgetRetriesUsed + 1)
                 return
             }
+            errorKey = error.localizationKey
             // No channels at all, and nothing was even asked: there
             // is nothing to advance to — stop at once (Yingxia
             // `MusicQueue.skipsAfterFailure`). The Channels sheet's
