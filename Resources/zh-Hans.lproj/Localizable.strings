@@ -186,6 +186,7 @@
 "favorites.removeArtist" = "取消收藏 %@";
 "search.collectionsHeader" = "专辑与歌单";
 "search.artistsHeader" = "艺人";
+"search.youtubeHeader" = "YouTube";
 "search.appleHeader" = "Apple Music（仅元数据）";
 "search.appleMusic" = "Apple Music";
 "apple.metadataOnlyNote" = "Apple Music 仅显示曲目信息，不能播放。";

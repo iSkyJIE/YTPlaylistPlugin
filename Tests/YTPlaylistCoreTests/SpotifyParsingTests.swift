@@ -200,3 +200,83 @@ final class SpotifyParsingTests: XCTestCase {
         XCTAssertEqual(candidates[0].artist, "Artist")
     }
 }
+
+// YouTube search-page results (1.0.138): playable filtering,
+// music-shelf traversal, cover, dedup and cap. Fixture shape is a
+// trimmed WEB search response (synthetic ids).
+final class YouTubeSearchParsingTests: XCTestCase {
+
+    private func video(_ id: String, _ title: String, length: String? = "3:45",
+                       extra: [String: Any] = [:]) -> [String: Any] {
+        var renderer: [String: Any] = [
+            "videoId": id,
+            "title": ["runs": [["text": title]]],
+            "longBylineText": ["runs": [["text": "Channel \(id)"]]],
+            "thumbnail": ["thumbnails": [
+                ["url": "https://example.invalid/\(id)-small.jpg", "width": 168],
+                ["url": "https://example.invalid/\(id)-large.jpg", "width": 336],
+            ]],
+        ]
+        if let length { renderer["lengthText"] = ["simpleText": length] }
+        for (key, value) in extra { renderer[key] = value }
+        return ["videoRenderer": renderer]
+    }
+
+    private func response(_ items: [[String: Any]]) -> [String: Any] {
+        ["contents": ["sectionListRenderer": ["contents": [
+            ["itemSectionRenderer": ["contents": items]],
+        ]]]]
+    }
+
+    func testPlayableResultsParseCoverArtistDuration() {
+        let results = InnerTubeClient.searchResults(in: response([video("VID00000001", "Song One")]))
+        XCTAssertEqual(results.count, 1)
+        XCTAssertEqual(results[0].videoId, "VID00000001")
+        XCTAssertEqual(results[0].title, "Song One")
+        XCTAssertEqual(results[0].artist, "Channel VID00000001")
+        XCTAssertEqual(results[0].durationSeconds, 225)
+        XCTAssertEqual(results[0].coverURLString, "https://example.invalid/VID00000001-large.jpg")
+        XCTAssertEqual(results[0].effectiveSource, .youtube)
+    }
+
+    func testLiveUpcomingShortsAndNonVideosDropped() {
+        let items: [[String: Any]] = [
+            video("VID00000002", "Live Now", length: nil,
+                  extra: ["badges": [["metadataBadgeRenderer": ["style": "BADGE_STYLE_TYPE_LIVE_NOW"]]]]),
+            video("VID00000003", "Premiere", length: nil,
+                  extra: ["upcomingEventData": ["startTime": "1893456000"]]),
+            video("VID00000004", "A Short", length: "0:42",
+                  extra: ["thumbnailOverlays": [["thumbnailOverlayTimeStatusRenderer": ["style": "SHORTS"]]]]),
+            ["channelRenderer": ["channelId": "UC123"]],
+            ["playlistRenderer": ["playlistId": "PL123"]],
+            ["reelShelfRenderer": ["items": []]],
+            video("VID00000005", "Real Song"),
+        ]
+        let results = InnerTubeClient.searchResults(in: response(items))
+        XCTAssertEqual(results.map(\.videoId), ["VID00000005"])
+    }
+
+    func testMusicShelfVideosIncludedInOrder() {
+        let shelf: [String: Any] = ["shelfRenderer": [
+            "title": ["simpleText": "Songs"],
+            "content": ["verticalListRenderer": ["items": [
+                video("VID00000006", "Shelf Song"),
+                video("VID00000007", "Shelf Live", length: nil),
+            ]]],
+        ]]
+        let results = InnerTubeClient.searchResults(
+            in: response([video("VID00000008", "Main Video"), shelf]))
+        XCTAssertEqual(results.map(\.videoId), ["VID00000008", "VID00000006"])
+    }
+
+    func testDedupAndCap() {
+        var items = (0..<25).map { video(String(format: "VID%08d", $0), "Song \($0)") }
+        items.insert(video("VID00000000", "Duplicate"), at: 3)
+        let results = InnerTubeClient.searchResults(in: response(items))
+        XCTAssertEqual(results.count, 20)
+        XCTAssertEqual(Set(results.map(\.videoId)).count, 20)
+        XCTAssertEqual(InnerTubeClient.searchResults(in: response(items), limit: 5).count, 5)
+        XCTAssertTrue(InnerTubeClient.searchResults(in: [:]).isEmpty)
+        XCTAssertTrue(InnerTubeClient.searchResults(in: "nope").isEmpty)
+    }
+}
